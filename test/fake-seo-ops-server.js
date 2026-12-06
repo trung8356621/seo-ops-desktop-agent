@@ -147,7 +147,14 @@ function start(port = 0, { log = [] } = {}) {
           return json(200, { site_id: siteId, data_language: lang, data: { articles: { total: d.withLinks + d.withoutLinks + d.unknown, with_internal_links: d.withLinks, without_internal_links: d.withoutLinks, internal_link_unknown: d.unknown }, keywords: {} }, availability: { 'articles.total': { status: 'ok' }, 'articles.with_internal_links': { status: 'ok' }, 'articles.without_internal_links': { status: 'ok' }, 'articles.internal_link_unknown': { status: 'ok' }, 'keywords.unassigned': { status: 'unavailable', reason: 'No canonical keyword→topic assignment query yet (capability gap).' } } });
         }
         if (route === 'GET operations') {
-          return json(200, { tenant_scoped: false, detail: 'counts', data: { queue: { pending: 14, failed_24h: 2, by_queue: { default: 9, seo: 5 } }, failed_jobs: [], schedule: [], events: [] }, availability: { 'queue.pending': { status: 'ok' }, 'queue.by_queue': { status: 'ok' }, 'queue.failed_24h': { status: 'ok' }, failed_jobs: { status: 'unavailable', reason: 'Failed job details are hidden (external_agent.manager_operations=counts).' }, schedule: { status: 'unavailable', reason: 'Scheduler definitions are only loaded by the console kernel; no schedule snapshot is published to the API yet.' }, events: { status: 'unavailable', reason: 'No tenant-scoped operations event log exists yet.' } } });
+          // Mirrors the backend: queue/failed-job/schedule metrics are system-wide, so a tenant Manager gets
+          // "unavailable" until tenant filtering exists. FAKE_SYSTEM_ADMIN=1 simulates a system administrator.
+          if (process.env.FAKE_SYSTEM_ADMIN !== '1') {
+            const reason = 'System-wide operations metrics require a system administrator; tenant-scoped filtering is not supported yet.';
+            const availability = Object.fromEntries(['queue.pending', 'queue.failed_24h', 'queue.by_queue', 'failed_jobs', 'schedule', 'events'].map((k) => [k, { status: 'unavailable', reason }]));
+            return json(200, { tenant_scoped: false, system_wide: 'restricted', data: {}, availability });
+          }
+          return json(200, { tenant_scoped: false, system_wide: 'allowed', detail: 'counts', data: { queue: { pending: 14, failed_24h: 2, by_queue: { default: 9, seo: 5 } }, failed_jobs: [], schedule: [], events: [] }, availability: { 'queue.pending': { status: 'ok' }, 'queue.by_queue': { status: 'ok' }, 'queue.failed_24h': { status: 'ok' }, failed_jobs: { status: 'unavailable', reason: 'Failed job details are hidden (external_agent.manager_operations=counts).' }, schedule: { status: 'unavailable', reason: 'Scheduler definitions are only loaded by the console kernel; no schedule snapshot is published to the API yet.' }, events: { status: 'unavailable', reason: 'No tenant-scoped operations event log exists yet.' } } });
         }
         if (route === 'GET members') {
           const members = [
