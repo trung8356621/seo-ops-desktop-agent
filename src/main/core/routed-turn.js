@@ -149,11 +149,42 @@ function routingTrace(route, { elapsedMs = null, error = null } = {}) {
  * A route says which through `presentation.mode` ("render" | "reason"); older backends fall back to
  * `provider_policy`.
  */
-function planRoutedTurn(route, prompt, { product = GENERIC_PRODUCT, labels = {} } = {}) {
+// Manager workspace objects (plan, template, proposal, version): the provider prepares these as typed drafts.
+const MANAGER_INTENT = /(^|[^\p{L}])(plans?|kế hoạch|templates?|mẫu|đề xuất|proposals?|propose|phiên bản|versions?|rollback)(?=$|[^\p{L}])/iu;
+
+/**
+ * B-46: requests the router cannot answer itself but a native provider can prepare: change requests (Read
+ * Mode), router outcomes `unsupported` / `not_answerable`, and manager workspace intents. With a usable
+ * provider these go to it instead of a local "unsupported" answer. The backend write boundary does not move:
+ * provider tools stay read-only and plans/templates stay previews until a person applies them.
+ */
+function needsProvider(route, prompt, readMode) {
+  if (readMode && readMode.changeRequested) return 'change_request';
+  const outcome = route && route.routing && route.routing.outcome;
+  const status = route && route.context && route.context.status;
+  if (outcome === 'unsupported' || status === 'not_answerable') return 'router_unsupported';
+  if (MANAGER_INTENT.test(String(prompt || ''))) return 'manager_intent';
+  return null;
+}
+
+function managerPrompt(route, prompt, product, readMode, reason) {
+  const hasContext = route && route.context && (route.context.direct_response || route.context.evidence);
+  const base = hasContext ? contextPrompt(route, prompt, product, readMode) : { text: degradedPrompt(prompt, product, readMode), fit: null };
+  const what = reason === 'manager_intent' ? 'a workspace request (plan, template, proposal or version)' : 'a request it does not answer itself';
+  const line = `${product.label} routed this as ${what}. Handle it yourself: read what you need with the read-only tools and, when the user asks for a plan, template or proposed change, return it as the typed draft described in the manager context. Nothing is applied until a person approves it; never say a change was made.`;
+  return { text: `${line}\n\n${base.text}`, fit: base.fit };
+}
+
+function planRoutedTurn(route, prompt, { product = GENERIC_PRODUCT, labels = {}, providerAvailable = false } = {}) {
   if (!route) return { mode: 'degraded', text: degradedPrompt(prompt, product), readMode: null, context: null };
   const policy = route.provider_policy;
   const context = route.context || {};
   const readMode = readModeOf(route);
+  const escalate = providerAvailable && policy !== 'provider_with_context' ? needsProvider(route, prompt, readMode) : null;
+  if (escalate) {
+    const built = managerPrompt(route, prompt, product, readMode, escalate);
+    return { mode: 'provider', text: built.text, readMode, context: built.fit, fallback: null, escalated: escalate };
+  }
   const presentation = route.presentation && typeof route.presentation === 'object' ? route.presentation.mode : null;
   const withNotice = (text) => (readMode && readMode.notice && !text.includes(readMode.notice) ? readModePrefix(readMode) + text : text);
   const rendered = renderRoute(route, labels);
@@ -368,6 +399,7 @@ module.exports = {
   recommendationIdentifiers,
   routingTrace,
   planRoutedTurn,
+  needsProvider,
   fitContextPayload,
   readModeOf,
   readModeOfResponse,

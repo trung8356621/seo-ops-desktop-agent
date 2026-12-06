@@ -123,12 +123,13 @@ class ManagerService {
   executePlan(id) { return this.ctx().plans.execute(id); }
 
   /** Typed blocks of an assistant answer: plans become Plan records (draft); nothing executes. */
-  ingestAssistantOutput(conversationId, blocks) {
+  ingestAssistantOutput(conversationId, blocks, { siteId = null, dataLanguage = null } = {}) {
     const { plans } = this.ctx();
+    const resource = siteId ? `${this.adapter.resourceType}:${siteId}` : null;
     const out = [];
     for (const b of blocks) {
       if (b.type === 'plan') {
-        const rec = plans.create(b.plan, { kind: 'agent', conversationId });
+        const rec = plans.create(b.plan, { kind: 'agent', conversationId, resource, dataLanguage });
         const validated = plans.validate(rec.id);
         out.push({ ...b, plan_ref: rec.id, plan_status: validated.status });
       } else out.push(b);
@@ -183,6 +184,7 @@ class ManagerService {
       '- To change a template (add/remove a field, columns, chart type, order, bindings) output a `plan` block with one step: module "core.templates", operation "template.update", target {type:"template", id:"template:<id>"}, payload {ops:[...]} using `template_ops` and only bindings from `data_bindings`. Use `compute` {op: percent|ratio|difference|sum, args:[field ids or binding ids]} for derived values. If the data does not exist in `data_bindings`, say it is a capability gap; never invent a binding or a number.',
       '- Any change to business data (keywords, topics, internal links, articles, content projects) is a `plan` block using `write_contracts` (typed targets like "article:123", "keyword:45", "site:5"). Plans are previews: nothing is executed now. A content_project step must be the last step (outside rollback).',
       '- Every plan `scope` is the website: {resource_type: manager_scope.resource_type value, resource_ids:[manager_scope.current], data_language}. A template is a step target, never the scope.',
+      '- This conversation is scoped to manager_scope.current only. If the user asks about another website, do not read or plan for it here: tell them to switch the website picker to that website (a new conversation opens in its scope).',
       '- Each step `payload` must match its contract `payload` JSON Schema exactly (field names, enum values, required keys; no extra keys). If a needed field does not exist in the schema, leave it out and say so in `rationale`.',
       '- Use `depends_on` for cross-module order and explain the reasoning in `analysis` and each step `rationale` with evidence refs from the data.',
       '<manager_context>',

@@ -193,6 +193,20 @@ test('SEO-OPS plans: unknown operation, out-of-scope site, bad payload, Content 
   assert.match(cyc.validation.issues.map((i) => i.message).join(), /cycle/);
 });
 
+test('plans drafted in a conversation must stay in that conversation website (picker/plan scope sync)', () => {
+  const seo = createSeoOpsAdapter();
+  const templates = new TemplateRegistry({ adapter: seo, store: new JsonStore(tmp()) });
+  const plans = new PlanService({ adapter: seo, templates, store: new JsonStore(tmp()), scope: () => ({ resourceIds: ['site:5', 'site:7'] }) });
+  const body = (ids) => ({ title: 'p', goal: 'g', product: 'seo-ops', scope: { resource_type: 'site', resource_ids: ids, data_language: 'vi' }, steps: [{ id: 'kw', title: 'kw', module: 'seo.keywords', operation: 'keyword.add', target: { type: 'site', id: `${ids[0]}` }, payload: { phrases: ['a'] } }] });
+  const same = plans.validate(plans.create(body(['site:5']), { kind: 'agent', conversationId: 'c1', resource: 'site:5', dataLanguage: 'vi' }).id);
+  assert.equal(same.status, 'validated', JSON.stringify(same.validation.issues));
+  assert.equal(same.origin.resource, 'site:5');
+  const other = plans.validate(plans.create(body(['site:7']), { kind: 'agent', conversationId: 'c1', resource: 'site:5' }).id);
+  assert.match(other.validation.issues.map((i) => i.message).join(), /does not match the conversation's site:5/);
+  // Manager-drafted plans (no conversation resource) only need the manager scope.
+  assert.equal(plans.validate(plans.create(body(['site:7']), { kind: 'manager' }).id).status, 'validated');
+});
+
 test('SEO-OPS system templates validate against the SEO-OPS binding catalog', () => {
   const seo = createSeoOpsAdapter();
   const t = new TemplateRegistry({ adapter: seo, store: new JsonStore(tmp()) });

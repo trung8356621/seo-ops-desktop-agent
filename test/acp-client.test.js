@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const { AcpConnection, classify, preparedResources, isRedundantRead } = require('../src/main/acp/acp-client');
+const { AcpConnection, classify, preparedResources, isRedundantRead, redundantReadReason, normalizedRead, requestSummary, BLOCK_REASONS } = require('../src/main/acp/acp-client');
 
 const MOCK = path.join(__dirname, 'mock-acp-agent.js');
 const mcp = [{ type: 'http', name: 'seo-ops', url: 'https://example.test/api/v1/external-agent/mcp', headers: [{ name: 'Authorization', value: 'Bearer x' }, { name: 'X-Site-Id', value: '5' }] }];
@@ -169,14 +169,26 @@ test('initialize timeout maps to timeout without retry', async () => {
   conn.stop();
 });
 
-test('prepared context blocks route/context refetch and duplicate or already-loaded dataset reads', () => {
+test('prepared context blocks route/context refetch, exact duplicates and bare re-reads only', () => {
   const session = { seenReadCalls: new Set(), preparedResources: preparedResources({ capability: 'seo_audit.worst_articles', datasets: ['article'] }) };
-  assert.equal(isRedundantRead('seo.intent_route', { rawInput: {} }, session), true);
-  assert.equal(isRedundantRead('seo.context_prepare', { rawInput: {} }, session), true);
-  assert.equal(isRedundantRead('seo.data_read', { rawInput: { arguments: { resource: 'articles' } } }, session), true);
-  assert.equal(isRedundantRead('seo.data_read', { rawInput: { arguments: { resource: 'internal_links' } } }, session), false);
-  session.seenReadCalls.add('seo.data_read:{"arguments":{"resource":"internal_links"}}');
-  assert.equal(isRedundantRead('seo.data_read', { rawInput: { arguments: { resource: 'internal_links' } } }, session), true);
+  const read = (args) => ({ rawInput: { arguments: args } });
+  assert.equal(redundantReadReason('seo.intent_route', { rawInput: {} }, session), 'route_already_prepared');
+  assert.equal(redundantReadReason('seo.context_prepare', { rawInput: {} }, session), 'route_already_prepared');
+  // Bare first page of a prepared resource is already in context (scope keys and default paging don't change that).
+  assert.equal(redundantReadReason('seo.data_read', read({ resource: 'articles' }), session), 'already_in_context');
+  assert.equal(redundantReadReason('seo.data_read', read({ resource: 'articles', site_id: 5, offset: 0, limit: 25 }), session), 'already_in_context');
+  // Pagination, larger pages, detail, search, filters and tasks are valid additional retrieval.
+  for (const extra of [{ offset: 25 }, { page: 2 }, { limit: 100 }, { article_ref: 'abc' }, { query: 'túi vải' }, { status: 'published' }, { task: 'improve' }, { projection: 'full' }, { period: '30d' }]) {
+    assert.equal(redundantReadReason('seo.data_read', read({ resource: 'articles', ...extra }), session), null, JSON.stringify(extra));
+  }
+  // Another resource is new; the same request again in the turn is a duplicate (even with reordered/default args).
+  assert.equal(isRedundantRead('seo.data_read', read({ resource: 'internal_links' }), session), false);
+  session.seenReadCalls.add(normalizedRead('seo.data_read', read({ resource: 'internal_links', page: 1 })));
+  assert.equal(redundantReadReason('seo.data_read', read({ data_language: 'vi', resource: 'internal_links' }), session), 'duplicate_request');
+  assert.equal(redundantReadReason('seo.data_read', read({ resource: 'internal_links', page: 2 }), session), null);
+  // The request summary never carries credential-like keys.
+  assert.deepEqual(requestSummary(read({ resource: 'articles', api_key: 'x', token: 'y' })), { resource: 'articles' });
+  assert.ok(BLOCK_REASONS.already_in_context);
 });
 
 test('prompt timeout cancels and removes the stuck session so a new turn can recover', async () => {

@@ -145,3 +145,31 @@ test('SEO-OPS MCP client: https only, site-pinned ACP entry, 401 mapping', async
   assert.deepEqual(entry.headers.find((h) => h.name === 'X-Site-Id'), { name: 'X-Site-Id', value: '5' });
   await assert.rejects(client.connect(), (e) => e.kind === 'auth_required');
 });
+
+test('B-43: redirected %APPDATA% resolves to the physical package folder; plain paths stay unchanged', () => {
+  const { resolvePhysicalDir } = require('../src/main/runtime/redirected-path');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'b43-'));
+  const env = { APPDATA: path.join(root, 'Roaming'), LOCALAPPDATA: path.join(root, 'Local') };
+  const logical = path.join(env.APPDATA, 'seo-ops-desktop-agent');
+  const physical = path.join(env.LOCALAPPDATA, 'Packages', 'Some.App_abc', 'LocalCache', 'Roaming', 'seo-ops-desktop-agent');
+  fs.mkdirSync(path.join(env.LOCALAPPDATA, 'Packages', 'Other.App_x', 'LocalCache', 'Roaming', 'seo-ops-desktop-agent'), { recursive: true });
+  // A filesystem that redirects every write under APPDATA to the package LocalCache (what MSIX does).
+  const redirect = (p) => (p.toLowerCase().startsWith(env.APPDATA.toLowerCase()) ? path.join(physical, path.relative(logical, p)) : p);
+  const redirecting = {
+    mkdirSync: (p, o) => fs.mkdirSync(redirect(p), o), writeFileSync: (p, d, e) => fs.writeFileSync(redirect(p), d, e),
+    unlinkSync: (p) => fs.unlinkSync(redirect(p)), readdirSync: (p) => fs.readdirSync(p), existsSync: (p) => fs.existsSync(p),
+  };
+  const hit = resolvePhysicalDir(logical, { platform: 'win32', env, fsImpl: redirecting });
+  assert.equal(hit.redirected, true);
+  assert.equal(hit.physical, physical);
+  assert.deepEqual(fs.readdirSync(physical), [], 'probe marker removed');
+  // Not redirected (normal launch): the logical folder is returned.
+  const plain = resolvePhysicalDir(logical, { platform: 'win32', env, fsImpl: fs });
+  assert.equal(plain.redirected, false);
+  assert.equal(plain.physical, logical);
+  // Outside %APPDATA% or not Windows: untouched, nothing written.
+  assert.equal(resolvePhysicalDir(path.join(root, 'elsewhere'), { platform: 'win32', env }).physical, path.join(root, 'elsewhere'));
+  assert.equal(fs.existsSync(path.join(root, 'elsewhere')), false);
+  assert.equal(resolvePhysicalDir(logical, { platform: 'linux', env }).redirected, false);
+  fs.rmSync(root, { recursive: true, force: true });
+});

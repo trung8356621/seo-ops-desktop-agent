@@ -19,7 +19,7 @@ class AcpConnection extends EventEmitter {
    * @param {number} [opts.initTimeoutMs]
    * @param {number} [opts.promptTimeoutMs]
    */
-  constructor({ spawn, clientInfo, policy, initTimeoutMs = 30000, promptTimeoutMs = 240000, trace = null }) {
+  constructor({ spawn, clientInfo, policy, initTimeoutMs = 30000, promptTimeoutMs = 0, trace = null }) {
     super();
     this.trace = typeof trace === 'function' ? trace : () => {};
     this.spawnFn = spawn;
@@ -203,7 +203,7 @@ class AcpConnection extends EventEmitter {
     this.pendingPermissions.delete(requestKey);
     const optionId = allow ? p.allowOptionId : p.rejectOptionId;
     p.resolve(optionId ? { outcome: { outcome: 'selected', optionId } } : { outcome: { outcome: 'cancelled' } });
-    this.emitSession(p.sessionId, { type: allow ? 'tool.allowed' : 'tool.blocked', tool: p.tool, title: p.title, by: 'user' });
+    this.emitSession(p.sessionId, { type: allow ? 'tool.allowed' : 'tool.blocked', tool: p.tool, title: p.title, by: 'user', ...(allow ? {} : { reason: 'user', reasonText: BLOCK_REASONS.user }) });
     return true;
   }
 
@@ -250,7 +250,7 @@ class AcpConnection extends EventEmitter {
         break;
       case 'tool_call':
         this.trace({ event: 'tool_call', title: u.title, kind: u.kind, status: u.status });
-        this.emitSession(sessionId, { type: 'tool.started', toolCallId: u.toolCallId, title: u.title, kind: u.kind || 'other', status: u.status || 'pending' });
+        this.emitSession(sessionId, { type: 'tool.started', toolCallId: u.toolCallId, title: u.title, kind: u.kind || 'other', status: u.status || 'pending', request: requestSummary(u) });
         break;
       case 'tool_call_update':
         if (u.status === 'completed' || u.status === 'failed') {
@@ -327,17 +327,76 @@ function stableJson(value) {
   return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
 }
 
-function isRedundantRead(tool, toolCall, session) {
-  if (!tool || !session) return false;
-  if (tool === 'seo.intent_route' || tool === 'seo.context_prepare') return true;
-  const fingerprint = readFingerprint(tool, toolCall);
-  if (session.seenReadCalls.has(fingerprint)) return true;
-  if (tool !== 'seo.data_read') return false;
-  const raw = stableJson(toolCall && toolCall.rawInput).toLowerCase();
-  for (const resource of session.preparedResources) {
-    if (new RegExp(`\\b${resource.replace('_', '[_-]?')}\\b`).test(raw)) return true;
+/** Arguments of an MCP tool call, whatever wrapper the runtime uses. */
+function toolArgs(toolCall) {
+  const raw = toolCall && toolCall.rawInput;
+  if (!raw || typeof raw !== 'object') return {};
+  for (const key of ['arguments', 'args', 'input', 'params']) if (raw[key] && typeof raw[key] === 'object') return raw[key];
+  return raw;
+}
+
+// Defaults of seo.data_read: a request that only restates them asks for the same first page.
+const DATA_READ_DEFAULTS = { offset: 0, page: 1 };
+const SCOPE_KEYS = new Set(['site_id', 'data_language']);
+
+/** Canonical form of a data read: scope keys and default paging dropped, keys sorted. */
+function normalizedRead(tool, toolCall) {
+  const args = toolArgs(toolCall);
+  const out = {};
+  for (const key of Object.keys(args).sort()) {
+    const value = args[key];
+    if (value === undefined || value === null || value === '') continue;
+    if (SCOPE_KEYS.has(key)) continue;
+    if (key in DATA_READ_DEFAULTS && Number(value) === DATA_READ_DEFAULTS[key]) continue;
+    out[key] = typeof value === 'string' ? value.trim().toLowerCase() : value;
   }
-  return false;
+  return `${tool || ''}:${stableJson(out)}`;
+}
+
+/**
+ * Why a read would repeat data the agent already has, or null when it is new. Only two cases are refused:
+ * - `duplicate_request`: the same tool with the same arguments earlier in this turn;
+ * - `already_in_context`: a bare first page of a resource that the prepared context already delivered
+ *   (no detail ref, search, filter, task, projection, larger limit, offset or page).
+ * Pagination, detail reads, searches, filters and other resources are always allowed.
+ */
+function redundantReadReason(tool, toolCall, session) {
+  if (!tool || !session) return null;
+  if (tool === 'seo.intent_route' || tool === 'seo.context_prepare') return 'route_already_prepared';
+  if (session.seenReadCalls.has(normalizedRead(tool, toolCall))) return 'duplicate_request';
+  if (tool !== 'seo.data_read') return null;
+  const args = toolArgs(toolCall);
+  const resource = typeof args.resource === 'string' ? args.resource : null;
+  if (!resource || !session.preparedResources.has(resource)) return null;
+  const extra = Object.keys(JSON.parse(normalizedRead('', toolCall).slice(1))).filter((k) => k !== 'resource' && !(k === 'limit' && Number(args.limit) <= 25));
+  return extra.length === 0 ? 'already_in_context' : null;
+}
+
+function isRedundantRead(tool, toolCall, session) { return redundantReadReason(tool, toolCall, session) !== null; }
+
+const BLOCK_REASONS = {
+  duplicate_request: 'Cùng công cụ, cùng tham số đã chạy trong lượt này; agent đã có kết quả.',
+  already_in_context: 'Trang đầu của dữ liệu này đã có trong ngữ cảnh SEO-OPS chuẩn bị sẵn. Phân trang, chi tiết, tìm kiếm và bộ lọc vẫn được phép.',
+  route_already_prepared: 'SEO-OPS đã định tuyến và chuẩn bị ngữ cảnh cho lượt này.',
+  policy: 'Chính sách quyền của Desktop từ chối (chỉ cho đọc dữ liệu SEO-OPS và file trong workspace).',
+  user: 'Người dùng từ chối.',
+};
+
+/** Short, display-safe summary of a tool request (arguments only; never headers or credentials). */
+function requestSummary(toolCall) {
+  const args = toolArgs(toolCall);
+  const keys = Object.keys(args);
+  if (!keys.length) {
+    const loc = toolCall && Array.isArray(toolCall.locations) && toolCall.locations[0] && toolCall.locations[0].path;
+    return loc ? { path: String(loc).slice(0, 300) } : null;
+  }
+  const out = {};
+  for (const key of keys.slice(0, 12)) {
+    if (/authorization|token|secret|password|api[_-]?key|cookie/i.test(key)) continue;
+    const v = args[key];
+    out[key] = typeof v === 'string' ? v.slice(0, 200) : (v && typeof v === 'object' ? JSON.stringify(v).slice(0, 200) : v);
+  }
+  return out;
 }
 
 class ProviderError extends Error {
@@ -364,4 +423,4 @@ function classify(err) {
   return new ProviderError('provider_error', message);
 }
 
-module.exports = { AcpConnection, ProviderError, classify, ACP_PROTOCOL_VERSION, preparedResources, readFingerprint, isRedundantRead };
+module.exports = { AcpConnection, ProviderError, classify, ACP_PROTOCOL_VERSION, preparedResources, readFingerprint, isRedundantRead, redundantReadReason, normalizedRead, requestSummary, BLOCK_REASONS };

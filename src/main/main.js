@@ -10,6 +10,7 @@ const { buildProviders } = require('./providers');
 const webSession = require('./seoops/web-session');
 const { createSeoOpsAdapter } = require('./adapters/seo-ops');
 const { ManagerService } = require('./manager-service');
+const { resolvePhysicalDir } = require('./runtime/redirected-path');
 
 const RENDERER_INDEX = path.join(__dirname, '..', '..', 'dist', 'renderer', 'index.html');
 let win = null;
@@ -36,6 +37,18 @@ function createWindow() {
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // The UI process can die on its own (GPU/driver, memory); turns and history live in the main process, so the
+  // window is reloaded instead of staying blank. At most 3 reloads a minute to avoid a crash loop.
+  const reloads = [];
+  win.webContents.on('render-process-gone', (_e, details) => {
+    console.error(`[desktop-agent] renderer gone: ${details.reason} (exit ${details.exitCode})`);
+    if (details.reason === 'clean-exit' || !win || win.isDestroyed()) return;
+    const now = Date.now();
+    while (reloads.length && now - reloads[0] > 60000) reloads.shift();
+    if (reloads.length >= 3) return;
+    reloads.push(now);
+    win.loadFile(RENDERER_INDEX);
+  });
   win.loadFile(RENDERER_INDEX);
 }
 
@@ -64,6 +77,9 @@ const str = (v, max = 200) => { if (typeof v !== 'string' || v.length > max) thr
 app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   const userData = app.getPath('userData');
+  // B-43: native runtimes see the physical folder when %APPDATA% is redirected (MSIX); hand them that path.
+  const profile = resolvePhysicalDir(userData);
+  if (profile.redirected) console.log(`[desktop-agent] AppData is redirected; runtime profile: ${profile.physical}`);
   const settingsStore = new SettingsStore(userData, safeStorage);
   const baseUrl = () => settingsStore.get().baseUrl;
   // Web sign-in only opens SEO-OPS pages; the Agent itself uses the MCP connection key.
@@ -78,8 +94,8 @@ app.whenReady().then(() => {
     manager,
     settingsStore,
     conversations: new ConversationStore(path.join(userData, 'history')),
-    providers: buildProviders({ settings: () => settingsStore.get(), runtimeDir: path.join(userData, 'runtime') }),
-    workspaceRoot: path.join(userData, 'workspaces'),
+    providers: buildProviders({ settings: () => settingsStore.get(), runtimeDir: path.join(profile.physical, 'runtime') }),
+    workspaceRoot: path.join(profile.physical, 'workspaces'),
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
   });
 

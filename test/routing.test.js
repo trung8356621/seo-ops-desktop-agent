@@ -160,6 +160,26 @@ Dùng nút Đưa vào Draft.`), 'Tạo bản nháp và lưu lại', OPTS);
   assert.equal(read.text, 'Hướng dẫn');
 });
 
+test('B-46: with a usable provider, change requests, unsupported outcomes and manager intents reach the provider', () => {
+  const rm = { change_requested: true, changes_applied: false, notice: NOTICE_VI };
+  const P = { ...OPTS, providerAvailable: true };
+  const change = { provider_policy: 'answer_from_routing', read_mode: rm, routing: { outcome: 'unsupported' }, context: { status: 'not_answerable', message: 'Không hỗ trợ' } };
+  const c = planRoutedTurn(change, 'Sửa template Bài review cho mục FAQ', P);
+  assert.equal(c.mode, 'provider');
+  assert.equal(c.escalated, 'change_request');
+  assert.ok(c.readMode && c.readMode.notice === NOTICE_VI, 'Read Mode notice kept for the provider answer');
+  assert.match(c.text, /Nothing is applied until a person approves it/);
+  const uns = planRoutedTurn({ provider_policy: 'answer_from_routing', routing: { outcome: 'unsupported' }, context: { status: 'not_answerable' } }, 'Lập kế hoạch liên module', P);
+  assert.equal(uns.escalated, 'router_unsupported');
+  const plan = planRoutedTurn({ provider_policy: 'answer_from_routing', context: { status: 'guidance', message: 'Hướng dẫn' } }, 'Tạo plan internal link cho 5 bài yếu', P);
+  assert.equal(plan.escalated, 'manager_intent');
+  // Without a provider the local answer is unchanged (no paid fallback); plain data questions still render locally.
+  assert.equal(planRoutedTurn(change, 'Sửa template', OPTS).mode, 'local');
+  assert.equal(planRoutedTurn({ provider_policy: 'answer_from_routing', context: { status: 'guidance', message: 'Hướng dẫn' } }, 'Bài nào điểm thấp nhất?', P).mode, 'local');
+  // "mẫu" inside a longer word does not trigger.
+  assert.equal(planRoutedTurn({ provider_policy: 'answer_from_routing', context: { status: 'guidance', message: 'x' } }, 'mẫuxyz', P).mode, 'local');
+});
+
 test('history keeps full assistant responses and structured recommendation references', () => {
   const long = `Mở đầu ${'x'.repeat(1500)}\n## Đề xuất 2: Cải thiện internal links`;
   const h = routingHistory([{ role: 'user', text: 'a' }, { role: 'assistant', text: long, refs: [{ ref: 'article:7' }] }, { role: 'user', text: 'c' }], 'c');

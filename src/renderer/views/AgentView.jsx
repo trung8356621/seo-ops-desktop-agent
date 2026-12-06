@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, unwrap, ERROR_TEXT } from '../api';
 import { RichText } from '../RichText';
 import { TypedBlocks } from '../output/TypedBlocks';
+import ToolActivity from './ToolActivity';
 
 const STATUS_TEXT = {
   available: 'Khả dụng', installed: 'Đã cài đặt', not_installed: 'Chưa cài đặt', auth_required: 'Chưa đăng nhập',
@@ -41,10 +42,10 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
         case 'message.output': return { ...base, output: ev.blocks };
         case 'message.delta': return { ...base, text: base.text + ev.text, thinking: false };
         case 'thinking': return { ...base, thinking: true };
-        case 'tool.started': return { ...base, tools: [...base.tools, { id: ev.toolCallId, title: ev.title, status: ev.status }] };
+        case 'tool.started': return { ...base, tools: [...base.tools, { id: ev.toolCallId, name: ev.tool, title: ev.title, status: ev.status, request: ev.request }] };
         case 'tool.updated':
         case 'tool.completed': return { ...base, tools: base.tools.map((t) => (t.id === ev.toolCallId ? { ...t, status: ev.status, title: ev.title || t.title } : t)) };
-        case 'tool.blocked': return { ...base, tools: [...base.tools, { id: `blocked-${base.tools.length}`, title: ev.title, status: 'blocked' }] };
+        case 'tool.blocked': return { ...base, blocked: [...(base.blocked || []), { id: ev.toolCallId, name: ev.tool, title: ev.title, by: ev.by, reason: ev.reason, reasonText: ev.reasonText, request: ev.request }] };
         case 'approval.required': return { ...base, approvals: [...base.approvals, ev] };
         case 'run.completed': return { ...base, status: 'completed' };
         case 'run.cancelled': return { ...base, status: 'cancelled' };
@@ -133,6 +134,7 @@ function Message({ m, onOpenPlan }) {
     : m.text;
   return (
     <div className={`msg ${m.role}`}>
+      {m.role === 'assistant' && m.metrics && Array.isArray(m.metrics.tools) && <ToolActivity tools={m.metrics.tools} blocked={m.metrics.blocked} />}
       <div className="bubble">{body}</div>
       {m.role === 'assistant' && (
         <div className="meta">
@@ -151,7 +153,7 @@ function Message({ m, onOpenPlan }) {
 function LiveTurn({ live, onApprove, onOpenPlan }) {
   return (
     <div className="msg assistant live">
-      {live.tools.length > 0 && <div className="tools">{live.tools.map((t) => <span key={t.id} className={`tool ${t.status}`}>{t.title} · {t.status}</span>)}</div>}
+      <ToolActivity tools={live.tools} blocked={live.blocked} live />
       {live.approvals.map((a) => (
         <div key={a.requestKey} className="approval">Agent muốn gọi <b>{a.tool || a.title}</b>
           <button className="primary" onClick={() => onApprove(a, true)}>Cho phép</button>

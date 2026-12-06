@@ -12,7 +12,7 @@ function proxy(env = {}, options = {}) {
   return new AcpProxyConnection({
     clientInfo: { name: 'proxy-test', version: '0' },
     policy: () => ({ autoAllowSeoTools: true }),
-    promptTimeoutMs: options.promptTimeoutMs || 2000,
+    ...('promptTimeoutMs' in options ? { promptTimeoutMs: options.promptTimeoutMs } : { promptTimeoutMs: 2000 }),
     requestTimeoutMs: options.requestTimeoutMs || 1000,
     runtime: {
       command: process.execPath,
@@ -46,6 +46,20 @@ test('parent rejects a hung prompt on deadline and terminates the proxy tree', a
   await assert.rejects(conn.prompt(sid, 'hang'), (error) => error.kind === 'timeout');
   assert.ok(Date.now() - started < 1000);
   assert.equal(conn.running, false);
+});
+
+test('default: a reasoning turn has no hard deadline; it stays pending until the user cancels', async () => {
+  const conn = proxy({ MOCK_HANG_PROMPT: '1' }, { promptTimeoutMs: undefined });
+  assert.equal(conn.promptTimeoutMs, 0);
+  const sid = await session(conn);
+  let settled = false;
+  const pending = conn.prompt(sid, 'long reasoning').finally(() => { settled = true; });
+  await new Promise((resolve) => setTimeout(resolve, 2500)); // longer than the transport timeout (1000 ms)
+  assert.equal(settled, false);
+  assert.ok(conn.running);
+  assert.equal(conn.cancel(sid), true);
+  await assert.rejects(pending, (error) => error.kind === 'cancelled');
+  conn.stop();
 });
 
 test('cancel rejects immediately and a responsive proxy can continue the same session', async () => {

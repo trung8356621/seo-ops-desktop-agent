@@ -5,7 +5,14 @@ import { TypedBlocks } from '../output/TypedBlocks';
 const STATUS_LABEL = { draft: 'Nháp', validated: 'Hợp lệ', invalid: 'Không hợp lệ', approved: 'Đã duyệt', rejected: 'Từ chối', executed: 'Đã áp dụng', partially_executed: 'Áp dụng một phần', approved_not_executed: 'Đã duyệt · chưa thực thi' };
 
 /** Plans area: list, preview (steps, dependencies, contracts, template diff), edit, validate, approve. */
-export function PlansView({ initialId, scope }) {
+/** Website scope of a plan ({siteId, dataLanguage}) from its `scope` (`resource_ids: ["site:5"]`), or null. */
+export function planScope(plan) {
+  const ids = plan && plan.scope && Array.isArray(plan.scope.resource_ids) ? plan.scope.resource_ids : [];
+  const m = ids.length === 1 ? String(ids[0]).match(/:(\d+)$/) : null;
+  return m ? { siteId: Number(m[1]), dataLanguage: plan.scope.data_language || null } : null;
+}
+
+export function PlansView({ initialId, scope, onScope }) {
   const [list, setList] = useState([]);
   const [id, setId] = useState(initialId || null);
   const [rec, setRec] = useState(null);
@@ -14,7 +21,13 @@ export function PlansView({ initialId, scope }) {
   const [preview, setPreview] = useState({});
 
   const loadList = async () => setList(await unwrap(api.plans.list()));
-  const load = async (pid) => { const r = await unwrap(api.plans.get(pid)); setRec(r); setEdit(null); setMsg(null); setPreview({}); };
+  const load = async (pid) => {
+    const r = await unwrap(api.plans.get(pid));
+    setRec(r); setEdit(null); setMsg(null); setPreview({});
+    // The website picker follows the opened plan, so every view shows the plan's website and data language.
+    const ps = planScope(r && r.plan);
+    if (ps && onScope) onScope(ps);
+  };
   useEffect(() => { loadList().catch((e) => setMsg(e.message)); }, []);
   useEffect(() => { if (initialId) setId(initialId); }, [initialId]);
   useEffect(() => { if (id) load(id).catch((e) => setMsg(e.message)); }, [id]);
@@ -25,7 +38,8 @@ export function PlansView({ initialId, scope }) {
   };
   const contractOf = (s) => (rec.contracts || []).find((c) => c.module === s.module && c.operation === s.operation);
   const templatePreview = async (tp) => {
-    const p = await unwrap(api.templates.preview(tp.draft.definition, scope));
+    const ps = planScope(rec && rec.plan);
+    const p = await unwrap(api.templates.preview(tp.draft.definition, ps ? { siteId: ps.siteId, dataLanguage: ps.dataLanguage || scope.dataLanguage } : scope));
     setPreview((x) => ({ ...x, [tp.step]: p }));
   };
 
@@ -34,7 +48,7 @@ export function PlansView({ initialId, scope }) {
       <aside className="tpl-list">
         <div className="row between"><b>Plans</b><button onClick={loadList}>↻</button></div>
         <ul>{list.map((p) => (
-          <li key={p.id} className={p.id === id ? 'active' : ''} onClick={() => setId(p.id)}>
+          <li key={p.id} className={p.id === id ? 'active' : ''} onClick={() => (p.id === id ? load(p.id).catch((e) => setMsg(e.message)) : setId(p.id))}>
             <div>{p.title}</div>
             <div className="muted small"><span className={`pill pill-plan-${p.status}`}>{STATUS_LABEL[p.status] || p.status}</span> {p.steps} bước · {p.modules.join(', ')}</div>
           </li>

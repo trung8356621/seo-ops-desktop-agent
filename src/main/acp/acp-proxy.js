@@ -12,7 +12,12 @@ const HOST = path.join(__dirname, 'acp-proxy-host.js');
  * the proxy child owns the ACP SDK, provider process, sessions and pending permission requests.
  */
 class AcpProxyConnection extends EventEmitter {
-  constructor({ runtime, clientInfo, policy, trace = null, initTimeoutMs = 30000, requestTimeoutMs = 30000, promptTimeoutMs = 240000 }) {
+  /**
+   * `promptTimeoutMs = 0` (default): no deadline on a reasoning turn. The native provider owns the reasoning
+   * lifecycle; the user cancels, and a crashed or exited provider rejects the turn. Other requests keep the
+   * transport timeout (`requestTimeoutMs`), and MCP calls keep their own network timeout in the product client.
+   */
+  constructor({ runtime, clientInfo, policy, trace = null, initTimeoutMs = 30000, requestTimeoutMs = 30000, promptTimeoutMs = 0 }) {
     super();
     this.runtimeSpec = runtime;
     this.clientInfo = clientInfo;
@@ -111,11 +116,11 @@ class AcpProxyConnection extends EventEmitter {
     if (!this.child || !this.child.connected) return Promise.reject(new ProviderError('offline', 'ACP proxy is not running.'));
     const id = ++this.sequence;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
+      const timer = timeoutMs > 0 ? setTimeout(() => {
         const error = new ProviderError('timeout', `${method} timed out after ${timeoutMs} ms`);
         this.rejectOne(id, error);
         this.terminate(error);
-      }, timeoutMs);
+      }, timeoutMs) : null;
       this.pending.set(id, { id, method, sessionId, resolve, reject, timer });
       if (sessionId) this.promptBySession.set(sessionId, id);
       try {

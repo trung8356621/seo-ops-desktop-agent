@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from './api';
 import { TemplateView } from './views/TemplateView';
 import { AgentView } from './views/AgentView';
@@ -64,7 +64,21 @@ export default function App() {
 
   const resources = session.resources || [];
   const site = useMemo(() => resources.find((r) => r.id === siteId) || null, [resources, siteId]);
-  useEffect(() => { if (site) setDataLanguage(site.primaryLanguage || (site.languages[0] && site.languages[0].code) || 'all'); }, [siteId]); // eslint-disable-line
+  const pendingLanguage = useRef(null);
+  useEffect(() => {
+    if (!site) return;
+    const wanted = pendingLanguage.current;
+    pendingLanguage.current = null;
+    const known = wanted && (wanted === 'all' || site.languages.some((l) => l.code === wanted));
+    setDataLanguage(known ? wanted : (site.primaryLanguage || (site.languages[0] && site.languages[0].code) || 'all'));
+  }, [siteId]); // eslint-disable-line
+  /** Sync the picker to a plan/conversation scope (website, then its data language). */
+  const syncScope = useCallback(({ siteId: id, dataLanguage: lang }) => {
+    if (!id || !resources.some((r) => r.id === id)) return;
+    if (id === siteId) { if (lang && lang !== dataLanguage) setDataLanguage(lang); return; }
+    pendingLanguage.current = lang || null;
+    setSiteId(id);
+  }, [resources, siteId, dataLanguage]);
   // Site-scoped areas need one website: default to the first one in scope.
   const needsSite = ['reports', 'agent'].includes(view);
   useEffect(() => { if (needsSite && !siteId && resources[0]) setSiteId(resources[0].id); }, [needsSite, resources]); // eslint-disable-line
@@ -137,7 +151,7 @@ export default function App() {
             <AgentView seo={session} siteId={siteId} dataLanguage={scope.dataLanguage} providers={providers} provider={provider} setProvider={setProvider} onOpenPlan={goPlan} siteLabel={siteLabel} />
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
-          {view === 'plans' && session.connected && <PlansView initialId={openPlan} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
+          {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
           {view === 'settings' && (
             <SettingsView settings={settings} session={session} providers={providers} connecting={connecting}
               onSaved={async (s) => { setSettings(s); await connect(); await refreshProviders(); }} onRefreshProviders={refreshProviders} onReconnect={connect} />

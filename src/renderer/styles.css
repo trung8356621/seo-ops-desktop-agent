@@ -196,3 +196,15 @@ table.fields td { padding: 3px 4px; }
 .rt-table { border-collapse: collapse; font-size: 12.5px; min-width: 60%; }
 .rt-table th, .rt-table td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
 .rt-table th { background: #f4f6fa; font-weight: 600; }
+.tool.blocked { background: #fdecea; color: #a4271b; }
+.tool-activity { font-size: 12px; margin-bottom: 6px; border: 1px solid #e3e6ec; border-radius: 6px; padding: 4px 8px; background: #fafbfc; }
+.tool-activity > summary { cursor: pointer; color: #555; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tool-activity .tool-groups { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.tool-group { margin-top: 6px; }
+.tool-group-name { font-weight: 600; }
+.tool-group ol { margin: 2px 0 0 18px; padding: 0; }
+.tool-request { margin: 2px 0; }
+.tool-request .tool-status { display: inline-block; min-width: 64px; color: #666; }
+.tool-request.blocked .tool-status { color: #a4271b; }
+.tool-request .tool-args { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+.tool-reason { color: #a4271b; margin-left: 64px; }

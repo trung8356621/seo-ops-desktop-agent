@@ -16,6 +16,17 @@ const { SEO_OPS_OUTPUT_LABELS } = require('./seoops/output-labels');
  * Orchestrates Desktop conversations: SEO-OPS connection, site scope, native runtime lifecycle,
  * provider sessions and local history. Electron-free so it can be tested with a mock ACP agent.
  */
+/** Stable tool name for grouping: the MCP tool id when known, else the title's leading identifier. */
+function toolName(tool, title) {
+  const raw = String(tool || title || 'tool').trim();
+  const strip = (t) => t.replace(/^mcp__?[a-z0-9-]+?__?(?=[a-z])/i, '');
+  const parts = raw.split(/\s+/);
+  // Runtime titles are "<Verb> <tool id>" (e.g. "Run mcp_seo-ops_seo_data_read") or "<Verb> <path>" ("File C:/…").
+  if (parts.length > 1 && /^[A-Z][a-z]+$/.test(parts[0])) return /^[\w.-]+$/.test(parts[1]) ? strip(parts[1]) : parts[0].toLowerCase();
+  const m = strip(raw).match(/^[\w.-]+/);
+  return m ? m[0] : raw.slice(0, 60);
+}
+
 const NO_PROVIDER_NOTE = 'Câu hỏi này cần phân tích. Chưa có native provider khả dụng nên Desktop chỉ hiển thị dữ liệu SEO-OPS ở trên; không dùng model trả phí.';
 
 class SessionService {
@@ -250,12 +261,14 @@ class SessionService {
    * go to the native provider, with structured data; there is no server-side answer model and no paid fallback.
    */
   async sendRouted(p, conv, turn, prompt) {
-    const plan = await this.routeTurn(conv, turn, prompt);
+    const providerAvailable = p.kind !== 'local' && (await this.isProviderUsable(p));
+    const plan = await this.routeTurn(conv, turn, prompt, { providerAvailable });
+    if (plan.escalated && turn.routing) turn.routing.escalated = plan.escalated;
     if (turn.cancelRequested) return 'cancelled';
     turn.readMode = plan.readMode || null;
     turn.contextFit = plan.context || null;
     if (plan.mode === 'render' || plan.mode === 'local') return this.answerLocally(conv, turn, plan, 'answered_by_router');
-    if (p.kind === 'local' || !(await this.isProviderUsable(p))) {
+    if (!providerAvailable) {
       // No native provider for reasoning: show the data itself and say what is missing (never a paid fallback).
       if (plan.fallback) {
         return this.answerLocally(conv, turn, { ...plan.fallback, text: `${plan.fallback.text}
@@ -280,7 +293,7 @@ class SessionService {
       } else if (Array.isArray(turn.blocks) && turn.blocks.length) {
         blocks = validateResponse(turn.blocks).blocks;
       }
-      if (blocks && this.manager && typeof this.manager.ingestAssistantOutput === 'function') blocks = this.manager.ingestAssistantOutput(conv.id, blocks);
+      if (blocks && this.manager && typeof this.manager.ingestAssistantOutput === 'function') blocks = this.manager.ingestAssistantOutput(conv.id, blocks, { siteId: turn.siteId, dataLanguage: turn.dataLanguage });
       if (blocks) this.emit({ type: 'message.output', conversationId: conv.id, blocks });
       return blocks;
     } catch (err) {
@@ -341,7 +354,7 @@ ${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.data
   }
 
   /** Calls seo.intent_route once for this turn and records the routing trace. */
-  async routeTurn(conv, turn, prompt) {
+  async routeTurn(conv, turn, prompt, { providerAvailable = false } = {}) {
     const started = Date.now();
     let route = null;
     let error = null;
@@ -354,7 +367,7 @@ ${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.data
     }
     turn.routing = routingTrace(route, { elapsedMs: Date.now() - started, error });
     this.emit({ type: 'routing', conversationId: conv.id, routing: turn.routing });
-    return planRoutedTurn(route, prompt, { product: SEO_OPS_PRODUCT, labels: SEO_OPS_OUTPUT_LABELS });
+    return planRoutedTurn(route, prompt, { product: SEO_OPS_PRODUCT, labels: SEO_OPS_OUTPUT_LABELS, providerAvailable });
   }
 
   async ensureSession(conn, conv, { cwd, mcpServers }) {
@@ -399,9 +412,14 @@ ${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.data
         if (turn.firstTokenAt === null) turn.firstTokenAt = Date.now();
         turn.text += event.text;
       } else if (event.type === 'tool.started') {
-        turn.tools.push({ title: event.title, kind: event.kind });
+        turn.tools.push({ id: event.toolCallId || null, name: toolName(event.tool, event.title), title: event.title, kind: event.kind, status: event.status || 'pending', ...(event.request ? { request: event.request } : {}) });
+      } else if (event.type === 'tool.completed' || event.type === 'tool.updated') {
+        const t = event.toolCallId ? turn.tools.find((x) => x.id === event.toolCallId) : null;
+        if (t && event.status) t.status = event.status;
       } else if (event.type === 'tool.blocked') {
-        turn.blocked.push({ title: event.title, by: event.by });
+        const t = event.toolCallId ? turn.tools.find((x) => x.id === event.toolCallId) : null;
+        if (t) t.status = 'blocked';
+        turn.blocked.push({ id: event.toolCallId || null, name: toolName(event.tool, event.title), title: event.title, by: event.by, ...(event.reason ? { reason: event.reason, reasonText: event.reasonText || null } : {}), ...(event.request ? { request: event.request } : {}) });
       } else if (event.type === 'usage.updated') {
         turn.usage = { used: event.used, size: event.size, cost: event.cost };
       } else if (event.type === 'run.failed') {

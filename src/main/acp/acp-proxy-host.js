@@ -47,9 +47,10 @@ function createConnection(config) {
   const conn = new AcpConnection({
     clientInfo: config.clientInfo,
     policy: () => policy,
-    // Parent owns the real deadline. This only prevents a permanently orphaned proxy.
+    // The parent applies the init/transport deadlines. A reasoning turn has no deadline (the provider owns it);
+    // an orphaned proxy exits on IPC disconnect.
     initTimeoutMs: 86400000,
-    promptTimeoutMs: 86400000,
+    promptTimeoutMs: 0,
     trace: (entry) => send({ type: 'trace', entry }),
     spawn: () => spawn(runtime.command, runtime.args || [], {
       cwd: runtime.cwd,

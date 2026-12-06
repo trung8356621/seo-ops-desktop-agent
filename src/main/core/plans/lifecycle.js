@@ -94,7 +94,7 @@ class PlanService {
     const record = {
       id, status: v.ok ? 'draft' : 'invalid', revision: 1, plan, hash: contentHash(plan),
       validation: v.ok ? null : { ok: false, issues: v.issues.map((m) => ({ step: null, message: m })), warnings: [], at: now },
-      approval: null, execution: null, origin: { kind: origin.kind || 'agent', conversationId: origin.conversationId || null },
+      approval: null, execution: null, origin: { kind: origin.kind || 'agent', conversationId: origin.conversationId || null, ...(origin.resource ? { resource: origin.resource, dataLanguage: origin.dataLanguage || null } : {}) },
       createdAt: now, updatedAt: now,
       history: [{ at: now, event: 'drafted', by: origin.kind || 'agent', revision: 1 }],
     };
@@ -136,6 +136,11 @@ class PlanService {
       const allowed = new Set(scope.resourceIds || []);
       if (plan.scope.resource_type !== this.adapter.resourceType) issues.push({ step: null, message: `scope resource_type must be "${this.adapter.resourceType}"` });
       for (const ref of plan.scope.resource_ids) if (!allowed.has(ref)) issues.push({ step: null, message: `scope resource ${ref} is outside the manager's effective scope` });
+      // A plan drafted in a conversation belongs to that conversation's resource: the agent read that resource's data.
+      const from = rec.origin && rec.origin.resource;
+      if (from && (plan.scope.resource_ids.length !== 1 || plan.scope.resource_ids[0] !== from)) {
+        issues.push({ step: null, message: `scope ${plan.scope.resource_ids.join(', ')} does not match the conversation's ${from}; switch the picker to that resource and ask there` });
+      }
       const ids = new Set();
       for (const s of plan.steps) {
         if (ids.has(s.id)) issues.push({ step: s.id, message: 'duplicate step id' });
