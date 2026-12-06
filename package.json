@@ -1,0 +1,29 @@
+{
+  "name": "seo-ops-desktop-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SEO-OPS Desktop Agent POC: Electron + React client that runs an official native agent runtime locally (Google Antigravity agy acp) and gives it SEO-OPS data through the External Agent MCP server.",
+  "main": "src/main/main.js",
+  "scripts": {
+    "build": "vite build",
+    "start": "vite build && electron .",
+    "start:mock": "vite build && cross-env DESKTOP_AGENT_DEV_MOCK=1 electron .",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "cross-env": "^10.1.0",
+    "electron": "^45.6.1",
+    "playwright-core": "^1.65.2",
+    "vite": "^8.4.1"
+  }
+}

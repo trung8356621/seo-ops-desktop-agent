@@ -1,0 +1,86 @@
+'use strict';
+
+/**
+ * SEO-OPS presentation labels (Vietnamese) for the shared Output Layer. Names only: no data, no rules.
+ * Unknown keys fall back to a humanized key in the core.
+ */
+const SEO_OPS_OUTPUT_LABELS = Object.freeze({
+  format: { yes: 'có', no: 'không', empty: '—' },
+  text: {
+    shown: (shown, total) => `Hiển thị ${shown}/${total} bản ghi.`,
+    incomplete: 'Danh sách chưa đầy đủ: còn bản ghi chưa được trả về.',
+    moreAvailable: (next) => `Hỏi "xem tiếp" để lấy trang sau (từ vị trí ${next}).`,
+    noRecords: 'không có bản ghi nào trong phạm vi website đã chọn.',
+    references: 'Tham chiếu',
+    states: {
+      empty: 'Không có bản ghi phù hợp trong phạm vi đã chọn.',
+      not_synced: 'Dữ liệu này chưa được đồng bộ hoặc kiểm tra, nên chưa biết (không phải bằng 0).',
+      missing_data: 'Thiếu dữ liệu cần thiết để trả lời.',
+      unsupported: 'Yêu cầu này không hỗ trợ ở chế độ đọc.',
+      unavailable: 'Nguồn dữ liệu đang không khả dụng.',
+      scope_required: 'Hãy chọn website trước.',
+      forbidden: 'Tài khoản này không có quyền xem website đã chọn.',
+    },
+  },
+  capabilities: {
+    'keywords.inventory': 'Từ khóa của website',
+    'keywords.landscape': 'Độ bao phủ theo chủ đề',
+    'keywords.relationship': 'Quan hệ từ khóa',
+    'biz.keyword.quality': 'Chất lượng từ khóa',
+    'biz.keyword.clusters': 'Nhóm từ khóa',
+    'biz.keyword.vocabulary': 'Từ vựng từ khóa',
+    'biz.topic.gaps': 'Khoảng trống chủ đề',
+    'biz.topic.map': 'Bản đồ chủ đề',
+    'articles.inventory': 'Bài viết',
+    'seo_audit.worst_articles': 'Bài viết SEO Score thấp nhất',
+    'biz.onpage.high_score': 'Bài viết SEO Score cao',
+    'biz.onpage.metadata': 'Lỗi metadata Onpage',
+    'gsc.performance': 'Hiệu suất Search Console',
+    'content_projects.read': 'Content Project',
+    'links.internal': 'Internal link',
+    'links.external': 'External link',
+    'biz.link.orphans': 'Trang mồ côi',
+    'biz.link.broken': 'Link hỏng',
+    'biz.ops.data_quality': 'Chất lượng dữ liệu',
+    'biz.ops.wp_sync': 'Đồng bộ WordPress',
+    'work.stats': 'Thống kê công việc',
+    'work.history': 'Lịch sử công việc',
+    'site.knowledge': 'Thông tin website',
+  },
+  sources: {
+    keywords: 'Từ khóa và chủ đề',
+    articles: 'Bài viết',
+    content_projects: 'Content Project',
+    seo_audit: 'SEO Audit',
+    links: 'Liên kết',
+  },
+  types: {
+    keyword: 'Từ khóa',
+    keyword_group: 'Nhóm từ khóa',
+    topic: 'Chủ đề',
+    topic_gap_finding: 'Chủ đề chưa có bài viết',
+    article: 'Bài viết',
+    seo_audit_result: 'Kết quả SEO Audit',
+    orphan_page_finding: 'Ứng viên trang mồ côi',
+    link_health_report: 'Kiểm tra link',
+    content_project: 'Content Project',
+    content_project_item: 'Mục Content Project',
+    metadata_finding: 'Lỗi metadata',
+  },
+  columns: {
+    title: 'Tiêu đề', name: 'Tên', label: 'Tên', phrase: 'Từ khóa', keyword: 'Từ khóa', status: 'Trạng thái',
+    stored_status: 'Trạng thái lưu', focus_keyword: 'Từ khóa chính', seo_score: 'SEO Score', slug: 'Slug',
+    internal_link_count: 'Internal link', external_link_count: 'External link', created_at: 'Tạo lúc', updated_at: 'Cập nhật',
+    article_ref: 'Mã bài', topic_ref: 'Mã chủ đề', subject_ref: 'Mã', ref: 'Mã', keyword_ref: 'Mã từ khóa',
+    representative_phrase: 'Từ khóa đại diện', member_count: 'Số từ khóa', topic_count: 'Số chủ đề', is_manual: 'Thủ công',
+    sample_phrases: 'Ví dụ', keyword_count: 'Số từ khóa', article_count: 'Số bài', coverage: 'Độ phủ',
+    mcp: 'MCP', mcp_percent: 'MCP %', dna_count: 'DNA', has_focus_article: 'Có bài trọng tâm',
+    group_count: 'Số nhóm', unassigned_keywords: 'Từ khóa chưa thuộc nhóm', keyword_total: 'Tổng từ khóa',
+    topics_read: 'Chủ đề đã đọc', eligible_keywords: 'Từ khóa đủ điều kiện', topics_without_articles: 'Chủ đề chưa có bài',
+    coverage_counts: 'Độ phủ', strong: 'Mạnh', medium: 'Trung bình', weak: 'Yếu', other: 'Khác', counted: 'Đã tính', complete: 'Đầy đủ',
+    source_updated_at: 'Dữ liệu cập nhật', status_counts: 'Theo trạng thái', total: 'Tổng', topics: 'Chủ đề', articles: 'Bài viết',
+    items: 'Mục', projects: 'Content Project', issues: 'Vấn đề', main_issues: 'Vấn đề chính',
+  },
+});
+
+module.exports = { SEO_OPS_OUTPUT_LABELS };

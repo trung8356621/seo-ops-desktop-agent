@@ -1,0 +1,89 @@
+'use strict';
+
+const { spawn } = require('node:child_process');
+const { AcpConnection } = require('./acp-client');
+
+let connection = null;
+let configuration = null;
+let policy = { autoAllowSeoTools: false };
+
+process.on('message', async (message) => {
+  if (!message || typeof message !== 'object') return;
+  if (message.type === 'configure') {
+    configuration = message;
+    policy = message.policy || policy;
+    return;
+  }
+  if (message.policy) policy = message.policy;
+  if (message.type === 'notify') {
+    invoke(message.method, message.args || []).catch(() => {});
+    return;
+  }
+  if (message.type !== 'request') return;
+  try {
+    const value = await invoke(message.method, message.args || []);
+    send({ type: 'response', id: message.id, ok: true, value });
+  } catch (error) {
+    send({ type: 'response', id: message.id, ok: false, error: serializeError(error) });
+  }
+});
+
+async function invoke(method, args) {
+  if (method === 'start') {
+    if (!configuration) throw tagged('offline', 'ACP proxy is not configured.');
+    if (!connection) connection = createConnection(configuration);
+    return connection.start();
+  }
+  if (!connection) throw tagged('offline', 'ACP proxy is not started.');
+  if (method === 'stop') { connection.stop(); return true; }
+  if (!['newSession', 'openSession', 'prompt', 'cancel', 'prepareSessionContext', 'resolvePermission'].includes(method)) {
+    throw tagged('unsupported', `Unsupported ACP proxy method: ${method}`);
+  }
+  return connection[method](...args);
+}
+
+function createConnection(config) {
+  const runtime = config.runtime || {};
+  const conn = new AcpConnection({
+    clientInfo: config.clientInfo,
+    policy: () => policy,
+    // Parent owns the real deadline. This only prevents a permanently orphaned proxy.
+    initTimeoutMs: 86400000,
+    promptTimeoutMs: 86400000,
+    trace: (entry) => send({ type: 'trace', entry }),
+    spawn: () => spawn(runtime.command, runtime.args || [], {
+      cwd: runtime.cwd,
+      env: runtime.env,
+      shell: false,
+      windowsHide: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    }),
+  });
+  conn.on('session-event', (sessionId, event) => send({ type: 'session-event', sessionId, event }));
+  conn.on('exit', (detail) => send({ type: 'provider-exit', detail }));
+  return conn;
+}
+
+function serializeError(error) {
+  return { kind: error && error.kind || 'provider_error', message: error && error.message || 'ACP proxy failed.', code: error && error.code };
+}
+
+function tagged(kind, message) {
+  const error = new Error(message);
+  error.kind = kind;
+  return error;
+}
+
+function send(message) {
+  if (process.connected) {
+    try { process.send(message); } catch { /* parent exited */ }
+  }
+}
+
+function shutdown() {
+  try { connection && connection.stop(); } catch {}
+  process.exit(0);
+}
+process.on('disconnect', shutdown);
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

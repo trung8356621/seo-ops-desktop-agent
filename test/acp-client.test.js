@@ -1,0 +1,190 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const fs = require('node:fs');
+const { AcpConnection, classify, preparedResources, isRedundantRead } = require('../src/main/acp/acp-client');
+
+const MOCK = path.join(__dirname, 'mock-acp-agent.js');
+const mcp = [{ type: 'http', name: 'seo-ops', url: 'https://example.test/api/v1/external-agent/mcp', headers: [{ name: 'Authorization', value: 'Bearer x' }, { name: 'X-Site-Id', value: '5' }] }];
+
+function connection(env = {}, policy = { autoAllowSeoTools: true }) {
+  return new AcpConnection({
+    clientInfo: { name: 'test', version: '0' },
+    policy: () => policy,
+    spawn: () => spawn(process.execPath, [MOCK], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] }),
+  });
+}
+
+function spawnMock(env = {}) {
+  return spawn(process.execPath, [MOCK], { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
+}
+
+function collect(conn) {
+  const events = [];
+  conn.on('session-event', (sid, e) => events.push({ sid, ...e }));
+  return events;
+}
+
+test('initialize, new session, streamed prompt, policy decisions', async () => {
+  const conn = connection();
+  const events = collect(conn);
+  const info = await conn.start();
+  assert.equal(info.protocolVersion, 1);
+  assert.equal(info.mcpHttp, true);
+  assert.equal(info.resume, true);
+  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const stop = await conn.prompt(sid, 'hello');
+  assert.equal(stop, 'end_turn');
+  const text = events.filter((e) => e.type === 'message.delta').map((e) => e.text).join('');
+  assert.match(text, /Turn 1 · site 5 · shell=no · previous turns 0/);
+  assert.ok(events.some((e) => e.type === 'tool.allowed' && e.tool === 'seo.site_list'));
+  assert.ok(events.some((e) => e.type === 'tool.blocked' && e.by === 'policy' && /run_command/.test(e.title)));
+  assert.ok(!JSON.stringify(events).includes('internal reasoning'), 'thought text must not be forwarded');
+  assert.ok(events.some((e) => e.type === 'usage.updated' && e.used === 1234));
+  assert.ok(events.some((e) => e.type === 'run.completed'));
+  conn.stop();
+});
+test('follow-up keeps the same provider session', async () => {
+  const conn = connection();
+  const events = collect(conn);
+  await conn.start();
+  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  await conn.prompt(sid, 'first');
+  events.length = 0;
+  await conn.prompt(sid, 'second');
+  const text = events.filter((e) => e.type === 'message.delta').map((e) => e.text).join('');
+  assert.match(text, /Turn 2 .* previous turns 1/);
+  conn.stop();
+});
+
+test('cancel stops a running turn with run.cancelled', async () => {
+  const conn = connection();
+  const events = collect(conn);
+  await conn.start();
+  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const p = conn.prompt(sid, 'slow please');
+  await new Promise((r) => {
+    const t = setInterval(() => { if (events.some((e) => e.type === 'message.delta')) { clearInterval(t); r(); } }, 5);
+  });
+  assert.equal(conn.cancel(sid), true);
+  assert.equal(await p, 'cancelled');
+  assert.ok(events.some((e) => e.type === 'run.cancelled'));
+  conn.stop();
+});
+
+test('ask mode: user approval resolves pending permission; cancel answers pending with cancelled', async () => {
+  const conn = connection({}, { autoAllowSeoTools: false });
+  const events = collect(conn);
+  await conn.start();
+  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const p = conn.prompt(sid, 'hello');
+  await new Promise((r) => {
+    const t = setInterval(() => { if (events.some((e) => e.type === 'approval.required')) { clearInterval(t); r(); } }, 5);
+  });
+  const ask = events.find((e) => e.type === 'approval.required');
+  assert.equal(ask.tool, 'seo.site_list');
+  assert.equal(conn.resolvePermission(ask.requestKey, true), true);
+  assert.equal(await p, 'end_turn');
+  assert.ok(events.some((e) => e.type === 'tool.allowed' && e.by === 'user'));
+  conn.stop();
+});
+
+test('resume re-opens a stored session; unknown session is reported', async () => {
+  const conn = connection();
+  await conn.start();
+  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  conn.sessions.delete(sid); // simulate a client restart that forgot the session
+  assert.equal(await conn.openSession({ sessionId: sid, cwd: process.cwd(), mcpServers: mcp }), 'resumed');
+  await assert.rejects(conn.openSession({ sessionId: 'nope', cwd: process.cwd(), mcpServers: mcp }));
+  conn.stop();
+});
+
+test('authentication required maps to auth_required', async () => {
+  const conn = connection({ MOCK_REQUIRE_AUTH: '1' });
+  await conn.start();
+  await assert.rejects(conn.newSession({ cwd: process.cwd(), mcpServers: mcp }), (e) => e.kind === 'auth_required');
+  conn.stop();
+});
+
+test('agent without HTTP MCP support is refused before session/new', async () => {
+  const conn = connection({ MOCK_NO_HTTP: '1' });
+  await conn.start();
+  await assert.rejects(conn.newSession({ cwd: process.cwd(), mcpServers: mcp }), (e) => e.kind === 'unsupported');
+  conn.stop();
+});
+
+test('runtime exit fails the running turn as offline', async () => {
+  const conn = connection();
+  const events = collect(conn);
+  await conn.start();
+  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const p = conn.prompt(sid, 'slow please');
+  await new Promise((r) => {
+    const t = setInterval(() => { if (events.some((e) => e.type === 'message.delta')) { clearInterval(t); r(); } }, 5);
+  });
+  conn.child.kill();
+  await assert.rejects(p, (e) => e.kind === 'offline');
+  assert.ok(events.some((e) => e.type === 'run.failed'));
+});
+
+test('cancel while an approval is pending answers it with cancelled', async () => {
+  const conn = connection({}, { autoAllowSeoTools: false });
+  const events = collect(conn);
+  await conn.start();
+  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const p = conn.prompt(sid, 'hello');
+  await new Promise((r) => {
+    const t = setInterval(() => { if (events.some((e) => e.type === 'approval.required')) { clearInterval(t); r(); } }, 5);
+  });
+  assert.equal(conn.cancel(sid), true);
+  assert.equal(conn.pendingPermissions.size, 0);
+  assert.equal(await p, 'cancelled');
+  conn.stop();
+});
+
+test('ACP transport is the pinned official SDK; the hand-written JSON-RPC peer is gone', () => {
+  const pkg = require('../package.json');
+  assert.match(pkg.dependencies['@agentclientprotocol/sdk'], /^\d+\.\d+\.\d+$/, 'SDK version must be pinned exactly');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'node_modules', '@agentclientprotocol', 'sdk', 'package.json'), 'utf8')).version, pkg.dependencies['@agentclientprotocol/sdk']);
+  assert.ok(!fs.existsSync(path.join(__dirname, '..', 'src', 'main', 'acp', 'jsonrpc.js')));
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'acp', 'acp-client.js'), 'utf8'), /require\('\.\/sdk-peer'\)/);
+});
+
+test('concurrent start() spawns the runtime once', async () => {
+  let spawns = 0;
+  const conn = new AcpConnection({ spawn: () => { spawns++; return spawnMock(); }, clientInfo: { name: 't', version: '0' }, policy: () => ({ autoAllowSeoTools: true }) });
+  const [a, b] = await Promise.all([conn.start(), conn.start()]);
+  assert.equal(spawns, 1);
+  assert.equal(a, b);
+  conn.stop();
+});
+
+test('initialize timeout maps to timeout without retry', async () => {
+  let spawns = 0;
+  const conn = new AcpConnection({ spawn: () => { spawns++; return spawnMock({ MOCK_SILENT: '1' }); }, clientInfo: { name: 't', version: '0' }, policy: () => ({ autoAllowSeoTools: true }), initTimeoutMs: 300 });
+  await assert.rejects(conn.start().catch((e) => { throw classify(e); }), (e) => e.kind === 'timeout');
+  assert.equal(spawns, 1);
+  conn.stop();
+});
+
+test('prepared context blocks route/context refetch and duplicate or already-loaded dataset reads', () => {
+  const session = { seenReadCalls: new Set(), preparedResources: preparedResources({ capability: 'seo_audit.worst_articles', datasets: ['article'] }) };
+  assert.equal(isRedundantRead('seo.intent_route', { rawInput: {} }, session), true);
+  assert.equal(isRedundantRead('seo.context_prepare', { rawInput: {} }, session), true);
+  assert.equal(isRedundantRead('seo.data_read', { rawInput: { arguments: { resource: 'articles' } } }, session), true);
+  assert.equal(isRedundantRead('seo.data_read', { rawInput: { arguments: { resource: 'internal_links' } } }, session), false);
+  session.seenReadCalls.add('seo.data_read:{"arguments":{"resource":"internal_links"}}');
+  assert.equal(isRedundantRead('seo.data_read', { rawInput: { arguments: { resource: 'internal_links' } } }, session), true);
+});
+
+test('prompt timeout cancels and removes the stuck session so a new turn can recover', async () => {
+  const conn = new AcpConnection({ spawn: () => spawnMock(), clientInfo: { name: 't', version: '0' }, policy: () => ({ autoAllowSeoTools: true }), promptTimeoutMs: 50 });
+  await conn.start();
+  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  await assert.rejects(conn.prompt(sid, 'slow please'), (e) => e.kind === 'timeout');
+  assert.equal(conn.sessions.has(sid), false);
+  conn.stop();
+});
+

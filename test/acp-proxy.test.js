@@ -1,0 +1,83 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { AcpProxyConnection } = require('../src/main/acp/acp-proxy');
+
+const MOCK = path.join(__dirname, 'mock-acp-agent.js');
+const mcp = [{ type: 'http', name: 'seo-ops', url: 'https://example.test/api/v1/external-agent/mcp', headers: [{ name: 'Authorization', value: 'Bearer x' }, { name: 'X-Site-Id', value: '5' }] }];
+
+function proxy(env = {}, options = {}) {
+  return new AcpProxyConnection({
+    clientInfo: { name: 'proxy-test', version: '0' },
+    policy: () => ({ autoAllowSeoTools: true }),
+    promptTimeoutMs: options.promptTimeoutMs || 2000,
+    requestTimeoutMs: options.requestTimeoutMs || 1000,
+    runtime: {
+      command: process.execPath,
+      args: [MOCK],
+      cwd: process.cwd(),
+      env: { ...process.env, ...env },
+    },
+  });
+}
+
+async function session(conn) {
+  await conn.start();
+  return conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+}
+
+test('isolated proxy completes a normal ACP turn and streams events', async () => {
+  const conn = proxy();
+  const events = [];
+  conn.on('session-event', (_sid, event) => events.push(event));
+  const sid = await session(conn);
+  assert.equal(await conn.prompt(sid, 'hello'), 'end_turn');
+  assert.match(events.filter((event) => event.type === 'message.delta').map((event) => event.text).join(''), /Turn 1 · site 5/);
+  assert.ok(conn.running);
+  conn.stop();
+});
+
+test('parent rejects a hung prompt on deadline and terminates the proxy tree', async () => {
+  const conn = proxy({ MOCK_HANG_PROMPT: '1' }, { promptTimeoutMs: 120 });
+  const sid = await session(conn);
+  const started = Date.now();
+  await assert.rejects(conn.prompt(sid, 'hang'), (error) => error.kind === 'timeout');
+  assert.ok(Date.now() - started < 1000);
+  assert.equal(conn.running, false);
+});
+
+test('cancel rejects immediately and a responsive proxy can continue the same session', async () => {
+  const conn = proxy();
+  const sid = await session(conn);
+  const pending = conn.prompt(sid, 'slow please');
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(conn.cancel(sid), true);
+  await assert.rejects(pending, (error) => error.kind === 'cancelled');
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(await conn.prompt(sid, 'after cancel'), 'end_turn');
+  conn.stop();
+});
+
+test('provider crash rejects the turn and marks the proxy unavailable', async () => {
+  const conn = proxy({ MOCK_CRASH_ON_PROMPT: '1' });
+  const sid = await session(conn);
+  await assert.rejects(conn.prompt(sid, 'crash'), (error) => error.kind === 'offline');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(conn.running, false);
+});
+
+test('after a dead provider a fresh proxy creates a session and accepts saved conversation context', async () => {
+  const dead = proxy({ MOCK_HANG_PROMPT: '1' }, { promptTimeoutMs: 100 });
+  const oldSession = await session(dead);
+  await assert.rejects(dead.prompt(oldSession, 'hang'), (error) => error.kind === 'timeout');
+
+  const recovered = proxy();
+  await recovered.start();
+  await assert.rejects(recovered.openSession({ sessionId: oldSession, cwd: process.cwd(), mcpServers: mcp }), /Resource not found/);
+  const newSession = await recovered.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  assert.equal(await recovered.prompt(newSession, 'saved conversation context: recommendation #2'), 'end_turn');
+  assert.ok(recovered.running);
+  recovered.stop();
+});

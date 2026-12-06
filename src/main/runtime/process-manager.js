@@ -1,0 +1,71 @@
+'use strict';
+
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn, execFile } = require('node:child_process');
+const { filteredEnv } = require('./env');
+
+/** Finds the official `agy` binary: explicit setting, PATH, then the installer's default location. */
+function resolveAgyBinary(configuredPath, { env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+  const names = platform === 'win32' ? ['agy.exe'] : ['agy'];
+  const candidates = [];
+  if (configuredPath) candidates.push(configuredPath);
+  for (const dir of String(env.PATH || env.Path || '').split(path.delimiter)) {
+    if (dir) for (const n of names) candidates.push(path.join(dir, n));
+  }
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    candidates.push(path.join(local, 'agy', 'bin', 'agy.exe'));
+  } else {
+    candidates.push(path.join(os.homedir(), '.local', 'bin', 'agy'));
+  }
+  return candidates.find((c) => {
+    try { return exists(c); } catch { return false; }
+  }) || null;
+}
+
+function readVersion(binary, timeoutMs = 15000) {
+  return new Promise((resolve) => {
+    try {
+      execFile(binary, ['--version'], { timeout: timeoutMs, windowsHide: true, env: filteredEnv() }, (err, stdout) => {
+        if (err) return resolve(null);
+        resolve(String(stdout).trim().split(/\r?\n/)[0] || null);
+      });
+    } catch {
+      resolve(null); // e.g. spawn EINVAL for .cmd/.bat on Windows (no shell is ever used)
+    }
+  });
+}
+
+/**
+ * Builds the argument list for `agy acp`. Arguments are passed as an array (never through a shell) and
+ * contain no user text. --process-per-session is required for client-configured HTTP MCP servers.
+ * --dangerously-skip-permissions is never used. With `environment` (see agy-environment.js) the runtime uses
+ * the Desktop's dedicated Antigravity folder instead of the personal one (B-18).
+ */
+function agyAcpArgs({ sandbox = true, logFile = null, environment = null } = {}) {
+  const args = ['acp', '--process-per-session'];
+  if (sandbox) args.push('--sandbox');
+  if (environment) {
+    if (!path.isAbsolute(environment.geminiDir)) throw new Error('gemini dir must be absolute');
+    args.push('--gemini-dir', environment.geminiDir, '--app-data-dir', environment.appDataDir,
+      '--include-default-customizations=false', '--disable-telemetry');
+  }
+  if (logFile) args.push('--log-file', logFile);
+  return args;
+}
+
+/** Spawns a native runtime in an isolated working directory with a filtered environment. */
+function spawnRuntime(binary, args, { cwd }) {
+  fs.mkdirSync(cwd, { recursive: true });
+  return spawn(binary, args, {
+    cwd,
+    env: filteredEnv(),
+    shell: false,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+}
+
+module.exports = { resolveAgyBinary, readVersion, agyAcpArgs, spawnRuntime };

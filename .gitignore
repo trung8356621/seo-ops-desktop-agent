@@ -1,0 +1,49 @@
+node_modules/
+dist/
+out/
+coverage/
+test-results/
+playwright-report/
+screenshots/
+evidence/
+*.log
+*.log.*
+*.dmp
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+settings.json
+seo-ops-key.bin
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Electron/Chromium user data and conversations
+/runtime/
+/history/
+/conversations/
+/user-data/
+Cookies*
+Local Storage/
+Session Storage/
+IndexedDB/
+Cache/
+GPUCache/
+Crashpad/
+
+# Private agent material
+.agents/
+.claude/
+.codex/
+/skills/
+AGENTS.local.md
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/
