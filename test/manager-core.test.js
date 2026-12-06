@@ -199,3 +199,14 @@ test('SEO-OPS system templates validate against the SEO-OPS binding catalog', ()
   const ids = t.list().map((x) => x.id).sort();
   assert.deepEqual(ids, ['account-overview', 'article-report', 'keyword-report', 'members', 'operations', 'site-overview']);
 });
+
+test('SEO-OPS contract catalog gives agents the full payload JSON Schema (enums, nested items, strict keys)', () => {
+  const { WRITE_CONTRACTS } = require('../src/main/adapters/seo-ops/contracts');
+  const add = WRITE_CONTRACTS.find((c) => c.operation === 'internal_link.add');
+  assert.deepEqual(add.payloadDoc.properties.placement.enum, ['intro', 'body', 'conclusion', 'related']);
+  assert.equal(add.payloadDoc.additionalProperties, false);
+  const cp = WRITE_CONTRACTS.find((c) => c.operation === 'content_project.create');
+  assert.deepEqual(cp.payloadDoc.properties.items.items.required, ['title']);
+  assert.ok(Object.keys(cp.payloadDoc.properties.items.items.properties).includes('keyword_ref'));
+  for (const c of WRITE_CONTRACTS) assert.equal(c.payloadDoc.$schema, undefined, c.operation);
+});

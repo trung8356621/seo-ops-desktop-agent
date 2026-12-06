@@ -21,10 +21,15 @@ const C = (module, operation, target_type, label, payload, extra = {}) => ({
   payloadDoc: describe(payload),
 });
 
+/**
+ * Payload description for the native agent and the UI: the full JSON Schema of the zod payload (enum values, nested
+ * item shapes, required keys, additionalProperties:false). Type names alone made agents guess field names.
+ */
 function describe(schema) {
   try {
-    const shape = schema.shape || (schema._def && schema._def.shape && schema._def.shape()) || {};
-    return Object.fromEntries(Object.entries(shape).map(([k, v]) => [k, (v._def && (v._def.typeName || v._def.type)) || 'value']));
+    const json = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' });
+    delete json.$schema;
+    return json;
   } catch { return null; }
 }
 
