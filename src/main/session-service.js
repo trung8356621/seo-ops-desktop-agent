@@ -2,7 +2,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { SeoOpsMcpClient } = require('./seoops/mcp-client');
+const { createSeoOpsAdapter } = require('./adapters/seo-ops');
+const { extractTypedOutput } = require('./core/output/extract');
+const { validateResponse } = require('./core/output/typed-output');
 const { syncSkills } = require('./seoops/skill-sync');
 const { profileIdFor } = require('./store/conversation-store');
 const { STATUS, isUsable } = require('./provider-status');
@@ -17,13 +19,15 @@ const { SEO_OPS_OUTPUT_LABELS } = require('./seoops/output-labels');
 const NO_PROVIDER_NOTE = 'Câu hỏi này cần phân tích. Chưa có native provider khả dụng nên Desktop chỉ hiển thị dữ liệu SEO-OPS ở trên; không dùng model trả phí.';
 
 class SessionService {
-  constructor({ settingsStore, conversations, providers, workspaceRoot, emit, fetchImpl = globalThis.fetch }) {
+  constructor({ settingsStore, conversations, providers, workspaceRoot, emit, fetchImpl = globalThis.fetch, adapter = null, manager = null }) {
     this.settingsStore = settingsStore;
     this.conversations = conversations;
     this.providers = providers;
     this.workspaceRoot = workspaceRoot;
     this.emit = emit;
     this.fetch = fetchImpl;
+    this.adapter = adapter || createSeoOpsAdapter({ fetchImpl });
+    this.manager = manager; // optional ManagerService hooks: agentContext(), ingestAssistantOutput()
     this.seo = null;              // { client, profileId, connection, sites }
     this.runtimes = new Map();    // providerId -> { conn, detected }
     this.sessionToConv = new Map();
@@ -36,16 +40,12 @@ class SessionService {
     const s = this.settingsStore.get();
     const key = this.settingsStore.getKey();
     if (!key) throw tagged('auth_required', 'Chưa cấu hình connection key SEO-OPS.');
-    const client = new SeoOpsMcpClient({ baseUrl: s.baseUrl, apiKey: key, fetchImpl: this.fetch });
-    const { connection, protocolVersion } = await client.connect();
-    if (connection.read_only === false) {
-      throw tagged('permission_denied', 'Connection key có quyền ghi. Desktop Agent POC chỉ nhận key read-only (seo:analysis:read).');
-    }
-    const tools = await client.listTools();
-    if (!tools.includes('seo.site_list')) throw tagged('permission_denied', 'Connection key thiếu scope seo:analysis:read.');
-    const { sites, connectionSiteId } = await client.listSites();
-    const profileId = profileIdFor(client.baseUrl, connection);
-    this.seo = { client, profileId, connection, sites, tools, protocolVersion };
+    this.seo = null;
+    // Product adapter: read-only key check, Manager-or-above check (backend), effective site scope.
+    await this.adapter.connect({ baseUrl: s.baseUrl, apiKey: key });
+    const st = this.adapter.raw();
+    const profileId = profileIdFor(st.client.baseUrl, st.connection);
+    this.seo = { client: st.client, profileId, connection: st.connection, sites: st.sites, tools: st.tools, protocolVersion: st.protocolVersion };
     return this.seoView();
   }
 
@@ -59,6 +59,8 @@ class SessionService {
       tools: this.seo.tools,
       sites: this.seo.sites.map((x) => ({ siteId: x.site_id, domain: x.domain, status: x.status, primaryLanguage: x.primary_language, languages: x.languages || [] })),
       protocolVersion: this.seo.protocolVersion,
+      principal: this.adapter.view().principal || null,
+      managerApi: this.adapter.view().managerApi === true,
     };
   }
 
@@ -210,6 +212,7 @@ class SessionService {
       this.activeTurns.delete(conv.id);
     }
 
+    const output = this.typedOutputOf(conv, turn);
     const endedAt = Date.now();
     const fresh = this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, conv.id) || conv;
     fresh.providerSessionId = conv.providerSessionId;
@@ -230,8 +233,11 @@ class SessionService {
         ...(turn.routing ? { routing: { ...turn.routing, providerCalled: turn.providerCalled === true, seoDataToolCalls: productDataToolCalls(turn.tools, SEO_OPS_PRODUCT), context: turn.contextFit || null } } : {}),
         ...(turn.typed ? { typed: turn.typed } : {}),
         ...(turn.readMode ? { readMode: turn.readMode } : {}),
+        ...(turn.typedOutput ? { typedOutput: turn.typedOutput } : {}),
+        ...(turn.promptBytes ? { promptBytes: turn.promptBytes } : {}),
       },
       ...(turn.blocks ? { blocks: turn.blocks } : {}),
+      ...(output ? { output } : {}),
       ...(turn.refs && turn.refs.length ? { refs: turn.refs } : {}),
     });
     this.conversations.save(fresh);
@@ -259,6 +265,28 @@ class SessionService {
       if (p.kind === 'local') return this.answerLocally(conv, turn, { text: NO_PROVIDER_NOTE }, 'answered_from_data');
     }
     return this.sendViaAcp(conv, turn, plan);
+  }
+
+  /**
+   * Typed output (native-manager.output.v1) of the finished turn: router answers are converted from the
+   * Output Layer blocks; provider answers are extracted from fenced typed blocks. Plans become drafts.
+   */
+  typedOutputOf(conv, turn) {
+    try {
+      let blocks = null;
+      if (turn.providerCalled && turn.text) {
+        const ex = extractTypedOutput(turn.text);
+        if (ex.typedFences > 0) { blocks = ex.blocks; turn.typedOutput = { fences: ex.typedFences, rejected: ex.rejected }; }
+      } else if (Array.isArray(turn.blocks) && turn.blocks.length) {
+        blocks = validateResponse(turn.blocks).blocks;
+      }
+      if (blocks && this.manager && typeof this.manager.ingestAssistantOutput === 'function') blocks = this.manager.ingestAssistantOutput(conv.id, blocks);
+      if (blocks) this.emit({ type: 'message.output', conversationId: conv.id, blocks });
+      return blocks;
+    } catch (err) {
+      this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không đọc được typed output: ${err.message}` });
+      return null;
+    }
   }
 
   answerLocally(conv, turn, plan, stopReason) {
@@ -299,7 +327,16 @@ class SessionService {
       turn.text = prefix;
       this.emit({ type: 'message.delta', conversationId: conv.id, text: prefix });
     }
-    const stop = await conn.prompt(turn.sessionId, plan.text);
+    let promptText = plan.text;
+    if (this.manager) {
+      try { promptText = `${plan.text}
+
+${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.dataLanguage })}`; } catch (err) {
+        this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không gắn được Manager context: ${err.message}` });
+      }
+    }
+    turn.promptBytes = Buffer.byteLength(promptText, 'utf8');
+    const stop = await conn.prompt(turn.sessionId, promptText);
     return stop === 'cancelled' || turn.cancelRequested ? 'cancelled' : 'completed';
   }
 

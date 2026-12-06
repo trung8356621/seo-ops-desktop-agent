@@ -44,8 +44,11 @@ class SeoOpsMcpClient {
     if (res.status === 401) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');
     const body = await res.json().catch(() => null);
     if (!body) throw new SeoOpsError('provider_error', `Unexpected SEO-OPS response (HTTP ${res.status}).`);
+    if (res.status === 403 && body.error && body.error.code === 'manager_required') {
+      throw new SeoOpsError('permission_denied', 'Desktop Manager chỉ dành cho Manager trở lên. Tài khoản của connection key không có (hoặc không còn) quyền Manager.');
+    }
     if (body.error) {
-      const kind = /permission/i.test(body.error.message || '') ? 'permission_denied' : 'provider_error';
+      const kind = res.status === 403 || /permission/i.test(body.error.message || '') ? 'permission_denied' : 'provider_error';
       throw new SeoOpsError(kind, body.error.message || 'SEO-OPS error');
     }
     return body.result;
@@ -90,6 +93,41 @@ class SeoOpsMcpClient {
       }
       throw err;
     }
+  }
+
+  /** seo.data_read (read-only) -> structuredContent. */
+  async dataRead(siteId, dataLanguage, resource, args = {}) {
+    const result = await this.rpc('tools/call', { name: 'seo.data_read', arguments: { site_id: siteId, data_language: dataLanguage, resource, ...args } }, { siteId, dataLanguage });
+    const data = result && (result.structuredContent || parseText(result));
+    if (!data || typeof data !== 'object') throw new SeoOpsError('provider_error', 'Unexpected seo.data_read response.');
+    return data;
+  }
+
+  /**
+   * Native Manager API (same Bearer key; backend enforces Manager-or-above and the effective site scope on
+   * every request). Returns {status, body}; 404 means the backend does not offer this capability yet.
+   */
+  async manager(method, relPath, { query = null, body = null } = {}) {
+    const url = new URL(`${this.baseUrl}/api/v1/external-agent/manager/${relPath.replace(/^\/+/, '')}`);
+    for (const [k, v] of Object.entries(query || {})) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let res;
+    try {
+      res = await this.fetch(url.toString(), {
+        method,
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      throw new SeoOpsError(err.name === 'AbortError' ? 'timeout' : 'offline', 'SEO-OPS server unreachable.');
+    } finally {
+      clearTimeout(timer);
+    }
+    const json = await res.json().catch(() => null);
+    if (res.status === 401) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');
+    return { status: res.status, body: json };
   }
 
   /** ACP HTTP MCP server entry for a session, pinned to one site, with native (dot-free) tool names. */

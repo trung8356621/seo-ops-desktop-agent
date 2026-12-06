@@ -1,0 +1,226 @@
+'use strict';
+
+/**
+ * SEO-OPS Product Adapter (`native-manager.adapter.v1`).
+ * Owns everything SEO-OPS-specific: backend connection (External Agent MCP + Native Manager API with the same
+ * Bearer key), Manager-or-above check (backend-enforced), site resource scope, bindings, default templates and
+ * write contracts. The Core reaches SEO-OPS only through this object.
+ */
+
+const { ADAPTER_CONTRACT } = require('../../core/adapter/contract');
+const { SeoOpsMcpClient } = require('../../seoops/mcp-client');
+const { SEO_OPS_PRODUCT } = require('../../seoops/product');
+const { BINDINGS } = require('./bindings');
+const { DEFAULT_TEMPLATES } = require('./templates');
+const { WRITE_CONTRACTS, validateSeoPlan } = require('./contracts');
+
+const CACHE_MS = 60_000;
+const MANAGER_GAP = 'Native Manager API chưa có trên backend SEO-OPS này (chưa deploy). Số liệu không khả dụng — không dùng số giả.';
+
+function tagged(kind, message) { const e = new Error(message); e.kind = kind; return e; }
+
+function pick(obj, path) {
+  let cur = obj;
+  for (const k of path) { if (cur === null || typeof cur !== 'object') return undefined; cur = cur[k]; }
+  return cur;
+}
+
+async function mapLimit(items, limit, fn) {
+  const out = new Array(items.length);
+  let i = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (i < items.length) { const idx = i++; out[idx] = await fn(items[idx], idx); }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
+  const state = { client: null, sites: [], connection: null, principal: null, managerApi: null, cache: new Map(), tools: [], protocolVersion: null };
+
+  const cached = (key, fn) => {
+    const hit = state.cache.get(key);
+    if (hit && now() - hit.at < CACHE_MS) return hit.promise;
+    const promise = fn().catch((err) => { state.cache.delete(key); throw err; });
+    state.cache.set(key, { at: now(), promise });
+    return promise;
+  };
+
+  const siteOf = (siteId) => {
+    const s = state.sites.find((x) => x.site_id === Number(siteId));
+    if (!s) throw tagged('permission_denied', 'Website không thuộc phạm vi hiệu lực của connection.');
+    return s;
+  };
+
+  const dataRead = (siteId, lang, resource, args = {}) => cached(`dr:${siteId}:${lang}:${resource}:${JSON.stringify(args)}`, () => state.client.dataRead(siteId, lang, resource, { limit: 1, ...args }));
+
+  const managerGet = (path, query) => cached(`mg:${path}:${JSON.stringify(query || {})}`, async () => {
+    if (state.managerApi === false) return { status: 404, body: null };
+    return state.client.manager('GET', path, { query });
+  });
+
+  async function accountRollup() {
+    return cached('account:rollup', async () => {
+      const rows = await mapLimit(state.sites, 3, async (site) => {
+        const lang = site.primary_language || 'all';
+        const row = { site_ref: `site:${site.site_id}`, domain: site.domain, primary_language: lang, languages: (site.languages || []).map((l) => l.code).join(', '), articles: null, published: null, draft: null, keywords: null, topics: null, errors: [] };
+        const grab = async (resource, fields) => {
+          try {
+            const d = await dataRead(site.site_id, lang, resource);
+            if (d.status && d.status !== 'ok') { row.errors.push(`${resource}: ${d.status}`); return; }
+            for (const [k, path] of Object.entries(fields)) { const v = pick(d.data, path); row[k] = typeof v === 'number' ? v : (v === undefined ? row[k] : Number(v) || 0); }
+          } catch (err) { row.errors.push(`${resource}: ${err.message}`); }
+        };
+        await grab('articles', { articles: ['summary', 'total'], published: ['summary', 'status_counts', 'published'], draft: ['summary', 'status_counts', 'draft'] });
+        await grab('keyword_inventory', { keywords: ['summary', 'keyword_total'] });
+        await grab('keywords', { topics: ['summary', 'topic_count'] });
+        return row;
+      });
+      const sum = (k) => { const vals = rows.map((r) => r[k]).filter((v) => typeof v === 'number'); return vals.length === rows.length && rows.length ? vals.reduce((a, b) => a + b, 0) : (vals.length ? vals.reduce((a, b) => a + b, 0) : null); };
+      const partial = rows.some((r) => r.errors.length);
+      return { rows, partial, sites: rows.length, articles: sum('articles'), published: sum('published'), draft: sum('draft'), keywords: sum('keywords'), topics: sum('topics') };
+    });
+  }
+
+  const adapter = {
+    id: SEO_OPS_PRODUCT.id,
+    label: SEO_OPS_PRODUCT.label,
+    contractVersion: ADAPTER_CONTRACT,
+    resourceType: 'site',
+    agentProfile: SEO_OPS_PRODUCT,
+
+    get client() { return state.client; },
+
+    /** Connects, checks the key is read-only and the principal is Manager-or-above (backend decides). */
+    async connect({ baseUrl, apiKey }) {
+      if (!apiKey) throw tagged('auth_required', 'Chưa cấu hình connection key SEO-OPS.');
+      const client = new SeoOpsMcpClient({ baseUrl, apiKey, fetchImpl });
+      const { connection, protocolVersion } = await client.connect();
+      if (connection.read_only === false) throw tagged('permission_denied', 'Connection key có quyền ghi. Desktop Manager chỉ nhận key chỉ đọc (seo:analysis:read).');
+      const tools = await client.listTools();
+      if (!tools.includes('seo.site_list')) throw tagged('permission_denied', 'Connection key thiếu scope seo:analysis:read.');
+      let session = null;
+      let managerApi = false;
+      try {
+        const res = await client.manager('GET', 'session');
+        if (res.status === 200 && res.body && res.body.principal) { session = res.body; managerApi = true; } else if (res.status === 403) {
+          const code = res.body && res.body.error && res.body.error.code;
+          throw tagged('permission_denied', code === 'manager_required'
+            ? 'Desktop Manager chỉ dành cho Manager trở lên. Tài khoản của connection key không có quyền Manager.'
+            : (res.body && res.body.error && res.body.error.message) || 'SEO-OPS từ chối truy cập Desktop Manager.');
+        }
+      } catch (err) {
+        if (err.kind === 'permission_denied' || err.kind === 'auth_required') throw err;
+      }
+      const { sites } = await client.listSites();
+      state.client = client;
+      state.connection = connection;
+      state.sites = sites;
+      state.tools = tools;
+      state.protocolVersion = protocolVersion;
+      state.managerApi = managerApi;
+      state.cache.clear();
+      state.principal = session ? {
+        id: session.principal.user_id, name: session.principal.name, role: session.principal.role, seoRole: session.principal.seo_role || null, manager: session.principal.manager === true, verifiedBy: 'backend',
+      } : { id: connection.account_owner_id || null, name: null, role: null, manager: null, verifiedBy: 'unverified' };
+      return adapter.view();
+    },
+
+    view() {
+      if (!state.client) return { connected: false };
+      const c = state.connection;
+      return {
+        connected: true,
+        product: adapter.id,
+        connection: { id: c.id, name: c.name, scopes: c.scopes, readOnly: c.read_only, siteId: c.site_id, siteMode: c.site_mode || (c.site_id ? 'include' : 'all'), excludedSiteIds: c.excluded_site_ids || [], audience: c.audience || null },
+        principal: state.principal,
+        managerApi: state.managerApi,
+        tools: state.tools,
+        protocolVersion: state.protocolVersion,
+        resources: state.sites.map((x) => ({ id: x.site_id, ref: `site:${x.site_id}`, label: x.domain, status: x.status, primaryLanguage: x.primary_language, languages: x.languages || [] })),
+      };
+    },
+
+    sites() { return state.sites; },
+    raw() { return state; },
+
+    bindings() {
+      return BINDINGS.map((b) => ({
+        id: b.id, label: b.label, kind: b.kind, scope: b.scope, columns: b.columns,
+        availability: b.source.via === 'manager' && state.managerApi !== true ? 'requires_backend' : 'available',
+        source: b.source.via === 'data_read' ? `seo.data_read resource=${b.source.resource}` : b.source.via === 'manager' ? `manager API /${b.source.path}` : 'seo.data_read (all websites in scope)',
+      }));
+    },
+
+    async readBinding(id, scope = {}) {
+      const b = BINDINGS.find((x) => x.id === id);
+      if (!b) return { status: 'error', reason: `unknown binding ${id}` };
+      const src = b.source;
+      if (src.via === 'account') {
+        const roll = await accountRollup();
+        if (src.key === 'rows') return { status: 'ok', rows: roll.rows.map(({ errors, ...r }) => r), total: roll.rows.length, complete: !roll.partial };
+        if (src.key === 'articles_by_site') return { status: 'ok', points: roll.rows.map((r) => ({ label: r.domain, value: r.articles })) };
+        const v = roll[src.key];
+        return typeof v === 'number' ? { status: roll.partial ? 'partial' : 'ok', value: v, ...(roll.partial ? { reason: 'Một số website không trả dữ liệu.' } : {}) } : { status: 'unavailable', reason: 'Không đọc được dữ liệu từ các website.' };
+      }
+      if (src.via === 'manager') {
+        const siteId = b.scope === 'resource' ? siteOf(scope.resourceId).site_id : undefined;
+        const res = await managerGet(src.path, { site_id: siteId, data_language: b.scope === 'resource' ? scope.dataLanguage : undefined });
+        if (res.status === 404) return { status: 'unavailable', reason: MANAGER_GAP, gap: { id: `manager.${src.path}`, area: src.path } };
+        if (res.status !== 200 || !res.body) return { status: 'error', reason: (res.body && res.body.error && res.body.error.message) || `HTTP ${res.status}` };
+        const entry = pick(res.body, ['data', ...src.key.split('.')]);
+        const meta = res.body.availability && res.body.availability[src.key];
+        if (meta && meta.status && meta.status !== 'ok') return { status: meta.status === 'not_synced' ? 'not_synced' : 'unavailable', reason: meta.reason || 'Backend không có dữ liệu này.' };
+        if (b.kind === 'scalar') return typeof entry === 'number' ? { status: 'ok', value: entry } : { status: 'unavailable', reason: 'Backend không trả giá trị.' };
+        if (b.kind === 'distribution') return entry && typeof entry === 'object' ? { status: 'ok', points: Object.entries(entry).map(([label, value]) => ({ label, value: Number(value) })) } : { status: 'unavailable', reason: 'Backend không trả phân bố.' };
+        return Array.isArray(entry) ? { status: 'ok', rows: entry, total: entry.length } : { status: 'unavailable', reason: 'Backend không trả danh sách.' };
+      }
+      // seo.data_read
+      const site = siteOf(scope.resourceId);
+      const lang = scope.dataLanguage || site.primary_language || 'all';
+      const d = await dataRead(site.site_id, lang, src.resource, src.args || {});
+      if (d.status && d.status !== 'ok') return { status: d.status === 'not_synced' ? 'not_synced' : 'unavailable', reason: d.reason || d.status };
+      if (b.kind === 'scalar') {
+        const v = pick(d.data, src.path);
+        if (v === undefined || v === null) return { status: 'unavailable', reason: `Nguồn ${src.resource} không có trường ${src.path.join('.')}.` };
+        return { status: 'ok', value: Number(v) };
+      }
+      if (b.kind === 'distribution') {
+        const obj = pick(d.data, src.path) || {};
+        const keys = src.keys || Object.keys(obj);
+        return { status: 'ok', points: keys.map((k) => ({ label: k, value: typeof obj[k] === 'number' ? obj[k] : Number(obj[k]) || 0 })) };
+      }
+      const rows = Array.isArray(pick(d.data, [src.list])) ? pick(d.data, [src.list]) : [];
+      const total = pick(d, ['pagination', 'total']) ?? pick(d.data, ['summary', 'total']) ?? rows.length;
+      return { status: 'ok', rows, total, complete: rows.length >= total };
+    },
+
+    defaultTemplates() { return DEFAULT_TEMPLATES; },
+    writeContracts() { return WRITE_CONTRACTS; },
+    validatePlan(plan, ctx) { return validateSeoPlan(plan, ctx); },
+
+    /** Backend plan validation (target existence + website membership), when the backend offers it. */
+    async validatePlanRemote(plan) {
+      if (state.managerApi !== true) return { available: false, reason: MANAGER_GAP };
+      const res = await state.client.manager('POST', 'plans/validate', { body: { plan } });
+      if (res.status === 404) return { available: false, reason: MANAGER_GAP };
+      return { available: true, status: res.status, ...(res.body || {}) };
+    },
+
+    capabilityGaps() {
+      const gaps = [];
+      if (state.managerApi !== true) {
+        gaps.push({ id: 'manager.session', area: 'Manager-only access', reason: 'Backend chưa có /manager/session: quyền Manager chưa được backend xác thực cho key này.' });
+        gaps.push({ id: 'manager.metrics', area: 'Reports', reason: 'Chỉ số tổng hợp (bài chưa có internal link, từ khóa chưa gán chủ đề) cần /manager/metrics.' });
+        gaps.push({ id: 'manager.operations', area: 'Operations', reason: 'Queue, job lỗi, cron cần /manager/operations.' });
+        gaps.push({ id: 'manager.members', area: 'Members', reason: 'Thành viên online/hoạt động gần nhất cần /manager/members.' });
+        gaps.push({ id: 'manager.plans.validate', area: 'Plans', reason: 'Kiểm tra target thuộc website (backend) cần /manager/plans/validate.' });
+      }
+      gaps.push({ id: 'operations.cron_last_run', area: 'Operations', reason: 'Laravel scheduler không lưu lần chạy gần nhất của từng lệnh; backend chỉ suy ra được "đã cấu hình" và "lần chạy kế tiếp" (last_run = unknown).' });
+      return gaps;
+    },
+  };
+  return adapter;
+}
+
+module.exports = { createSeoOpsAdapter };

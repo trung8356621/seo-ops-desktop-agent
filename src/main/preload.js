@@ -24,6 +24,27 @@ contextBridge.exposeInMainWorld('agent', {
   seoApiLogout: () => call('seoapi:logout'),
   acceptProviderRisk: (provider) => call('providers:acceptRisk', provider),
   revokeProviderRisk: (provider) => call('providers:revokeRisk', provider),
+  manager: {
+    session: () => call('manager:session'),
+    dashboard: (templateId, scope) => call('manager:dashboard', templateId, scope),
+  },
+  templates: {
+    list: () => call('templates:list'),
+    get: (id) => call('templates:get', id),
+    version: (id, version) => call('templates:version', id, version),
+    draft: (id, change) => call('templates:draft', id, change),
+    preview: (definition, scope) => call('templates:preview', definition, scope),
+    propose: (id, change) => call('templates:propose', id, change),
+  },
+  plans: {
+    list: () => call('plans:list'),
+    get: (id) => call('plans:get', id),
+    update: (id, body) => call('plans:update', id, body),
+    validate: (id) => call('plans:validate', id),
+    approve: (id, hash) => call('plans:approve', id, hash),
+    reject: (id, reason) => call('plans:reject', id, reason),
+    execute: (id) => call('plans:execute', id),
+  },
   onEvent: (cb) => {
     const listener = (_e, event) => cb(event);
     ipcRenderer.on('agent:event', listener);

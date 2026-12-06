@@ -4,6 +4,7 @@
  * Env: MOCK_REQUIRE_AUTH=1 → session/new fails with -32000; MOCK_NO_HTTP=1 → mcpCapabilities.http=false; MOCK_SILENT=1 → never answers.
  */
 const readline = require('node:readline');
+const { managerReply } = require('./mock-manager-script');
 
 const sessions = new Map();
 let nextReq = 1000;
@@ -77,6 +78,15 @@ async function onRequest(msg) {
         options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
       });
       update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 't2', status: shell.outcome.optionId === 'ok' ? 'completed' : 'failed' });
+      const scripted = managerReply(text);
+      if (scripted) {
+        for (const chunk of scripted.match(/[\s\S]{1,400}/g)) {
+          if (s.cancelled) return reply({ stopReason: 'cancelled' });
+          update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } });
+          await sleep(2);
+        }
+        return reply({ stopReason: s.cancelled ? 'cancelled' : 'end_turn' });
+      }
       const words = `Turn ${previous + 1} · site ${siteHeader ? siteHeader.value : '?'} · shell=${shell.outcome.optionId || shell.outcome.outcome} · previous turns ${previous}. ${text.includes('slow') ? 'slow '.repeat(40) : 'done'}`.split(' ');
       for (const w of words) {
         if (s.cancelled) return reply({ stopReason: 'cancelled' });

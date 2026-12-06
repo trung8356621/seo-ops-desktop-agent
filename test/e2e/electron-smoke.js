@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron: electron } = require('playwright-core');
-const { start, FAKE_KEY } = require('../fake-seo-ops-server');
+const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
 
 (async () => {
   const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'desktop-agent-smoke'));
@@ -41,26 +41,29 @@ const { start, FAKE_KEY } = require('../fake-seo-ops-server');
     results.rendererHasNode = await page.evaluate(() => typeof window.require !== 'undefined' || typeof window.process !== 'undefined');
     results.bridgeKeys = await page.evaluate(() => Object.keys(window.agent).sort());
 
-    await page.getByText('Cài đặt', { exact: true }).first().waitFor();
-    const inputs = page.locator('.modal input');
-    await inputs.nth(0).fill(`http://127.0.0.1:${port}`);
+    const urlInput = page.locator('.settings input').nth(0);
+    const keyInput = page.locator('.settings input[type=password]');
+    await urlInput.waitFor({ timeout: 15000 });
+    await urlInput.fill(`http://127.0.0.1:${port}`);
     // Field-level validation: pasting a block of text instead of the key must name the key field and keep the input.
-    await inputs.nth(1).fill('Kết nối đã tạo. Sao chép key bên dưới '.repeat(40));
-    await page.getByRole('button', { name: 'Lưu' }).click();
+    await keyInput.fill('Kết nối đã tạo. Sao chép key bên dưới '.repeat(40));
+    await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.field-error').first().waitFor({ timeout: 5000 });
     results.keyFieldError = await page.locator('.field-error').allTextContents();
-    results.inputKeptAfterError = (await inputs.nth(1).inputValue()).length > 100;
-    results.urlKeptAfterError = (await inputs.nth(0).inputValue()) === `http://127.0.0.1:${port}`;
-    await inputs.nth(1).fill(FAKE_KEY);
-    await page.getByRole('button', { name: 'Lưu' }).click();
-    await page.getByText('Đã kết nối · fake-readonly').waitFor({ timeout: 15000 });
-    results.sites = await page.locator('aside select').nth(0).locator('option').allTextContents();
-    results.languages = await page.locator('aside select').nth(1).locator('option').allTextContents();
-    results.providers = await page.locator('aside select').nth(2).locator('option').allTextContents();
-    results.keyReturnedToRenderer = await page.evaluate(async () => JSON.stringify(await window.agent.getSettings()).includes('ext_agent_0a1b2c3d'));
+    results.inputKeptAfterError = (await keyInput.inputValue()).length > 100;
+    results.urlKeptAfterError = (await urlInput.inputValue()) === `http://127.0.0.1:${port}`;
+    await keyInput.fill(MANAGER_KEY);
+    await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
+    await page.locator('.who .pill-ok').waitFor({ timeout: 15000 });
+    await page.locator('[data-nav="agent"]').click();
+    await page.locator('.agent-side select').waitFor();
+    results.sites = await page.locator('[data-scope="site"] option').allTextContents();
+    results.languages = await page.locator('[data-scope="language"] option').allTextContents();
+    results.providers = await page.locator('.agent-side select option').allTextContents();
+    results.keyReturnedToRenderer = await page.evaluate(async () => JSON.stringify(await window.agent.getSettings()).includes('ext_agent_1a2b3c4d'));
 
     if (!results.providers.some((p) => /Mock ACP/i.test(p))) throw new Error('smoke guard: Mock ACP provider is unavailable');
-    await page.locator('aside select').nth(2).selectOption('mock-acp');
+    await page.locator('.agent-side select').selectOption('mock-acp');
     await page.getByRole('button', { name: '+ Mới' }).click();
     const box = page.locator('.composer textarea');
     let t0 = Date.now();
@@ -86,10 +89,10 @@ const { start, FAKE_KEY } = require('../fake-seo-ops-server');
     await page.screenshot({ path: path.join(outDir, '02-after-cancel.png') });
 
     // Site isolation: switch to site 7 → conversation list for site 5 is not shown.
-    await page.locator('aside select').nth(0).selectOption('7');
+    await page.locator('[data-scope="site"]').selectOption('7');
     await page.waitForTimeout(500);
     results.site7Conversations = await page.locator('.convs li').count();
-    await page.locator('aside select').nth(0).selectOption('5');
+    await page.locator('[data-scope="site"]').selectOption('5');
     await page.waitForTimeout(500);
     results.site5Conversations = await page.locator('.convs li').count();
     results.ok = true;

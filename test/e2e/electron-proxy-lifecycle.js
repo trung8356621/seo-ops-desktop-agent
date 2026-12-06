@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { _electron: electron } = require('playwright-core');
-const { start, FAKE_KEY } = require('../fake-seo-ops-server');
+const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
 
 (async () => {
   const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'desktop-agent-proxy-lifecycle'));
@@ -29,13 +29,13 @@ const { start, FAKE_KEY } = require('../fake-seo-ops-server');
     const page = await app.firstWindow();
     page.on('console', (message) => { if (message.type() === 'error') result.consoleErrors.push(message.text()); });
     page.on('pageerror', (error) => result.pageErrors.push(String(error)));
-    await page.getByText('Cài đặt', { exact: true }).first().waitFor();
-    const inputs = page.locator('.modal input');
-    await inputs.nth(0).fill(`http://127.0.0.1:${server.address().port}`);
-    await inputs.nth(1).fill(FAKE_KEY);
-    await page.getByRole('button', { name: 'Lưu' }).click();
-    await page.getByText('Đã kết nối · fake-readonly').waitFor({ timeout: 15000 });
-    await page.locator('aside select').nth(2).selectOption('mock-acp');
+    await page.locator('.settings input').nth(0).waitFor({ timeout: 15000 });
+    await page.locator('.settings input').nth(0).fill(`http://127.0.0.1:${server.address().port}`);
+    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
+    await page.locator('.who .pill-ok').waitFor({ timeout: 15000 });
+    await page.locator('[data-nav="agent"]').click();
+    await page.locator('.agent-side select').selectOption('mock-acp');
     await page.getByRole('button', { name: '+ Mới' }).click();
     const box = page.locator('.composer textarea');
 
@@ -45,7 +45,7 @@ const { start, FAKE_KEY } = require('../fake-seo-ops-server');
     await page.getByRole('button', { name: 'Dừng' }).waitFor({ timeout: 5000 });
     await page.locator('.composer button', { hasText: 'Gửi' }).waitFor({ timeout: 10000 });
     result.timeoutMs = Date.now() - started;
-    result.timeoutNotice = await page.locator('.notice').last().innerText();
+    result.timeoutNotice = await page.locator('.messages .banner, .msg .tag.failed').last().innerText();
     await page.screenshot({ path: path.join(outDir, '01-timeout-released.png'), fullPage: true });
 
     await box.fill('Bài nào yếu nhất?');

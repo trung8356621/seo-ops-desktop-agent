@@ -8,6 +8,8 @@ const { ConversationStore } = require('./store/conversation-store');
 const { SessionService } = require('./session-service');
 const { buildProviders } = require('./providers');
 const webSession = require('./seoops/web-session');
+const { createSeoOpsAdapter } = require('./adapters/seo-ops');
+const { ManagerService } = require('./manager-service');
 
 const RENDERER_INDEX = path.join(__dirname, '..', '..', 'dist', 'renderer', 'index.html');
 let win = null;
@@ -20,7 +22,9 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1280,
     height: 860,
-    title: 'SEO-OPS Desktop Agent',
+    title: 'Native Manager — SEO-OPS',
+    minWidth: 1100,
+    minHeight: 700,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -67,7 +71,11 @@ app.whenReady().then(() => {
     const res = await webSession.sessionFetch(new URL('/seo', baseUrl()).toString(), { redirect: 'manual' });
     return res.status === 200;
   };
+  const adapter = createSeoOpsAdapter();
+  const manager = new ManagerService({ adapter, rootDir: path.join(userData, 'manager'), profileId: () => (service && service.seo ? service.seo.profileId : null) });
   service = new SessionService({
+    adapter,
+    manager,
     settingsStore,
     conversations: new ConversationStore(path.join(userData, 'history')),
     providers: buildProviders({ settings: () => settingsStore.get(), runtimeDir: path.join(userData, 'runtime') }),
@@ -116,6 +124,25 @@ app.whenReady().then(() => {
     return { accepted: false };
   });
   handle('seoops:connect', () => service.connectSeoOps());
+  // --- Native Manager Workspace ---------------------------------------------------------------------
+  const scopeArg = (s) => ({ siteId: s && s.siteId != null ? int(s.siteId) : null, dataLanguage: s && s.dataLanguage ? str(s.dataLanguage, 16) : null });
+  const assertScope = (s) => { if (s.siteId) service.assertDataLanguage(s.siteId, s.dataLanguage || service.defaultDataLanguage(s.siteId)); return s; };
+  const obj = (v, max = 400000) => { if (!v || typeof v !== 'object' || JSON.stringify(v).length > max) throw new Error('invalid object'); return v; };
+  handle('manager:session', () => manager.session());
+  handle('manager:dashboard', (templateId, scope) => manager.dashboard(str(templateId, 80), assertScope(scopeArg(scope))));
+  handle('templates:list', () => manager.templates());
+  handle('templates:get', (id) => manager.template(str(id, 80)));
+  handle('templates:version', (id, version) => manager.templateVersion(str(id, 80), Number.isInteger(version) && version >= 0 ? version : int(version)));
+  handle('templates:draft', (id, change) => manager.templateDraft(str(id, 80), obj(change)));
+  handle('templates:preview', (definition, scope) => manager.templatePreview(obj(definition), assertScope(scopeArg(scope))));
+  handle('templates:propose', (id, change) => manager.proposeTemplateChange(str(id, 80), obj(change)));
+  handle('plans:list', () => manager.plans());
+  handle('plans:get', (id) => manager.plan(str(id, 80)));
+  handle('plans:update', (id, body) => manager.updatePlan(str(id, 80), obj(body)));
+  handle('plans:validate', (id) => manager.validatePlan(str(id, 80)));
+  handle('plans:approve', (id, hash) => manager.approvePlan(str(id, 80), str(hash, 64)));
+  handle('plans:reject', (id, reason) => manager.rejectPlan(str(id, 80), str(reason || '', 500)));
+  handle('plans:execute', (id) => manager.executePlan(str(id, 80)));
   handle('seoops:state', () => service.seoView());
   handle('providers:list', () => service.listProviders());
   handle('providers:start', (provider) => service.runtime(str(provider, 64)).then((c) => c.info));

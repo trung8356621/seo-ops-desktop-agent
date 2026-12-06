@@ -1,6 +1,8 @@
-# SEO-OPS Desktop Agent — Native Read Runtime
+# Native Manager — Desktop (SEO-OPS adapter)
 
-Electron + React client. It runs an **official native agent runtime on this machine** and gives it SEO-OPS data through the existing External Agent MCP server. The SEO-OPS server stays the single source of data, permissions and business rules; this app has no business logic and no database.
+Product-independent **Native Manager Platform** (dashboards, reports, editable templates, typed agent output and Plan Preview) with SEO-OPS as the first Product Adapter. See [docs/native-manager-platform.md](docs/native-manager-platform.md) for the Core contracts (Product Adapter, Typed Output, Template Registry, Plan lifecycle).
+
+The Native Read Runtime below is unchanged. Electron + React client. It runs an **official native agent runtime on this machine** and gives it SEO-OPS data through the existing External Agent MCP server. The SEO-OPS server stays the single source of data, permissions and business rules; this app has no business logic and no database.
 
 ```
 Electron renderer (React, sandboxed) ⇄ preload IPC allowlist ⇄ Electron main
@@ -15,13 +17,15 @@ npm install
 npm test             # unit + mock-ACP lifecycle tests (no network, no AI)
 npm start            # build renderer, start Electron
 npm run start:mock   # dev only: adds the scripted "Mock ACP" provider (not an AI)
-node test/e2e/electron-smoke.js <screenshotDir>   # Electron UI smoke test with mock agent + fake SEO-OPS
+node test/e2e/electron-smoke.js <screenshotDir>         # Electron UI smoke test with mock agent + fake SEO-OPS
+node test/e2e/electron-proxy-lifecycle.js <outDir>       # ACP timeout release + recovery
+node test/e2e/electron-manager-e2e.js <outDir>           # Native Manager scenarios (synthetic fake backend + scripted mock agent)
 ```
 
 ## Prerequisites for the real provider (done by the user, never by the app)
 1. Install Antigravity CLI from the official page (`https://antigravity.google/docs/getting-started?tab=cli`) and check `agy --version`.
 2. Sign in once in a terminal with `agy` (or `agy acp --login`) using your own Google account. Credentials stay in the OS keyring managed by agy.
-3. In SEO-OPS create an External Agent API connection with only `seo:analysis:read` (optionally locked to one site) and paste the key in the app's Settings. The key is encrypted with the OS keystore (Electron `safeStorage`) and is never shown to the renderer.
+3. In SEO-OPS create a **Desktop Manager** connection (read-only `seo:analysis:read`, Manager-or-above user, include or exclude sites) — e.g. `php artisan external-agent:desktop-manager-create <user_id> --exclude=<site_id>` — and paste the key in the app's Settings. Older External Agent keys still connect, but without the Manager API the app shows Manager-only areas as unavailable (capability gaps). The key is encrypted with the OS keystore (Electron `safeStorage`) and is never shown to the renderer.
 
 ## Security rules enforced
 - Renderer: `contextIsolation`, `sandbox`, no `nodeIntegration`, CSP, navigation and new windows blocked, preload exposes a fixed API only.
