@@ -241,7 +241,15 @@ class SkillRegistry {
   get(id) {
     this.ensureSystem();
     const rec = this.load(id);
-    return { ...rec, freshness: this.freshness(rec), revisions: rec.revisions.map((r) => ({ ...r, effective_sources: this.effectiveSources(rec, r) })) };
+    return {
+      ...rec,
+      freshness: this.freshness(rec),
+      revisions: rec.revisions.map((r) => {
+        const effective = this.effectiveSources(rec, r);
+        // Source warnings follow the Manager's review ledger (B-55); issues / capability gate stay as validated.
+        return { ...r, effective_sources: effective, validation: { ...r.validation, warnings: this.validate(r.content, effective).warnings } };
+      }),
+    };
   }
 
   /** Creates a new Skill (reusable, or Plan-specific with plan_ref) as an approved-pending draft v1. */

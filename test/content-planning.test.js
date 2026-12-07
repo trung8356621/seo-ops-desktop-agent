@@ -295,6 +295,12 @@ test('Skill sources: verification vs review dates, failed / superseded / unverif
   const v = reg.get('seo-audit').revisions.find((x) => x.version === r.version).validation;
   assert.ok(v.warnings.some((w) => /chưa được xác minh/.test(w)));
   assert.ok(v.warnings.some((w) => /nguồn lỗi/.test(w)));
+  // B-55: warnings follow the Manager's review ledger, not the creation-time snapshot.
+  const a = reg.get('seo-audit').revisions.find((x) => x.version === r.version).effective_sources.find((x) => x.title === 'A');
+  reg.reviewSource('seo-audit', a.key, { status: 'verified' });
+  const v2 = reg.get('seo-audit').revisions.find((x) => x.version === r.version).validation;
+  assert.ok(!v2.warnings.some((w) => /chưa được xác minh/.test(w)), 'no stale unverified warning after review');
+  assert.ok(v2.warnings.some((w) => /nguồn lỗi/.test(w)));
 });
 
 test('Skill research requires the Manager to confirm the exact scope; new sources stay unverified', async () => {
