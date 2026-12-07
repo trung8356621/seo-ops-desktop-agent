@@ -103,6 +103,8 @@ const SYSTEM_SKILLS = [
       instructions: [
         'Nêu phát hiện bằng bằng chứng cụ thể từ dữ liệu bài (không đoán).',
         'Đề xuất hành động: cải thiện bài (rewrite brief) hoặc bỏ qua; không tự sửa bài trên WordPress.',
+        'Không thêm, đổi hay bỏ ứng viên; chỉ audit các bài có trong input.',
+        'Chỉ đổi primary_keyword khi có lý do rõ ràng (sai ý định, trùng bài khác); nếu không, giữ từ khóa gốc.',
       ].join('\n'),
       workflow: '1. Đọc dữ liệu bài.\n2. Liệt kê phát hiện theo mức độ.\n3. Đề xuất Idea cải thiện theo output_template của Article Improvement.',
       output_template: '{"ideas":[{"ref":"article:<id>","title":"","description":"","reason":"","urgency":3,"recommendation":"improve|skip"}]}',

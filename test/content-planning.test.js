@@ -72,6 +72,14 @@ test('SEO Audit Skill: complete update → diff → evaluate → approve → use
   assert.equal(back.revisions[2].rollback_of, 1);
 });
 
+test('B-56: every system Skill satisfies all evaluation cases of its task (seed contract complete)', () => {
+  const { reg } = registry();
+  for (const s of reg.list()) {
+    const ev = reg.evaluate(s.id, s.active_version);
+    assert.equal(ev.after.passed, ev.after.total, `${s.id}: ${ev.after.cases.filter((c) => !c.pass).map((c) => c.id).join(', ')}`);
+  }
+});
+
 test('Skill evaluation regression blocks activation; reject keeps active version', () => {
   const { reg } = registry();
   const cur = reg.forTask('internal-link-matching');
