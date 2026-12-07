@@ -226,3 +226,4 @@ table.fields td { padding: 3px 4px; }
 .row.wrap { flex-wrap: wrap; }
 .banner.ok { background: var(--ok-soft); color: var(--ok); }
 .diff div { white-space: pre-wrap; word-break: break-word; }
+.pill.src-verified { background: var(--ok-soft); color: var(--ok); } .pill.src-unverified { background: var(--warn-soft); color: var(--warn); } .pill.src-failed, .pill.src-superseded { background: var(--err-soft); color: var(--err); }

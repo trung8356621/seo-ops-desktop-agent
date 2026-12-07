@@ -89,6 +89,8 @@ contextBridge.exposeInMainWorld('agent', {
     reject: (id, v, reason) => call('skills:reject', id, v, reason),
     rollback: (id, v) => call('skills:rollback', id, v),
     research: (req) => call('skills:research', req),
+    researchScope: (req) => call('skills:researchScope', req),
+    reviewSource: (id, key, review) => call('skills:reviewSource', id, key, review),
   },
   backup: { save: () => call('backup:save') },
   onEvent: (cb) => {

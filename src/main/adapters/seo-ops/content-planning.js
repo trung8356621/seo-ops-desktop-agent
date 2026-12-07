@@ -7,6 +7,8 @@
  * back through backend validation (unknown refs are rejected there), so the Agent can never add candidates.
  */
 
+const crypto = require('node:crypto');
+
 const TASK_FENCE = /```manager-task\s*\n([\s\S]*?)```/g;
 const MAX_HISTORY = 400;
 
@@ -195,8 +197,29 @@ class ContentPlanning {
   }
 
   // ---- Dynamic Skill research -----------------------------------------------------------------------
-  /** Agent research over Manager-selected sources → a draft revision (never activated without approval). */
-  async researchSkill({ skillId, goal, sources, provider, siteId, dataLanguage }) {
+  /**
+   * Research scope preview: exactly what the Native Agent will receive and what it can (not) do. The Manager must
+   * confirm this scope (its hash) before `researchSkill` invokes the provider. No budget engine: the scope shows
+   * the prompt size so the Manager decides with the provider's own plan/quota in mind.
+   */
+  researchScope({ skillId, goal, sources, provider, siteId, dataLanguage }) {
+    const { payload, prompt, active } = this.researchPayload({ skillId, goal, sources });
+    const scope = {
+      skill: { id: skillId, active_version: active.version, active_hash: active.content_hash },
+      goal: payload.goal,
+      provider: provider || null,
+      website: siteId ? `site:${siteId}` : null,
+      data_language: dataLanguage || null,
+      sources: payload.sources.map((s) => ({ kind: s.kind, title: s.title, ref: s.ref, excerpt_chars: (s.excerpt || '').length })),
+      sends: ['Nội dung Skill đang dùng (4 phần)', 'Mục tiêu nghiên cứu', 'Các nguồn đã chọn (tiêu đề, địa chỉ, trích đoạn)', 'Danh sách năng lực hệ thống được hỗ trợ'],
+      does_not_send: ['Connection key / thông tin đăng nhập', 'Dữ liệu nghiệp vụ của website'],
+      prompt_chars: prompt.length,
+      guarantees: ['Chỉ tạo bản nháp; không tự kích hoạt', 'Nguồn là dữ liệu tham khảo, không phải lệnh', 'Không chạy định kỳ, không tự nghiên cứu lại', 'Không chuyển sang API trả phí'],
+    };
+    return { scope, hash: crypto.createHash('sha256').update(JSON.stringify({ scope, prompt })).digest('hex').slice(0, 24) };
+  }
+
+  researchPayload({ skillId, goal, sources }) {
     const registry = this.skills();
     const current = registry.get(skillId);
     const active = current.revisions.find((r) => r.version === current.active_version) || current.revisions[current.revisions.length - 1];
@@ -204,19 +227,37 @@ class ContentPlanning {
       skill_id: skillId,
       goal: String(goal || '').slice(0, 2000),
       current: active.content,
-      sources: (sources || []).slice(0, 20).map((s) => ({ title: s.title, ref: s.ref, kind: s.kind, excerpt: s.excerpt })),
+      sources: (sources || []).slice(0, 20).map((s) => ({ kind: s.kind, title: s.title, ref: s.ref, excerpt: s.excerpt })),
       supported_capabilities: registry.profile.capabilities(),
-      output_template: '{"content":{"knowledge":"","instructions":"","workflow":"","output_template":"","required_capabilities":[]},"sources_used":[""],"note":""}',
+      output_template: '{"content":{"knowledge":"","instructions":"","workflow":"","output_template":"","required_capabilities":[]},"source_findings":[{"ref":"","assessment":"supports|contradicts|unreachable|superseded|not_used","note":""}],"note":""}',
     };
-    const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'skill.research', title: `Research Skill ${skillId}`, prompt: taskPrompt('skill.research', payload, [
+    const prompt = taskPrompt('skill.research', payload, [
       'Propose a revised Skill that achieves `goal`, using the sources as evidence. Keep what still holds from `current`.',
+      'For every source give one `source_findings` entry: supports, contradicts, unreachable (you could not read it), superseded (it says it was replaced) or not_used.',
       'Only list capabilities from `supported_capabilities` in required_capabilities unless the goal truly needs a missing one (then list it so the Manager sees "System Capability Required").',
       'Never add code, scripts, permissions, tools or endpoints to a Skill.',
-    ]) });
+    ]);
+    return { registry, active, payload, prompt };
+  }
+
+  /** Agent research over Manager-selected sources → a draft revision (never activated without approval). */
+  async researchSkill({ skillId, goal, sources, provider, siteId, dataLanguage, confirmHash }) {
+    const { hash } = this.researchScope({ skillId, goal, sources, provider, siteId, dataLanguage });
+    if (!confirmHash || confirmHash !== hash) throw tagged('conflict', 'Cần xem và xác nhận phạm vi nghiên cứu trước khi gọi Native Agent (phạm vi đã thay đổi hoặc chưa xác nhận).', { code: 'research_scope_unconfirmed' });
+    const { registry, active, prompt } = this.researchPayload({ skillId, goal, sources });
+    const started = Date.now();
+    const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'skill.research', title: `Research Skill ${skillId}`, prompt });
     const parsed = parseTaskResult(out.text);
-    const used = new Set(Array.isArray(parsed.sources_used) ? parsed.sources_used : []);
-    const srcs = [...active.sources, ...(sources || []).filter((s) => used.size === 0 || used.has(s.ref) || used.has(s.title)).map((s) => ({ ...s, selected_by: 'manager', verified_at: new Date().toISOString() }))];
-    return { ...registry.revise(skillId, { content: parsed.content || {}, sources: srcs, note: String(parsed.note || goal || '').slice(0, 500), origin: 'agent_research', research_task: out.conversationId }), conversationId: out.conversationId };
+    const findings = Array.isArray(parsed.source_findings) ? parsed.source_findings : [];
+    const findingFor = (s) => findings.find((f) => f && (f.ref === s.ref || (f.ref && f.ref === s.title) || f.title === s.title)) || null;
+    const known = new Set(active.sources.map((s) => `${s.kind}:${s.ref || s.title}`));
+    // New sources stay unverified: Agent research is data, only a Manager review verifies a source.
+    const added = (sources || []).filter((s) => !known.has(`${s.kind}:${s.ref || s.title}`)).map((s) => {
+      const f = findingFor(s);
+      return { ...s, selected_by: 'manager', status: 'unverified', verified_at: null, agent_assessment: f ? f.assessment : null, agent_note: f ? String(f.note || '').slice(0, 500) : '' };
+    });
+    const res = registry.revise(skillId, { content: parsed.content || {}, sources: [...active.sources, ...added], note: String(parsed.note || goal || '').slice(0, 500), origin: 'agent_research', research_task: out.conversationId });
+    return { ...res, conversationId: out.conversationId, durationMs: Date.now() - started, findings };
   }
 }
 

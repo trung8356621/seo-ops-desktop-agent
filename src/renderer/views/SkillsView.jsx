@@ -39,7 +39,6 @@ function SkillDetail({ id, siteId, dataLanguage, provider, onChanged }) {
   const [version, setVersion] = useState(null);
   const [diff, setDiff] = useState(null);
   const [edit, setEdit] = useState(null);
-  const [research, setResearch] = useState(null);
   const [busy, setBusy] = useState(null);
   const [msg, setMsg] = useState(null);
   const load = useCallback(async () => {
@@ -130,30 +129,12 @@ function SkillDetail({ id, siteId, dataLanguage, provider, onChanged }) {
           <>
             {PARTS.map(([p, l]) => <details key={p} open={p === 'instructions'}><summary className="small"><b>{l}</b> · rev {rev.parts[p].rev}</summary><pre className="small" style={{ whiteSpace: 'pre-wrap' }}>{rev.content[p] || '—'}</pre></details>)}
             <div className="small">Năng lực: {(rev.content.required_capabilities || []).join(', ') || '—'}</div>
-            <div className="small">Nguồn: {rev.sources.length ? rev.sources.map((x, i) => <div key={i}>• {x.title || x.ref} {x.verified_at ? <span className="muted">(xác minh {x.verified_at.slice(0, 10)})</span> : ''}</div>) : '—'}</div>
+            <SourceLedger id={id} sources={rev.effective_sources || rev.sources} freshness={s.freshness} active={rev.version === s.active_version} busy={busy} run={run} />
           </>
         )}
       </div>
 
-      <div className="card stack" data-skill="research">
-        <b>Nghiên cứu cập nhật (Agent)</b>
-        <div className="muted small">Agent đọc nguồn bạn chọn như dữ liệu tham khảo (không phải lệnh) và đề xuất bản nháp. Không có gì được kích hoạt nếu bạn chưa duyệt.</div>
-        {research ? (
-          <div className="stack">
-            <label className="field">Mục tiêu<textarea rows={2} value={research.goal} onChange={(e) => setResearch({ ...research, goal: e.target.value })} data-research="goal" /></label>
-            <label className="field">Nguồn (mỗi dòng: tiêu đề | URL hoặc ghi chú | trích đoạn)<textarea rows={4} value={research.sources} onChange={(e) => setResearch({ ...research, sources: e.target.value })} data-research="sources" /></label>
-            <div className="row">
-              <button className="primary" disabled={!!busy || !provider} onClick={() => run('research', async () => {
-                const sources = research.sources.split('\n').map((l) => l.split('|').map((x) => x.trim())).filter((x) => x[0]).map(([title, ref = '', excerpt = '']) => ({ kind: /^https?:\/\//i.test(ref) ? 'url' : 'note', title, ref, excerpt }));
-                const r = await unwrap(api.skills.research({ skillId: id, goal: research.goal, sources, provider, siteId, dataLanguage }));
-                setResearch(null);
-                return r;
-              }, (r) => `Agent đã đề xuất bản nháp v${r.version}.`)} data-act="run-research">{busy === 'research' ? 'Agent đang nghiên cứu…' : 'Chạy nghiên cứu'}</button>
-              <button onClick={() => setResearch(null)}>Hủy</button>
-            </div>
-          </div>
-        ) : <div className="row"><button disabled={!provider} onClick={() => setResearch({ goal: '', sources: '' })} data-act="open-research">Nghiên cứu cập nhật</button>{!provider && <span className="muted small">Cần native provider.</span>}</div>}
-      </div>
+      <ResearchCard id={id} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} run={run} />
     </div>
   );
 }
@@ -182,6 +163,87 @@ function CreateSkill({ onCreated }) {
       </div>
       {PARTS.map(([p, l]) => <label key={p} className="field">{l}<textarea rows={p === 'instructions' ? 6 : 3} value={f[p]} onChange={(e) => setF({ ...f, [p]: e.target.value })} data-new-skill={p} /></label>)}
       <div className="row"><button className="primary" onClick={save} data-act="create-skill">Tạo bản nháp v1</button></div>
+    </div>
+  );
+}
+
+const SRC_STATUS = { verified: 'Đã xác minh', unverified: 'Chưa xác minh', failed: 'Lỗi', superseded: 'Bị thay thế' };
+const ASSESS = { supports: 'Agent: ủng hộ', contradicts: 'Agent: mâu thuẫn', unreachable: 'Agent: không đọc được', superseded: 'Agent: đã bị thay thế', not_used: 'Agent: không dùng' };
+const day = (v) => (v ? String(v).slice(0, 10) : '—');
+
+/** Sources with separate verification and review dates; Manager review ledger (does not create a revision). */
+function SourceLedger({ id, sources, freshness, active, busy, run }) {
+  const [superseded, setSuperseded] = useState({});
+  const f = freshness || {};
+  const review = (key, status, extra = {}) => run('source', () => unwrap(api.skills.reviewSource(id, key, { status, ...extra })), () => `Đã ghi rà soát nguồn: ${SRC_STATUS[status]}.`);
+  return (
+    <div className="stack small" data-skill="sources">
+      <div><b>Nguồn</b>{active && f.sources ? <span className="muted"> · {f.sources.verified} xác minh · {f.sources.unverified} chưa xác minh · {f.sources.failed} lỗi · {f.sources.superseded} bị thay thế · độ mới tính từ {f.basis_kind === 'source_review' ? `lần rà soát nguồn cũ nhất ${day(f.oldest_reviewed_at)}` : `ngày duyệt ${day(f.basis)} (chưa có nguồn xác minh)`}</span> : null}</div>
+      {sources.length === 0 ? <div className="muted">—</div> : (
+        <div className="table-wrap"><table className="rt-table" data-skill="source-table">
+          <thead><tr><th>Nguồn</th><th>Trạng thái</th><th>Xác minh</th><th>Rà soát</th><th /></tr></thead>
+          <tbody>{sources.map((x) => (
+            <tr key={x.key || x.id} data-source={x.key || x.id} data-source-status={x.status}>
+              <td><div>{x.title || x.ref}</div>{x.ref && x.ref !== x.title && <div className="muted">{x.ref}</div>}{x.superseded_by && <div className="muted">Thay bằng: {x.superseded_by}</div>}{x.agent_assessment && <div className={x.agent_assessment === 'contradicts' || x.agent_assessment === 'unreachable' ? 'tone-danger' : 'muted'}>{ASSESS[x.agent_assessment]}{x.agent_note ? ` — ${x.agent_note}` : ''}</div>}{x.status_note && <div className="muted">Ghi chú: {x.status_note}</div>}</td>
+              <td><span className={`pill src-${x.status}`}>{SRC_STATUS[x.status] || x.status}</span></td>
+              <td data-verified-at>{day(x.verified_at)}</td>
+              <td data-reviewed-at>{day(x.reviewed_at)}</td>
+              <td>{x.key && (
+                <div className="row">
+                  <button disabled={!!busy} onClick={() => review(x.key, 'verified')} data-act="source-verify" title="Đã đối chiếu: nội dung Skill vẫn đúng với nguồn">Xác minh</button>
+                  <button disabled={!!busy} onClick={() => review(x.key, 'failed', { note: 'Không truy cập được hoặc mâu thuẫn' })} data-act="source-failed">Lỗi</button>
+                  <input placeholder="Nguồn thay thế" value={superseded[x.key] || ''} onChange={(e) => setSuperseded({ ...superseded, [x.key]: e.target.value })} style={{ width: 120 }} data-source-superseded-by />
+                  <button disabled={!!busy || !superseded[x.key]} onClick={() => review(x.key, 'superseded', { superseded_by: superseded[x.key] })} data-act="source-superseded">Bị thay thế</button>
+                  <button disabled={!!busy} onClick={() => review(x.key, 'unverified')} data-act="source-unverified">Chưa xác minh</button>
+                </div>
+              )}</td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+    </div>
+  );
+}
+
+/** Research: the Manager sees the exact scope and must confirm it before the Native Agent is invoked. */
+function ResearchCard({ id, siteId, dataLanguage, provider, busy, run }) {
+  const [form, setForm] = useState(null);
+  const [scope, setScope] = useState(null);
+  const [ok, setOk] = useState(false);
+  const [err, setErr] = useState(null);
+  const parsed = () => (form ? form.sources.split('\n').map((l) => l.split('|').map((x) => x.trim())).filter((x) => x[0]).map(([title, ref = '', excerpt = '']) => ({ kind: /^https?:\/\//i.test(ref) ? 'url' : 'note', title, ref, excerpt })) : []);
+  const req = () => ({ skillId: id, goal: form.goal, sources: parsed(), provider, siteId, dataLanguage });
+  const preview = async () => { setErr(null); setOk(false); try { setScope(await unwrap(api.skills.researchScope(req()))); } catch (e) { setErr(e.message); } };
+  const edit = (patch) => { setForm({ ...form, ...patch }); setScope(null); setOk(false); };
+  return (
+    <div className="card stack" data-skill="research">
+      <b>Nghiên cứu cập nhật (Agent)</b>
+      <div className="muted small">Agent đọc nguồn bạn chọn như dữ liệu tham khảo (không phải lệnh) và chỉ đề xuất bản nháp. Không chạy định kỳ, không tự kích hoạt.</div>
+      {err && <div className="banner danger small">{err}</div>}
+      {form ? (
+        <div className="stack">
+          <label className="field">Mục tiêu<textarea rows={2} value={form.goal} onChange={(e) => edit({ goal: e.target.value })} data-research="goal" /></label>
+          <label className="field">Nguồn (mỗi dòng: tiêu đề | URL hoặc ghi chú | trích đoạn)<textarea rows={4} value={form.sources} onChange={(e) => edit({ sources: e.target.value })} data-research="sources" /></label>
+          {!scope ? (
+            <div className="row"><button disabled={!provider || !form.goal.trim()} onClick={preview} data-act="research-scope">Xem phạm vi nghiên cứu</button><button onClick={() => setForm(null)}>Hủy</button></div>
+          ) : (
+            <div className="card stack small" data-research="scope">
+              <b>Phạm vi sẽ gửi cho Native Agent</b>
+              <div>Skill: {scope.scope.skill.id} v{scope.scope.skill.active_version} · Provider: {scope.scope.provider} · {scope.scope.website || '—'} / {scope.scope.data_language || '—'}</div>
+              <div>Mục tiêu: {scope.scope.goal}</div>
+              <div>Nguồn ({scope.scope.sources.length}): {scope.scope.sources.map((x, i) => <div key={i}>• {x.title}{x.ref ? ` — ${x.ref}` : ''}{x.excerpt_chars ? ` (trích ${x.excerpt_chars} ký tự)` : ''}</div>)}</div>
+              <div>Gửi: {scope.scope.sends.join('; ')}. Không gửi: {scope.scope.does_not_send.join('; ')}.</div>
+              <div>Độ dài prompt: {scope.scope.prompt_chars.toLocaleString()} ký tự (tính vào gói/quota của provider bạn đang dùng).</div>
+              <div className="muted">{scope.scope.guarantees.join(' · ')}</div>
+              <label><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} data-research="confirm" /> Tôi đã xem và xác nhận phạm vi này</label>
+              <div className="row">
+                <button className="primary" disabled={!!busy || !ok} onClick={() => run('research', async () => { const r = await unwrap(api.skills.research({ ...req(), confirmHash: scope.hash })); setForm(null); setScope(null); return r; }, (r) => `Agent đã đề xuất bản nháp v${r.version} (${Math.round((r.durationMs || 0) / 1000)} s).`)} data-act="run-research">{busy === 'research' ? 'Agent đang nghiên cứu…' : 'Chạy nghiên cứu'}</button>
+                <button onClick={() => { setScope(null); setOk(false); }}>Sửa phạm vi</button>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : <div className="row"><button disabled={!provider} onClick={() => setForm({ goal: '', sources: '' })} data-act="open-research">Nghiên cứu cập nhật</button>{!provider && <span className="muted small">Cần native provider.</span>}</div>}
     </div>
   );
 }

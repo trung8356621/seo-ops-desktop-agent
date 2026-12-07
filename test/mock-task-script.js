@@ -38,7 +38,7 @@ function taskReply(text) {
     const src = (p.sources[0] && p.sources[0].title) || 'nguồn';
     const caps = [...(p.current.required_capabilities || [])];
     if (/xóa bài|delete/i.test(p.goal)) caps.push('wordpress.article.delete');
-    return fence({ content: { ...p.current, instructions: `${p.current.instructions}\n- Cập nhật theo ${src}: kiểm tra Search Intent trước khi viết lại tiêu đề.`, required_capabilities: caps }, sources_used: [src], note: `Research: ${p.goal}` });
+    return fence({ content: { ...p.current, instructions: `${p.current.instructions}\n- Cập nhật theo ${src}: kiểm tra Search Intent trước khi viết lại tiêu đề.`, required_capabilities: caps }, source_findings: p.sources.map((s, i) => ({ ref: s.ref || s.title, assessment: i === 0 ? 'supports' : 'not_used', note: 'mock' })), note: `Research: ${p.goal}` });
   }
   return null;
 }

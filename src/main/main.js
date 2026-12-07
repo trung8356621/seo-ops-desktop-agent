@@ -220,7 +220,10 @@ app.whenReady().then(() => {
   handle('skills:approve', (id, v, h) => S().approve(str(id, 80), int(v), str(h, 64)));
   handle('skills:reject', (id, v, reason) => S().reject(str(id, 80), int(v), reason ? str(reason, 500) : ''));
   handle('skills:rollback', (id, v) => S().rollback(str(id, 80), int(v)));
-  handle('skills:research', (r) => P().researchSkill({ ...scopeOf(r), skillId: str(r.skillId, 80), goal: str(r.goal || '', 2000), provider: str(r.provider, 64), sources: Array.isArray(r.sources) ? r.sources.slice(0, 20).map((s) => ({ kind: ['url', 'file', 'note'].includes(s.kind) ? s.kind : 'note', title: str(s.title || '', 300), ref: str(s.ref || '', 2000), excerpt: str(s.excerpt || '', 4000) })) : [] }));
+  const researchReq = (r) => ({ ...scopeOf(r), skillId: str(r.skillId, 80), goal: str(r.goal || '', 2000), provider: str(r.provider, 64), sources: Array.isArray(r.sources) ? r.sources.slice(0, 20).map((s) => ({ kind: ['url', 'file', 'note'].includes(s.kind) ? s.kind : 'note', title: str(s.title || '', 300), ref: str(s.ref || '', 2000), excerpt: str(s.excerpt || '', 4000) })) : [] });
+  handle('skills:researchScope', (r) => P().researchScope(researchReq(r)));
+  handle('skills:research', (r) => P().researchSkill({ ...researchReq(r), confirmHash: r.confirmHash ? str(r.confirmHash, 64) : null }));
+  handle('skills:reviewSource', (id, key, review) => S().reviewSource(str(id, 80), str(key, 400), { status: str((review && review.status) || '', 16), note: review && review.note ? str(review.note, 500) : '', superseded_by: review && review.superseded_by ? str(review.superseded_by, 2000) : null }));
   // Manual Backup ZIP (local data only; settings / keys / provider auth / runtime folders are never included).
   handle('backup:save', async () => {
     // Manager-only: the backend must have verified this connection as Manager-or-above (Manager API principal).

@@ -33,18 +33,39 @@ function normContent(raw = {}) {
   return out;
 }
 
+/**
+ * Source states. `verified_at` = when the Skill's claim was last confirmed against the source;
+ * `reviewed_at` = when the source itself was last re-checked for changes (it may be newer than the verification).
+ * Only a Manager review sets `verified` / `failed` / `superseded`; Agent research can only attach an assessment.
+ */
+const SOURCE_STATUS = ['verified', 'unverified', 'failed', 'superseded'];
+const AGENT_ASSESSMENT = ['supports', 'contradicts', 'unreachable', 'superseded', 'not_used'];
+const isoOrNull = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+
 function normSources(list = []) {
-  return (Array.isArray(list) ? list : []).slice(0, 40).filter((s) => s && typeof s === 'object').map((s, i) => ({
-    id: String(s.id || `src${i + 1}`).slice(0, 40),
-    kind: ['url', 'file', 'note', 'system'].includes(s.kind) ? s.kind : 'note',
-    title: String(s.title || s.ref || '').slice(0, 300),
-    ref: String(s.ref || '').slice(0, 2000),
-    excerpt: typeof s.excerpt === 'string' ? s.excerpt.slice(0, 4000) : '',
-    selected_by: s.selected_by === 'agent' ? 'agent' : (s.selected_by === 'system' ? 'system' : 'manager'),
-    verified_at: typeof s.verified_at === 'string' ? s.verified_at : null,
-    trust: 'research_data', // never runtime authority
-  }));
+  return (Array.isArray(list) ? list : []).slice(0, 40).filter((s) => s && typeof s === 'object').map((s, i) => {
+    const verified = isoOrNull(s.verified_at);
+    const status = SOURCE_STATUS.includes(s.status) ? s.status : (verified ? 'verified' : 'unverified');
+    return {
+      id: String(s.id || `src${i + 1}`).slice(0, 40),
+      kind: ['url', 'file', 'note', 'system'].includes(s.kind) ? s.kind : 'note',
+      title: String(s.title || s.ref || '').slice(0, 300),
+      ref: String(s.ref || '').slice(0, 2000),
+      excerpt: typeof s.excerpt === 'string' ? s.excerpt.slice(0, 4000) : '',
+      selected_by: s.selected_by === 'agent' ? 'agent' : (s.selected_by === 'system' ? 'system' : 'manager'),
+      status: status === 'verified' && !verified ? 'unverified' : status,
+      verified_at: verified,
+      reviewed_at: isoOrNull(s.reviewed_at),
+      superseded_by: typeof s.superseded_by === 'string' && s.superseded_by ? s.superseded_by.slice(0, 2000) : null,
+      status_note: typeof s.status_note === 'string' ? s.status_note.slice(0, 500) : '',
+      agent_assessment: AGENT_ASSESSMENT.includes(s.agent_assessment) ? s.agent_assessment : null,
+      agent_note: typeof s.agent_note === 'string' ? s.agent_note.slice(0, 500) : '',
+      trust: 'research_data', // never runtime authority
+    };
+  });
 }
+
+const sourceKey = (s) => `${s.kind}:${String(s.ref || s.title || '').trim().toLowerCase()}`.slice(0, 400);
 
 /** Line diff (LCS) for preview: [{op:'=',' +',' -', text}]. */
 function lineDiff(a, b) {
@@ -127,6 +148,11 @@ class SkillRegistry {
     }
     if (/```(?:bash|sh|powershell|cmd|python|js|javascript)\b/i.test(all)) issues.push('Skill không được chứa mã thực thi (khối mã script).');
     if (/https?:\/\/\S+/i.test(content.instructions) && !sources.length) warnings.push('Có URL trong hướng dẫn nhưng chưa khai báo nguồn.');
+    const st = (k) => sources.filter((s) => s.status === k).length;
+    if (st('failed')) warnings.push(`${st('failed')} nguồn lỗi (không truy cập được / mâu thuẫn).`);
+    if (st('superseded')) warnings.push(`${st('superseded')} nguồn đã bị thay thế.`);
+    if (st('unverified')) warnings.push(`${st('unverified')} nguồn chưa được xác minh.`);
+    if (sources.some((s) => s.agent_assessment === 'contradicts')) warnings.push('Agent đánh giá có nguồn mâu thuẫn với nội dung đề xuất.');
     return { ok: issues.length === 0 && missing.length === 0, issues, warnings, capability_required: missing, checked_at: this.iso() };
   }
 
@@ -143,13 +169,64 @@ class SkillRegistry {
     return { rec, revision: r };
   }
 
+  /** A revision's sources with the Manager's source-review ledger applied (revisions themselves stay immutable). */
+  effectiveSources(rec, revision) {
+    const ledger = rec.source_ledger || {};
+    return (revision ? revision.sources : []).map((s) => {
+      const l = ledger[sourceKey(s)];
+      if (!l) return { ...s, key: sourceKey(s) };
+      return { ...s, key: sourceKey(s), status: l.status, verified_at: l.verified_at || s.verified_at, reviewed_at: l.reviewed_at || s.reviewed_at, superseded_by: l.superseded_by ?? s.superseded_by, status_note: l.note || s.status_note, reviewed_by: l.by || null };
+    });
+  }
+
+  /**
+   * Freshness keeps the approved thresholds (yellow ≥ 3 months, red ≥ 6 months) and is measured from the oldest
+   * last-review of the active revision's *verified* sources (review falls back to verification). Failed,
+   * superseded and unverified sources never make a Skill look fresh; they are reported separately.
+   */
   freshness(rec) {
     const r = rec.revisions.find((x) => x.version === rec.active_version);
-    if (!r) return { level: 'red', days: null, basis: null };
-    const dates = r.sources.map((s) => s.verified_at).filter(Boolean);
-    const basis = dates.length ? dates.sort()[0] : (r.approved_at || r.created_at);
+    const summary = { verified: 0, unverified: 0, failed: 0, superseded: 0 };
+    if (!r) return { level: 'red', days: null, basis: null, basis_kind: null, oldest_verified_at: null, oldest_reviewed_at: null, sources: summary, unverified: true };
+    const srcs = this.effectiveSources(rec, r);
+    for (const s of srcs) summary[s.status] = (summary[s.status] || 0) + 1;
+    const ok = srcs.filter((s) => s.status === 'verified');
+    const oldest = (vals) => (vals.length ? [...vals].sort()[0] : null);
+    const oldestVerified = oldest(ok.map((s) => s.verified_at).filter(Boolean));
+    const oldestReviewed = oldest(ok.map((s) => s.reviewed_at || s.verified_at).filter(Boolean));
+    const basis = oldestReviewed || r.approved_at || r.created_at;
     const days = Math.floor((this.now() - Date.parse(basis)) / DAY);
-    return { level: days >= FRESH_RED_DAYS ? 'red' : days >= FRESH_YELLOW_DAYS ? 'yellow' : 'green', days, basis };
+    return {
+      level: days >= FRESH_RED_DAYS ? 'red' : days >= FRESH_YELLOW_DAYS ? 'yellow' : 'green',
+      days, basis, basis_kind: oldestReviewed ? 'source_review' : 'approval',
+      oldest_verified_at: oldestVerified, oldest_reviewed_at: oldestReviewed, sources: summary, unverified: ok.length === 0,
+    };
+  }
+
+  /**
+   * Manager source review (ledger, no new revision): verified (claim re-confirmed → verified_at = now), unverified,
+   * failed (unreachable / contradicts the Skill) or superseded (replaced by `superseded_by`). Always stamps reviewed_at.
+   */
+  reviewSource(id, key, { status, note = '', superseded_by = null } = {}, author = 'manager') {
+    const rec = this.load(id);
+    if (!SOURCE_STATUS.includes(status)) throw tagged('unsupported', `Trạng thái nguồn không hợp lệ: ${status}`);
+    const known = rec.revisions.some((r) => r.sources.some((s) => sourceKey(s) === key));
+    if (!known) throw tagged('unsupported', 'Nguồn không thuộc Skill này.');
+    if (status === 'superseded' && !superseded_by) throw tagged('unsupported', 'Nguồn bị thay thế cần ghi nguồn thay thế.');
+    rec.source_ledger = rec.source_ledger || {};
+    const prev = rec.source_ledger[key] || null;
+    const at = this.iso();
+    rec.source_ledger[key] = {
+      status,
+      reviewed_at: at,
+      verified_at: status === 'verified' ? at : (prev ? prev.verified_at : null),
+      superseded_by: status === 'superseded' ? String(superseded_by).slice(0, 2000) : null,
+      note: String(note || '').slice(0, 500),
+      by: author,
+      history: [...(prev ? prev.history || [] : []), { status, at, by: author, note: String(note || '').slice(0, 200) }].slice(-50),
+    };
+    this.store.save(id, rec);
+    return this.get(id);
   }
 
   list() {
@@ -164,7 +241,7 @@ class SkillRegistry {
   get(id) {
     this.ensureSystem();
     const rec = this.load(id);
-    return { ...rec, freshness: this.freshness(rec) };
+    return { ...rec, freshness: this.freshness(rec), revisions: rec.revisions.map((r) => ({ ...r, effective_sources: this.effectiveSources(rec, r) })) };
   }
 
   /** Creates a new Skill (reusable, or Plan-specific with plan_ref) as an approved-pending draft v1. */
@@ -273,4 +350,4 @@ class SkillRegistry {
   }
 }
 
-module.exports = { SkillRegistry, PARTS, lineDiff, FRESH_YELLOW_DAYS, FRESH_RED_DAYS };
+module.exports = { SkillRegistry, PARTS, lineDiff, FRESH_YELLOW_DAYS, FRESH_RED_DAYS, SOURCE_STATUS, sourceKey };
