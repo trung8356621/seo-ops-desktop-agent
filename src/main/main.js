@@ -210,7 +210,9 @@ app.whenReady().then(() => {
   handle('audit:edit', (taskId, attrs) => P().seoAuditEdit(int(taskId), obj(attrs, 4000)));
   handle('audit:review', (list, reviewed) => P().seoAuditReview(ids(list), reviewed !== false));
   handle('audit:remove', (list, note) => P().seoAuditRemove(ids(list), note ? str(note, 1000) : null));
-  handle('audit:publish', (r) => P().seoAuditPublish({ taskIds: ids(r.taskIds), writerIds: ids(r.writerIds), month: month(r.month), matchLinks: r.matchLinks === true, provider: r.provider ? str(r.provider, 64) : null, siteId: r.siteId ? int(r.siteId) : null, dataLanguage: lang(r.dataLanguage) }));
+  const limitArg = (v) => (v === null || v === undefined || v === '' ? null : int(v));
+  handle('audit:publishPreview', (r) => P().seoAuditPublishPreview({ month: month(r.month), limit: limitArg(r.limit), writerIds: Array.isArray(r.writerIds) ? ids(r.writerIds) : null }));
+  handle('audit:publish', (r) => P().seoAuditPublish({ month: month(r.month), limit: limitArg(r.limit), writerIds: ids(r.writerIds), previewHash: str(r.previewHash, 128), matchLinks: r.matchLinks === true, provider: r.provider ? str(r.provider, 64) : null, dataLanguage: lang(r.dataLanguage), dryRun: r.dryRun === true }));
   handle('skills:list', () => S().list());
   handle('skills:get', (id) => S().get(str(id, 80)));
   handle('skills:create', (body) => S().create(obj(body, 300000)));

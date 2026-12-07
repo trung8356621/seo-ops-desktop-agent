@@ -330,3 +330,42 @@ test('Skill research requires the Manager to confirm the exact scope; new source
     assert.equal(h.reg.forTask('seo-audit').version, 1);
   } finally { await h.close(); }
 });
+
+test('SEO Audit parity: server pagination + filters, Web Smart Publish preview, stale-preview guard, exact plan publish', async () => {
+  const h = await harness();
+  try {
+    const p1 = await h.planning.seoAuditDrafts({ per_page: 50 });
+    assert.equal(p1.total, 242);
+    assert.equal(p1.last_page, 5);
+    assert.equal(p1.rows.length, 50);
+    assert.equal(p1.rows[0].stt, 1);
+    const p5 = await h.planning.seoAuditDrafts({ per_page: 50, page: 5 });
+    assert.equal(p5.rows.length, 42);
+    assert.equal(p5.rows[0].stt, 201);
+    const agent = await h.planning.seoAuditDrafts({ source: 'agent_plan', per_page: 200 });
+    assert.ok(agent.total > 0 && agent.rows.every((r) => r.planning_source === 'agent_plan'));
+    const filtered = await h.planning.seoAuditDrafts({ domain: '7', review: 'reviewed', type: 'rewrite' });
+    assert.ok(filtered.rows.every((r) => r.site_id === 7 && r.planning_reviewed && r.type === 'rewrite'));
+
+    const pv = await h.planning.seoAuditPublishPreview({ month: '2027-01', limit: 20 });
+    assert.equal(pv.limit, 20);
+    const site5 = pv.smart_publish.rows.find((r) => r.site_id === 5);
+    assert.equal(site5.existing, 7);
+    assert.equal(site5.publish_count, 13, 'limit 20 − 7 already allocated');
+    assert.deepEqual(pv.included_writer_ids, [11, 12], 'capacity 0 writer is not included by default (Web)');
+    assert.equal(pv.writers.reduce((a, w) => a + w.new_allocation, 0), pv.smart_publish.total_publish);
+    const narrowed = await h.planning.seoAuditPublishPreview({ month: '2027-01', limit: 20, writerIds: [11] });
+    assert.deepEqual(narrowed.included_writer_ids, [11]);
+
+    await assert.rejects(h.planning.seoAuditPublish({ month: '2027-01', limit: 20, writerIds: [11, 12], previewHash: 'stale' }), (e) => e.kind === 'conflict' && e.code === 'stale_preview');
+    assert.equal(h.server.contentPlanning.state.publishes.length, 0, 'stale preview publishes nothing');
+
+    const res = await h.planning.seoAuditPublish({ month: '2027-01', limit: 20, writerIds: [11, 12], previewHash: pv.preview_hash, matchLinks: true, provider: 'mock', dataLanguage: 'vi' });
+    assert.equal(res.result.metadata.moved_count, pv.smart_publish.total_publish);
+    assert.deepEqual(h.server.contentPlanning.state.publishes.map((p) => p.task_id).sort(), [...pv.smart_publish.task_ids].sort());
+    assert.equal(res.matching.matched, 0, 'empty Link Pool → no Agent task, Publish continues');
+    assert.equal(h.tasks.length, 0);
+    const after = await h.planning.seoAuditPublishPreview({ month: '2027-01', limit: 20 });
+    assert.equal(after.smart_publish.rows.find((r) => r.site_id === 5).existing, 20, 'site 5 reached its monthly limit');
+  } finally { await h.close(); }
+});

@@ -76,6 +76,7 @@ contextBridge.exposeInMainWorld('agent', {
     edit: (taskId, attrs) => call('audit:edit', taskId, attrs),
     review: (ids, reviewed) => call('audit:review', ids, reviewed),
     remove: (ids, note) => call('audit:remove', ids, note),
+    publishPreview: (req) => call('audit:publishPreview', req),
     publish: (req) => call('audit:publish', req),
   },
   skills: {

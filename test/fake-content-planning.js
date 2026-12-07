@@ -15,9 +15,19 @@ function createContentPlanningFake() {
     keywords[sid] = Array.from({ length: 8 }, (_, i) => ({ id: sid * 100 + i + 1, phrase: `chủ đề mới ${sid}-${i + 1}`, search_volume: 100 * (i + 1) }));
   }
   const state = { plans: [], seq: 1, quarantine: [], reqSeq: 1, pool: [], drafts: [], taskSeq: 900, publishes: [] };
+  state.writers = [{ id: 11, name: 'Writer A (fake)', capacity: 30, current: 12 }, { id: 12, name: 'Writer B (fake)', capacity: 30, current: 8 }, { id: 13, name: 'Writer C (fake)', capacity: 0, current: 0 }];
+  state.monthly = { '5:2027-01': 7 };
+  state.taskSite = {};
   for (const sid of [5, 7]) {
-    state.drafts.push({ id: state.taskSeq++, site_id: sid, domain: `site${sid}.test`, title: `Draft SEO Audit ${sid}`, keyword: `audit ${sid}`, type: 'rewrite', plan_label: 'Rewrite', source_label: 'SEO Audit', planning_reviewed: false, planning_source: 'manual_plan', embed_links: [] });
+    state.drafts.push({ id: state.taskSeq++, site_id: sid, domain: `site${sid}.test`, title: `Draft SEO Audit ${sid}`, keyword: `audit ${sid}`, type: 'rewrite', plan_label: 'Rewrite', source_type: 'seo_audit', source_label: 'SEO Audit', planning_reviewed: false, planning_source: 'manual_plan', embed_links: [] });
   }
+  // A few hundred synthetic Draft rows (pagination); every 7th is an Agent Plan item; most are reviewed.
+  for (let i = 0; i < 240; i++) {
+    const sid = i % 3 === 0 ? 7 : 5;
+    const agent = i % 7 === 0;
+    state.drafts.push({ id: state.taskSeq++, site_id: sid, domain: `site${sid}.test`, title: `Bài nháp ${i + 1}`, keyword: `từ khóa nháp ${i + 1}`, type: ['rewrite', 'create', 'improve'][i % 3], plan_label: ['Rewrite', 'Create', 'Improve'][i % 3], source_type: agent ? 'agent_plan' : 'manual', source_label: 'Manual', planning_reviewed: i % 4 !== 0, planning_source: agent ? 'agent_plan' : 'manual_plan', embed_links: [], added_label: '1 giờ trước' });
+  }
+  for (const d of state.drafts) state.taskSite[d.id] = d.site_id;
 
   const ok = (body) => ({ status: 200, body });
   const err = (status, code, message, extra = {}) => ({ status, body: { error: { code, message }, ...extra } });
@@ -43,6 +53,33 @@ function createContentPlanningFake() {
   });
   const find = (ref, siteIds) => state.plans.find((p) => p.plan_ref === ref && siteIds.includes(p.site_id)) || null;
   const releaseAll = (p) => { for (const i of p.items) if (i.state !== 'quarantined') i.reserved = false; };
+
+  // Same composition as SeoAuditDesktopService::smartState (synthetic numbers; real arithmetic is PHPUnit-verified).
+  function smartState(siteIds, month, limitOverride, writerIds) {
+    const auto = { valid: true, limit: 20, writer_count: 2, per_writer_capacity: 30, site_count: 3, formula_text: '2 Writer × 30 bài ÷ 3 Site = 20 bài/site/tháng' };
+    const limit = limitOverride || auto.limit;
+    const rows = siteIds.map((sid) => {
+      const existing = state.monthly[`${sid}:${month}`] || 0;
+      const reviewed = state.drafts.filter((d) => d.site_id === sid && d.planning_reviewed).map((d) => d.id);
+      const remaining = Math.max(0, limit - existing);
+      const task_ids = reviewed.slice(0, remaining);
+      return { site_id: sid, domain: `site${sid}.test`, existing, limit, remaining, approved_count: reviewed.length, publish_count: task_ids.length, kept_in_draft: reviewed.length - task_ids.length, task_ids };
+    });
+    const task_ids = rows.flatMap((r) => r.task_ids);
+    const sp = { month, month_label: `${month.slice(5)}/${month.slice(0, 4)}`, limit, rows, task_ids, total_missing: rows.reduce((a, r) => a + r.remaining, 0), total_publish: task_ids.length, total_approved: rows.reduce((a, r) => a + r.approved_count, 0), total_kept: rows.reduce((a, r) => a + r.kept_in_draft, 0), receiving_domains: rows.filter((r) => r.publish_count > 0).map((r) => r.domain), can_publish: task_ids.length > 0 };
+    const included = writerIds === null ? state.writers.filter((w) => w.capacity > 0).map((w) => w.id) : state.writers.map((w) => w.id).filter((id) => writerIds.includes(id));
+    let left = task_ids.length;
+    const writers = state.writers.map((w) => {
+      const inc = included.includes(w.id);
+      const remaining = w.capacity - w.current;
+      const n = inc ? Math.min(Math.max(0, remaining), left) : 0;
+      left -= n;
+      return { id: w.id, name: w.name, current: w.current, capacity: w.capacity, remaining, included: inc, new_allocation: n, resulting: w.current + n, project_count: n ? Math.ceil(n / 30) : 0, assignable: w.capacity > 0 && remaining > 0, capacity_zero: w.capacity === 0, capacity_full: w.capacity > 0 && remaining <= 0 };
+    });
+    const domain_rows = rows.filter((r) => r.publish_count).map((r) => ({ site_id: r.site_id, domain: r.domain, count: r.publish_count, percent: Math.round(r.publish_count / Math.max(1, task_ids.length) * 1000) / 10, articles_per_day: Math.round(r.publish_count / 31 * 10) / 10 }));
+    const positive = writers.some((w) => w.new_allocation > 0);
+    return { month, month_label: sp.month_label, auto_limit: auto, limit, is_custom: !!limitOverride && limitOverride !== auto.limit, reviewed_count: state.drafts.filter((d) => d.planning_reviewed).length, total_missing: sp.total_missing, smart_publish: sp, writers, included_writer_ids: included, domain_rows, domain_count: domain_rows.length, domain_warning: null, selected: sp.total_publish, writer_count: included.length, can_create: sp.can_publish && included.length > 0 && positive, preview_hash: `h:${month}:${limit}:${task_ids.join('.')}`, blocked_reason: sp.can_publish ? null : 'Không có bài đã duyệt để tạo dự án.' };
+  }
 
   function handle(workflow, action, method, input, siteIds) {
     const key = `${workflow}.${action}`;
@@ -200,14 +237,25 @@ function createContentPlanningFake() {
       }
       case 'seo-audit.overview': {
         const rows = state.drafts.filter((d) => siteIds.includes(d.site_id));
-        return ok({ month: input.month || '2027-01', publish_month: null, site_planning: { status: 'ok', rows: siteIds.map((s) => ({ site_id: s })) }, writers: { status: 'ok' }, writer_capacity: { status: 'ok', writers: [{ id: 11, name: 'Writer A (fake)', remaining: 18, assignable: true }] }, draft: { available: true, counts: { all: rows.length, reviewed: rows.filter((r) => r.planning_reviewed).length, unreviewed: rows.filter((r) => !r.planning_reviewed).length } } });
+        return ok({ month: input.month || '2027-01', publish_month: '2027-01', site_planning: { status: 'ok', rows: siteIds.map((s) => ({ site_id: s })) }, writers: { status: 'ok' }, writer_capacity: { status: 'ok', writers: state.writers.map((w) => ({ ...w, remaining: w.capacity - w.current, assignable: w.capacity > w.current })) }, draft: { available: true, counts: { all: rows.length, reviewed: rows.filter((r) => r.planning_reviewed).length, unreviewed: rows.filter((r) => !r.planning_reviewed).length } } });
       }
       case 'seo-audit.drafts': {
-        let rows = state.drafts.filter((d) => (sid ? d.site_id === sid : siteIds.includes(d.site_id)));
+        let rows = state.drafts.filter((d) => siteIds.includes(d.site_id) && (!input.domain || input.domain === 'all' || d.site_id === Number(input.domain)));
+        const source_counts = { manual_plan: rows.filter((r) => r.planning_source === 'manual_plan').length, agent_plan: rows.filter((r) => r.planning_source === 'agent_plan').length };
+        if (input.source) rows = rows.filter((r) => r.planning_source === input.source);
+        const counts = { all: rows.length, reviewed: rows.filter((r) => r.planning_reviewed).length, unreviewed: rows.filter((r) => !r.planning_reviewed).length };
         if (input.review === 'reviewed') rows = rows.filter((r) => r.planning_reviewed);
         if (input.review === 'unreviewed') rows = rows.filter((r) => !r.planning_reviewed);
-        return ok({ rows, counts: { all: rows.length, reviewed: rows.filter((r) => r.planning_reviewed).length, unreviewed: rows.filter((r) => !r.planning_reviewed).length } });
+        if (input.type && input.type !== 'all') rows = rows.filter((r) => r.type === input.type);
+        const per = Math.max(10, Math.min(200, Number(input.per_page || 50)));
+        const last = Math.max(1, Math.ceil(rows.length / per));
+        const page = Math.max(1, Math.min(last, Number(input.page || 1)));
+        const pageRows = rows.slice((page - 1) * per, page * per).map((r, i) => ({ ...r, stt: (page - 1) * per + i + 1 }));
+        return ok({ rows: pageRows, counts, source_counts, type_counts: {}, page, per_page: per, total: rows.length, last_page: last, unassigned: 0, sites: Object.fromEntries(siteIds.map((s) => [s, `site${s}.test`])) });
       }
+      case 'seo-audit.publish-preview':
+        if (!/^\d{4}-\d{2}$/.test(String(input.month || ''))) return err(422, 'invalid_month', 'Vui lòng chọn Tháng Publish trước khi Publish.');
+        return ok(smartState(siteIds, String(input.month), input.limit ? Number(input.limit) : null, input.writer_ids !== undefined ? String(input.writer_ids).split(',').filter(Boolean).map(Number) : null));
       case 'seo-audit.edit': {
         const d = state.drafts.find((x) => x.id === Number(input.task_id) && siteIds.includes(x.site_id));
         if (!d) return err(404, 'draft_item_not_found', 'Draft item not found in your websites.');
@@ -222,14 +270,19 @@ function createContentPlanningFake() {
       case 'seo-audit.remove': {
         const before = state.drafts.length;
         state.drafts = state.drafts.filter((d) => !((input.task_ids || []).map(Number).includes(d.id) && siteIds.includes(d.site_id)));
-        return ok({ removed: before - state.drafts.length });
+        return ok({ result: { success: true, metadata: { archived_count: before - state.drafts.length } } });
       }
       case 'seo-audit.publish': {
-        const ids = (input.task_ids || []).map(Number);
-        const rows = state.drafts.filter((d) => ids.includes(d.id) && siteIds.includes(d.site_id));
-        state.drafts = state.drafts.filter((d) => !rows.includes(d));
-        for (const r of rows) state.publishes.push({ manual: true, task_id: r.id });
-        return ok({ result: { success: true, message: `Đã publish ${rows.length} mục`, moved: rows.length } });
+        const writerIds = (input.writer_ids || []).map(Number);
+        if (!writerIds.length) return err(422, 'writers_required', 'Giữ ít nhất một người phụ trách.');
+        const s = smartState(siteIds, String(input.month), input.limit ? Number(input.limit) : null, writerIds);
+        if (!s.smart_publish.task_ids.length) return err(422, 'nothing_to_publish', s.blocked_reason || 'Không có bài để Publish.', { preview: s });
+        if (input.preview_hash !== s.preview_hash) return err(409, 'stale_preview', 'Dữ liệu tháng hoặc danh sách nháp đã thay đổi kể từ lúc xem trước. Vui lòng kiểm tra lại số liệu mới và xác nhận lại.', { preview: s });
+        if (input.dry_run === true) return ok({ result: { success: true, code: 'PREVIEW_READY', metadata: { moved_count: s.smart_publish.task_ids.length } } });
+        const ids = s.smart_publish.task_ids;
+        state.drafts = state.drafts.filter((d) => !ids.includes(d.id));
+        for (const id of ids) { state.publishes.push({ manual: true, task_id: id, writer_ids: writerIds, month: input.month }); state.monthly[`${state.taskSite[id]}:${input.month}`] = (state.monthly[`${state.taskSite[id]}:${input.month}`] || 0) + 1; }
+        return ok({ result: { success: true, message: `${ids.length} items moved`, metadata: { moved_count: ids.length, project_count: 1, unallocated_count: 0 } } });
       }
       default: return err(404, 'unknown_action', `Unknown workflow action ${key}.`);
     }

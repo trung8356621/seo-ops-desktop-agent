@@ -175,26 +175,56 @@ class ContentPlanning {
   seoAuditReview(taskIds, reviewed = true) { return this.call('seo-audit', 'review', 'POST', { task_ids: taskIds, reviewed }); }
   seoAuditRemove(taskIds, note) { return this.call('seo-audit', 'remove', 'POST', { task_ids: taskIds, note }); }
 
-  /** Manual Plan publish: optional Agent link matching on the selected Draft items, then the existing Publish. */
-  async seoAuditPublish({ taskIds, writerIds, month, matchLinks = false, provider, siteId, dataLanguage }) {
+  /**
+   * Web SEO Audit Publish modal state (backend Smart Publish preview): monthly limit, per-domain allocation,
+   * writer workload/capacity, new allocations, summary and the stale-preview hash. Read-only.
+   */
+  seoAuditPublishPreview({ month, limit = null, writerIds = null }) {
+    return this.call('seo-audit', 'publish-preview', 'GET', { month, ...(limit ? { limit } : {}), ...(Array.isArray(writerIds) ? { writer_ids: writerIds.join(',') } : {}) });
+  }
+
+  /**
+   * Manual Plan publish = Web Smart Publish. Optional V0.3 Agent link matching first, per receiving website, on
+   * exactly the items the preview will move (never Improve items, B-60); then the backend re-plans, rejects a
+   * stale preview (409) and moves the planned items with the existing Split handler.
+   */
+  async seoAuditPublish({ month, limit = null, writerIds, previewHash, matchLinks = false, provider, dataLanguage, dryRun = false }) {
     let matching = null;
-    if (matchLinks && siteId) {
-      const pool = await this.call('link-pool', 'list', 'GET', { site_id: siteId, status: 'waiting' });
-      const waiting = (pool.items || []).filter((r) => r.status === 'waiting');
-      const drafts = await this.call('seo-audit', 'drafts', 'GET', { site_id: siteId });
-      // B-60: Improve items keep the existing body as writing input, so Embed Links cannot reach the generator.
-      const rows = (drafts.rows || []).filter((r) => taskIds.includes(Number(r.id ?? r.task_id)) && r.type !== 'improve');
-      if (waiting.length && rows.length) {
-        const skill = this.skills().forTask('internal-link-matching');
-        const payload = { items: rows.map((r) => ({ item_ref: `task:${r.id ?? r.task_id}`, title: r.title || r.keyword, primary_keyword: r.keyword })), requirements: waiting.slice(0, 500).map((r) => ({ requirement_id: r.id, target_ref: r.target_ref, target_url: r.target_url, title: r.target_title, anchor_hint: r.anchor_hint })), skill: skillView(skill), output_template: skill.content.output_template };
-        const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'link_pool.match', title: 'Link matching (SEO Audit publish)', prompt: taskPrompt('link_pool.match', payload, ['Match only genuinely related items; at most 5 per item; never self links.']) });
-        const parsed = parseTaskResult(out.text);
-        const matches = (Array.isArray(parsed.matches) ? parsed.matches : []).map((m) => ({ task_id: Number(String(m.item_ref || '').replace('task:', '')), requirement_id: m.requirement_id, anchor: m.anchor }));
-        matching = await this.call('link-pool', 'match-tasks', 'POST', { site_id: siteId, matches });
+    if (matchLinks && !dryRun) {
+      const preview = await this.seoAuditPublishPreview({ month, limit, writerIds });
+      if (preview.preview_hash !== previewHash) throw tagged('conflict', 'Dữ liệu tháng hoặc danh sách nháp đã thay đổi kể từ lúc xem trước. Vui lòng kiểm tra lại số liệu mới và xác nhận lại.', { code: 'stale_preview', body: { preview } });
+      matching = { matched: 0, sites: [] };
+      for (const row of (preview.smart_publish && preview.smart_publish.rows) || []) {
+        const taskIds = (row.task_ids || []).map(Number);
+        if (!taskIds.length) continue;
+        const r = await this.matchTaskLinks({ siteId: row.site_id, taskIds, provider, dataLanguage });
+        matching.sites.push({ site_id: row.site_id, domain: row.domain, ...r });
+        matching.matched += r.matched || 0;
       }
     }
-    const res = await this.call('seo-audit', 'publish', 'POST', { task_ids: taskIds, writer_ids: writerIds, month });
+    const res = await this.call('seo-audit', 'publish', 'POST', { month, ...(limit ? { limit } : {}), writer_ids: writerIds, preview_hash: previewHash, dry_run: dryRun === true });
     return { ...res, matching };
+  }
+
+  /** Agent matching of waiting Link Pool requirements to Draft items of one website (Manager-initiated task). */
+  async matchTaskLinks({ siteId, taskIds, provider, dataLanguage }) {
+    const pool = await this.call('link-pool', 'list', 'GET', { site_id: siteId, status: 'waiting' });
+    const waiting = (pool.items || []).filter((r) => r.status === 'waiting');
+    if (!waiting.length) return { matched: 0, skipped: 'no_waiting_requirements' };
+    const rows = [];
+    for (let page = 1, last = 1; page <= last; page++) {
+      const d = await this.call('seo-audit', 'drafts', 'GET', { domain: String(siteId), review: 'reviewed', per_page: 200, page });
+      last = d.last_page || 1;
+      // B-60: Improve items keep the existing body as writing input, so Embed Links cannot reach the generator.
+      for (const r of d.rows || []) if (taskIds.includes(Number(r.id ?? r.task_id)) && r.type !== 'improve') rows.push(r);
+    }
+    if (!rows.length) return { matched: 0, skipped: 'no_matchable_items' };
+    const skill = this.skills().forTask('internal-link-matching');
+    const payload = { items: rows.map((r) => ({ item_ref: `task:${r.id ?? r.task_id}`, title: r.title || r.keyword, primary_keyword: r.keyword })), requirements: waiting.slice(0, 500).map((r) => ({ requirement_id: r.id, target_ref: r.target_ref, target_url: r.target_url, title: r.target_title, anchor_hint: r.anchor_hint })), skill: skillView(skill), output_template: skill.content.output_template };
+    const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'link_pool.match', title: 'Link matching (SEO Audit publish)', prompt: taskPrompt('link_pool.match', payload, ['Match only genuinely related items; at most 5 per item; never self links.']) });
+    const parsed = parseTaskResult(out.text);
+    const matches = (Array.isArray(parsed.matches) ? parsed.matches : []).map((m) => ({ task_id: Number(String(m.item_ref || '').replace('task:', '')), requirement_id: m.requirement_id, anchor: m.anchor }));
+    return this.call('link-pool', 'match-tasks', 'POST', { site_id: siteId, matches });
   }
 
   // ---- Dynamic Skill research -----------------------------------------------------------------------

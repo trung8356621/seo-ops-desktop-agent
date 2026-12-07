@@ -171,7 +171,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.waitForFunction(() => !document.querySelector('[data-qitem="keyword:503"]'), null, { timeout: 10000 });
     pass('V10_quarantine_restore', !fake.quarantine.some((x) => x.object_id === 503));
 
-    // V11 SEO Audit menu: shared Draft (Manual Plan) → edit → review → existing Publish.
+    // V11 SEO Audit menu (Web parity): paginated Draft table, filters, single provenance label, Web Publish modal.
     await page.locator('[data-nav="seo-audit"]').click();
     await page.locator('[data-draft="900"]').waitFor({ timeout: 15000 });
     await page.locator('[data-draft="900"] [data-field="keyword"]').dblclick();
@@ -180,13 +180,39 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.waitForFunction(() => /audit sửa/.test((document.querySelector('[data-draft="900"] [data-field="keyword"]') || {}).innerText || ''), null, { timeout: 10000 });
     await page.locator('[data-check="900"]').check();
     await page.locator('[data-act="review"]').click();
-    await page.waitForFunction(() => /✓/.test((document.querySelector('[data-draft="900"]') || {}).innerText || ''), null, { timeout: 10000 });
-    await page.locator('[data-check="900"]').check();
-    await page.locator('[data-audit="writers"]').selectOption(['11']);
+    await page.waitForFunction(() => /Đã duyệt/.test((document.querySelector('[data-draft="900"] .c-review') || {}).innerText || ''), null, { timeout: 10000 });
+    const range1 = await text('[data-audit="range"]');
+    await page.locator('[data-page="next"]').click();
+    await page.waitForFunction(() => /51–100/.test((document.querySelector('[data-audit="range"]') || {}).innerText || ''), null, { timeout: 10000 });
+    const range2 = await text('[data-audit="range"]');
+    await page.locator('[data-audit="filter-source"]').selectOption('agent_plan');
+    await page.waitForFunction(() => { const r = [...document.querySelectorAll('[data-draft]')]; return r.length > 0 && r.every((x) => x.querySelector('[data-source="agent_plan"]')); }, null, { timeout: 10000 });
+    await page.locator('[data-audit="filter-source"]').selectOption('');
+    await page.locator('[data-draft="900"]').waitFor({ timeout: 10000 });
+    const dupLabels = await page.evaluate(() => [...document.querySelectorAll('[data-draft] .c-src')].filter((c) => /Manual[\s\S]*Manual[\s\S]*Manual|^Manual\s*Manual$/.test(c.innerText.trim())).length);
     await shot('v03-09-seo-audit.png');
-    await page.locator('[data-act="publish"]').click();
-    await page.waitForFunction(() => !document.querySelector('[data-draft="900"]'), null, { timeout: 15000 });
-    pass('V11_seo_audit_publish', fake.publishes.some((p) => p.manual && p.task_id === 900), { source: 'manual_plan' });
+    await page.locator('[data-audit="limit"]').fill('15');
+    await page.waitForFunction(() => /Hạn mức tùy chỉnh/.test((document.querySelector('[data-audit="formula"]') || {}).innerText || ''), null, { timeout: 10000 });
+    await page.locator('[data-act="open-publish"]').click();
+    await page.locator('[data-smart-publish-preview="1"]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('[data-split="loading"]'), null, { timeout: 10000 });
+    await page.locator('[data-split-exclude="12"]').click();
+    await page.locator('[data-split-writer="12"][data-included="0"]').waitFor({ timeout: 10000 });
+    await page.locator('[data-split-add-back="12"]').click();
+    await page.locator('[data-split-writer="12"][data-included="1"]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => !document.querySelector('[data-split="loading"]'), null, { timeout: 10000 });
+    await shot('v03-09b-seo-audit-publish-dialog.png');
+    const planned = Number((await text('[data-smart-publish-count="1"]')).replace(/\D/g, ''));
+    await page.locator('[data-split="cancel"]').click();
+    const manualPublishes = () => fake.publishes.filter((p) => p.manual).length;
+    const publishedAfterCancel = manualPublishes();
+    await page.locator('[data-act="open-publish"]').click();
+    await page.locator('[data-smart-publish-preview="1"]').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => { const b = document.querySelector('[data-split="submit"]'); return b && !b.disabled; }, null, { timeout: 10000 });
+    await page.locator('[data-split="submit"]').click();
+    await page.waitForFunction(() => !document.querySelector('[data-audit="publish-dialog"]'), null, { timeout: 15000 });
+    pass('V11_seo_audit_publish', publishedAfterCancel === 0 && dupLabels === 0 && /1–50/.test(range1) && /51–100/.test(range2)
+      && fake.publishes.some((p) => p.manual && p.task_id === 900) && manualPublishes() === planned, { source: 'manual_plan', planned, published: manualPublishes(), publishedAfterCancel, range1, range2, dupLabels });
 
     // V12 Skills: SEO Audit Skill update → diff → evaluate → approve → rollback.
     await page.locator('[data-nav="skills"]').click();
