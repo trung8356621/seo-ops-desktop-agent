@@ -5,6 +5,11 @@ import { AgentView } from './views/AgentView';
 import { TemplatesView } from './views/TemplatesView';
 import { PlansView } from './views/PlansView';
 import { SettingsView } from './views/SettingsView';
+import { ContentPlansView } from './views/ContentPlansView';
+import { SeoAuditView } from './views/SeoAuditView';
+import { QuarantineView } from './views/QuarantineView';
+import { LinkPoolView } from './views/LinkPoolView';
+import { SkillsView } from './views/SkillsView';
 
 const NAV = [
   ['overview', 'Overview', '◧'],
@@ -14,6 +19,11 @@ const NAV = [
   ['agent', 'Agent', '✦'],
   ['templates', 'Templates', '⧉'],
   ['plans', 'Plans', '☰'],
+  ['content-plans', 'Content Plans', '✎'],
+  ['seo-audit', 'SEO Audit', '◎'],
+  ['link-pool', 'Link Pool', '⇄'],
+  ['quarantine', 'Quarantine', '⊘'],
+  ['skills', 'Skills', '❖'],
   ['settings', 'Settings', '⛭'],
 ];
 
@@ -80,7 +90,7 @@ export default function App() {
     setSiteId(id);
   }, [resources, siteId, dataLanguage]);
   // Site-scoped areas need one website: default to the first one in scope.
-  const needsSite = ['reports', 'agent'].includes(view);
+  const needsSite = ['reports', 'agent', 'content-plans', 'link-pool'].includes(view);
   useEffect(() => { if (needsSite && !siteId && resources[0]) setSiteId(resources[0].id); }, [needsSite, resources]); // eslint-disable-line
   const scope = useMemo(() => ({ siteId, dataLanguage: dataLanguage || (site && site.primaryLanguage) || 'all' }), [siteId, dataLanguage, site]);
   const siteLabel = site ? `${site.label} · ${dataLanguage === 'all' ? 'tất cả ngôn ngữ' : dataLanguage}` : 'Toàn bộ website';
@@ -152,6 +162,11 @@ export default function App() {
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
+          {view === 'content-plans' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} />}
+          {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
+          {view === 'link-pool' && session.connected && siteId && <LinkPoolView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
+          {view === 'quarantine' && session.connected && <QuarantineView siteId={siteId} />}
+          {view === 'skills' && session.connected && <SkillsView siteId={siteId || (resources[0] && resources[0].id)} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'settings' && (
             <SettingsView settings={settings} session={session} providers={providers} connecting={connecting}
               onSaved={async (s) => { setSettings(s); await connect(); await refreshProviders(); }} onRefreshProviders={refreshProviders} onReconnect={connect} />

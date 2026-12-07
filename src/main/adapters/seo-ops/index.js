@@ -13,6 +13,8 @@ const { SEO_OPS_PRODUCT } = require('../../seoops/product');
 const { BINDINGS } = require('./bindings');
 const { DEFAULT_TEMPLATES } = require('./templates');
 const { WRITE_CONTRACTS, validateSeoPlan } = require('./contracts');
+const { skillProfile } = require('./skills');
+const { ContentPlanning } = require('./content-planning');
 
 const CACHE_MS = 60_000;
 const MANAGER_GAP = 'Native Manager API chưa có trên backend SEO-OPS này (chưa deploy). Số liệu không khả dụng — không dùng số giả.';
@@ -88,6 +90,10 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
     contractVersion: ADAPTER_CONTRACT,
     resourceType: 'site',
     agentProfile: SEO_OPS_PRODUCT,
+    skillProfile,
+
+    /** SEO-OPS Content Planning / Quarantine / Link Pool / SEO Audit / Skill research workflows. */
+    createPlanning({ skills, runTask }) { return new ContentPlanning({ adapter, skills, runTask }); },
 
     get client() { return state.client; },
 
@@ -207,8 +213,22 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
       return { available: true, status: res.status, ...(res.body || {}) };
     },
 
+    /**
+     * SEO-OPS business workflows (/manager/workflows/{workflow}/{action}). The backend re-verifies Manager-or-above,
+     * the Desktop Manager audience and website scope on every call (D-60); the read-only MCP key stays read-only.
+     */
+    async workflow(name, action, method = 'GET', data = {}) {
+      if (!state.client) throw tagged('offline', 'Chưa kết nối SEO-OPS.');
+      if (!/^[a-z][a-z0-9-]{0,40}$/.test(name) || !/^[a-z][a-z0-9-]{0,40}$/.test(action)) throw tagged('unsupported', 'Workflow không hợp lệ.');
+      const rel = `workflows/${name}/${action}`;
+      const res = method === 'GET' ? await state.client.manager('GET', rel, { query: data }) : await state.client.manager('POST', rel, { body: data });
+      state.workflows = !(res.status === 404 && res.body && res.body.error && res.body.error.code === 'workflow_unavailable' && name === 'content-plans');
+      return res;
+    },
+
     capabilityGaps() {
       const gaps = [];
+      if (state.workflows === false) gaps.push({ id: 'manager.workflows', area: 'Content Planning', reason: 'System Capability Required: backend chưa có Native Manager workflows V0.3 (Content Plan, Quarantine, Link Pool, SEO Audit).' });
       if (state.managerApi !== true) {
         gaps.push({ id: 'manager.session', area: 'Manager-only access', reason: 'Backend chưa có /manager/session: quyền Manager chưa được backend xác thực cho key này.' });
         gaps.push({ id: 'manager.metrics', area: 'Reports', reason: 'Chỉ số tổng hợp (bài chưa có internal link, từ khóa chưa gán chủ đề) cần /manager/metrics.' });

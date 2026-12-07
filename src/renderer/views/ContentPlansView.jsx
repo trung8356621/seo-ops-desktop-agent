@@ -1,0 +1,246 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, unwrap } from '../api';
+
+const STEPS = [['candidates', '1 · Chọn ứng viên'], ['ideas', '2 · Content Ideas'], ['publishing', '3 · Publish'], ['completed', '4 · Hoàn tất']];
+const SCOPES = [['outside_projects', 'Ngoài Content Projects'], ['inside_projects', 'Trong Content Projects (đang chạy + lưu trữ)'], ['entire_site', 'Toàn website']];
+const STATE_LABEL = { candidate: 'Ứng viên', idea: 'Idea', excluded: 'Đã loại', quarantined: 'Cách ly', transferred: 'Đã chuyển', failed: 'Lỗi chuyển' };
+const nextMonth = () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return d.toISOString().slice(0, 7); };
+
+/** Content Plans (Agent Plan): Step 1 candidates → Step 2 Ideas → Step 3 Publish (system) → Step 4 Completed. */
+export function ContentPlansView({ siteId, dataLanguage, provider, siteLabel }) {
+  const [plans, setPlans] = useState([]);
+  const [planRef, setPlanRef] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const loadPlans = useCallback(async () => setPlans((await unwrap(api.contentPlans.list(siteId))).plans || []), [siteId]);
+  useEffect(() => { setPlanRef(null); loadPlans().catch((e) => setMsg(e.message)); }, [siteId, loadPlans]);
+
+  return (
+    <div className="plans content-plans" data-view="content-plans">
+      <aside className="tpl-list">
+        <div className="row between"><b>Content Plans</b><button onClick={() => setPlanRef(null)} data-act="new-plan">+ Mới</button></div>
+        <ul>{plans.map((p) => (
+          <li key={p.plan_ref} className={p.plan_ref === planRef ? 'active' : ''} onClick={() => setPlanRef(p.plan_ref)} data-plan={p.plan_ref}>
+            <div>{p.title || p.plan_ref}</div>
+            <div className="muted small"><span className={`pill pill-plan-${p.status}`}>B{p.step} · {p.status}</span> {p.requested_count} mục · Rewrite {p.rewrite_percent}%</div>
+          </li>
+        ))}{plans.length === 0 && <li className="muted small">Chưa có Content Plan cho website này.</li>}</ul>
+      </aside>
+      <section className="tpl-main">
+        {msg && <div className="banner danger small">{msg}</div>}
+        {!planRef ? <StepCandidates siteId={siteId} dataLanguage={dataLanguage} siteLabel={siteLabel} onCreated={async (ref) => { await loadPlans(); setPlanRef(ref); }} />
+          : <PlanDetail key={planRef} planRef={planRef} siteId={siteId} dataLanguage={dataLanguage} provider={provider} onChanged={loadPlans} />}
+      </section>
+    </div>
+  );
+}
+
+function StepCandidates({ siteId, dataLanguage, siteLabel, onCreated }) {
+  const [count, setCount] = useState(20);
+  const [percent, setPercent] = useState(50);
+  const [scope, setScope] = useState('outside_projects');
+  const [stats, setStats] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [shortage, setShortage] = useState(null);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    const t = setTimeout(() => {
+      unwrap(api.contentPlans.stats({ siteId, dataLanguage, scope, count, rewritePercent: percent })).then((s) => { if (alive) { setStats(s); setErr(null); } }).catch((e) => alive && setErr(e.message));
+    }, 250);
+    return () => { alive = false; clearTimeout(t); };
+  }, [siteId, dataLanguage, scope, count, percent]);
+  const a = stats && stats.allocation;
+  const create = async (acceptShortage = false) => {
+    setBusy(true); setErr(null);
+    try {
+      const res = await unwrap(api.contentPlans.create({ siteId, dataLanguage, scope, count, rewritePercent: percent, acceptShortage }));
+      if (res.shortage) { setShortage(res.allocation); return; }
+      setShortage(null);
+      onCreated(res.plan.plan_ref);
+    } catch (e) { setErr(e.message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="stack" data-step="candidates">
+      <Stepper current="candidates" />
+      <h3>Bước 1 · Chọn ứng viên · {siteLabel}</h3>
+      {err && <div className="banner danger small" data-error="cp">{err}</div>}
+      <div className="card stack">
+        <label className="field">Số lượng <input type="number" min={1} max={200} value={count} onChange={(e) => setCount(Math.max(1, Math.min(200, Number(e.target.value) || 1)))} data-cp="count" /></label>
+        <div className="field">
+          <div className="row between small"><span>Rewrite (bài cũ) {percent}%</span><span>Bài mới {100 - percent}%</span></div>
+          <input type="range" min={0} max={100} step={5} value={percent} onChange={(e) => setPercent(Number(e.target.value))} data-cp="ratio" style={{ width: '100%' }} />
+          <div className="row between small muted"><span>{a ? a.rewrite_wanted : '—'} bài rewrite</span><span>{a ? a.new_wanted : '—'} bài mới</span></div>
+        </div>
+        <div className="field">Phạm vi bài viết
+          <div className="tabs" data-cp="scope">{SCOPES.map(([k, l]) => <button key={k} className={scope === k ? 'on' : ''} onClick={() => setScope(k)} data-scope-mode={k}>{l}</button>)}</div>
+        </div>
+      </div>
+      {stats && (
+        <div className="metrics" data-cp="stats">
+          <Metric label="Bài đủ điều kiện" value={stats.stats.rewrite.eligible} note={`${stats.stats.rewrite.in_scope} trong phạm vi`} id="rewrite-eligible" />
+          <Metric label="Đang cách ly" value={stats.stats.rewrite.quarantined} id="rewrite-quarantined" />
+          <Metric label="Đang được kế hoạch khác giữ" value={stats.stats.rewrite.reserved} id="rewrite-reserved" />
+          <Metric label="Đang trong công việc" value={stats.stats.rewrite.in_planning_work} id="rewrite-open" />
+          <Metric label="Từ khóa đủ điều kiện (bài mới)" value={stats.stats.new.eligible} id="new-eligible" />
+        </div>
+      )}
+      {a && !a.satisfiable && !shortage && <div className="banner warn small" data-cp="shortage-hint">Thiếu ứng viên: rewrite thiếu {a.shortage.rewrite}, bài mới thiếu {a.shortage.new}. Tỷ lệ không tự đổi.</div>}
+      {shortage && (
+        <div className="banner warn" data-cp="shortage">Không đủ ứng viên cho tỷ lệ đã chọn — rewrite có {shortage.rewrite_available}/{shortage.rewrite_wanted}, bài mới có {shortage.new_available}/{shortage.new_wanted}. Tỷ lệ yêu cầu được giữ nguyên.
+          <div className="row"><button onClick={() => create(true)} disabled={busy} data-act="accept-shortage">Tạo với số hiện có</button><button onClick={() => setShortage(null)}>Đổi lựa chọn</button></div>
+        </div>
+      )}
+      <div className="row"><button className="primary" onClick={() => create(false)} disabled={busy} data-act="create-plan">{busy ? 'Đang giữ chỗ…' : 'Tạo kế hoạch & giữ ứng viên'}</button></div>
+    </div>
+  );
+}
+
+function Metric({ label, value, note, id }) {
+  return <div className="metric" data-metric={id}><div className="metric-label">{label}</div><div className="metric-value">{value ?? '—'}</div>{note && <div className="metric-note">{note}</div>}</div>;
+}
+
+function Stepper({ current }) {
+  const idx = STEPS.findIndex(([k]) => k === current);
+  return <div className="tabs" data-stepper={current}>{STEPS.map(([k, l], i) => <button key={k} className={i === idx ? 'on' : ''} disabled={i !== idx}>{l}</button>)}</div>;
+}
+
+function PlanDetail({ planRef, siteId, dataLanguage, provider, onChanged }) {
+  const [plan, setPlan] = useState(null);
+  const [history, setHistory] = useState({});
+  const [sel, setSel] = useState({});
+  const [notes, setNotes] = useState({});
+  const [busy, setBusy] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [month, setMonth] = useState(nextMonth());
+  const [writers, setWriters] = useState([]);
+  const [writerIds, setWriterIds] = useState([]);
+  const load = useCallback(async () => { const r = await unwrap(api.contentPlans.get(planRef)); setPlan(r.plan); setHistory(r.history || {}); }, [planRef]);
+  useEffect(() => { load().catch((e) => setMsg(e.message)); }, [load]);
+  useEffect(() => { unwrap(api.contentPlans.writers(month)).then((w) => setWriters(Array.isArray(w.writers) ? w.writers : (w.writers && w.writers.writers) || [])).catch(() => setWriters([])); }, [month]);
+  const selected = useMemo(() => Object.keys(sel).filter((k) => sel[k]), [sel]);
+  if (!plan) return <div className="empty">Đang tải…</div>;
+  const step = plan.status === 'candidates' ? 'candidates' : plan.status === 'ideas' ? 'ideas' : plan.status === 'publishing' ? 'publishing' : plan.status;
+  const editable = ['candidates', 'ideas'].includes(plan.status);
+
+  const run = async (label, fn, after) => {
+    setBusy(label); setMsg(null);
+    try { const r = await fn(); await load(); onChanged && onChanged(); if (after) setMsg(after(r)); } catch (e) { setMsg(e.message); } finally { setBusy(null); }
+  };
+  const toggle = (ref) => setSel((s) => ({ ...s, [ref]: !s[ref] }));
+  const saveInstructions = async (list) => { for (const ref of list) if (notes[ref] !== undefined) await unwrap(api.contentPlans.edit(planRef, ref, { instruction: notes[ref] })); };
+
+  return (
+    <div className="stack" data-plan-detail={planRef} data-plan-status={plan.status}>
+      <Stepper current={step === 'cancelled' ? 'candidates' : step} />
+      <div className="row between">
+        <h3>{plan.title || plan.plan_ref} <span className="muted small">· {plan.site_ref} · {plan.data_language} · {SCOPES.find(([k]) => k === plan.article_scope)?.[1]}</span></h3>
+        {plan.can_cancel && <button onClick={() => run('cancel', () => unwrap(api.contentPlans.cancel(planRef)), () => 'Đã hủy kế hoạch; giữ chỗ tạm đã được giải phóng, cách ly vẫn giữ.')} disabled={!!busy} data-act="cancel-plan">Hủy kế hoạch</button>}
+      </div>
+      {plan.status === 'cancelled' && <div className="banner small">Kế hoạch đã hủy {plan.cancelled_at}. Mục cách ly vẫn được giữ.</div>}
+      {msg && <div className="banner small" data-cp="msg">{msg}</div>}
+      {plan.skill_versions && plan.skill_versions.length > 0 && <div className="muted small" data-cp="skills">Skill: {plan.skill_versions.map((s) => `${s.skill} v${s.version}`).join(', ')}</div>}
+
+      {editable && (
+        <div className="row wrap" data-cp="toolbar">
+          {plan.status === 'candidates' && <button className="primary" disabled={!!busy || !provider} onClick={() => run('ideas', () => unwrap(api.contentPlans.ideas({ planRef, provider, siteId, dataLanguage })), (r) => `Agent đã tạo ${r.updated} Idea${r.errors && r.errors.length ? `, ${r.errors.length} lỗi` : ''}.`)} data-act="generate-ideas">{busy === 'ideas' ? 'Agent đang tạo Idea…' : 'Tạo Content Ideas (Agent)'}</button>}
+          <button disabled={!!busy || !selected.length || !provider} onClick={() => run('regen', async () => { await saveInstructions(selected); const r = await unwrap(api.contentPlans.ideas({ planRef, provider, siteId, dataLanguage, refs: selected })); setSel({}); setNotes({}); return r; }, (r) => `Đã tạo lại ${r.updated} mục đã chọn.`)} data-act="bulk-regen">Regen mục đã chọn ({selected.length})</button>
+          <button disabled={!!busy || !selected.length} onClick={() => run('exclude', async () => { const r = await unwrap(api.contentPlans.exclude(planRef, selected, true)); setSel({}); return r; }, (r) => `Đã loại ${r.changed} mục (vẫn giữ chỗ đến khi hoàn tất).`)} data-act="bulk-exclude">Loại</button>
+          <button disabled={!!busy || !selected.length} onClick={() => run('include', async () => { const r = await unwrap(api.contentPlans.exclude(planRef, selected, false)); setSel({}); return r; }, (r) => `Đã đưa lại ${r.changed} mục.`)} data-act="bulk-include">Bỏ loại</button>
+          <button disabled={!!busy || !selected.length} onClick={() => run('quarantine', async () => { const reason = selected.map((r) => notes[r]).find(Boolean) || null; const r = await unwrap(api.contentPlans.quarantine(planRef, selected, reason)); setSel({}); return r; }, (r) => `Đã cách ly ${r.quarantined} mục (lâu dài, xem ở Quarantine).`)} data-act="bulk-quarantine">Cách ly</button>
+          {plan.status === 'ideas' && <button disabled={!!busy || !provider} onClick={() => run('links', () => unwrap(api.contentPlans.matchLinks({ planRef, provider, siteId, dataLanguage })), (r) => (r.skipped === 'pool_empty' ? 'Link Pool không có mục đang chờ.' : `Agent khớp ${r.matched} liên kết${r.rejected && r.rejected.length ? `, ${r.rejected.length} bị từ chối` : ''}.`))} data-act="match-links">Khớp Internal Link (Agent)</button>}
+          {!provider && <span className="muted small">Chọn native provider ở Agent để chạy tác vụ Agent.</span>}
+        </div>
+      )}
+
+      {['ideas', 'candidates', 'publishing', 'completed', 'cancelled'].includes(plan.status) && (
+        <div className="table-wrap">
+          <table className="rt-table cp-compare" data-cp="items">
+            <thead><tr><th style={{ width: 28 }} /><th>Bản gốc</th><th>Đề xuất</th><th style={{ width: 90 }}>Trạng thái</th></tr></thead>
+            <tbody>{plan.items.map((it) => (
+              <ItemRow key={it.ref} it={it} checked={!!sel[it.ref]} onToggle={() => toggle(it.ref)} editable={editable && !['quarantined', 'transferred'].includes(it.state)}
+                note={notes[it.ref] ?? it.instruction ?? ''} setNote={(v) => setNotes((n) => ({ ...n, [it.ref]: v }))} history={history[it.ref]}
+                onEdit={async (field, value) => { try { await unwrap(api.contentPlans.edit(planRef, it.ref, { [field]: value })); await load(); } catch (e) { setMsg(e.message); } }} />
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+
+      {plan.status === 'ideas' && (
+        <div className="card stack" data-cp="publish-box">
+          <b>Bước 3 · Publish</b>
+          <div className="muted small">Ideas (trừ mục đã loại/cách ly) đi vào Draft riêng của kế hoạch này, rồi Publish bằng luồng Content Project hiện có. Sau khi bắt đầu, không thể hủy.</div>
+          <div className="row wrap">
+            <label>Tháng <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} data-cp="month" /></label>
+            <label>Writer
+              <select multiple value={writerIds.map(String)} onChange={(e) => setWriterIds([...e.target.selectedOptions].map((o) => Number(o.value)))} data-cp="writers" style={{ minWidth: 220, minHeight: 60 }}>
+                {writers.map((w) => <option key={w.id ?? w.user_id} value={w.id ?? w.user_id}>{w.name || w.label || `#${w.id ?? w.user_id}`}{w.remaining != null ? ` · còn ${w.remaining}` : ''}</option>)}
+              </select>
+            </label>
+            <button className="primary" disabled={!!busy || !writerIds.length} onClick={() => run('publish', () => unwrap(api.contentPlans.publish(planRef, month, writerIds)), (r) => `Publish: chuyển ${r.publish.moved}, chờ capacity ${r.publish.waiting_capacity}, còn ${r.publish.pending}.`)} data-act="publish">Publish</button>
+          </div>
+        </div>
+      )}
+      {plan.status === 'publishing' && (
+        <div className="card stack" data-cp="publishing">
+          <b>Bước 3 · Đang Publish (hệ thống quản lý)</b>
+          <div className="small">Đã chuyển {plan.publish && plan.publish.moved}, còn {plan.publish && plan.publish.pending}. {plan.publish && plan.publish.last_error ? `Lỗi kỹ thuật gần nhất: ${plan.publish.last_error}` : ''}</div>
+          <div className="row"><button disabled={!!busy} onClick={() => run('resume', () => unwrap(api.contentPlans.publish(planRef, plan.publish.month, plan.publish.writer_ids)), () => 'Đã chạy lại phần còn lại (an toàn, không tạo trùng).')} data-act="resume-publish">Tiếp tục Publish</button></div>
+        </div>
+      )}
+      {plan.status === 'completed' && (
+        <div className="banner ok small" data-cp="completed">Bước 4 · Hoàn tất {plan.completed_at}: giữ chỗ đã giải phóng; mục cách ly vẫn giữ; bài đã chuyển nằm trong Content Project nên không trở lại thành ứng viên.</div>
+      )}
+    </div>
+  );
+}
+
+function ItemRow({ it, checked, onToggle, editable, note, setNote, history, onEdit }) {
+  const o = it.original || {};
+  const p = it.proposal || {};
+  return (
+    <tr data-item={it.ref} data-state={it.state}>
+      <td><input type="checkbox" checked={checked} onChange={onToggle} disabled={!editable} data-check={it.ref} /></td>
+      <td>
+        {checked ? (
+          <textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Yêu cầu thêm cho mục này (dùng khi Regen, hoặc lý do cách ly)…" rows={4} style={{ width: '100%' }} data-instruction={it.ref} />
+        ) : (
+          <div className="small" data-original={it.ref}>
+            <div><b>{it.kind === 'rewrite' ? (o.title || it.ref) : (o.phrase || it.ref)}</b> <span className="muted">{it.ref}</span></div>
+            {o.url && <div className="muted">{o.url}</div>}
+            {o.focus_keyword && <div>Từ khóa: {o.focus_keyword}</div>}
+            {o.seo_score != null && <div>SEO Score: {o.seo_score}</div>}
+            {o.search_volume != null && <div>Volume: {o.search_volume}</div>}
+            {it.instruction && <div className="muted">Yêu cầu thêm: {it.instruction}</div>}
+            {history && history.length > 0 && <div className="muted">Lịch sử: {history.slice(0, 2).map((h) => `${h.plan_ref} (${h.state})`).join(', ')}</div>}
+          </div>
+        )}
+      </td>
+      <td className="small" data-proposal={it.ref}>
+        {it.proposal ? (
+          <>
+            <Editable label="Tiêu đề" value={p.title} disabled={!editable} onSave={(v) => onEdit('title', v)} field="title" />
+            <Editable label="Từ khóa chính" value={p.primary_keyword} disabled={!editable} onSave={(v) => onEdit('primary_keyword', v)} field="primary_keyword" />
+            <Editable label="Hướng viết" value={p.description} disabled={!editable} onSave={(v) => onEdit('description', v)} multiline field="description" />
+            {p.reason && <div className="muted">Lý do: {p.reason}</div>}
+            <div>Mức gấp: {'●'.repeat(it.urgency || 0)}{'○'.repeat(5 - (it.urgency || 0))}</div>
+            {it.embed_links && it.embed_links.length > 0 && <div data-embed={it.ref}>Liên kết chèn: {it.embed_links.map((l) => <span key={l.target_url} className="tag" title={l.target_url}>{l.anchor || l.target_url}</span>)}</div>}
+          </>
+        ) : <span className="muted">Chưa có Idea</span>}
+      </td>
+      <td><span className={`pill pill-cp-${it.state}`}>{STATE_LABEL[it.state] || it.state}</span>{it.regen_count > 0 && <div className="muted small">regen ×{it.regen_count}</div>}</td>
+    </tr>
+  );
+}
+
+function Editable({ label, value, onSave, disabled, multiline, field }) {
+  const [editing, setEditing] = useState(false);
+  const [v, setV] = useState(value || '');
+  useEffect(() => setV(value || ''), [value]);
+  const done = () => { setEditing(false); if ((v || '') !== (value || '')) onSave(v); };
+  if (editing) {
+    return multiline
+      ? <textarea autoFocus value={v} onChange={(e) => setV(e.target.value)} onBlur={done} rows={3} style={{ width: '100%' }} data-editing={field} />
+      : <input autoFocus value={v} onChange={(e) => setV(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === 'Enter') done(); if (e.key === 'Escape') { setV(value || ''); setEditing(false); } }} style={{ width: '100%' }} data-editing={field} />;
+  }
+  return <div onDoubleClick={() => !disabled && setEditing(true)} title={disabled ? '' : 'Nhấp đúp để sửa'} data-field={field}><span className="muted">{label}:</span> {value || <span className="muted">—</span>}</div>;
+}

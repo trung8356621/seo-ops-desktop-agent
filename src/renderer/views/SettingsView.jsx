@@ -46,6 +46,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
           </dl>
         )}
       </section>
+      <BackupCard enabled={!!(session && session.connected && session.principal && session.principal.verifiedBy === 'backend')} />
       <section className="card">
         <h3>AI Provider</h3>
         <ul className="providers">
@@ -73,5 +74,24 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
         </section>
       )}
     </div>
+  );
+}
+
+function BackupCard({ enabled }) {
+  const [msg, setMsg] = useState(null);
+  const save = async () => {
+    setMsg(null);
+    try {
+      const r = await unwrap(api.backup.save());
+      setMsg(r.saved ? `Đã lưu ${r.files} tệp (${Math.round(r.bytes / 1024)} KB) vào ${r.path}` : 'Đã hủy.');
+    } catch (e) { setMsg(e.message); }
+  };
+  return (
+    <section className="card" data-settings="backup">
+      <h3>Sao lưu (local-first)</h3>
+      <div className="muted small">Dữ liệu Native Manager nằm trên máy này. Bản sao lưu ZIP gồm Template, Plan, Skill và lịch sử; không bao gồm connection key, API key hay thông tin đăng nhập provider.</div>
+      {msg && <div className="banner small" data-backup="msg">{msg}</div>}
+      <div className="row"><button onClick={save} disabled={!enabled} data-act="backup">Tạo bản sao lưu ZIP…</button>{!enabled && <span className="muted small">Chỉ Manager đã xác thực.</span>}</div>
+    </section>
   );
 }

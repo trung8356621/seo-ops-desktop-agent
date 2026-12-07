@@ -13,6 +13,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 
 const FAKE_KEY = 'ext_agent_0a1b2c3d_' + 'FakeSecretForLocalTestsOnly0123456789abc';
+const { createContentPlanningFake } = require('./fake-content-planning');
 const MANAGER_KEY = 'ext_agent_1a2b3c4d_' + 'FakeManagerKeyForLocalTestsOnly012345678';
 const PLANNER_KEY = 'ext_agent_5e6f7a8b_' + 'FakePlannerKeyForLocalTestsOnly012345678';
 
@@ -77,7 +78,8 @@ function effectiveSites(p) {
   return ACCOUNT_SITES.filter((s) => s.site_id !== 9); // legacy fake keeps its original two sites
 }
 
-function start(port = 0, { log = [] } = {}) {
+function start(port = 0, { log = [], workflows = true } = {}) {
+  const cp = createContentPlanningFake();
   const skill = '# SEO-OPS skill (fake)';
   const sha = crypto.createHash('sha256').update(skill).digest('hex');
   const server = http.createServer((req, res) => {
@@ -164,6 +166,13 @@ function start(port = 0, { log = [] } = {}) {
           ];
           return json(200, { online_window_minutes: 15, data: { total: 3, online: 2, members }, availability: { total: { status: 'ok' }, members: { status: 'ok' }, online: { status: 'ok' } } });
         }
+        const wf = m[1].match(/^workflows\/([a-z][a-z0-9-]*)\/([a-z][a-z0-9-]*)$/);
+        if (wf) {
+          if (!workflows) return json(404, { error: { code: 'workflow_unavailable', message: 'No Native Manager workflow provider is installed.' } });
+          const input = req.method === 'GET' ? Object.fromEntries(url.searchParams) : (JSON.parse(body || '{}') || {});
+          const out = cp.handle(wf[1], wf[2], req.method, input, sites.map((s) => s.site_id));
+          return json(out.status, out.body);
+        }
         if (route === 'POST plans/validate') {
           const plan = (JSON.parse(body || '{}') || {}).plan || {};
           const allowed = sites.map((s) => `site:${s.site_id}`);
@@ -190,6 +199,7 @@ function start(port = 0, { log = [] } = {}) {
     });
     return undefined;
   });
+  server.contentPlanning = cp;
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
 }
 

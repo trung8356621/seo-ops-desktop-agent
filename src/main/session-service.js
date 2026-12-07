@@ -319,8 +319,47 @@ class SessionService {
     try { await this.assertUsable(p); return true; } catch { return false; }
   }
 
+  /**
+   * Agent task (Content Plan Ideas, link matching, pool replenishment, Skill research): one provider turn in its
+   * own task conversation, started by an explicit Manager action. Same provider gate, workspace, cancellation and
+   * history as chat; no intent routing, no Manager chat context, no paid fallback. Returns the provider's text.
+   */
+  async runTask({ siteId, dataLanguage, provider, title, prompt, kind }) {
+    dataLanguage ||= this.defaultDataLanguage(siteId);
+    this.assertDataLanguage(siteId, dataLanguage);
+    const text = String(prompt || '');
+    if (text.trim() === '' || text.length > 400000) throw tagged('unsupported', 'Agent task rỗng hoặc quá lớn.');
+    const p = this.provider(provider);
+    if (p.kind === 'local' || !(await this.isProviderUsable(p))) throw tagged('unavailable', NO_PROVIDER_NOTE);
+    const conv = this.conversations.create(this.seo.profileId, siteId, dataLanguage, provider);
+    conv.title = String(title || kind || 'Agent task').slice(0, 80);
+    conv.task = { kind: String(kind || 'task').slice(0, 60) };
+    const turn = { convId: conv.id, siteId, dataLanguage, provider, startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null, task: true };
+    this.activeTurns.set(conv.id, turn);
+    conv.messages.push({ role: 'user', text, at: new Date().toISOString() });
+    this.conversations.save(conv);
+    this.emit({ type: 'task.started', conversationId: conv.id, kind: conv.task.kind });
+    let outcome = 'completed';
+    let error = null;
+    try {
+      outcome = await this.sendViaAcp(conv, turn, { text, context: null }, { managerContext: false });
+    } catch (err) {
+      outcome = err.kind === 'cancelled' || turn.cancelRequested ? 'cancelled' : 'failed';
+      error = { kind: err.kind || 'provider_error', message: err.message };
+    } finally {
+      this.activeTurns.delete(conv.id);
+    }
+    const fresh = this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, conv.id) || conv;
+    fresh.providerSessionId = conv.providerSessionId;
+    fresh.messages.push({ role: 'assistant', text: turn.text, outcome, error, at: new Date().toISOString(), metrics: { totalMs: Date.now() - turn.startedAt, toolCalls: turn.tools.length, tools: turn.tools, blocked: turn.blocked, usage: turn.usage } });
+    this.conversations.save(fresh);
+    this.emit({ type: 'task.finished', conversationId: conv.id, kind: conv.task.kind, outcome });
+    if (outcome !== 'completed') throw tagged(error ? error.kind : 'cancelled', error ? error.message : 'Agent task đã bị hủy.', { conversationId: conv.id });
+    return { conversationId: conv.id, text: turn.text };
+  }
+
   /** Native runtime turn over ACP (provider must be usable: installed and past its security/policy gate). */
-  async sendViaAcp(conv, turn, plan) {
+  async sendViaAcp(conv, turn, plan, { managerContext = true } = {}) {
     const p = this.provider(turn.provider);
     await this.assertUsable(p);
     const conn = await this.runtime(turn.provider);
@@ -341,7 +380,7 @@ class SessionService {
       this.emit({ type: 'message.delta', conversationId: conv.id, text: prefix });
     }
     let promptText = plan.text;
-    if (this.manager) {
+    if (this.manager && managerContext) {
       try { promptText = `${plan.text}
 
 ${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.dataLanguage })}`; } catch (err) {
@@ -448,9 +487,10 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function tagged(kind, message) {
+function tagged(kind, message, extra = {}) {
   const e = new Error(message);
   e.kind = kind;
+  Object.assign(e, extra);
   return e;
 }
 

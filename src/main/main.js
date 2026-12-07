@@ -159,6 +159,80 @@ app.whenReady().then(() => {
   handle('plans:approve', (id, hash) => manager.approvePlan(str(id, 80), str(hash, 64)));
   handle('plans:reject', (id, reason) => manager.rejectPlan(str(id, 80), str(reason || '', 500)));
   handle('plans:execute', (id) => manager.executePlan(str(id, 80)));
+  // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
+  manager.setTaskRunner((req) => service.runTask(req));
+  const P = () => { if (!manager.planning) throw Object.assign(new Error('Sản phẩm này không có Content Planning.'), { kind: 'unsupported' }); return manager.planning; };
+  const S = () => { const s = manager.ctx().skills; if (!s) throw Object.assign(new Error('Sản phẩm này không có Skills.'), { kind: 'unsupported' }); return s; };
+  const ref = (v) => str(v, 80);
+  const refs = (v) => { if (!Array.isArray(v) || v.length > 400) throw new Error('invalid refs'); return v.map((x) => str(x, 40)); };
+  const ids = (v) => { if (!Array.isArray(v) || v.length > 1000) throw new Error('invalid ids'); return v.map(int); };
+  const month = (v) => { const m = str(v, 7); if (!/^\d{4}-\d{2}$/.test(m)) throw new Error('invalid month'); return m; };
+  const lang = (v) => (v ? str(v, 16) : null);
+  const scopeOf = (r) => ({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage) });
+  const ARTICLE_SCOPES = ['outside_projects', 'inside_projects', 'entire_site'];
+  handle('cp:stats', (r) => P().stats({ ...scopeOf(r), scope: ARTICLE_SCOPES.includes(r && r.scope) ? r.scope : 'outside_projects', count: r && r.count ? int(r.count) : null, rewritePercent: Math.max(0, Math.min(100, Number(r && r.rewritePercent) || 0)) }));
+  handle('cp:create', (r) => P().createPlan({ ...scopeOf(r), scope: ARTICLE_SCOPES.includes(r.scope) ? r.scope : 'outside_projects', count: int(r.count), rewritePercent: Math.max(0, Math.min(100, Number(r.rewritePercent) || 0)), acceptShortage: r.acceptShortage === true, title: r.title ? str(r.title, 300) : '' }));
+  handle('cp:list', (siteId) => P().list(siteId ? int(siteId) : null));
+  handle('cp:get', (planRef) => P().get(ref(planRef)));
+  handle('cp:ideas', (r) => P().generateIdeas({ ...scopeOf(r), planRef: ref(r.planRef), provider: str(r.provider, 64), refs: r.refs ? refs(r.refs) : null }));
+  handle('cp:edit', (planRef, itemRef, fields) => P().edit(ref(planRef), str(itemRef, 40), obj(fields, 20000)));
+  handle('cp:exclude', (planRef, list, excluded) => P().exclude(ref(planRef), refs(list), excluded !== false));
+  handle('cp:quarantine', (planRef, list, reason) => P().quarantine(ref(planRef), refs(list), reason ? str(reason, 1000) : null));
+  handle('cp:cancel', (planRef) => P().cancel(ref(planRef)));
+  handle('cp:writers', (m) => P().writers(month(m)));
+  handle('cp:matchLinks', (r) => P().matchPlanLinks({ ...scopeOf(r), planRef: ref(r.planRef), provider: str(r.provider, 64) }));
+  handle('cp:publish', (planRef, m, writerIds) => P().publish(ref(planRef), month(m), ids(writerIds)));
+  handle('quarantine:list', (siteId, type, page) => P().quarantineList(siteId ? int(siteId) : null, type ? str(type, 16) : null, page ? int(page) : 1));
+  handle('quarantine:restore', (siteId, type, list) => P().quarantineRestore(int(siteId), str(type, 16), ids(list)));
+  // WordPress admin link of a quarantined article: resolved by the backend list, never a renderer-supplied URL.
+  handle('quarantine:openWp', async (siteId, objectRef) => {
+    const r = str(objectRef, 40);
+    for (let page = 1; page <= 20; page++) {
+      const res = await P().quarantineList(int(siteId), 'article', page);
+      const hit = (res.items || []).find((i) => i.ref === r);
+      if (hit) {
+        if (!hit.wp_admin_url || !/^https?:\/\//i.test(hit.wp_admin_url)) throw Object.assign(new Error('Không có liên kết WP Admin cho bài này.'), { kind: 'unsupported' });
+        return shell.openExternal(hit.wp_admin_url);
+      }
+      if (!res.items || res.items.length === 0 || page * (res.per_page || 50) >= (res.total || 0)) break;
+    }
+    throw Object.assign(new Error('Không tìm thấy mục cách ly.'), { kind: 'unsupported' });
+  });
+  handle('pool:list', (siteId, status) => P().pool(int(siteId), status ? str(status, 16) : null));
+  handle('pool:propose', (r) => P().proposeReplenish({ ...scopeOf(r), provider: str(r.provider, 64) }));
+  handle('pool:confirm', (siteId, dataLanguage, entries) => {
+    if (!Array.isArray(entries) || entries.length > 100) throw new Error('A replenishment batch has at most 100 entries.');
+    return P().confirmReplenish(int(siteId), lang(dataLanguage), entries.map((e) => ({ article_id: int(e.article_id), reason: e.reason ? str(e.reason, 1000) : '', anchor_hint: e.anchor_hint ? str(e.anchor_hint, 200) : '' })));
+  });
+  handle('pool:verify', (siteId) => P().verifyPool(int(siteId)));
+  handle('audit:overview', (siteId, m) => P().seoAuditOverview(siteId ? int(siteId) : null, m ? month(m) : null));
+  handle('audit:drafts', (filters) => P().seoAuditDrafts(obj(filters || {}, 2000)));
+  handle('audit:edit', (taskId, attrs) => P().seoAuditEdit(int(taskId), obj(attrs, 4000)));
+  handle('audit:review', (list, reviewed) => P().seoAuditReview(ids(list), reviewed !== false));
+  handle('audit:remove', (list, note) => P().seoAuditRemove(ids(list), note ? str(note, 1000) : null));
+  handle('audit:publish', (r) => P().seoAuditPublish({ taskIds: ids(r.taskIds), writerIds: ids(r.writerIds), month: month(r.month), matchLinks: r.matchLinks === true, provider: r.provider ? str(r.provider, 64) : null, siteId: r.siteId ? int(r.siteId) : null, dataLanguage: lang(r.dataLanguage) }));
+  handle('skills:list', () => S().list());
+  handle('skills:get', (id) => S().get(str(id, 80)));
+  handle('skills:create', (body) => S().create(obj(body, 300000)));
+  handle('skills:revise', (id, body) => S().revise(str(id, 80), obj(body, 300000)));
+  handle('skills:diff', (id, v) => S().diff(str(id, 80), int(v)));
+  handle('skills:evaluate', (id, v) => S().evaluate(str(id, 80), int(v)));
+  handle('skills:approve', (id, v, h) => S().approve(str(id, 80), int(v), str(h, 64)));
+  handle('skills:reject', (id, v, reason) => S().reject(str(id, 80), int(v), reason ? str(reason, 500) : ''));
+  handle('skills:rollback', (id, v) => S().rollback(str(id, 80), int(v)));
+  handle('skills:research', (r) => P().researchSkill({ ...scopeOf(r), skillId: str(r.skillId, 80), goal: str(r.goal || '', 2000), provider: str(r.provider, 64), sources: Array.isArray(r.sources) ? r.sources.slice(0, 20).map((s) => ({ kind: ['url', 'file', 'note'].includes(s.kind) ? s.kind : 'note', title: str(s.title || '', 300), ref: str(s.ref || '', 2000), excerpt: str(s.excerpt || '', 4000) })) : [] }));
+  // Manual Backup ZIP (local data only; settings / keys / provider auth / runtime folders are never included).
+  handle('backup:save', async () => {
+    // Manager-only: the backend must have verified this connection as Manager-or-above (Manager API principal).
+    const sess = manager.session();
+    if (!sess.connected || !sess.principal || sess.principal.verifiedBy !== 'backend') throw Object.assign(new Error('Chỉ Manager đã được backend xác thực mới được sao lưu.'), { kind: 'permission_denied' });
+    const { buildBackup } = require('./core/backup');
+    const { buffer, manifest } = buildBackup({ userData, include: ['manager', 'history'], appVersion: app.getVersion() });
+    const { canceled, filePath } = await dialog.showSaveDialog(win, { title: 'Lưu bản sao lưu Native Manager', defaultPath: `native-manager-backup-${new Date().toISOString().slice(0, 10)}.zip`, filters: [{ name: 'ZIP', extensions: ['zip'] }] });
+    if (canceled || !filePath) return { saved: false };
+    require('node:fs').writeFileSync(filePath, buffer);
+    return { saved: true, path: filePath, files: manifest.files, bytes: buffer.length };
+  });
   handle('seoops:state', () => service.seoView());
   handle('providers:list', () => service.listProviders());
   handle('providers:start', (provider) => service.runtime(str(provider, 64)).then((c) => c.info));

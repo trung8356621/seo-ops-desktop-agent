@@ -5,6 +5,7 @@
  */
 const readline = require('node:readline');
 const { managerReply } = require('./mock-manager-script');
+const { taskReply } = require('./mock-task-script');
 
 const sessions = new Map();
 let nextReq = 1000;
@@ -61,6 +62,15 @@ async function onRequest(msg) {
       if (process.env.MOCK_HANG_ON_TEXT && text.includes(process.env.MOCK_HANG_ON_TEXT)) return new Promise(() => {});
       const previous = s.turns.length;
       s.turns.push(text);
+      const task = taskReply(text);
+      if (task) {
+        for (const chunk of task.match(/[\s\S]{1,400}/g)) {
+          if (s.cancelled) return reply({ stopReason: 'cancelled' });
+          update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } });
+          await sleep(2);
+        }
+        return reply({ stopReason: s.cancelled ? 'cancelled' : 'end_turn' });
+      }
       const server = (s.mcpServers || [])[0];
       const siteHeader = server && (server.headers || []).find((h) => h.name === 'X-Site-Id');
       update(params.sessionId, { sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'internal reasoning must not reach the UI' } });

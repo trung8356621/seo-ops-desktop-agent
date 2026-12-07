@@ -6,6 +6,7 @@ const { TemplateRegistry } = require('./core/templates/registry');
 const { PlanService, CORE_MODULE } = require('./core/plans/lifecycle');
 const { OP_NAMES } = require('./core/templates/ops');
 const { validateResponse, contractForAgents } = require('./core/output/typed-output');
+const { SkillRegistry } = require('./core/skills/skill-registry');
 
 /**
  * Manager Workspace service (Electron-free). Wires the product adapter into the shared Core: dashboards and
@@ -18,6 +19,16 @@ class ManagerService {
     this.rootDir = rootDir;
     this.profileId = profileId; // () => current profile id or null
     this.cache = new Map();
+    this.taskRunner = null; // set by the session layer: (req) => Promise<{ text, conversationId }>
+    // Product workflows come from the adapter (Core stays product-neutral).
+    this.planning = typeof adapter.createPlanning === 'function' ? adapter.createPlanning({ skills: () => this.ctx().skills, runTask: (req) => this.runTask(req) }) : null;
+  }
+
+  setTaskRunner(fn) { this.taskRunner = fn; }
+
+  runTask(req) {
+    if (!this.taskRunner) throw Object.assign(new Error('Agent task runner chưa sẵn sàng.'), { kind: 'unavailable' });
+    return this.taskRunner(req);
   }
 
   ctx() {
@@ -28,7 +39,8 @@ class ManagerService {
       const base = path.join(this.rootDir, this.adapter.id, profile);
       const templates = new TemplateRegistry({ adapter: this.adapter, store: new JsonStore(path.join(base, 'templates')) });
       const plans = new PlanService({ adapter: this.adapter, templates, store: new JsonStore(path.join(base, 'plans')), scope: () => this.scope() });
-      this.cache.set(key, { templates, plans });
+      const skills = this.adapter.skillProfile ? new SkillRegistry({ store: new JsonStore(path.join(base, 'skills')), profile: this.adapter.skillProfile }) : null;
+      this.cache.set(key, { templates, plans, skills });
     }
     return this.cache.get(key);
   }
@@ -182,6 +194,8 @@ class ManagerService {
       '- Answer with typed output when you present numbers, lists, comparisons or plans (fenced ```manager-output JSON, contract below). Plain prose is fine around it.',
       '- Reports: prefer the active template of the matching report (`templates[].definition`) and present its fields; numbers must come from SEO-OPS data, not estimates. `current_data.values` holds live values of this website and data language keyed by binding id; set `source` {kind:"binding", ref:"<binding id>"} on blocks built from them. A value with a status (unavailable/not_synced) is a gap: say so, never fill it in.',
       '- To change a template (add/remove a field, columns, chart type, order, bindings) output a `plan` block with one step: module "core.templates", operation "template.update", target {type:"template", id:"template:<id>"}, payload {ops:[...]} using `template_ops` and only bindings from `data_bindings`. Use `compute` {op: percent|ratio|difference|sum, args:[field ids or binding ids]} for derived values. If the data does not exist in `data_bindings`, say it is a capability gap; never invent a binding or a number.',
+      '- Decision policy (Plan-first): a simple deterministic read (a count, a list, a status) is answered directly with typed output — no plan. An investigation (why, what to improve, what to do next) ends with a `plan` block (or an explicit "no action needed" with evidence); never act directly. Before proposing work on an article or keyword, check earlier decisions in the data (Content Plan history, Quarantine, existing Content Project items) and do not propose objects that are quarantined, reserved by an active Content Plan or already in planning work.',
+      '- Content Plans, Quarantine, the Internal Link Pool and Skills are managed in their own Desktop screens through explicit Manager actions; in chat, recommend them instead of simulating them.',
       '- Any change to business data (keywords, topics, internal links, articles, content projects) is a `plan` block using `write_contracts` (typed targets like "article:123", "keyword:45", "site:5"). Plans are previews: nothing is executed now. A content_project step must be the last step (outside rollback).',
       '- Every plan `scope` is the website: {resource_type: manager_scope.resource_type value, resource_ids:[manager_scope.current], data_language}. A template is a step target, never the scope.',
       '- This conversation is scoped to manager_scope.current only. If the user asks about another website, do not read or plan for it here: tell them to switch the website picker to that website (a new conversation opens in its scope).',

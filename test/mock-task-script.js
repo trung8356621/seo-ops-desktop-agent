@@ -1,0 +1,46 @@
+'use strict';
+
+/**
+ * Deterministic replies for explicit Native Manager Agent tasks (<manager_task kind="...">). Test-only: the real
+ * provider produces these judgements; the backend validates every result again (unknown refs rejected there).
+ */
+const FENCE = '```';
+
+function taskReply(text) {
+  const m = String(text).match(/<manager_task kind="([a-z_.]+)"[^>]*>\n([\s\S]*?)\n<\/manager_task>/);
+  if (!m) return null;
+  const kind = m[1];
+  const p = JSON.parse(m[2]);
+  const fence = (obj) => `Kết quả:\n\n${FENCE}manager-task\n${JSON.stringify(obj)}\n${FENCE}`;
+  if (kind === 'content_plan.ideas') {
+    return fence({ ideas: p.items.map((it, i) => {
+      const base = it.kind === 'rewrite' ? (it.original.title || it.ref) : (it.original.phrase || it.ref);
+      const regen = p.mode === 'regen_selected';
+      const title = regen ? `${base} — bản mới${it.manager_instruction ? ` (${it.manager_instruction})` : ''}` : (it.kind === 'rewrite' ? `Cải thiện: ${base}` : `Bài mới: ${base}`);
+      return { ref: it.ref, title, primary_keyword: it.original.focus_keyword || it.original.phrase || base, description: `Hướng viết cho ${base}`, reason: `Bằng chứng: SEO score ${it.original.seo_score ?? '—'}; skill ${p.skills.rewrite.id} v${p.skills.rewrite.version}`, urgency: (i % 5) + 1, recommendation: 'improve' };
+    }) });
+  }
+  if (kind === 'link_pool.match') {
+    const matches = [];
+    const used = new Set();
+    for (const r of p.requirements) {
+      const item = p.items.find((it) => !used.has(it.item_ref) && it.item_ref !== r.target_ref); // never a self link
+      if (!item) break;
+      used.add(item.item_ref);
+      matches.push({ item_ref: item.item_ref, requirement_id: r.requirement_id, anchor: r.anchor_hint || r.title });
+    }
+    return fence({ matches });
+  }
+  if (kind === 'link_pool.replenish') {
+    return fence({ entries: p.candidates.slice(0, 3).map((c) => ({ article_id: c.article_id, reason: `Chỉ có ${c.inbound ?? 0} liên kết trỏ đến`, anchor_hint: c.focus_keyword })) });
+  }
+  if (kind === 'skill.research') {
+    const src = (p.sources[0] && p.sources[0].title) || 'nguồn';
+    const caps = [...(p.current.required_capabilities || [])];
+    if (/xóa bài|delete/i.test(p.goal)) caps.push('wordpress.article.delete');
+    return fence({ content: { ...p.current, instructions: `${p.current.instructions}\n- Cập nhật theo ${src}: kiểm tra Search Intent trước khi viết lại tiêu đề.`, required_capabilities: caps }, sources_used: [src], note: `Research: ${p.goal}` });
+  }
+  return null;
+}
+
+module.exports = { taskReply };
