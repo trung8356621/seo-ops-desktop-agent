@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { api, unwrap } from '../api';
 import { TypedBlocks } from '../output/TypedBlocks';
+import { PlanV2Detail } from './PlanV2View';
+
+const V2_STATUS = { draft: 'Chờ duyệt', partially_decided: 'Duyệt một phần', decided: 'Đã quyết định', rejected: 'Từ chối' };
+const isV2 = (pid) => typeof pid === 'string' && pid.startsWith('plan2_');
 
 const STATUS_LABEL = { draft: 'Nháp', validated: 'Hợp lệ', invalid: 'Không hợp lệ', approved: 'Đã duyệt', rejected: 'Từ chối', executed: 'Đã áp dụng', partially_executed: 'Áp dụng một phần', approved_not_executed: 'Đã duyệt · chưa thực thi' };
 
@@ -20,8 +24,14 @@ export function PlansView({ initialId, scope, onScope }) {
   const [msg, setMsg] = useState(null);
   const [preview, setPreview] = useState({});
 
-  const loadList = async () => setList(await unwrap(api.plans.list()));
+  const loadList = async () => {
+    const [v1, v2] = await Promise.all([unwrap(api.plans.list()), api.plansV2 ? unwrap(api.plansV2.list()).catch(() => []) : []]);
+    const all = [...v2, ...v1.map((p) => ({ ...p, format: 'v1' }))];
+    all.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+    setList(all);
+  };
   const load = async (pid) => {
+    if (isV2(pid)) { setRec(null); return; }
     const r = await unwrap(api.plans.get(pid));
     setRec(r); setEdit(null); setMsg(null); setPreview({});
     // The website picker follows the opened plan, so every view shows the plan's website and data language.
@@ -50,13 +60,16 @@ export function PlansView({ initialId, scope, onScope }) {
         <ul>{list.map((p) => (
           <li key={p.id} className={p.id === id ? 'active' : ''} onClick={() => (p.id === id ? load(p.id).catch((e) => setMsg(e.message)) : setId(p.id))}>
             <div>{p.title}</div>
-            <div className="muted small"><span className={`pill pill-plan-${p.status}`}>{STATUS_LABEL[p.status] || p.status}</span> {p.steps} bước · {p.modules.join(', ')}</div>
+            {p.format === 'v2'
+              ? <div className="muted small"><span className="pill pill-plan-approved">V2</span> <span className={`pill pill-plan-${p.status}`}>{V2_STATUS[p.status] || p.status}</span> {p.groups} nhóm · {p.items} bản ghi</div>
+              : <div className="muted small"><span className="pill pill-unavailable" title="Plan định dạng cũ (plan.v1) — chỉ xem, không áp dụng theo luồng V2">Cũ · chỉ đọc</span> <span className={`pill pill-plan-${p.status}`}>{STATUS_LABEL[p.status] || p.status}</span> {p.steps} bước · {(p.modules || []).join(', ')}</div>}
           </li>
         ))}{list.length === 0 && <li className="muted small">Chưa có Plan. Yêu cầu Agent lập kế hoạch hoặc sửa template.</li>}</ul>
       </aside>
       <section className="tpl-main">
-        {!rec && <div className="empty">Chọn một Plan để xem trước.</div>}
-        {rec && (
+        {isV2(id) && <PlanV2Detail id={id} scope={scope} onChanged={() => loadList().catch(() => {})} />}
+        {!isV2(id) && !rec && <div className="empty">Chọn một Plan để xem trước.</div>}
+        {!isV2(id) && rec && (
           <>
             <div className="tv-head">
               <div>

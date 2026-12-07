@@ -159,6 +159,18 @@ app.whenReady().then(() => {
   handle('plans:approve', (id, hash) => manager.approvePlan(str(id, 80), str(hash, 64)));
   handle('plans:reject', (id, reason) => manager.rejectPlan(str(id, 80), str(reason || '', 500)));
   handle('plans:execute', (id) => manager.executePlan(str(id, 80)));
+  // --- Plan V2 (V0.4) ------------------------------------------------------------------------------------
+  const refList = (v) => { if (v == null) return undefined; if (!Array.isArray(v) || v.length > 5000) throw new Error('invalid refs'); return v.map((x) => str(x, 60)); };
+  handle('plans2:list', () => manager.plansV2());
+  handle('plans2:get', (id, refresh) => manager.planV2(str(id, 80), { refresh: refresh === true }));
+  handle('plans2:select', (id, groupId, refs) => manager.planV2Select(str(id, 80), str(groupId, 60), refList(refs) || []));
+  handle('plans2:approve', (id, groupId, refs, hash) => manager.planV2Approve(str(id, 80), str(groupId, 60), { refs: refList(refs), hash: hash ? str(hash, 64) : null }));
+  handle('plans2:reject', (id, groupId, reason) => manager.planV2Reject(str(id, 80), str(groupId, 60), str(reason || '', 500)));
+  handle('plans2:handoff', (id, groupId) => manager.planV2Handoff(str(id, 80), str(groupId, 60)));
+  handle('plans2:quickFixStart', (id, groupId) => manager.planV2StartQuickFix(str(id, 80), str(groupId, 60)));
+  handle('plans2:quickFixStatus', (runRef) => manager.planV2QuickFixStatus(str(runRef, 60)));
+  handle('plans2:quickFixRetry', (runRef) => manager.planV2QuickFixRetry(str(runRef, 60)));
+  handle('plans2:quickFixCancel', (runRef) => manager.planV2QuickFixCancel(str(runRef, 60)));
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
   const P = () => { if (!manager.planning) throw Object.assign(new Error('Sản phẩm này không có Content Planning.'), { kind: 'unsupported' }); return manager.planning; };
@@ -249,6 +261,10 @@ app.whenReady().then(() => {
     siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 16), provider: str(req && req.provider, 64), conversationId: str(req && req.conversationId, 64), text: str(req && req.text, 8000),
   }));
   handle('chat:cancel', (conversationId) => service.cancel(str(conversationId, 64)));
+  handle('plans2:continue', (req) => service.continuePlanV2({
+    siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 16), provider: str(req && req.provider, 64), conversationId: str(req && req.conversationId, 64),
+    planId: str(req && req.planId, 80), groupId: str(req && req.groupId, 60),
+  }));
   handle('perm:resolve', (provider, requestKey, allow) => service.resolvePermission(str(provider, 64), str(requestKey, 64), allow === true));
   handle('seoapi:login', async () => {
     const signedIn = await webSession.login({
@@ -259,6 +275,13 @@ app.whenReady().then(() => {
     return { signedIn };
   });
   handle('seoapi:logout', async () => { await webSession.logout(baseUrl()); return { signedIn: false }; });
+  // V0.4 Index Risk Warning (O4/O10): only a Google "site:<url>" search can be opened from a Plan V2 item.
+  handle('open:googleSite', (url) => {
+    const u = new URL(str(url, 2500));
+    const q = u.searchParams.get('q') || '';
+    if (u.origin !== 'https://www.google.com' || u.pathname !== '/search' || !q.startsWith('site:') || [...u.searchParams.keys()].length !== 1) throw new Error('only Google site: searches can be opened');
+    return shell.openExternal(u.toString());
+  });
   handle('open:seoops', (relPath) => {
     const base = new URL(settingsStore.get().baseUrl);
     const target = new URL(str(relPath, 500), base);

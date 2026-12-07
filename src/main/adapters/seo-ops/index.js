@@ -19,7 +19,7 @@ const { ContentPlanning } = require('./content-planning');
 const CACHE_MS = 60_000;
 const MANAGER_GAP = 'Native Manager API chưa có trên backend SEO-OPS này (chưa deploy). Số liệu không khả dụng — không dùng số giả.';
 
-function tagged(kind, message) { const e = new Error(message); e.kind = kind; return e; }
+function tagged(kind, message, extra = {}) { const e = new Error(message); e.kind = kind; return Object.assign(e, extra); }
 
 function pick(obj, path) {
   let cur = obj;
@@ -225,6 +225,47 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
       state.workflows = !(res.status === 404 && res.body && res.body.error && res.body.error.code === 'workflow_unavailable' && name === 'content-plans');
       return res;
     },
+
+    // ---- V0.4 Plan V2 (workflow plan-v2 + explicit Content Plan) ----------------------------------------
+    async planV2Call(action, method, data) {
+      const res = await adapter.workflow('plan-v2', action, method, data);
+      if (res.status >= 200 && res.status < 300) return res.body || {};
+      const e = (res.body && res.body.error) || {};
+      if (res.status === 404 && (!e.code || e.code === 'unknown_action' || e.code === 'workflow_unavailable')) throw tagged('capability_required', 'System Capability Required: backend chưa có Plan V2 (V0.4).', { code: 'plan_v2_unavailable' });
+      throw tagged(res.status === 403 ? 'permission_denied' : res.status === 409 ? 'conflict' : 'rejected', e.message || `HTTP ${res.status}`, { code: e.code || null, status: res.status, body: res.body });
+    },
+    /** Population bindings + semantic catalog + this conversation's retrieval ledger (D-85). */
+    planV2Context({ siteId, dataLanguage, ledgerKey = null }) {
+      return adapter.planV2Call('context', 'GET', { site_id: siteId, data_language: dataLanguage, ...(ledgerKey ? { ledger_key: ledgerKey } : {}) });
+    },
+    async planV2Hydrate({ siteId, dataLanguage, refs }) {
+      const out = { records: {}, unavailable: [], impact_summary: {} };
+      for (let i = 0; i < refs.length; i += 500) {
+        const r = await adapter.planV2Call('hydrate', 'POST', { site_id: siteId, data_language: dataLanguage, refs: refs.slice(i, i + 500) });
+        Object.assign(out.records, r.records || {});
+        out.unavailable.push(...(r.unavailable || []));
+        for (const [k, v] of Object.entries(r.impact_summary || {})) out.impact_summary[k] = (out.impact_summary[k] || 0) + v;
+      }
+      return out;
+    },
+    planV2Apply({ siteId, dataLanguage, planRef, groupKey, action, items }) {
+      return adapter.planV2Call('apply', 'POST', { site_id: siteId, data_language: dataLanguage, plan_ref: planRef, group_key: groupKey, action, items });
+    },
+    async planV2ContentPlan({ siteId, dataLanguage, title, candidates, count, rewrite_percent: rewritePercent, article_scope: scope, origin, conversationRef }) {
+      const body = candidates
+        ? { site_id: siteId, data_language: dataLanguage, title, candidates, origin, conversation_ref: conversationRef }
+        : { site_id: siteId, data_language: dataLanguage, title, count, rewrite_percent: rewritePercent, article_scope: scope, conversation_ref: conversationRef };
+      const res = await adapter.workflow('content-plans', 'create', 'POST', body);
+      if (res.status === 201 || res.status === 200) return res.body || {};
+      const e = (res.body && res.body.error) || {};
+      return { plan: null, rejected: (res.body && res.body.rejected) || [], error: { code: e.code || `http_${res.status}`, message: e.message || '' } };
+    },
+    planV2QuickFixStart({ siteId, planRef, groupKey, items }) {
+      return adapter.planV2Call('quick-fix-start', 'POST', { site_id: siteId, plan_ref: planRef, group_key: groupKey, items });
+    },
+    planV2QuickFixStatus({ runRef }) { return adapter.planV2Call('quick-fix-status', 'GET', { run_ref: runRef }); },
+    planV2QuickFixRetry({ runRef }) { return adapter.planV2Call('quick-fix-retry', 'POST', { run_ref: runRef }); },
+    planV2QuickFixCancel({ runRef }) { return adapter.planV2Call('quick-fix-cancel', 'POST', { run_ref: runRef }); },
 
     capabilityGaps() {
       const gaps = [];

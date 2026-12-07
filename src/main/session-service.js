@@ -11,6 +11,11 @@ const { STATUS, isUsable } = require('./provider-status');
 const { routingHistory, routingTrace, planRoutedTurn, productDataToolCalls, readModePrefix, typedSummary } = require('./core/routed-turn');
 const { SEO_OPS_PRODUCT } = require('./seoops/product');
 const { SEO_OPS_OUTPUT_LABELS } = require('./seoops/output-labels');
+const OV2 = require('./core/output/output-v2');
+const { ledgerKeyOf } = require('./manager-service');
+
+const V2_MARK = /"schema"\s*:\s*"native-manager\.output\.v2"/;
+const issueLines = (issues, n = 12) => issues.filter((i) => i.level === 'error').slice(0, n).map((i) => `- ${i.path}: ${i.message}`).join('\n');
 
 /**
  * Orchestrates Desktop conversations: SEO-OPS connection, site scope, native runtime lifecycle,
@@ -206,6 +211,9 @@ class SessionService {
     let error = null;
     try {
       outcome = await this.sendRouted(p, conv, turn, prompt);
+      if (outcome === 'completed' && turn.providerCalled && V2_MARK.test(turn.text) && this.manager && this.manager.planV2Supported && this.manager.planV2Supported()) {
+        await this.processPlanV2(conv, turn, prompt);
+      }
     } catch (err) {
       if (err.kind === 'cancelled' || turn.cancelRequested) {
         outcome = 'cancelled';
@@ -246,9 +254,11 @@ class SessionService {
         ...(turn.readMode ? { readMode: turn.readMode } : {}),
         ...(turn.typedOutput ? { typedOutput: turn.typedOutput } : {}),
         ...(turn.promptBytes ? { promptBytes: turn.promptBytes } : {}),
+        ...(turn.planV2 ? { planV2: { ok: turn.planV2.ok, planId: turn.planV2.planId || null, attempts: turn.planV2.attempts, ledger: turn.planV2.ledger || null, merged: turn.planV2.merged || false } } : {}),
       },
       ...(turn.blocks ? { blocks: turn.blocks } : {}),
       ...(output ? { output } : {}),
+      ...(turn.planV2 && turn.planV2.raw ? { planV2Raw: turn.planV2.raw } : {}),
       ...(turn.refs && turn.refs.length ? { refs: turn.refs } : {}),
     });
     this.conversations.save(fresh);
@@ -287,7 +297,9 @@ class SessionService {
   typedOutputOf(conv, turn) {
     try {
       let blocks = null;
-      if (turn.providerCalled && turn.text) {
+      if (turn.planV2) {
+        blocks = turn.planV2.blocks;
+      } else if (turn.providerCalled && turn.text) {
         const ex = extractTypedOutput(turn.text);
         if (ex.typedFences > 0) { blocks = ex.blocks; turn.typedOutput = { fences: ex.typedFences, rejected: ex.rejected }; }
       } else if (Array.isArray(turn.blocks) && turn.blocks.length) {
@@ -300,6 +312,78 @@ class SessionService {
       this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không đọc được typed output: ${err.message}` });
       return null;
     }
+  }
+
+  /**
+   * V0.4 Plan V2 (WP2/WP3): validate the provider's native-manager.output.v2 answer against this turn's system
+   * bindings and retrieval ledger. One correction turn in the same session when it is invalid; if that also fails
+   * the raw answers are kept, a readable failure is shown and NO plan is created (no silent repair, nothing dropped).
+   */
+  async processPlanV2(conv, turn, prompt) {
+    const scope = { siteId: turn.siteId, dataLanguage: turn.dataLanguage, conversationId: conv.id, prompt, prepared: turn.prepared || null };
+    let ctx = await this.manager.planV2ValidationContext(scope);
+    const attempts = [];
+    let text = turn.text;
+    let v = OV2.validate(text, ctx);
+    attempts.push({ ok: v.ok, issues: v.issues, raw: text.slice(0, 200000) });
+    if (!v.ok && !turn.cancelRequested) {
+      this.emit({ type: 'notice', conversationId: conv.id, level: 'info', message: 'Kết quả chưa đúng hợp đồng Plan V2 — yêu cầu Agent sửa một lần.' });
+      const offset = turn.text.length;
+      const sep = '\n\n---\n';
+      turn.text += sep;
+      this.emit({ type: 'message.delta', conversationId: conv.id, text: sep });
+      const correction = [
+        'Your previous manager-output block failed validation. Fix ONLY these problems and answer again with exactly one corrected ```manager-output block (same schema native-manager.output.v2, same records you evaluated; do not drop valid records, do not add records you did not read):',
+        issueLines(v.issues, 20),
+      ].join('\n');
+      const conn = await this.runtime(turn.provider);
+      const stop = await conn.prompt(turn.sessionId, correction);
+      if (stop !== 'cancelled' && !turn.cancelRequested) {
+        text = turn.text.slice(offset + sep.length);
+        ctx = await this.manager.planV2ValidationContext(scope);
+        v = OV2.validate(text, ctx);
+        attempts.push({ ok: v.ok, issues: v.issues, raw: text.slice(0, 200000), correction: true });
+      }
+    }
+    const ledgerStats = Object.fromEntries(Object.entries(ctx.ledger).map(([k, set]) => [k, set.size]));
+    if (!v.ok) {
+      const msg = `Không tạo Plan: câu trả lời của Agent chưa đúng hợp đồng Plan V2 sau ${attempts.length} lần. Câu trả lời gốc vẫn được lưu trong hội thoại.\n${issueLines(v.issues)}`;
+      turn.planV2 = { ok: false, attempts: attempts.map((a) => ({ ok: a.ok, issues: a.issues, correction: !!a.correction })), raw: attempts.map((a) => a.raw), ledger: ledgerStats,
+        blocks: [{ type: 'warning', text: msg }] };
+      return;
+    }
+    if (v.envelope.kind !== 'decision') {
+      turn.planV2 = { ok: true, kind: 'analysis', attempts: attempts.length, ledger: ledgerStats, blocks: [{ type: 'text', text: v.envelope.summary }] };
+      return;
+    }
+    const warnings = v.issues.filter((i) => i.level === 'warning');
+    const created = this.manager.createPlanV2(v.envelope, { ctx, conversationId: conv.id, provider: turn.provider, attempts, warnings, continuePlanId: conv.planV2Continue || null });
+    if (!created.record) {
+      turn.planV2 = { ok: false, attempts: attempts.length, blocks: [{ type: 'warning', text: `Không gộp được lô tiếp theo vào Plan: \n${issueLines(created.issues)}` }] };
+      return;
+    }
+    conv.planV2Continue = null;
+    const rec = created.record;
+    let view = null;
+    try { view = await this.manager.planV2(rec.id, { refresh: true }); } catch { view = null; }
+    const groups = (view && view.view ? view.view.groups : rec.plan.groups).map((g) => ({ id: g.id, title: g.title, action: g.action, items: g.items.length, coverage: g.coverage ? g.coverage.text : null, next: g.coverage ? g.coverage.next : null }));
+    turn.planV2 = { ok: true, planId: rec.id, merged: created.merged, attempts: attempts.length, ledger: ledgerStats, warnings: warnings.length,
+      blocks: [{ type: 'plan_v2', plan_ref: rec.id, title: rec.plan.title, summary: v.envelope.summary, revision: rec.revision, batches: rec.batches, merged: created.merged, groups, attempts: attempts.length }] };
+    this.emit({ type: 'plan_v2.created', conversationId: conv.id, planId: rec.id, merged: created.merged });
+  }
+
+  /** Continue a Plan V2 group from the next page the ledger knows (same conversation, merged into the same plan). */
+  async continuePlanV2({ siteId, dataLanguage, provider, conversationId, planId, groupId }) {
+    const view = await this.manager.planV2(planId);
+    const g = view.view.groups.find((x) => x.id === groupId);
+    if (!g) throw tagged('unsupported', 'Nhóm không tồn tại.');
+    const conv = this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, conversationId);
+    if (!conv) throw tagged('unsupported', 'Hội thoại không tồn tại trong phạm vi này.');
+    conv.planV2Continue = planId;
+    this.conversations.save(conv);
+    const next = g.coverage && g.coverage.next ? JSON.stringify(g.coverage.next) : 'the next unread page';
+    const text = `Tiếp tục nhóm "${g.title}" (key ${g.key || g.id}, action ${g.action}, population ${g.population}): đọc ${next} và đánh giá tối đa 100 bản ghi tiếp theo. Trả lời bằng một manager-output v2 với cùng group key; chỉ đưa các bản ghi mới đọc.`;
+    return this.send({ siteId, dataLanguage, provider, conversationId, text });
   }
 
   answerLocally(conv, turn, plan, stopReason) {
@@ -367,7 +451,9 @@ class SessionService {
     fs.mkdirSync(cwd, { recursive: true });
     await syncSkills({ discoveryUrl: this.seo.client.discoveryUrl, workspaceDir: cwd, fetchImpl: this.fetch })
       .catch((err) => this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không đồng bộ được skill package: ${err.message}` }));
-    const mcpServers = [this.seo.client.mcpServerEntry(turn.siteId, turn.dataLanguage)];
+    // V0.4: every MCP read of this conversation is recorded in the server ledger under this key (D-85).
+    const mcpServers = [this.seo.client.mcpServerEntry(turn.siteId, turn.dataLanguage, ledgerKeyOf(conv.id))];
+    turn.prepared = plan.context && plan.context.prepared ? plan.context.prepared : null;
     turn.sessionId = await this.ensureSession(conn, conv, { cwd, mcpServers });
     if (turn.cancelRequested) return 'cancelled';
     turn.providerCalled = true;
@@ -383,7 +469,7 @@ class SessionService {
     if (this.manager && managerContext) {
       try { promptText = `${plan.text}
 
-${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.dataLanguage })}`; } catch (err) {
+${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.dataLanguage, conversationId: conv.id })}`; } catch (err) {
         this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không gắn được Manager context: ${err.message}` });
       }
     }

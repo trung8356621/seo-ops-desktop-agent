@@ -131,6 +131,20 @@ function PlanBlock({ block, onOpenPlan }) {
   );
 }
 
+function PlanV2Block({ block, onOpenPlan }) {
+  const groups = block.groups || [];
+  const items = groups.reduce((n, g) => n + (g.items || 0), 0);
+  return (
+    <BlockFrame block={{ ...block, title: block.title || 'Plan V2' }} actions={block.plan_ref && onOpenPlan ? <button className="link" onClick={() => onOpenPlan(block.plan_ref)}>Mở trong Plans →</button> : null}>
+      {block.summary && <p className="plan-goal">{block.summary}</p>}
+      <div className="plan-status"><span className="pill pill-plan-approved">Plan V2</span> · {groups.length} nhóm · {items} bản ghi{block.merged ? ` · đã gộp lô ${block.batches}` : ''} · chờ Manager duyệt</div>
+      <ol className="plan-steps">{groups.map((g) => (
+        <li key={g.id}><b>{g.title}</b> <span className="muted">· {g.items} bản ghi{g.coverage ? ` · ${g.coverage}` : ''}{g.next ? ' · còn trang kế tiếp' : ''}</span></li>
+      ))}</ol>
+    </BlockFrame>
+  );
+}
+
 function ReportBlock({ block, onOpenPlan }) {
   return (
     <section className="tb tb-report">
@@ -166,6 +180,7 @@ export const RENDERERS = Object.freeze({
   timeline: TimelineBlock,
   diff: DiffBlock,
   plan: PlanBlock,
+  plan_v2: PlanV2Block,
   unsupported: Fallback,
   invalid: Fallback,
 });

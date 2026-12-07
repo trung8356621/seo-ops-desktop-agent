@@ -7,6 +7,13 @@ const { PlanService, CORE_MODULE } = require('./core/plans/lifecycle');
 const { OP_NAMES } = require('./core/templates/ops');
 const { validateResponse, contractForAgents } = require('./core/output/typed-output');
 const { SkillRegistry } = require('./core/skills/skill-registry');
+const { PlanV2Service } = require('./core/plans/plan-v2');
+const OV2 = require('./core/output/output-v2');
+
+/** Ledger key of a conversation (server-side retrieval ledger, D-85). */
+const ledgerKeyOf = (conversationId) => `conv-${String(conversationId).replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 100)}`;
+const REF_RE = /\b(keyword|topic|article):([1-9]\d*)\b/g;
+const refsIn = (text) => [...new Set([...String(text || '').matchAll(REF_RE)].map((m) => `${m[1]}:${m[2]}`))];
 
 /**
  * Manager Workspace service (Electron-free). Wires the product adapter into the shared Core: dashboards and
@@ -40,7 +47,9 @@ class ManagerService {
       const templates = new TemplateRegistry({ adapter: this.adapter, store: new JsonStore(path.join(base, 'templates')) });
       const plans = new PlanService({ adapter: this.adapter, templates, store: new JsonStore(path.join(base, 'plans')), scope: () => this.scope() });
       const skills = this.adapter.skillProfile ? new SkillRegistry({ store: new JsonStore(path.join(base, 'skills')), profile: this.adapter.skillProfile }) : null;
-      this.cache.set(key, { templates, plans, skills });
+      // V0.4 Plan V2 records live in their own store; legacy plan.v1 records stay readable and untouched.
+      const plansV2 = new PlanV2Service({ store: new JsonStore(path.join(base, 'plans-v2')), adapter: this.adapter });
+      this.cache.set(key, { templates, plans, skills, plansV2 });
     }
     return this.cache.get(key);
   }
@@ -151,6 +160,104 @@ class ManagerService {
 
   normalizeBlocks(blocks) { return validateResponse(blocks).blocks; }
 
+  // ---- V0.4 Plan V2 ---------------------------------------------------------------------------------------
+  planV2Supported() { return typeof this.adapter.planV2Context === 'function'; }
+
+  /** Bindings + semantic catalog + this conversation's retrieval ledger, from the backend. */
+  async planV2Context({ siteId, dataLanguage, conversationId }) {
+    if (!this.planV2Supported()) return null;
+    return this.adapter.planV2Context({ siteId, dataLanguage, ledgerKey: conversationId ? ledgerKeyOf(conversationId) : null });
+  }
+
+  /**
+   * Validation context of a finished turn: system bindings (+ request.records for refs the user named), the
+   * server ledger of what the Agent actually read, plus refs delivered by Prepared Context and the user prompt.
+   */
+  async planV2ValidationContext({ siteId, dataLanguage, conversationId, prompt = '', prepared = null }) {
+    const c = await this.planV2Context({ siteId, dataLanguage, conversationId });
+    const ledger = { keyword: new Set(), topic: new Set(), article: new Set() };
+    const next = {};
+    const sources = {};
+    for (const [type, b] of Object.entries((c && c.ledger && c.ledger.types) || {})) {
+      if (!ledger[type]) continue;
+      (b.refs || []).forEach((r) => ledger[type].add(r));
+      if (b.next) next[type] = b.next;
+      sources[type] = b.sources || {};
+    }
+    const add = (refs, src) => refs.forEach((r) => { const t = r.split(':')[0]; if (ledger[t] && !ledger[t].has(r)) { ledger[t].add(r); sources[t] = { ...(sources[t] || {}), [src]: ((sources[t] || {})[src] || 0) + 1 }; } });
+    add(refsIn(prepared ? JSON.stringify(prepared) : ''), 'prepared_context');
+    const explicit = refsIn(prompt);
+    add(explicit, 'explicit_request');
+    const bindings = { ...((c && c.bindings) || {}) };
+    if (explicit.length) bindings['request.records'] = { label: 'Bản ghi được yêu cầu trong câu hỏi', item_type: null, total: explicit.length, source: 'prompt' };
+    return { site: `site:${siteId}`, dataLanguage, bindings, ledger, next, sources, semantic: (c && c.semantic) || null, ledgerReads: c && c.ledger ? c.ledger.reads : 0 };
+  }
+
+  /** A validated v2 decision becomes a Plan V2 record (draft); a continuation merges into its plan. */
+  createPlanV2(env, { ctx, conversationId, provider, attempts, warnings, continuePlanId = null }) {
+    const { plansV2 } = this.ctx();
+    if (continuePlanId) {
+      const merged = plansV2.mergeBatch(continuePlanId, env, { ctx });
+      if (merged.ok) return { record: merged.plan, merged: true, issues: merged.issues };
+      return { record: null, merged: false, issues: merged.issues };
+    }
+    const record = plansV2.create(env, { ctx, origin: { kind: 'agent', conversationId, provider }, attempts, warnings });
+    return { record, merged: false, issues: [] };
+  }
+
+  plansV2() { return this.ctx().plansV2.list(); }
+
+  async planV2(id, { refresh = false } = {}) {
+    const { plansV2 } = this.ctx();
+    const rec = plansV2.get(id);
+    if (refresh || !rec.hydration) {
+      try { await plansV2.hydrate(id); } catch (err) { return { ...plansV2.view(id), hydrationError: err.message }; }
+    }
+    return plansV2.view(id);
+  }
+
+  planV2Select(id, groupId, refs) { this.ctx().plansV2.setSelection(id, groupId, refs); return this.ctx().plansV2.view(id); }
+
+  async planV2Approve(id, groupId, { refs, hash } = {}) {
+    const { plansV2 } = this.ctx();
+    await plansV2.hydrate(id).catch(() => null); // impact revalidated right before execution
+    const r = await plansV2.approveGroup(id, groupId, { refs, hash });
+    return { ...plansV2.view(id), lastGroup: r.group };
+  }
+
+  planV2Reject(id, groupId, reason) { this.ctx().plansV2.rejectGroup(id, groupId, reason); return this.ctx().plansV2.view(id); }
+
+  async planV2Handoff(id, groupId) {
+    const { plansV2 } = this.ctx();
+    const r = await plansV2.handoffContentPlan(id, groupId);
+    return { ...plansV2.view(id), contentPlan: r.contentPlan, rejected: r.rejected };
+  }
+
+  async planV2StartQuickFix(id, groupId) {
+    const { plansV2 } = this.ctx();
+    const r = await plansV2.startQuickFix(id, groupId);
+    return { ...plansV2.view(id), quickFixRun: r.run };
+  }
+
+  planV2QuickFixStatus(runRef) { return this.adapter.planV2QuickFixStatus({ runRef }); }
+  planV2QuickFixRetry(runRef) { return this.adapter.planV2QuickFixRetry({ runRef }); }
+  planV2QuickFixCancel(runRef) { return this.adapter.planV2QuickFixCancel({ runRef }); }
+
+  /** Business-decision contract for the provider (Plan V2) with this turn's bindings and semantic catalog. */
+  planV2Contract(c) {
+    const bindings = (c && c.bindings) || {};
+    const sem = c && c.semantic;
+    const ledgerTypes = (c && c.ledger && c.ledger.types) || {};
+    const read = Object.entries(ledgerTypes).map(([t, b]) => `${t} ${b.count}${b.next ? ` (next: ${JSON.stringify(b.next)})` : ''}`).join(', ');
+    return [
+      'BUSINESS DECISIONS (judgement, prioritisation, recommendations, investigations about keywords, topics or articles) use Plan V2, not the legacy plan block:',
+      OV2.providerContract(bindings),
+      sem ? `SEMANTIC STRUCTURE (existing Keyword Groups and Topics of this website — reference them as keyword_group:<id> / topic:<id> in keyword.assign_group / keyword.assign_topic; groups ${sem.groups_total}, topics ${sem.topics_total}, largest ${sem.limit} listed):\n${JSON.stringify({ groups: sem.groups.map((g) => [g.ref, g.name, g.size]), topics: sem.topics.map((t) => [t.ref, t.name, t.size]) })}` : '',
+      read ? `ALREADY READ IN THIS CONVERSATION (system ledger): ${read}. Continue from the next page instead of re-reading.` : '',
+      'Read the records with the SEO-OPS tools before judging them (records you did not read cannot be placed). Large populations: evaluate in pages of up to 100 records per answer; say in notes what remains.',
+    ].filter(Boolean).join('\n');
+  }
+
   /** Manager context for the native agent: output contract, active templates, data catalog, write contracts. */
   /**
    * Current values of the site's scalar and distribution bindings (real backend data, read through the adapter;
@@ -175,10 +282,13 @@ class ManagerService {
     return { status: 'ok', resource: `${this.adapter.resourceType}:${siteId}`, data_language: dataLanguage, read_at: new Date().toISOString(), values: Object.fromEntries(entries) };
   }
 
-  async agentContext({ siteId, dataLanguage }) {
+  async agentContext({ siteId, dataLanguage, conversationId = null }) {
     const { templates, plans } = this.ctx();
     const v = this.adapter.view();
-    const snapshot = await this.dataSnapshot({ siteId, dataLanguage }).catch((err) => ({ status: 'error', reason: err.message, values: {} }));
+    const [snapshot, v2] = await Promise.all([
+      this.dataSnapshot({ siteId, dataLanguage }).catch((err) => ({ status: 'error', reason: err.message, values: {} })),
+      this.planV2Context({ siteId, dataLanguage, conversationId }).catch(() => null),
+    ]);
     const payload = {
       product: this.adapter.id,
       manager_scope: { resource_type: this.adapter.resourceType, current: `${this.adapter.resourceType}:${siteId}`, data_language: dataLanguage, resources: (v.resources || []).map((r) => ({ ref: r.ref, label: r.label })) },
@@ -194,9 +304,13 @@ class ManagerService {
       '- Answer with typed output when you present numbers, lists, comparisons or plans (fenced ```manager-output JSON, contract below). Plain prose is fine around it.',
       '- Reports: prefer the active template of the matching report (`templates[].definition`) and present its fields; numbers must come from SEO-OPS data, not estimates. `current_data.values` holds live values of this website and data language keyed by binding id; set `source` {kind:"binding", ref:"<binding id>"} on blocks built from them. A value with a status (unavailable/not_synced) is a gap: say so, never fill it in.',
       '- To change a template (add/remove a field, columns, chart type, order, bindings) output a `plan` block with one step: module "core.templates", operation "template.update", target {type:"template", id:"template:<id>"}, payload {ops:[...]} using `template_ops` and only bindings from `data_bindings`. Use `compute` {op: percent|ratio|difference|sum, args:[field ids or binding ids]} for derived values. If the data does not exist in `data_bindings`, say it is a capability gap; never invent a binding or a number.',
-      '- Decision policy (Plan-first): a simple deterministic read (a count, a list, a status) is answered directly with typed output — no plan. An investigation (why, what to improve, what to do next) ends with a `plan` block (or an explicit "no action needed" with evidence); never act directly. Before proposing work on an article or keyword, check earlier decisions in the data (Content Plan history, Quarantine, existing Content Project items) and do not propose objects that are quarantined, reserved by an active Content Plan or already in planning work.',
+      '- Decision policy (Plan-first): a simple deterministic read (a count, a list, a status) is answered directly with typed output — no plan. An investigation (why, what to improve, what to do next, which records to keep/exclude/rewrite) ends with a decision — Plan V2 (manager-output v2, kind "decision") when the Plan V2 contract is supplied below, otherwise a `plan` block — or an explicit "no action needed" with evidence; never act directly. Before proposing work on an article or keyword, check earlier decisions in the data (Content Plan history, Quarantine, existing Content Project items) and do not propose objects that are quarantined, reserved by an active Content Plan or already in planning work.',
       '- Content Plans, Quarantine, the Internal Link Pool and Skills are managed in their own Desktop screens through explicit Manager actions; in chat, recommend them instead of simulating them.',
-      '- Any change to business data (keywords, topics, internal links, articles, content projects) is a `plan` block using `write_contracts` (typed targets like "article:123", "keyword:45", "site:5"). Plans are previews: nothing is executed now. A content_project step must be the last step (outside rollback).',
+      ...(v2 ? [
+        '- Business decisions about keywords, topics and articles (what to keep, limit, exclude, regroup, fix, rewrite, quarantine, link) are answered with ONE ```manager-output block in schema native-manager.output.v2 (contract at the end). The legacy `plan` block is only for template changes (core.templates).',
+      ] : [
+        '- Any change to business data (keywords, topics, internal links, articles, content projects) is a `plan` block using `write_contracts` (typed targets like "article:123", "keyword:45", "site:5"). Plans are previews: nothing is executed now. A content_project step must be the last step (outside rollback).',
+      ]),
       '- Every plan `scope` is the website: {resource_type: manager_scope.resource_type value, resource_ids:[manager_scope.current], data_language}. A template is a step target, never the scope.',
       '- This conversation is scoped to manager_scope.current only. If the user asks about another website, do not read or plan for it here: tell them to switch the website picker to that website (a new conversation opens in its scope).',
       '- Each step `payload` must match its contract `payload` JSON Schema exactly (field names, enum values, required keys; no extra keys). If a needed field does not exist in the schema, leave it out and say so in `rationale`.',
@@ -204,8 +318,9 @@ class ManagerService {
       '<manager_context>',
       JSON.stringify(payload),
       '</manager_context>',
+      ...(v2 ? ['<plan_v2_contract>', this.planV2Contract(v2), '</plan_v2_contract>'] : []),
     ].join('\n');
   }
 }
 
-module.exports = { ManagerService };
+module.exports = { ManagerService, ledgerKeyOf, refsIn };

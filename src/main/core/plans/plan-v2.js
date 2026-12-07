@@ -1,0 +1,310 @@
+'use strict';
+
+/**
+ * Plan V2 store and lifecycle (V0.4 WP2/WP3/WP5) — `native-manager.output.v2` plans.
+ *
+ * Plan → Work Groups → Items. Records live in their own store (`plans-v2/`), so legacy plan.v1 records are kept
+ * untouched and stay readable (no migration). Nothing here executes business changes by itself: approval of a group
+ * is routed by the system registry (output-v2 ACTIONS[].route) through the product adapter, which revalidates on the
+ * backend. Each group keeps its own approval state (partial approval = only the selected refs).
+ */
+
+const crypto = require('node:crypto');
+const C = require('../output/output-v2');
+
+const GROUP_STATUSES = ['pending', 'approved', 'rejected', 'applying', 'applied', 'partially_applied', 'failed', 'handed_off', 'decision_recorded'];
+const newId = () => `plan2_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+const hashOf = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 20);
+const err = (kind, message) => Object.assign(new Error(message), { kind });
+const APPLY_BATCH = 100; // O7 technical batch (not a group capacity limit)
+const OK_STATES = new Set(['applied', 'unchanged', 'recorded']);
+const TREATMENT = { 'article.rewrite': 'rewrite', 'article.full_rewrite': 'full_rewrite', 'keyword.new_article': 'new' };
+
+/** Explicit Content Plan candidate from an approved item: exact ref + preserved proposal (O5). */
+function explicitCandidate(action, it) {
+  const p = it.proposed || {};
+  const { urgency, ...proposal } = p;
+  return { ref: it.ref, treatment: TREATMENT[action], urgency: urgency || null, reason: it.reason || '', proposal };
+}
+
+/** Ledger (Set maps) <-> JSON arrays for storage. */
+const ledgerToJson = (l) => Object.fromEntries(Object.entries(l || {}).map(([k, v]) => [k, [...(v || [])]]));
+const ledgerFromJson = (j) => Object.fromEntries(Object.entries(j || {}).map(([k, v]) => [k, new Set(v || [])]));
+
+function refsOfPlan(plan) {
+  const out = new Set();
+  for (const g of plan.groups || []) for (const it of g.items || []) {
+    out.add(it.ref);
+    if (it.proposed) for (const k of ['duplicate_of', 'topic_ref', 'group_ref', 'into_ref']) if (it.proposed[k]) out.add(it.proposed[k]);
+  }
+  return [...out];
+}
+
+class PlanV2Service {
+  /** @param {{store, adapter?, now?: () => Date}} deps */
+  constructor({ store, adapter = null, now = () => new Date() }) {
+    this.store = store;
+    this.adapter = adapter;
+    this.now = now;
+  }
+
+  list() {
+    return this.store.ids().map((id) => this.store.load(id)).filter(Boolean)
+      .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+      .map((p) => ({
+        id: p.id, format: 'v2', title: p.plan.title, status: p.status, revision: p.revision,
+        groups: p.plan.groups.length, items: p.plan.groups.reduce((n, g) => n + g.items.length, 0),
+        updatedAt: p.updatedAt, origin: p.origin,
+      }));
+  }
+
+  get(id) {
+    const p = this.store.load(id);
+    if (!p) throw err('not_found', 'Plan not found');
+    return p;
+  }
+
+  /**
+   * Stores a VALIDATED v2 decision. Invalid answers never become plans (the caller shows them as text + issues).
+   * @param env validated envelope (kind decision)
+   * @param ctx validation context (site, dataLanguage, bindings, ledger Sets, next)
+   */
+  create(env, { ctx, origin = {}, attempts = [], warnings = [] }) {
+    if (!env || env.kind !== 'decision' || !env.plan) throw err('invalid', 'Only a validated decision with a plan can be stored.');
+    const now = this.now().toISOString();
+    const id = newId();
+    const groups = {};
+    for (const g of env.plan.groups) groups[g.id] = { status: 'pending', selected: g.items.map((i) => i.ref), result: null, at: null };
+    const record = {
+      id, format: 'v2', schema: C.OUTPUT_SCHEMA, status: 'draft', revision: 1,
+      summary: env.summary, notes: env.notes || [], blocks: env.blocks || [],
+      plan: env.plan, hash: hashOf(env.plan),
+      ctx: { site: ctx.site, dataLanguage: ctx.dataLanguage, bindings: ctx.bindings || {}, ledger: ledgerToJson(ctx.ledger), next: ctx.next || {} },
+      hydration: null, groups, batches: 1,
+      validation: { ok: true, warnings, attempts: attempts.map((a) => ({ ok: a.ok, issues: a.issues })) },
+      origin: { kind: origin.kind || 'agent', conversationId: origin.conversationId || null, provider: origin.provider || null, site: ctx.site, dataLanguage: ctx.dataLanguage },
+      createdAt: now, updatedAt: now,
+      history: [{ at: now, event: 'drafted', by: origin.kind || 'agent', revision: 1, attempts: attempts.length }],
+    };
+    this.store.save(id, record);
+    return record;
+  }
+
+  ctxOf(rec) {
+    return { site: rec.ctx.site, dataLanguage: rec.ctx.dataLanguage, bindings: rec.ctx.bindings, ledger: ledgerFromJson(rec.ctx.ledger), next: rec.ctx.next || {} };
+  }
+
+  /** Continuation batch (same plan): merged by group key + ref; conflicts are reported, never resolved silently. */
+  mergeBatch(id, env, { ctx }) {
+    const rec = this.get(id);
+    const base = { schema: C.OUTPUT_SCHEMA, kind: 'decision', scope: { site: rec.ctx.site, data_language: rec.ctx.dataLanguage }, summary: rec.summary, plan: rec.plan };
+    const m = C.mergeBatches([base, env]);
+    if (m.issues.some((i) => i.level === 'error')) return { ok: false, issues: m.issues, plan: rec };
+    const now = this.now().toISOString();
+    const prevLedger = rec.ctx.ledger;
+    const nextLedger = ledgerToJson(ctx.ledger);
+    for (const k of Object.keys(nextLedger)) nextLedger[k] = [...new Set([...(prevLedger[k] || []), ...nextLedger[k]])];
+    rec.plan = m.envelope.plan;
+    rec.hash = hashOf(rec.plan);
+    rec.revision += 1;
+    rec.batches += 1;
+    rec.ctx = { ...rec.ctx, ledger: nextLedger, next: ctx.next || {}, bindings: { ...rec.ctx.bindings, ...(ctx.bindings || {}) } };
+    for (const g of rec.plan.groups) {
+      const st = rec.groups[g.id] || (rec.groups[g.id] = { status: 'pending', selected: [], result: null, at: null });
+      if (st.status === 'pending') st.selected = g.items.map((i) => i.ref);
+    }
+    rec.updatedAt = now;
+    rec.history.push({ at: now, event: 'batch_merged', batch: rec.batches, revision: rec.revision, items: rec.plan.groups.reduce((n, g) => n + g.items.length, 0) });
+    this.store.save(id, rec);
+    return { ok: true, issues: m.issues, plan: rec };
+  }
+
+  /** System hydration snapshot (originals, impact, index) from the backend. Refreshed before approval. */
+  async hydrate(id) {
+    const rec = this.get(id);
+    if (!this.adapter || typeof this.adapter.planV2Hydrate !== 'function') return rec;
+    const refs = refsOfPlan(rec.plan);
+    const h = await this.adapter.planV2Hydrate({ siteId: rec.ctx.site, dataLanguage: rec.ctx.dataLanguage, refs });
+    rec.hydration = { at: this.now().toISOString(), records: h.records || {}, unavailable: h.unavailable || [] };
+    this.store.save(id, rec);
+    return rec;
+  }
+
+  /** The plan as the UI shows it: hydrated items, system coverage, index hints. Pure view; changes nothing. */
+  view(id) {
+    const rec = this.get(id);
+    const records = (rec.hydration && rec.hydration.records) || {};
+    const h = C.hydrate({ plan: rec.plan }, {
+      lookup: (ref) => (records[ref] ? records[ref].original || null : null),
+      impact: (ref) => (records[ref] ? records[ref].impact || null : null),
+      now: this.now(),
+    }, this.ctxOf(rec));
+    return { ...rec, view: h.plan, hydrationIssues: rec.hydration ? h.issues : [] };
+  }
+
+  setSelection(id, groupId, refs) {
+    const rec = this.get(id);
+    const g = rec.plan.groups.find((x) => x.id === groupId);
+    const st = rec.groups[groupId];
+    if (!g || !st) throw err('not_found', 'Group not found');
+    if (st.status !== 'pending') throw err('invalid', 'Group already decided.');
+    const valid = new Set(g.items.map((i) => i.ref));
+    st.selected = [...new Set((refs || []).filter((r) => valid.has(r)))];
+    rec.updatedAt = this.now().toISOString();
+    this.store.save(id, rec);
+    return rec;
+  }
+
+  /**
+   * Approve one group with the selected refs (partial approval). Routed by the registry:
+   *  - backend routes (enrich, exclusion, membership, quarantine, link pool) → adapter.planV2Apply (revalidates);
+   *  - content_plan_* → returned as a handoff for the Content Plan workflow (explicit candidates / parameters);
+   *  - quick_fix → approval stores the selection; execution is started explicitly (WP9);
+   *  - decision-only routes are recorded.
+   */
+  async approveGroup(id, groupId, { refs, hash, by = 'manager' } = {}) {
+    const rec = this.get(id);
+    if (hash && hash !== rec.hash) throw err('conflict', 'The plan changed after it was shown; review the current revision.');
+    const g = rec.plan.groups.find((x) => x.id === groupId);
+    const st = rec.groups[groupId];
+    if (!g || !st) throw err('not_found', 'Group not found');
+    if (!['pending', 'failed'].includes(st.status)) throw err('invalid', `Group already ${st.status}.`);
+    const a = g.action ? C.ACTIONS[g.action] : null;
+    const chosen = new Set(refs || st.selected);
+    const items = g.items.filter((i) => chosen.has(i.ref));
+    if (a && a.level === 'item' && items.length === 0) throw err('invalid', 'Select at least one record.');
+    const now = this.now().toISOString();
+    st.selected = items.map((i) => i.ref);
+    st.at = now;
+    let result = null;
+    const route = a ? a.route : 'decision';
+    if (!a) { st.status = 'decision_recorded'; result = { route: 'capability_required' }; }
+    else if (route === 'content_plan_explicit') {
+      // O5: the exact approved records go to Content Plan (backend revalidates, reports rejections, never substitutes).
+      st.status = 'approved';
+      result = { route, handoff: { mode: 'explicit', candidates: items.map((i) => explicitCandidate(g.action, i)) } };
+    } else if (route === 'content_plan_parameters') {
+      st.status = 'approved';
+      result = { route, handoff: { mode: 'parameters', parameters: g.parameters || {} } };
+    } else if (route === 'quick_fix') {
+      // Approval stores the selection; the Manager starts the batch explicitly (startQuickFix).
+      st.status = 'approved';
+      result = { route, quickFix: items.map((i) => ({ ref: i.ref, fixes: (i.proposed && i.proposed.fixes) || [], meta: (i.proposed && i.proposed.meta) || null })) };
+      result.apply = await this.applyRemote(rec, g, items); // decision + enrichment (O6)
+    } else if (route === 'content_plan_hint' || route === 'topic_merge') {
+      st.status = 'decision_recorded';
+      result = { route, note: route === 'topic_merge' ? 'Quyết định đã ghi; gộp chủ đề thực hiện thủ công.' : 'Gợi ý cho Content Plan · Bài mới.' };
+      result.apply = await this.applyRemote(rec, g, items);
+    } else if (g.item_type === 'none') {
+      st.status = 'decision_recorded';
+      result = { route, note: 'Workflow-level action: open the workflow to continue.' };
+    } else {
+      st.status = 'applying';
+      this.store.save(id, rec);
+      result = { route, apply: await this.applyRemote(rec, g, items) };
+      const r = result.apply;
+      st.status = r.failed === 0 ? 'applied' : (r.applied > 0 ? 'partially_applied' : 'failed');
+    }
+    st.result = result;
+    rec.status = this.planStatus(rec);
+    rec.updatedAt = this.now().toISOString();
+    rec.history.push({ at: rec.updatedAt, event: 'group_approved', by, group: groupId, action: g.action, items: items.length, status: st.status });
+    this.store.save(id, rec);
+    return { plan: rec, group: st };
+  }
+
+  /** Backend apply in technical batches of 100 (O7); every item is revalidated server-side. */
+  async applyRemote(rec, g, items) {
+    if (!this.adapter || typeof this.adapter.planV2Apply !== 'function') return { applied: 0, failed: items.length, results: items.map((i) => ({ ref: i.ref, state: 'failed', reason: 'adapter_unavailable' })) };
+    const results = [];
+    for (let i = 0; i < items.length; i += APPLY_BATCH) {
+      const chunk = items.slice(i, i + APPLY_BATCH);
+      try {
+        const res = await this.adapter.planV2Apply({
+          siteId: rec.ctx.site, dataLanguage: rec.ctx.dataLanguage, planRef: rec.id, groupKey: g.key || g.id, revision: rec.revision, action: g.action,
+          items: chunk.map((it) => ({ ref: it.ref, relevance: it.relevance || null, priority: it.priority || null, proposed: it.proposed || {}, enrichment: it.enrichment || null, reason: it.reason })),
+        });
+        results.push(...(res.results || []));
+      } catch (e) {
+        results.push(...chunk.map((it) => ({ ref: it.ref, state: 'failed', reason: e.message })));
+      }
+    }
+    const ok = (x) => OK_STATES.has(x.state);
+    return { applied: results.filter(ok).length, failed: results.filter((x) => !ok(x)).length, results };
+  }
+
+  /** Approved Content Plan group → one explicit-candidate Content Plan (Steps 1–4 unchanged). */
+  async handoffContentPlan(id, groupId, { title = null } = {}) {
+    const rec = this.get(id);
+    const st = rec.groups[groupId];
+    const g = rec.plan.groups.find((x) => x.id === groupId);
+    if (!g || !st) throw err('not_found', 'Group not found');
+    if (st.status !== 'approved' || !st.result || !st.result.handoff) throw err('invalid', 'Approve the group first.');
+    if (!this.adapter || typeof this.adapter.planV2ContentPlan !== 'function') throw err('unavailable', 'Content Plan is not available in this workspace.');
+    const h = st.result.handoff;
+    const res = await this.adapter.planV2ContentPlan({
+      siteId: rec.ctx.site, dataLanguage: rec.ctx.dataLanguage, title: title || g.title,
+      ...(h.mode === 'explicit' ? { candidates: h.candidates } : h.parameters),
+      origin: { plan_v2: rec.id, group: g.key || g.id }, conversationRef: rec.origin.conversationId,
+    });
+    const plan = res.plan || null;
+    const accepted = plan ? (plan.items || []).map((i) => i.ref) : [];
+    const rejected = res.rejected || [];
+    // O6: enrichment for the records that went into the Content Plan (excluded/rejected ones are not enriched).
+    const enrich = h.mode === 'explicit' && accepted.length ? await this.applyRemote(rec, g, g.items.filter((i) => accepted.includes(i.ref))) : null;
+    this.recordHandoff(id, groupId, { ref: plan ? plan.plan_ref : null, accepted, rejected, enrichment: enrich ? { applied: enrich.applied, failed: enrich.failed } : null, error: res.error || null });
+    return { plan: this.get(id), contentPlan: plan, rejected };
+  }
+
+  /** Approved Quick Fix group → explicit start of a controlled batch (no automatic execution). */
+  async startQuickFix(id, groupId) {
+    const rec = this.get(id);
+    const st = rec.groups[groupId];
+    const g = rec.plan.groups.find((x) => x.id === groupId);
+    if (!g || !st) throw err('not_found', 'Group not found');
+    if (st.status !== 'approved' || !st.result || !st.result.quickFix) throw err('invalid', 'Approve the Quick Fix group first.');
+    if (!this.adapter || typeof this.adapter.planV2QuickFixStart !== 'function') throw err('unavailable', 'Quick Fix is not available in this workspace.');
+    const res = await this.adapter.planV2QuickFixStart({ siteId: rec.ctx.site, planRef: rec.id, groupKey: g.key || g.id, items: st.result.quickFix });
+    this.recordHandoff(id, groupId, { ref: res.run ? res.run.run_ref : null, accepted: (res.items || []).filter((i) => i.state === 'queued').map((i) => `${i.ref}/${i.operation}`),
+      rejected: (res.items || []).filter((i) => i.state === 'blocked').map((i) => ({ ref: `${i.ref}/${i.operation}`, reason: i.error_code })), quickFixRun: res.run || null });
+    return { plan: this.get(id), run: res };
+  }
+
+  /** Records the Content Plan / Quick Fix outcome of a handed-off group (accepted/rejected refs, run id). */
+  recordHandoff(id, groupId, outcome) {
+    const rec = this.get(id);
+    const st = rec.groups[groupId];
+    if (!st) throw err('not_found', 'Group not found');
+    st.status = 'handed_off';
+    st.result = { ...(st.result || {}), outcome };
+    rec.status = this.planStatus(rec);
+    rec.updatedAt = this.now().toISOString();
+    rec.history.push({ at: rec.updatedAt, event: 'handed_off', group: groupId, outcome: { accepted: (outcome.accepted || []).length, rejected: (outcome.rejected || []).length, ref: outcome.ref || null } });
+    this.store.save(id, rec);
+    return rec;
+  }
+
+  rejectGroup(id, groupId, reason = '', by = 'manager') {
+    const rec = this.get(id);
+    const st = rec.groups[groupId];
+    if (!st) throw err('not_found', 'Group not found');
+    if (st.status !== 'pending') throw err('invalid', `Group already ${st.status}.`);
+    st.status = 'rejected';
+    st.at = this.now().toISOString();
+    rec.status = this.planStatus(rec);
+    rec.updatedAt = st.at;
+    rec.history.push({ at: st.at, event: 'group_rejected', by, group: groupId, reason: String(reason).slice(0, 500) });
+    this.store.save(id, rec);
+    return rec;
+  }
+
+  planStatus(rec) {
+    const s = Object.values(rec.groups).map((g) => g.status);
+    if (s.every((x) => x === 'pending')) return 'draft';
+    if (s.every((x) => x === 'rejected')) return 'rejected';
+    if (s.some((x) => x === 'pending')) return 'partially_decided';
+    return 'decided';
+  }
+}
+
+module.exports = { PlanV2Service, GROUP_STATUSES, refsOfPlan, ledgerToJson, ledgerFromJson, explicitCandidate, APPLY_BATCH };

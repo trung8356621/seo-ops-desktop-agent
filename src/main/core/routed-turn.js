@@ -152,6 +152,11 @@ function routingTrace(route, { elapsedMs = null, error = null } = {}) {
 // Manager workspace objects (plan, template, proposal, version): the provider prepares these as typed drafts.
 const MANAGER_INTENT = /(^|[^\p{L}])(plans?|kế hoạch|templates?|mẫu|đề xuất|proposals?|propose|phiên bản|versions?|rollback)(?=$|[^\p{L}])/iu;
 
+// V0.4 WP1: judgement / decision questions ("which keywords should be excluded", "which articles deserve rewriting",
+// "how should this site improve"). Mirrors the backend BusinessCapabilityRegistry::DECISION_INTENT so a decision is
+// never rendered as a raw list, even when an older backend still answers presentation "render".
+const DECISION_INTENT = /(^|[^\p{L}])(nên|có nên|đáng|xứng đáng|cần (loại|giữ|gộp|viết lại|xử lý|sửa|cải thiện|tối ưu)|giữ hay|loại hay|cải thiện|should|deserves?|worth|improve|which\s+\w+\s+(to|needs?))(?=$|[^\p{L}])/iu;
+
 /**
  * B-46: requests the router cannot answer itself but a native provider can prepare: change requests (Read
  * Mode), router outcomes `unsupported` / `not_answerable`, and manager workspace intents. With a usable
@@ -164,13 +169,15 @@ function needsProvider(route, prompt, readMode) {
   const status = route && route.context && route.context.status;
   if (outcome === 'unsupported' || status === 'not_answerable') return 'router_unsupported';
   if (MANAGER_INTENT.test(String(prompt || ''))) return 'manager_intent';
+  if (DECISION_INTENT.test(String(prompt || ''))) return 'decision_intent';
   return null;
 }
 
 function managerPrompt(route, prompt, product, readMode, reason) {
   const hasContext = route && route.context && (route.context.direct_response || route.context.evidence);
   const base = hasContext ? contextPrompt(route, prompt, product, readMode) : { text: degradedPrompt(prompt, product, readMode), fit: null };
-  const what = reason === 'manager_intent' ? 'a workspace request (plan, template, proposal or version)' : 'a request it does not answer itself';
+  const what = reason === 'manager_intent' ? 'a workspace request (plan, template, proposal or version)'
+    : reason === 'decision_intent' ? 'a business decision question that needs your judgement' : 'a request it does not answer itself';
   const line = `${product.label} routed this as ${what}. Handle it yourself: read what you need with the read-only tools and, when the user asks for a plan, template or proposed change, return it as the typed draft described in the manager context. Nothing is applied until a person approves it; never say a change was made.`;
   return { text: `${line}\n\n${base.text}`, fit: base.fit };
 }
@@ -190,7 +197,12 @@ function planRoutedTurn(route, prompt, { product = GENERIC_PRODUCT, labels = {},
   const rendered = renderRoute(route, labels);
   const noticeBlocks = readMode && readMode.notice ? [{ type: 'warning', text: readMode.notice }] : [];
   const asRender = () => ({ mode: 'render', text: withNotice(rendered.markdown), blocks: [...noticeBlocks, ...rendered.blocks], refs: rendered.refs, readMode, context: null });
-  if (presentation === 'render' && rendered.blocks.length) return asRender();
+  const decision = DECISION_INTENT.test(String(prompt || ''));
+  if (presentation === 'render' && rendered.blocks.length && !(decision && providerAvailable)) return asRender();
+  if (decision && providerAvailable && policy !== 'provider_with_context') {
+    const built = managerPrompt(route, prompt, product, readMode, 'decision_intent');
+    return { mode: 'provider', text: built.text, readMode, context: built.fit, fallback: rendered.blocks.length ? { text: withNotice(rendered.markdown), blocks: [...noticeBlocks, ...rendered.blocks], refs: rendered.refs } : null, escalated: 'decision_intent' };
+  }
   if (policy === 'answer_from_routing') {
     // D-39: a local answer to a change request always shows the backend's notice.
     if (rendered.hasData) return asRender();
@@ -393,6 +405,7 @@ function readModePrefix(readMode) {
 }
 
 module.exports = {
+  DECISION_INTENT,
   MAX_CONTEXT_BYTES,
   GENERIC_PRODUCT,
   routingHistory,

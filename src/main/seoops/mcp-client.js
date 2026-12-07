@@ -131,7 +131,7 @@ class SeoOpsMcpClient {
   }
 
   /** ACP HTTP MCP server entry for a session, pinned to one site, with native (dot-free) tool names. */
-  mcpServerEntry(siteId, dataLanguage) {
+  mcpServerEntry(siteId, dataLanguage, ledgerKey = null) {
     return {
       type: 'http',
       name: 'seo-ops',
@@ -142,6 +142,8 @@ class SeoOpsMcpClient {
         ...(dataLanguage ? [{ name: 'X-SEO-OPS-Data-Language', value: String(dataLanguage) }] : []),
         // B-08: native runtimes (agy) drop dotted tool names; ask SEO-OPS for the dot-free catalog only.
         { name: 'X-SEO-OPS-Tool-Names', value: 'native' },
+        // V0.4 Plan V2: server-side retrieval ledger of this conversation (refs delivered; D-85).
+        ...(ledgerKey ? [{ name: 'X-Native-Ledger', value: String(ledgerKey) }] : []),
       ],
     };
   }

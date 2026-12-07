@@ -180,6 +180,29 @@ test('B-46: with a usable provider, change requests, unsupported outcomes and ma
   assert.equal(planRoutedTurn({ provider_policy: 'answer_from_routing', context: { status: 'guidance', message: 'x' } }, 'mẫuxyz', P).mode, 'local');
 });
 
+test('V0.4 WP1: decision questions reach the provider even when the backend says render; plain reads still render', () => {
+  const P = { ...OPTS, providerAvailable: true };
+  const renderRoute = { ...ROUTE_WITH_CONTEXT, presentation: { mode: 'render', reason: 'plain_read' } };
+  for (const q of [
+    'Những từ khóa lệch chủ đề nào nên loại khỏi danh sách cân nhắc?', // Q2
+    'Những bài viết hiện có nào đáng được viết lại?', // Q3
+    'Website này nên cải thiện SEO tổng thể như thế nào?', // Q1
+    'Which keywords should be excluded?', 'Which articles deserve rewriting?', 'How should this website improve SEO?',
+  ]) {
+    const r = planRoutedTurn(renderRoute, q, P);
+    assert.equal(r.mode, 'provider', q);
+  }
+  for (const q of ['Có bao nhiêu từ khóa chưa thuộc nhóm?', 'How many keywords are unassigned?', 'List articles with low SEO scores.']) {
+    const r = planRoutedTurn(renderRoute, q, P);
+    assert.equal(r.mode, 'render', q);
+  }
+  // answer_from_routing + decision → provider with the decision reason
+  const local = planRoutedTurn({ provider_policy: 'answer_from_routing', context: { status: 'guidance', message: 'x' } }, 'Which keywords should be excluded?', P);
+  assert.equal(local.escalated, 'decision_intent');
+  // Without a provider nothing changes (no paid fallback): render stays render.
+  assert.equal(planRoutedTurn(renderRoute, 'Which keywords should be excluded?', OPTS).mode, 'render');
+});
+
 test('history keeps full assistant responses and structured recommendation references', () => {
   const long = `Mở đầu ${'x'.repeat(1500)}\n## Đề xuất 2: Cải thiện internal links`;
   const h = routingHistory([{ role: 'user', text: 'a' }, { role: 'assistant', text: long, refs: [{ ref: 'article:7' }] }, { role: 'user', text: 'c' }], 'c');
