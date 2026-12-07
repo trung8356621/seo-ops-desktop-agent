@@ -182,7 +182,8 @@ class ContentPlanning {
       const pool = await this.call('link-pool', 'list', 'GET', { site_id: siteId, status: 'waiting' });
       const waiting = (pool.items || []).filter((r) => r.status === 'waiting');
       const drafts = await this.call('seo-audit', 'drafts', 'GET', { site_id: siteId });
-      const rows = (drafts.rows || []).filter((r) => taskIds.includes(Number(r.id ?? r.task_id)));
+      // B-60: Improve items keep the existing body as writing input, so Embed Links cannot reach the generator.
+      const rows = (drafts.rows || []).filter((r) => taskIds.includes(Number(r.id ?? r.task_id)) && r.type !== 'improve');
       if (waiting.length && rows.length) {
         const skill = this.skills().forTask('internal-link-matching');
         const payload = { items: rows.map((r) => ({ item_ref: `task:${r.id ?? r.task_id}`, title: r.title || r.keyword, primary_keyword: r.keyword })), requirements: waiting.slice(0, 500).map((r) => ({ requirement_id: r.id, target_ref: r.target_ref, target_url: r.target_url, title: r.target_title, anchor_hint: r.anchor_hint })), skill: skillView(skill), output_template: skill.content.output_template };
