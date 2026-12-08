@@ -126,3 +126,33 @@ test('WP7: Manager GET query sends arrays as PHP arrays (refs[]=a&refs[]=b)', as
   assert.deepEqual(u.searchParams.getAll('refs[]'), ['topic:5', 'keyword:9']);
   assert.equal(u.searchParams.get('site_id'), '5');
 });
+
+test('WP8: remediation Plan per article treatment; parent waits; complete only when every rewritten article is synced', async () => {
+  const adapter = fakeAdapter();
+  const svc = svcOf(adapter);
+  const kw = svc.createModular(mixedEnv(), { ctx }).records.find((r) => r.module === 'keyword');
+  const rem = svc.createRemediation(kw.id, { sourceRef: 'keyword:1', from: 'May ba lô', to: 'May balo', treatments: [
+    { ref: 'article:20', treatment: 'full_rewrite', title: 'May ba lô giá rẻ', score: 61 },
+    { ref: 'article:21', treatment: 'minor', score: null },
+    { ref: 'article:22', treatment: 'keep' },
+  ] });
+  assert.equal(rem.module, 'article');
+  assert.deepEqual(rem.plan.groups.map((g) => g.action), ['article.rewrite', 'article.full_rewrite', 'article.keep']);
+  const full = rem.plan.groups.find((g) => g.action === 'article.full_rewrite').items[0];
+  assert.equal(full.proposed.primary_keyword, 'May balo');
+  assert.match(full.proposed.writing_direction, /ID và URL/);
+  assert.equal(svc.get(kw.id).dependencies[0].planId, rem.id, 'parent depends on the remediation');
+  assert.throws(() => svc.createRemediation(kw.id, { sourceRef: 'keyword:1', from: 'a', to: 'a', treatments: [{ ref: 'article:1', treatment: 'rewrite' }] }), /khác nhau/);
+
+  // full rewrite: approve (audit) → Content Plan handoff to the current month with remediation origin
+  await svc.hydrate(rem.id);
+  const gFull = rem.plan.groups.find((g) => g.action === 'article.full_rewrite').id;
+  await svc.approveGroup(rem.id, gFull, {});
+  await svc.handoffContentPlan(rem.id, gFull);
+  assert.equal(adapter.calls.contentPlan[0].origin.remediation, '1');
+  assert.notEqual(svc.list().find((p) => p.id === rem.id).workStatus, 'completed', 'handoff is not completion');
+  svc.refreshTracking(rem.id, [{ article_id: 20, state: 'ready_for_review' }]);
+  assert.equal(svc.get(rem.id).groups[gFull].result.outcome.tracking.complete, false);
+  svc.refreshTracking(rem.id, [{ article_id: 20, state: 'synced' }]);
+  assert.equal(svc.get(rem.id).groups[gFull].result.outcome.tracking.complete, true);
+});

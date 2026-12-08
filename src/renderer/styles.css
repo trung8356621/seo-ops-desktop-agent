@@ -360,3 +360,4 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .pv2-support { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .pv2-support .tag { margin: 0 4px 4px 0; display: inline-block; }
 .pv2-impact-full ul { margin: 4px 0; padding-left: 18px; }
+.pv2-remediation { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 8px; grid-column: 1 / -1; }

@@ -23,6 +23,18 @@ const OK_STATES = new Set(['applied', 'unchanged', 'recorded']);
 const TREATMENT = { 'article.rewrite': 'rewrite', 'article.full_rewrite': 'full_rewrite', 'keyword.new_article': 'new' };
 
 /** Explicit Content Plan candidate from an approved item: exact ref + preserved proposal (O5). */
+/** WP8 treatments → existing registry actions (Content Plan rewrite path keeps article ID and URL). */
+const REMEDIATION = {
+  minor: { action: 'article.rewrite', title: 'Chỉnh sửa nhẹ', direction: (to) => `Chỉ thay cách viết thành "${to}" và câu liên quan; giữ cấu trúc bài.`,
+    proposed: ({ from, to, note }) => ({ primary_keyword: to, description: `Chỉnh sửa nhẹ: thay "${from}" bằng "${to}" ở tiêu đề, mô tả và các câu liên quan; không viết lại cấu trúc.${note ? ' ' + String(note).slice(0, 300) : ''}`.slice(0, 1000), writing_direction: 'minor_edit: giữ nguyên cấu trúc, dàn ý và độ dài; chỉ chỉnh cụm từ và câu chứa cụm từ.', urgency: 3 }) },
+  rewrite: { action: 'article.rewrite', title: 'Viết lại', direction: (to) => `Viết lại bài theo cụm từ chuẩn "${to}".`,
+    proposed: ({ from, to, note }) => ({ primary_keyword: to, description: `Viết lại bài, dùng "${to}" thay cho "${from}".${note ? ' ' + String(note).slice(0, 300) : ''}`.slice(0, 1000), urgency: 2 }) },
+  full_rewrite: { action: 'article.full_rewrite', title: 'Viết lại toàn bộ (giữ ID và URL)', direction: (to) => `Viết lại toàn bộ với "${to}", giữ nguyên ID và URL bài.`,
+    proposed: ({ from, to, title, note }) => ({ title: title || to, primary_keyword: to, description: `Viết lại toàn bộ bài theo "${to}" (thay "${from}").${note ? ' ' + String(note).slice(0, 300) : ''}`.slice(0, 1000), writing_direction: 'Giữ nguyên ID và URL bài; không đổi slug.', urgency: 2 }) },
+  keep: { action: 'article.keep', title: 'Giữ nguyên', direction: () => 'Không thay đổi nội dung.', proposed: () => null },
+};
+const REMEDIATION_LABEL = { 'article.rewrite': 'sửa/viết lại', 'article.full_rewrite': 'viết lại toàn bộ', 'article.keep': 'giữ' };
+
 function explicitCandidate(action, it) {
   const p = it.proposed || {};
   const { urgency, ...proposal } = p;
@@ -365,7 +377,7 @@ class PlanV2Service {
     const res = await this.adapter.planV2ContentPlan({
       siteId: rec.ctx.site, dataLanguage: rec.ctx.dataLanguage, title: title || g.title,
       ...(h.mode === 'explicit' ? { candidates: h.candidates } : h.parameters),
-      origin: { plan_v2: rec.id, group: g.key || g.id }, conversationRef: rec.origin.conversationId,
+      origin: { plan_v2: rec.id, group: g.key || g.id, ...(rec.remediation ? { remediation: '1', month: 'current' } : {}) }, conversationRef: rec.origin.conversationId,
     });
     const plan = res.plan || null;
     const accepted = plan ? (plan.items || []).map((i) => i.ref) : [];
@@ -390,12 +402,73 @@ class PlanV2Service {
     return { plan: this.get(id), run: res };
   }
 
+  /**
+   * V0.5 WP8 — Keyword/Topic remediation (e.g. "May ba lô" → "May balo"). The Manager picks a treatment per affected
+   * article (keep / minor / rewrite / full_rewrite keeping ID and URL). Creates one Article module Plan linked to the
+   * parent (the parent waits for it as a dependency). Content goes through the existing Content Plan handoff into
+   * the current month's Content Project; the remediation is complete only when every rewritten article is approved
+   * and synced (tracking), never at handoff. No Keyword Merge, no URL change.
+   */
+  createRemediation(parentId, { sourceRef, from, to, treatments, by = 'manager' }) {
+    const parent = this.get(parentId);
+    const fromP = String(from || '').trim();
+    const toP = String(to || '').trim();
+    if (!fromP || !toP || fromP === toP) throw err('invalid', 'Cần cụm từ hiện tại và cụm từ chuẩn khác nhau.');
+    if (!/^(keyword|topic):[1-9]\d*$/.test(String(sourceRef || ''))) throw err('invalid', 'Nguồn phải là keyword hoặc topic.');
+    const list = (treatments || []).filter((t) => /^article:[1-9]\d*$/.test(String(t.ref || '')) && REMEDIATION[t.treatment]);
+    if (!list.length) throw err('invalid', 'Chọn cách xử lý cho ít nhất một bài.');
+    const groups = [];
+    for (const [key, def] of Object.entries(REMEDIATION)) {
+      const rows = list.filter((t) => t.treatment === key);
+      if (!rows.length) continue;
+      const items = rows.map((t) => {
+        const it = { ref: t.ref, relevance: 'direct', reason: `Chuẩn hoá "${fromP}" → "${toP}"${t.note ? `: ${String(t.note).slice(0, 300)}` : ''}`, ...(t.score !== undefined && t.score !== null ? { evidence: [`seo_score:${t.score}`] } : {}) };
+        const prop = def.proposed({ from: fromP, to: toP, title: String(t.title || '').slice(0, 300), note: t.note });
+        if (prop) { C.ACTIONS[def.action].proposed.parse(prop); it.proposed = prop; }
+        return it;
+      });
+      groups.push({ id: `g${groups.length + 1}`, key: `remediation-${key.replace(/_/g, '-')}`, title: def.title, problem: `Bài liên quan còn dùng "${fromP}".`, direction: def.direction(toP), action: def.action, item_type: 'article', population: `${items.length} bài liên quan tới ${sourceRef}`, items });
+    }
+    const env = { schema: C.OUTPUT_SCHEMA, kind: 'decision', summary: `Chuẩn hoá nội dung "${fromP}" → "${toP}"`, plan: { title: `Chuẩn hoá "${fromP}" → "${toP}"`, objective: `Đưa cách viết "${toP}" vào ${list.length} bài liên quan; giữ ID và URL bài.`, groups } };
+    const rec = this.create(env, { ctx: this.ctxOf(parent), origin: { kind: by, conversationId: parent.origin && parent.origin.conversationId, provider: parent.origin && parent.origin.provider, skill: parent.origin && parent.origin.skill },
+      extra: { module: 'article', processing: 'audit_required', description: `Chuẩn hoá "${fromP}" → "${toP}" · ${list.length} bài (${groups.map((g) => `${g.items.length} ${REMEDIATION_LABEL[g.action]}`).join(', ')})`, investigation: parent.investigation || null, resources: list.map((t) => t.ref) } });
+    rec.remediation = { parentPlanId: parentId, sourceRef, from: fromP, to: toP, treatments: list.map((t) => ({ ref: t.ref, treatment: t.treatment, score: t.score ?? null })) };
+    this.store.save(rec.id, rec);
+    this.addDependency(parentId, { planId: rec.id, reason: `Nội dung "${fromP}" → "${toP}" phải được duyệt và đồng bộ trước`, required: true });
+    return this.get(rec.id);
+  }
+
+  /**
+   * V0.5 WP8: remediation tracking. A handed-off remediation group is complete only when every accepted article
+   * reached `synced` in its Content Project (approved + WordPress sync), read from the generation queue states.
+   */
+  refreshTracking(id, queueItems) {
+    const rec = this.get(id);
+    if (!rec.remediation) return rec;
+    const byArticle = new Map();
+    for (const q of queueItems || []) if (q.article_id) byArticle.set(`article:${q.article_id}`, q.state);
+    let changed = false;
+    for (const g of rec.plan.groups) {
+      const st = rec.groups[g.id];
+      if (!st || st.status !== 'handed_off' || !st.result || !st.result.outcome) continue;
+      const accepted = st.result.outcome.accepted || [];
+      const states = Object.fromEntries(accepted.map((r) => [r, byArticle.get(r) || 'not_in_content_project']));
+      const complete = accepted.length > 0 && accepted.every((r) => states[r] === 'synced');
+      st.result.outcome.tracking = { kind: 'content_sync', complete, states, at: this.now().toISOString() };
+      changed = true;
+    }
+    if (changed) { rec.updatedAt = this.now().toISOString(); this.store.save(id, rec); }
+    return rec;
+  }
+
   /** Records the Content Plan / Quick Fix outcome of a handed-off group (accepted/rejected refs, run id). */
   recordHandoff(id, groupId, outcome) {
     const rec = this.get(id);
     const st = rec.groups[groupId];
     if (!st) throw err('not_found', 'Group not found');
     st.status = 'handed_off';
+    // WP8: a remediation handoff is not completion — tracked until the articles are approved and synced.
+    if (rec.remediation && !outcome.quickFixRun) outcome = { ...outcome, tracking: { kind: 'content_sync', complete: false, states: {}, at: null } };
     st.result = { ...(st.result || {}), outcome };
     rec.status = this.planStatus(rec);
     rec.updatedAt = this.now().toISOString();

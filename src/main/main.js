@@ -206,6 +206,11 @@ app.whenReady().then(() => {
   handle('plans2:execute', (id, groupId) => manager.planV2Execute(str(id, 80), str(groupId, 60)));
   handle('plans2:executeDirect', (id, groupId, refs) => manager.planV2ExecuteDirect(str(id, 80), str(groupId, 60), refList(refs)));
   handle('plans2:dependencies', (id, ref) => manager.planV2Dependencies(str(id, 80), str(ref, 40)));
+  handle('plans2:remediation', (parentId, p) => manager.planV2CreateRemediation(str(parentId, 80), {
+    sourceRef: str(p && p.sourceRef, 40), from: str(p && p.from, 300), to: str(p && p.to, 300),
+    treatments: (Array.isArray(p && p.treatments) && p.treatments.length <= 1000 ? p.treatments : []).map((t) => ({ ref: str(t.ref, 40), treatment: str(t.treatment, 20), title: t.title ? str(t.title, 500) : '', note: t.note ? str(t.note, 500) : '', score: typeof t.score === 'number' ? t.score : null })),
+  }));
+  handle('plans2:tracking', (id) => manager.planV2RefreshTracking(str(id, 80)));
   handle('plans2:addDependency', (id, dep) => manager.planV2AddDependency(str(id, 80), { planId: str(dep && dep.planId, 80), groupId: dep && dep.groupId ? str(dep.groupId, 60) : null, reason: dep && dep.reason ? str(dep.reason, 500) : '', required: !(dep && dep.required === false) }));
   handle('topicGroups:status', (scope) => manager.topicGroupStatus(assertScope(scopeArg(scope))));
   handle('topicGroups:prepare', (scope, refresh) => manager.topicGroupPrepare(assertScope(scopeArg(scope)), refresh === true));

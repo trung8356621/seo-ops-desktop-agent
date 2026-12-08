@@ -66,6 +66,8 @@ contextBridge.exposeInMainWorld('agent', {
     executeDirect: (id, groupId, refs) => call('plans2:executeDirect', id, groupId, refs),
     addDependency: (id, dep) => call('plans2:addDependency', id, dep),
     dependencies: (id, ref) => call('plans2:dependencies', id, ref),
+    remediation: (parentId, payload) => call('plans2:remediation', parentId, payload),
+    tracking: (id) => call('plans2:tracking', id),
     quickFixStatus: (runRef) => call('plans2:quickFixStatus', runRef),
     quickFixRetry: (runRef) => call('plans2:quickFixRetry', runRef),
     quickFixCancel: (runRef) => call('plans2:quickFixCancel', runRef),

@@ -237,6 +237,26 @@ class ManagerService {
     if (refresh || !rec.hydration) {
       try { await plansV2.hydrate(id); } catch (err) { return { ...plansV2.view(id), hydrationError: err.message }; }
     }
+    if (rec.remediation && (refresh || !rec.trackedAt)) await this.planV2RefreshTracking(id).catch(() => null);
+    return plansV2.view(id);
+  }
+
+  /** V0.5 WP8: remediation Plan for the articles affected by a keyword/topic change (linked to the parent Plan). */
+  planV2CreateRemediation(parentId, payload) {
+    const rec = this.ctx().plansV2.createRemediation(parentId, payload);
+    return this.ctx().plansV2.view(rec.id);
+  }
+
+  /** V0.5 WP8: re-reads the Content Project states of the remediated articles (complete only when synced). */
+  async planV2RefreshTracking(id) {
+    const { plansV2, contentExec } = this.ctx();
+    const rec = plansV2.get(id);
+    if (!rec.remediation || !contentExec) return plansV2.view(id);
+    const q = await contentExec.queue({ siteId: Number(String(rec.ctx.site).split(':')[1]) });
+    plansV2.refreshTracking(id, q.items || []);
+    const fresh = plansV2.get(id);
+    fresh.trackedAt = new Date().toISOString();
+    plansV2.store.save(id, fresh);
     return plansV2.view(id);
   }
 

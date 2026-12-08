@@ -165,6 +165,8 @@ function PlanDetail({ planRef, siteId, dataLanguage, provider, onChanged }) {
   const [writerIds, setWriterIds] = useState([]);
   const load = useCallback(async () => { const r = await unwrap(api.contentPlans.get(planRef)); setPlan(r.plan); setHistory(r.history || {}); }, [planRef]);
   useEffect(() => { load().catch((e) => setMsg(e.message)); }, [load]);
+  // V0.5 WP8: remediation content goes to the current month's Content Project (normal plans keep next month).
+  useEffect(() => { if (plan && plan.origin && plan.origin.remediation) { const d = new Date(); setMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`); } }, [plan && plan.plan_ref]);
   useEffect(() => { unwrap(api.contentPlans.writers(month)).then((w) => setWriters(Array.isArray(w.writers) ? w.writers : (w.writers && w.writers.writers) || [])).catch(() => setWriters([])); }, [month]);
   const selected = useMemo(() => Object.keys(sel).filter((k) => sel[k]), [sel]);
   if (!plan) return <div className="empty">Đang tải…</div>;

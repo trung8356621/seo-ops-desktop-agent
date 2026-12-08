@@ -169,7 +169,7 @@ function ImpactSummary({ deps, impact }) {
 }
 
 /** Full affected-resource list, loaded on demand from the authoritative analysis (site/language scoped). */
-function ImpactDetail({ planId, item, action }) {
+function ImpactDetail({ planId, item, action, names = {}, onChanged }) {
   const [full, setFull] = useState(null);
   const [err, setErr] = useState(null);
   const d = full || item.dependencies;
@@ -192,6 +192,7 @@ function ImpactDetail({ planId, item, action }) {
               {(full.content_project_tasks || []).length > 0 && <details><summary className="small">{full.content_project_tasks.length} việc Content Project</summary><ul className="small">{full.content_project_tasks.map((t, i) => <li key={i}>{t.project} · {t.keyword || (t.article_ref ? artTitle(t.article_ref) : '')} · {t.status}</li>)}</ul></details>}
               {(full.reservations || []).length > 0 && <details><summary className="small">{full.reservations.length} giữ chỗ Content Plan</summary><ul className="small">{full.reservations.map((r, i) => <li key={i}>{r.plan_ref} · {r.plan_status} · {r.state}{r.ref ? ` · ${r.ref.startsWith('article:') ? artTitle(r.ref) : 'từ khóa #' + r.ref.split(':')[1]}` : ''}</li>)}</ul></details>}
               {full.truncated && <div className="muted small">Danh sách đã rút gọn; tổng số ở trên là đầy đủ.</div>}
+              {/^(keyword|topic):/.test(item.ref) && (full.articles || []).length > 0 && <RemediationForm planId={planId} item={item} articles={full.articles} names={names} onCreated={onChanged} />}
             </>
           ) : <button className="link small" onClick={load}>Xem toàn bộ tài nguyên bị ảnh hưởng</button>}
         </>
@@ -204,7 +205,49 @@ function ImpactDetail({ planId, item, action }) {
   );
 }
 
-function SupportingDetails({ planId, item, action }) {
+const TREATMENTS = [['keep', 'Giữ nguyên'], ['minor', 'Sửa nhẹ'], ['rewrite', 'Viết lại'], ['full_rewrite', 'Viết lại toàn bộ (giữ ID, URL)']];
+
+/**
+ * WP8 — remediation of the articles affected by a keyword/topic change. The Manager chooses the treatment per
+ * article (scores shown as stored; "chưa có" when missing, never invented). Creates a linked Article Plan whose
+ * content goes to the current month's Content Project; the parent waits until it is approved and synced.
+ */
+function RemediationForm({ planId, item, articles, names, onCreated }) {
+  const o = item.original || {};
+  const p = item.proposed || {};
+  const target = names[p.duplicate_of || p.topic_ref || p.into_ref] || '';
+  const [from, setFrom] = useState(o.phrase || o.name || '');
+  const [to, setTo] = useState(target);
+  const [t, setT] = useState(() => Object.fromEntries(articles.map((a) => [a.ref, 'keep'])));
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const counts = Object.values(t).reduce((m, v) => { m[v] = (m[v] || 0) + 1; return m; }, {});
+  const submit = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await unwrap(api.plansV2.remediation(planId, { sourceRef: item.ref, from, to, treatments: articles.map((a) => ({ ref: a.ref, treatment: t[a.ref], title: a.title || '', score: a.seo_score ?? null })) }));
+      setMsg(`Đã tạo Plan "${r.plan.title}" (${articles.length} bài). Plan này phải được duyệt, viết và đồng bộ xong thì Plan gốc mới hoàn tất.`);
+      if (onCreated) onCreated(r);
+    } catch (e) { setMsg(e.message); }
+    setBusy(false);
+  };
+  return (
+    <div className="pv2-remediation">
+      <div className="small"><b>Xử lý nội dung liên quan</b> <span className="muted">— không gộp từ khóa, không đổi URL</span></div>
+      <div className="row small"><label>Cụm hiện tại <input value={from} onChange={(e) => setFrom(e.target.value)} /></label><label>Cụm chuẩn <input value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
+      <table className="rt-table small"><thead><tr><th>Bài</th><th>Điểm SEO</th><th>Cách xử lý</th></tr></thead>
+        <tbody>{articles.map((a) => (
+          <tr key={a.ref}><td>{a.title || `Bài #${a.ref.split(':')[1]}`}{a.open_tasks ? <span className="muted"> · đang trong Content Project</span> : null}</td>
+            <td>{a.seo_score != null ? a.seo_score : <span className="muted">chưa có</span>}</td>
+            <td><select value={t[a.ref]} onChange={(e) => setT({ ...t, [a.ref]: e.target.value })}>{TREATMENTS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td></tr>
+        ))}</tbody></table>
+      <div className="row"><button className="primary" disabled={busy || !from.trim() || !to.trim() || from.trim() === to.trim() || !articles.length} onClick={submit}>Tạo Plan xử lý nội dung ({TREATMENTS.filter(([k]) => counts[k]).map(([k, l]) => `${counts[k]} ${l.toLowerCase()}`).join(', ')})</button></div>
+      {msg && <div className="banner info small">{msg}</div>}
+    </div>
+  );
+}
+
+function SupportingDetails({ planId, item, action, names, onChanged }) {
   const e = item.enrichment || {};
   const ek = Object.keys(e);
   return (
@@ -216,7 +259,7 @@ function SupportingDetails({ planId, item, action }) {
         {(item.evidence || []).length > 0 && <div className="muted small">Dựa trên {item.evidence.length} bản ghi đã đọc</div>}
         {item.index && <div className="small"><IndexChip index={item.index} /></div>}
       </div>
-      <ImpactDetail planId={planId} item={item} action={action} />
+      <ImpactDetail planId={planId} item={item} action={action} names={names} onChanged={onChanged} />
     </div>
   );
 }
@@ -277,6 +320,7 @@ function GroupCard({ plan, g, st, names, onAct, busy }) {
           {outcome.ref ? <>Đã chuyển: <code>{outcome.ref}</code> · </> : null}nhận {(outcome.accepted || []).length} · từ chối {(outcome.rejected || []).length}
           {(outcome.rejected || []).length > 0 && <ul>{outcome.rejected.slice(0, 20).map((r, i) => <li key={i}>{(names && names[r.ref]) || r.ref} — {REJECT_REASON[r.reason] || r.reason}</li>)}</ul>}
           {outcome.error && <div>Lỗi: {outcome.error.message || outcome.error.code}</div>}
+          {outcome.tracking && <div>{outcome.tracking.complete ? 'Đã duyệt và đồng bộ đủ — nhóm hoàn tất.' : `Chờ duyệt/đồng bộ: ${Object.values(outcome.tracking.states || {}).filter((x) => x !== 'synced').length} bài chưa xong.`}</div>}
         </div>
       )}
       {result.apply && <div className="muted small">Kết quả thực thi: {result.apply.applied} thành công · {result.apply.failed} lỗi/từ chối</div>}
@@ -303,7 +347,7 @@ function GroupCard({ plan, g, st, names, onAct, busy }) {
                         <td><ImpactSummary deps={it.dependencies} impact={it.impact} /></td>
                         <td><button className="link small" onClick={() => toggleOpen(it.ref)}>{isOpen ? 'Ẩn' : 'Chi tiết'}</button></td>
                       </tr>
-                      {isOpen && <tr className="pv2-detail-row"><td /><td colSpan={4}><SupportingDetails planId={plan.id} item={it} action={g.action} /></td></tr>}
+                      {isOpen && <tr className="pv2-detail-row"><td /><td colSpan={4}><SupportingDetails planId={plan.id} item={it} action={g.action} names={names} onChanged={() => onAct('reload', g)} /></td></tr>}
                     </React.Fragment>
                   );
                 })}</tbody>
@@ -353,6 +397,8 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
         const lg = r.lastGroup || {};
         setMsg(`Đã thực thi nhóm "${g.title}" sau khi kiểm tra lại: ${lg.result && lg.result.apply ? `${lg.result.apply.applied} thành công · ${lg.result.apply.failed} lỗi/từ chối` : GROUP_STATUS[lg.status] || lg.status}.`);
       }
+      if (kind === 'reload') { await load(false); }
+      if (kind === 'tracking') { setRec(await unwrap(api.plansV2.tracking(id))); setMsg('Đã kiểm tra lại trạng thái duyệt và đồng bộ trong Content Project.'); }
       if (kind === 'reject') { setRec(await unwrap(api.plansV2.reject(id, g.id, 'Manager từ chối'))); }
       if (kind === 'handoff') { const r = await unwrap(api.plansV2.handoff(id, g.id)); setRec(r); setMsg(r.contentPlan ? `Đã tạo Content Plan ${r.contentPlan.plan_ref} — mở màn hình Content Plan để tiếp tục Bước 2–4.` : 'Không tạo được Content Plan (xem lý do từ chối).'); }
       if (kind === 'quickfix') { const r = await unwrap(api.plansV2.quickFixStart(id, g.id)); setRec(r); setQf(r.quickFixRun); setMsg('Đã bắt đầu Sửa nhanh (chạy nền, từng bài).'); }
@@ -401,6 +447,7 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
         </div>
       )}
       {rec.processing && <div className="banner neutral small">{PROCESSING_NOTE[rec.processing]}</div>}
+      {rec.remediation && <div className="banner info small">Plan xử lý nội dung cho <b>"{rec.remediation.from}" → "{rec.remediation.to}"</b>. Bài viết lại đi vào Content Project tháng này; Plan chỉ hoàn tất khi các bài đã được duyệt và đồng bộ. <button className="link" disabled={busy} onClick={() => onAct('tracking', null)}>Kiểm tra tiến độ</button></div>}
       {(rec.dependencies || []).length > 0 && <div className="card small"><b>Phụ thuộc</b><ul>{rec.dependencies.map((d, i) => <li key={i}>{d.title || 'Plan đã xoá'} — {d.reason || 'phải hoàn tất trước'} · {d.complete ? <span className="pill pill-ok">đã xong</span> : <span className="pill pill-partial">chưa xong</span>}</li>)}</ul></div>}
       {view.groups.map((g) => <GroupCard key={g.id} plan={rec} g={g} names={rec.names || {}} st={rec.groups[g.id] || { status: 'pending', selected: [] }} onAct={onAct} busy={busy} />)}
       {(rec.plan.open_questions || []).length > 0 && <div className="card"><b>Câu hỏi mở</b><ul>{rec.plan.open_questions.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
