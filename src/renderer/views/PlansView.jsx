@@ -60,7 +60,7 @@ function WorkCenter({ list, scope, onOpen, onReload }) {
           const openDeps = (p.dependencies || []).filter((d) => !d.complete);
           return (
             <tr key={p.id} onClick={() => onOpen(p.id)}>
-              <td><b>{p.title}</b><div className="muted small wc-desc">{p.description || `${p.groups} nhóm`}{p.processing ? ` · ${PROCESSING[p.processing] || ''}` : ''}</div></td>
+              <td><span className="wc-num">§Plan:{p.number}</span> <b>{p.title}</b><div className="muted small wc-desc">{p.description || `${p.groups} nhóm`}{p.processing ? ` · ${PROCESSING[p.processing] || ''}` : ''}</div></td>
               <td><span className="tag">{MODULE_LABEL[p.module] || p.module}</span></td>
               <td>{p.items}</td>
               <td><span className={`pill pill-${pr[1]}`}>{pr[0]}</span></td>
@@ -85,7 +85,7 @@ export function planScope(plan) {
   return m ? { siteId: Number(m[1]), dataLanguage: plan.scope.data_language || null } : null;
 }
 
-export function PlansView({ initialId, scope, onScope }) {
+export function PlansView({ initialId, scope, onScope, onAskAgent }) {
   const [list, setList] = useState([]);
   const [id, setId] = useState(initialId || null);
   const [rec, setRec] = useState(null);
@@ -127,7 +127,7 @@ export function PlansView({ initialId, scope, onScope }) {
     <div className="plans wc-detail">
       <section className="tpl-main">
         <button className="link small" onClick={() => { setId(null); setRec(null); loadList().catch(() => {}); }}>← Plan Work Center</button>
-        {isV2(id) && <PlanV2Detail id={id} scope={scope} onChanged={() => loadList().catch(() => {})} />}
+        {isV2(id) && <PlanV2Detail id={id} scope={scope} onAskAgent={onAskAgent} onChanged={() => loadList().catch(() => {})} />}
         {!isV2(id) && !rec && <div className="empty">Chọn một Plan để xem trước.</div>}
         {!isV2(id) && rec && (
           <>

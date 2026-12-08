@@ -35,7 +35,7 @@ const emptyLive = (extra = {}) => ({ text: '', tools: [], blocked: [], approvals
 const liveFromSnapshot = (s) => emptyLive({ text: s.text || '', tools: s.tools || [], blocked: s.blocked || [], approvals: s.approvals || [], phase: s.phase, preliminary: s.preliminary, notices: s.notices || [], startedAt: s.startedAt, providerPrompts: s.providerPrompts });
 
 /** Agent area: conversation, data analysis and planning. Conversations are per site + data language + provider. */
-export function AgentView({ seo, siteId, dataLanguage, providers, provider, setProvider, onOpenPlan, siteLabel }) {
+export function AgentView({ seo, siteId, dataLanguage, providers, provider, setProvider, onOpenPlan, siteLabel, openRequest = null }) {
   const scopeKey = `${siteId}|${dataLanguage}|${provider}`;
   const [conversations, setConversations] = useState([]);
   const [conv, setConv] = useState(null);
@@ -135,6 +135,36 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
     });
   }), [reloadCurrent]);
 
+  // V0.5 WP10: a Plan dialogue request opens the originating conversation (once scope matches) with the draft.
+  const consumedRef = useRef(null);
+  useEffect(() => {
+    const r = openRequest;
+    if (!r || consumedRef.current === r.at) return;
+    if (r.siteId && Number(r.siteId) !== Number(siteId)) return;
+    if (r.dataLanguage && r.dataLanguage !== dataLanguage) return;
+    if (r.provider && r.provider !== provider) return;
+    consumedRef.current = r.at;
+    (async () => {
+      if (r.conversationId) {
+        UI.convByScope.set(scopeKey, r.conversationId);
+        const c = await openConversation(r.conversationId).catch(() => null);
+        if (!c) { UI.convByScope.delete(scopeKey); setConv(null); setNotice('Hội thoại gốc không còn trong phạm vi này — câu hỏi sẽ mở hội thoại mới (ngữ cảnh Plan vẫn được gửi qua tham chiếu §).'); }
+      }
+      setInput(r.draft || '');
+    })();
+  }, [openRequest, siteId, dataLanguage, provider, scopeKey, openConversation]);
+
+  // § reference autocomplete
+  const [suggest, setSuggest] = useState([]);
+  const onInput = (v) => {
+    setInput(v);
+    const m = v.match(/§([^\s§]*)$/);
+    if (!m || !siteId) { setSuggest([]); return; }
+    const q = m[1].replace(/^(Plan|Article|Keyword|Topic|Task):?/i, '');
+    unwrap(api.plansV2.suggestRefs({ siteId, query: q })).then((list) => setSuggest(list || [])).catch(() => setSuggest([]));
+  };
+  const pickRef = (tag) => { setInput((v) => v.replace(/§[^\s§]*$/, `${tag} `)); setSuggest([]); };
+
   const newConversation = async () => {
     setLive(null);
     const c = await unwrap(api.createConversation(siteId, dataLanguage, provider));
@@ -221,8 +251,17 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
           {showJump && <button className="jump-bottom" onClick={jumpToBottom} data-jump-bottom>↓ Mới nhất</button>}
         </div>
         <footer className="composer">
-          <textarea value={input} placeholder="Hỏi, yêu cầu báo cáo, hoặc yêu cầu lập kế hoạch…" disabled={!seo.connected || !provider}
-            onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }} />
+          {suggest.length > 0 && (
+            <ul className="ref-suggest" data-ref-suggest>{suggest.slice(0, 12).map((x) => (
+              <li key={x.tag} onMouseDown={(e) => { e.preventDefault(); pickRef(x.tag); }}><code>{x.tag}</code> <span className="muted small">{x.label}</span></li>
+            ))}</ul>
+          )}
+          <textarea value={input} placeholder="Hỏi, yêu cầu báo cáo, hoặc lập kế hoạch… Gõ § để tham chiếu Plan / bài viết / từ khóa (§Plan:024, §Article:373)" disabled={!seo.connected || !provider}
+            onChange={(e) => onInput(e.target.value)} onKeyDown={(e) => {
+              if (e.key === 'Tab' && suggest.length) { e.preventDefault(); pickRef(suggest[0].tag); return; }
+              if (e.key === 'Escape' && suggest.length) { setSuggest([]); return; }
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); setSuggest([]); send(); }
+            }} />
           {running ? <button className="danger" onClick={cancel}>Dừng</button> : <button className="primary" onClick={() => send()} disabled={!input.trim() || !provider}>Gửi</button>}
         </footer>
       </section>

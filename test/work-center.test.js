@@ -156,3 +156,37 @@ test('WP8: remediation Plan per article treatment; parent waits; complete only w
   svc.refreshTracking(rem.id, [{ article_id: 20, state: 'synced' }]);
   assert.equal(svc.get(rem.id).groups[gFull].result.outcome.tracking.complete, true);
 });
+
+test('WP10: § tags parse; reassessment is a scoped revision of the same Plan that never overwrites decided groups', async () => {
+  const REF = require('../src/main/core/plans/references');
+  const tags = REF.parseTags('Vì sao §Plan:024#g2 đề xuất bỏ §Article:373 và §Keyword:12? §Plan:024#g2');
+  assert.deepEqual(tags.map((t) => t.raw), ['§Plan:024#g2', '§Article:373', '§Keyword:12']);
+  assert.equal(REF.entityRef(tags[1]), 'article:373');
+  assert.equal(REF.isReassess('Hãy đánh giá lại §Plan:024'), true);
+  assert.equal(REF.isReassess('Tại sao §Plan:024 lại đề xuất như vậy?'), false);
+  assert.match(REF.contextBlock({ plans: [] }, { reassess: false }), /Do not output a manager-output decision/);
+
+  const adapter = fakeAdapter();
+  const svc = svcOf(adapter);
+  const kw = svc.createModular(mixedEnv(), { ctx }).records.find((r) => r.module === 'keyword');
+  assert.equal(svc.findByNumber('1').id, kw.id);
+  assert.equal(svc.findByNumber('001').id, kw.id);
+  assert.equal(svc.list().find((p) => p.id === kw.id).number, '001');
+  await svc.hydrate(kw.id);
+  await svc.approveGroup(kw.id, 'g1', {}); // decided (approved, waiting execution)
+  const env = mixedEnv();
+  env.plan.groups = [
+    { ...env.plan.groups[0], items: [item('keyword:1', { duplicate_of: 'keyword:2' })] }, // same key as approved group → kept
+    { id: 'g9', key: 'kw-new', title: 'Từ khóa giữ lại', problem: 'p', direction: 'd', action: 'keyword.keep', item_type: 'keyword', population: 'x', items: [item('keyword:7')] },
+    env.plan.groups[1], // article.quick_fix → other module, ignored by a keyword Plan
+  ];
+  const r = svc.revise(kw.id, env, { conversationId: 'conv-1' });
+  assert.equal(r.plan.id, kw.id, 'identity kept');
+  assert.deepEqual(r.kept.map((k) => k.group), ['g1']);
+  assert.equal(r.added.length, 1);
+  assert.equal(svc.get(kw.id).groups.g1.status, 'approved', 'approved work untouched');
+  assert.equal(svc.get(kw.id).revision, 2);
+  assert.equal(svc.get(kw.id).revisions.at(-1).event, 'reassessed');
+  assert.equal(svc.get(kw.id).plan.groups.length, 2);
+  assert.equal(svc.findByNumber('001').id, kw.id, 'number stable after revision');
+});

@@ -124,6 +124,15 @@ export default function App() {
   const siteLabel = site ? `${site.label} · ${dataLanguage === 'all' ? 'tất cả ngôn ngữ' : dataLanguage}` : 'Toàn bộ website';
 
   const goPlan = (id) => { setOpenPlan(id); setView('plans'); };
+  // V0.5 WP10: Plan dialogue — return to the originating conversation (website, language, provider) with a draft.
+  const [dialog, setDialog] = useState(null);
+  const askAgent = (req) => {
+    if (req.siteId) syncScope({ siteId: req.siteId, dataLanguage: req.dataLanguage });
+    const usable = req.provider && providers.some((p) => p.id === req.provider && p.usable);
+    if (usable) setProvider(req.provider);
+    setDialog({ ...req, provider: usable ? req.provider : null, at: Date.now() });
+    setView('agent');
+  };
   const goEdit = (id) => { setEditTemplate(id); setView('templates'); };
   const reportTemplates = templates.filter((t) => t.kind === 'report');
   const p = session.principal;
@@ -186,10 +195,10 @@ export default function App() {
           {view === 'operations' && session.connected && <TemplateView templateId="operations" scope={{ siteId: null }} onEdit={goEdit} refreshKey={refreshKey} />}
           {view === 'members' && session.connected && <TemplateView templateId="members" scope={{ siteId: null }} onEdit={goEdit} refreshKey={refreshKey} />}
           {view === 'agent' && session.connected && siteId && (
-            <AgentView seo={session} siteId={siteId} dataLanguage={scope.dataLanguage} providers={providers} provider={provider} setProvider={setProvider} onOpenPlan={goPlan} siteLabel={siteLabel} />
+            <AgentView seo={session} siteId={siteId} dataLanguage={scope.dataLanguage} providers={providers} provider={provider} setProvider={setProvider} onOpenPlan={goPlan} siteLabel={siteLabel} openRequest={dialog} />
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
-          {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
+          {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
           {view === 'content-plans' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
           {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'link-pool' && session.connected && siteId && <LinkPoolView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}

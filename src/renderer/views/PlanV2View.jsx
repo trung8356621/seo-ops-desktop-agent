@@ -205,6 +205,18 @@ function ImpactDetail({ planId, item, action, names = {}, onChanged }) {
   );
 }
 
+/** WP10: knowledge feedback → draft Skill revision (website-specific), approved in the Skills screen. */
+function KnowledgeFeedback({ busy, onSubmit }) {
+  const [text, setText] = useState('');
+  return (
+    <details className="card">
+      <summary><b>Góp ý kiến thức cho Agent</b> <span className="muted small">riêng website này · qua duyệt Skill</span></summary>
+      <textarea className="kf-text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Ví dụ: Website này dùng 'balo' (không dùng 'ba lô') cho mọi sản phẩm may gia công." />
+      <div className="row"><button disabled={busy || text.trim().length < 5} onClick={() => { onSubmit(text.trim()); setText(''); }}>Tạo bản nháp Skill</button><span className="muted small">Không áp dụng cho website khác và không tự kích hoạt.</span></div>
+    </details>
+  );
+}
+
 const TREATMENTS = [['keep', 'Giữ nguyên'], ['minor', 'Sửa nhẹ'], ['rewrite', 'Viết lại'], ['full_rewrite', 'Viết lại toàn bộ (giữ ID, URL)']];
 
 /**
@@ -307,7 +319,7 @@ function GroupCard({ plan, g, st, names, onAct, busy }) {
           {pending && direct && !gap && <button className="primary" disabled={busy || (g.item_type !== 'none' && sel.size === 0)} onClick={() => onAct('executeDirect', g, [...sel])}>Thực thi {nSel}</button>}
           {pending && !direct && !gap && <button className="primary" disabled={busy || (g.item_type !== 'none' && sel.size === 0)} onClick={() => onAct('approve', g, [...sel])}>Duyệt {nSel}</button>}
           {st.status === 'pending' && gap && <button disabled={busy} onClick={() => onAct('approve', g, [])}>Ghi nhận nhu cầu phát triển</button>}
-          {plan.origin && plan.origin.conversationId && onAct.ask && <button disabled={busy} onClick={() => onAct('ask', g)}>Hỏi Agent</button>}
+          <button disabled={busy} onClick={() => onAct('ask', g)} data-act="ask-group">Hỏi Agent</button>
           {st.status === 'pending' && <button className="danger-ghost" disabled={busy} onClick={() => onAct('reject', g)}>Từ chối</button>}
           {st.status === 'approved' && result.pendingExecution && <button className="primary" disabled={busy} onClick={() => onAct('execute', g)}>Thực thi {st.selected.length} bản ghi đã duyệt</button>}
           {st.status === 'approved' && isCP && <button className="primary" disabled={busy} onClick={() => onAct('handoff', g)}>Tạo Content Plan ({st.selected.length})</button>}
@@ -345,7 +357,7 @@ function GroupCard({ plan, g, st, names, onAct, busy }) {
                         <td><CompareCell item={it} action={g.action} names={names} /></td>
                         <td>{rel ? <span className={`pill pill-${rel[1]}`}>{rel[0]}</span> : null}{it.priority ? <div><span className="tag">P{it.priority}</span></div> : null}{it.index && it.index.warn ? <div><span className="pill pill-partial" title="Bài xuất bản gần đây — kiểm tra index">⚠ {it.index.label}</span></div> : null}</td>
                         <td><ImpactSummary deps={it.dependencies} impact={it.impact} /></td>
-                        <td><button className="link small" onClick={() => toggleOpen(it.ref)}>{isOpen ? 'Ẩn' : 'Chi tiết'}</button></td>
+                        <td><button className="link small" onClick={() => toggleOpen(it.ref)}>{isOpen ? 'Ẩn' : 'Chi tiết'}</button><br /><button className="link small" onClick={() => onAct('ask', g, it.ref)} data-act="ask-item">Hỏi Agent</button></td>
                       </tr>
                       {isOpen && <tr className="pv2-detail-row"><td /><td colSpan={4}><SupportingDetails planId={plan.id} item={it} action={g.action} names={names} onChanged={() => onAct('reload', g)} /></td></tr>}
                     </React.Fragment>
@@ -364,7 +376,7 @@ function GroupCard({ plan, g, st, names, onAct, busy }) {
   );
 }
 
-export function PlanV2Detail({ id, scope, provider, onChanged }) {
+export function PlanV2Detail({ id, scope, provider, onChanged, onAskAgent }) {
   const [rec, setRec] = useState(null);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -398,6 +410,19 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
         setMsg(`Đã thực thi nhóm "${g.title}" sau khi kiểm tra lại: ${lg.result && lg.result.apply ? `${lg.result.apply.applied} thành công · ${lg.result.apply.failed} lỗi/từ chối` : GROUP_STATUS[lg.status] || lg.status}.`);
       }
       if (kind === 'reload') { await load(false); }
+      if (kind === 'ask') {
+        // WP10: Ask Agent at Plan / Group / Item level → originating conversation, with § references prefilled.
+        const tags = [`§Plan:${rec.number}${g ? `#${g.id}` : ''}`];
+        const ent = arg && /^(article|keyword|topic):\d+$/.test(arg) ? `§${{ article: 'Article', keyword: 'Keyword', topic: 'Topic' }[arg.split(':')[0]]}:${arg.split(':')[1]}` : null;
+        if (ent) tags.push(ent);
+        if (onAskAgent) onAskAgent({ siteId: Number(String(rec.ctx.site).split(':')[1]), dataLanguage: rec.ctx.dataLanguage, provider: rec.origin.provider || null, conversationId: rec.origin.conversationId || null, draft: `${tags.join(' ')} ` });
+        setBusy(false);
+        return;
+      }
+      if (kind === 'knowledge') {
+        const r = await unwrap(api.plansV2.knowledge(id, arg));
+        setMsg(`Đã tạo bản nháp Skill "${r.skill.title || r.skill.id}" v${r.version} với kiến thức riêng website này. Duyệt trong màn Skills trước khi Agent dùng.`);
+      }
       if (kind === 'tracking') { setRec(await unwrap(api.plansV2.tracking(id))); setMsg('Đã kiểm tra lại trạng thái duyệt và đồng bộ trong Content Project.'); }
       if (kind === 'reject') { setRec(await unwrap(api.plansV2.reject(id, g.id, 'Manager từ chối'))); }
       if (kind === 'handoff') { const r = await unwrap(api.plansV2.handoff(id, g.id)); setRec(r); setMsg(r.contentPlan ? `Đã tạo Content Plan ${r.contentPlan.plan_ref} — mở màn hình Content Plan để tiếp tục Bước 2–4.` : 'Không tạo được Content Plan (xem lý do từ chối).'); }
@@ -424,7 +449,7 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
           <div className="muted small">{rec.module ? <span className="tag">{MODULE_NAME[rec.module] || rec.module}</span> : <span className="pill pill-unavailable" title="Plan V0.4 nhiều module — vẫn xem và xử lý như trước">Plan V2 cũ</span>} {rec.processing ? `· ${PROCESSING_NAME[rec.processing] || ''} ` : ''}· {PLAN_STATUS[rec.status] || rec.status} · {counts.groups} nhóm · {counts.items} bản ghi · website {String(rec.ctx.site).split(':')[1]} · ngôn ngữ {rec.ctx.dataLanguage}{rec.batches > 1 ? ` · ${rec.batches} lô` : ''}{rec.origin.skill ? ` · Skill ${rec.origin.skill.id} v${rec.origin.skill.version}` : ''}</div>
           {rec.investigation && rec.investigation.plans && rec.investigation.plans.length > 1 && <div className="muted small">Cùng một lần điều tra với {rec.investigation.plans.length - 1} Plan khác.</div>}
         </div>
-        <div className="row"><button disabled={busy} onClick={() => load(true).catch((e) => setMsg(e.message))}>Làm mới dữ liệu hệ thống</button></div>
+        <div className="row">{onAskAgent && <button disabled={busy} onClick={() => onAct('ask', null)} data-act="ask-plan">Hỏi Agent về Plan</button>}<button disabled={busy} onClick={() => load(true).catch((e) => setMsg(e.message))}>Làm mới dữ liệu hệ thống</button></div>
       </div>
       {msg && <div className="banner info">{msg}</div>}
       {rec.hydrationError && <div className="banner warn small">Chưa đọc được dữ liệu gốc từ SEO-OPS: {rec.hydrationError}</div>}
@@ -451,6 +476,8 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
       {(rec.dependencies || []).length > 0 && <div className="card small"><b>Phụ thuộc</b><ul>{rec.dependencies.map((d, i) => <li key={i}>{d.title || 'Plan đã xoá'} — {d.reason || 'phải hoàn tất trước'} · {d.complete ? <span className="pill pill-ok">đã xong</span> : <span className="pill pill-partial">chưa xong</span>}</li>)}</ul></div>}
       {view.groups.map((g) => <GroupCard key={g.id} plan={rec} g={g} names={rec.names || {}} st={rec.groups[g.id] || { status: 'pending', selected: [] }} onAct={onAct} busy={busy} />)}
       {(rec.plan.open_questions || []).length > 0 && <div className="card"><b>Câu hỏi mở</b><ul>{rec.plan.open_questions.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
+      <KnowledgeFeedback busy={busy} onSubmit={(text) => onAct('knowledge', null, text)} />
+      {(rec.revisions || []).length > 1 && <details className="card"><summary><b>Các revision</b> <span className="muted small">{rec.revisions.length}</span></summary><ul className="small">{rec.revisions.map((r) => <li key={r.revision}>r{r.revision} · {String(r.at).replace('T', ' ').slice(0, 16)} · {r.event === 'reassessed' ? `đánh giá lại: ${(r.changed || []).length} nhóm sửa, ${(r.added || []).length} nhóm mới, ${(r.kept || []).length} nhóm giữ nguyên` : r.event === 'created' ? 'tạo' : r.event}</li>)}</ul></details>}
       <details className="card"><summary><b>Lịch sử Plan</b></summary><ul className="small">{rec.history.map((h, i) => <li key={i}>{String(h.at).replace('T', ' ').slice(0, 19)} · {h.event}{h.group ? ` · ${h.group}` : ''}{h.status ? ` · ${h.status}` : ''}{h.items !== undefined ? ` · ${h.items} bản ghi` : ''}</li>)}</ul></details>
     </>
   );

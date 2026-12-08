@@ -361,3 +361,11 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .pv2-support .tag { margin: 0 4px 4px 0; display: inline-block; }
 .pv2-impact-full ul { margin: 4px 0; padding-left: 18px; }
 .pv2-remediation { border-top: 1px dashed var(--line); margin-top: 8px; padding-top: 8px; grid-column: 1 / -1; }
+
+/* V0.5 WP10 — Plan dialogue */
+.composer { position: relative; }
+.ref-suggest { position: absolute; bottom: 100%; left: 0; right: 0; max-height: 260px; overflow: auto; list-style: none; margin: 0 0 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.08); z-index: 5; }
+.ref-suggest li { padding: 4px 8px; cursor: pointer; border-radius: 6px; }
+.ref-suggest li:hover { background: var(--brand-soft); }
+.wc-num { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted, #888); }
+.kf-text { width: 100%; min-height: 60px; }

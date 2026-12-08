@@ -65,12 +65,13 @@ class PlanV2Service {
   list() {
     const all = this.store.ids().map((id) => this.store.load(id)).filter(Boolean);
     const byId = new Map(all.map((p) => [p.id, p]));
+    const numbers = this.numbers(all);
     return all
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
       .map((p) => {
         const deps = this.dependencyState(p, byId);
         return {
-          id: p.id, format: 'v2', title: p.plan.title, status: p.status, revision: p.revision,
+          id: p.id, number: numbers.get(p.id), format: 'v2', title: p.plan.title, status: p.status, revision: p.revision,
           groups: p.plan.groups.length, items: p.plan.groups.reduce((n, g) => n + g.items.length, 0),
           updatedAt: p.updatedAt, origin: p.origin,
           // V0.5 Work Center fields (legacy mixed Plans: module "legacy", still readable and actionable as in V0.4)
@@ -80,6 +81,66 @@ class PlanV2Service {
           site: p.ctx && p.ctx.site, dataLanguage: p.ctx && p.ctx.dataLanguage,
         };
       });
+  }
+
+  /** V0.5 WP10: stable short Plan numbers (§Plan:024) — creation order; Plans are never deleted. */
+  numbers(all = null) {
+    const list = (all || this.store.ids().map((id) => this.store.load(id)).filter(Boolean))
+      .slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
+    return new Map(list.map((p, i) => [p.id, String(i + 1).padStart(3, '0')]));
+  }
+
+  /** Resolves "024", "24" or a full plan id to a record (null when unknown). */
+  findByNumber(token) {
+    const t = String(token || '').trim();
+    if (/^plan2_/.test(t)) { try { return this.get(t); } catch { return null; } }
+    if (!/^\d{1,5}$/.test(t)) return null;
+    const want = String(Number(t)).padStart(3, '0');
+    for (const [id, n] of this.numbers()) if (n === want) return this.get(id);
+    return null;
+  }
+
+  /**
+   * V0.5 WP10 — reassessment from the Plan dialogue: a scoped revision of the SAME Plan (identity, number and
+   * history kept). Only groups still pending are replaced (matched by group key); new keys are added as pending;
+   * approved / executed / handed-off / rejected groups are never overwritten (their new proposals are reported).
+   * Module Plans only take the groups of their own module.
+   */
+  revise(id, env, { conversationId = null, by = 'agent' } = {}) {
+    const rec = this.get(id);
+    const incoming = (env.plan.groups || []).filter((g) => !rec.module || rec.module === 'legacy' || WC.moduleOfAction(g.action) === rec.module);
+    const changed = []; const added = []; const kept = [];
+    const used = new Set(rec.plan.groups.map((g) => g.id));
+    const nextId = () => { for (let n = 1; n < 100; n++) { const gid = `g${n}`; if (!used.has(gid)) { used.add(gid); return gid; } } throw err('invalid', 'Too many groups.'); };
+    for (const g of incoming) {
+      const key = g.key || null;
+      const idx = rec.plan.groups.findIndex((x) => (key && x.key === key) || (!key && x.title === g.title));
+      if (idx >= 0) {
+        const cur = rec.plan.groups[idx];
+        const st = rec.groups[cur.id];
+        if (st && st.status !== 'pending') { kept.push({ group: cur.id, key: cur.key || null, status: st.status }); continue; }
+        rec.plan.groups[idx] = { ...g, id: cur.id };
+        rec.groups[cur.id] = { status: 'pending', selected: g.items.map((i) => i.ref), result: null, at: null };
+        changed.push(cur.id);
+      } else {
+        const gid = nextId();
+        rec.plan.groups.push({ ...g, id: gid });
+        rec.groups[gid] = { status: 'pending', selected: g.items.map((i) => i.ref), result: null, at: null };
+        added.push(gid);
+      }
+    }
+    if (!changed.length && !added.length) return { plan: rec, changed, added, kept, unchanged: true };
+    const now = this.now().toISOString();
+    rec.revision += 1;
+    rec.hash = hashOf(rec.plan);
+    rec.hydration = null; // re-read originals and impact for the revised items
+    if (env.summary) rec.summary = env.summary;
+    rec.status = this.planStatus(rec);
+    rec.revisions = [...(rec.revisions || []), { revision: rec.revision, at: now, by, event: 'reassessed', conversationId, changed, added, kept: kept.map((k) => k.group), hash: rec.hash }];
+    rec.history.push({ at: now, event: 'reassessed', by, revision: rec.revision, changed: changed.length, added: added.length, kept: kept.length });
+    rec.updatedAt = now;
+    this.store.save(id, rec);
+    return { plan: rec, changed, added, kept, unchanged: false };
   }
 
   /** Dependency status: each entry resolved against the referenced Plan's current progress. */
@@ -224,7 +285,7 @@ class PlanV2Service {
       high_impact: WC.isHighImpact(g.action),
       items: (g.items || []).map((it) => ({ ...it, dependencies: records[it.ref] ? records[it.ref].dependencies || null : null })),
     }));
-    return { ...rec, view: { ...h.plan, groups }, names, dependencies: this.dependencyState(rec).list, hydrationIssues: rec.hydration ? h.issues : [] };
+    return { ...rec, number: this.numbers().get(rec.id), view: { ...h.plan, groups }, names, dependencies: this.dependencyState(rec).list, hydrationIssues: rec.hydration ? h.issues : [] };
   }
 
   setSelection(id, groupId, refs) {

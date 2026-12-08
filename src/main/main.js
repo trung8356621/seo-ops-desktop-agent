@@ -211,6 +211,8 @@ app.whenReady().then(() => {
     treatments: (Array.isArray(p && p.treatments) && p.treatments.length <= 1000 ? p.treatments : []).map((t) => ({ ref: str(t.ref, 40), treatment: str(t.treatment, 20), title: t.title ? str(t.title, 500) : '', note: t.note ? str(t.note, 500) : '', score: typeof t.score === 'number' ? t.score : null })),
   }));
   handle('plans2:tracking', (id) => manager.planV2RefreshTracking(str(id, 80)));
+  handle('refs:suggest', (req) => manager.referenceSuggest({ siteId: int(req && req.siteId), query: req && req.query ? str(req.query, 80) : '' }));
+  handle('plans2:knowledge', (id, text) => manager.planKnowledgeFeedback(str(id, 80), str(text, 2000)));
   handle('plans2:addDependency', (id, dep) => manager.planV2AddDependency(str(id, 80), { planId: str(dep && dep.planId, 80), groupId: dep && dep.groupId ? str(dep.groupId, 60) : null, reason: dep && dep.reason ? str(dep.reason, 500) : '', required: !(dep && dep.required === false) }));
   handle('topicGroups:status', (scope) => manager.topicGroupStatus(assertScope(scopeArg(scope))));
   handle('topicGroups:prepare', (scope, refresh) => manager.topicGroupPrepare(assertScope(scopeArg(scope)), refresh === true));

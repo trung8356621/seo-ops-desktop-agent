@@ -11,6 +11,7 @@ const { PlanV2Service } = require('./core/plans/plan-v2');
 const OV2 = require('./core/output/output-v2');
 const WC = require('./core/plans/work-center');
 const { ContentExecution } = require('./adapters/seo-ops/content-execution');
+const REF = require('./core/plans/references');
 
 /** Ledger key of a conversation (server-side retrieval ledger, D-85). */
 const ledgerKeyOf = (conversationId) => `conv-${String(conversationId).replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 100)}`;
@@ -239,6 +240,122 @@ class ManagerService {
     }
     if (rec.remediation && (refresh || !rec.trackedAt)) await this.planV2RefreshTracking(id).catch(() => null);
     return plansV2.view(id);
+  }
+
+  // ---- V0.5 WP10: Plan dialogue (§ reference tags, scoped reassessment, knowledge feedback) ----
+
+  /** Plan summary for the Agent: business fields only, items capped; one group in full when tagged. */
+  planReference(rec, groupId = null) {
+    const { plansV2 } = this.ctx();
+    const view = plansV2.view(rec.id);
+    const names = view.names || {};
+    const groups = view.view.groups.filter((g) => !groupId || g.id === groupId).map((g) => {
+      const st = rec.groups[g.id] || {};
+      const cap = groupId ? 200 : 30;
+      return {
+        id: g.id, key: g.key || null, title: g.title, action: g.action, problem: g.problem, direction: g.direction, status: st.status || 'pending',
+        selected: (st.selected || []).length, items_total: g.items.length,
+        items: g.items.slice(0, cap).map((it) => ({ ref: it.ref, name: names[it.ref] || null, relevance: it.relevance || null, priority: it.priority || null, proposed: it.proposed || null, reason: it.reason,
+          original: groupId ? it.original || null : undefined, impact: it.dependencies && it.dependencies.counts ? { status: it.dependencies.status, counts: it.dependencies.counts, unknown: it.dependencies.unknown } : undefined })),
+      };
+    });
+    return { number: view.number, id: rec.id, title: rec.plan.title, objective: rec.plan.objective, module: rec.module || 'legacy', processing: rec.processing || null, status: rec.status,
+      revision: rec.revision, groups, dependencies: view.dependencies, remediation: rec.remediation || null, origin_conversation: rec.origin && rec.origin.conversationId ? 'available' : null };
+  }
+
+  /**
+   * Resolves § tags of a dialogue message into authorized context (selected website only). Plans of another
+   * website are refused; SEO-OPS records are read through the site-scoped backend hydration.
+   */
+  async referenceContext({ siteId, dataLanguage, text }) {
+    const tags = REF.parseTags(text);
+    if (!tags.length) return null;
+    const { plansV2, contentExec } = this.ctx();
+    const site = `site:${siteId}`;
+    const payload = { website: site, data_language: dataLanguage, plans: [], records: [], content_items: [], refused: [] };
+    const plansHit = [];
+    for (const t of tags.filter((x) => x.kind === 'Plan')) {
+      const rec = plansV2.findByNumber(t.token);
+      if (!rec) { payload.refused.push({ tag: t.raw, reason: 'not_found' }); continue; }
+      if (rec.ctx.site !== site) { payload.refused.push({ tag: t.raw, reason: 'other_website' }); continue; }
+      if (t.group && !rec.groups[t.group]) { payload.refused.push({ tag: t.raw, reason: 'group_not_found' }); continue; }
+      payload.plans.push(this.planReference(rec, t.group));
+      plansHit.push(rec.id);
+    }
+    const refs = tags.map(REF.entityRef).filter(Boolean);
+    if (refs.length && typeof this.adapter.planV2Hydrate === 'function') {
+      try {
+        const h = await this.adapter.planV2Hydrate({ siteId: site, dataLanguage, refs });
+        for (const r of refs) {
+          const rec = (h.records || {})[r];
+          if (rec && rec.original) payload.records.push({ ref: r, original: rec.original, impact: rec.dependencies && rec.dependencies.counts ? { status: rec.dependencies.status, counts: rec.dependencies.counts, unknown: rec.dependencies.unknown } : (rec.impact || null) });
+          else payload.refused.push({ tag: r, reason: 'not_in_website' });
+        }
+      } catch (err) { payload.refused.push({ tag: refs.join(','), reason: `unavailable: ${err.message}` }); }
+    }
+    const taskIds = tags.filter((t) => t.kind === 'Task' && /^[1-9]\d*$/.test(t.token)).map((t) => Number(t.token));
+    if (taskIds.length && contentExec) {
+      try { payload.content_items = ((await contentExec.queue({ siteId, taskIds })).items || []).map((i) => ({ task_id: i.task_id, title: i.title, keyword: i.keyword, type: i.type, state: i.state, project: i.project, seo_score: i.seo_score })); } catch (err) { payload.refused.push({ tag: 'Task', reason: `unavailable: ${err.message}` }); }
+    }
+    const reassess = REF.isReassess(text) && plansHit.length === 1;
+    return { tags: tags.map((t) => t.raw), reassessPlanId: reassess ? plansHit[0] : null, payload, text: REF.contextBlock(payload, { reassess }) };
+  }
+
+  /** Autocomplete for § tags: Plans of the selected website and records named in their hydration. */
+  referenceSuggest({ siteId, query = '' }) {
+    const { plansV2 } = this.ctx();
+    const q = String(query || '').toLowerCase();
+    const site = `site:${siteId}`;
+    const out = [];
+    for (const p of plansV2.list()) {
+      if (p.site !== site) continue;
+      if (!q || p.number.includes(q) || String(p.title).toLowerCase().includes(q)) out.push({ tag: `§Plan:${p.number}`, label: p.title, kind: 'plan' });
+      if (out.length >= 12) break;
+    }
+    const seen = new Set();
+    for (const id of plansV2.store.ids()) {
+      const rec = plansV2.store.load(id);
+      if (!rec || rec.ctx.site !== site || !rec.hydration) continue;
+      for (const [ref, r] of Object.entries(rec.hydration.records || {})) {
+        if (seen.has(ref) || !r || !r.original) continue;
+        const name = r.original.title || r.original.phrase || r.original.name;
+        const [type, num] = ref.split(':');
+        const kind = { article: 'Article', keyword: 'Keyword', topic: 'Topic' }[type];
+        if (!kind || !name) continue;
+        if (q && !String(name).toLowerCase().includes(q) && !num.startsWith(q)) continue;
+        seen.add(ref);
+        out.push({ tag: `§${kind}:${num}`, label: name, kind: type });
+        if (out.length >= 25) return out;
+      }
+    }
+    return out;
+  }
+
+  /** Scoped reassessment of one Plan from its dialogue (same identity; approved/executed work untouched). */
+  planV2Reassess(planId, envelope, { conversationId }) {
+    const r = this.ctx().plansV2.revise(planId, envelope, { conversationId });
+    return { ...r, view: this.ctx().plansV2.view(planId) };
+  }
+
+  /**
+   * Knowledge feedback from the Plan dialogue → a DRAFT revision of the Plan's Skill with a website-specific note.
+   * Goes through the existing Skill approval (diff, evaluate, approve); never active or global automatically.
+   */
+  planKnowledgeFeedback(planId, text) {
+    const { plansV2, skills } = this.ctx();
+    if (!skills) throw Object.assign(new Error('Sản phẩm này chưa có Skill.'), { kind: 'capability_required' });
+    const rec = plansV2.get(planId);
+    const note = String(text || '').trim();
+    if (note.length < 5) throw Object.assign(new Error('Nội dung kiến thức quá ngắn.'), { kind: 'invalid' });
+    const skillId = (rec.origin && rec.origin.skill && rec.origin.skill.id) || 'seo-strategy-assessment';
+    const cur = skills.get(skillId);
+    const base = cur.revisions.find((x) => x.version === cur.active_version) || cur.revisions[cur.revisions.length - 1];
+    const number = plansV2.numbers().get(planId);
+    const knowledge = `${String(base.content.knowledge || '').trim()}
+
+## Riêng website ${rec.ctx.site} (${rec.ctx.dataLanguage}) — từ Plan ${number}
+- ${note.slice(0, 2000)}`.trim();
+    return skills.revise(skillId, { content: { knowledge }, note: `Kiến thức riêng website ${rec.ctx.site} từ hội thoại Plan ${number} (chờ Manager duyệt)`, plan_ref: planId });
   }
 
   /** V0.5 WP8: remediation Plan for the articles affected by a keyword/topic change (linked to the parent Plan). */
