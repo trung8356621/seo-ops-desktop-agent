@@ -71,6 +71,12 @@ contextBridge.exposeInMainWorld('agent', {
     quickFixCancel: (runRef) => call('plans2:quickFixCancel', runRef),
     openGoogleSite: (url) => call('open:googleSite', url),
   },
+  content: {
+    queue: (req) => call('content:queue', req),
+    start: (req) => call('content:start', req),
+    status: () => call('content:status'),
+    cancel: () => call('content:cancel'),
+  },
   contentPlans: {
     stats: (req) => call('cp:stats', req),
     create: (req) => call('cp:create', req),

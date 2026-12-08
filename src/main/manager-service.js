@@ -10,6 +10,7 @@ const { SkillRegistry } = require('./core/skills/skill-registry');
 const { PlanV2Service } = require('./core/plans/plan-v2');
 const OV2 = require('./core/output/output-v2');
 const WC = require('./core/plans/work-center');
+const { ContentExecution } = require('./adapters/seo-ops/content-execution');
 
 /** Ledger key of a conversation (server-side retrieval ledger, D-85). */
 const ledgerKeyOf = (conversationId) => `conv-${String(conversationId).replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 100)}`;
@@ -36,6 +37,17 @@ class ManagerService {
 
   setTaskRunner(fn) { this.taskRunner = fn; }
 
+  // ---- V0.5 WP9: Native Agent content execution into Content Project (no WordPress publish) ----
+  contentExec() {
+    const c = this.ctx().contentExec;
+    if (!c) throw Object.assign(new Error('Sản phẩm này chưa có workflow viết nội dung.'), { kind: 'capability_required' });
+    return c;
+  }
+  contentQueue(req) { return this.contentExec().queue(req); }
+  contentStart(req) { return this.contentExec().start(req); }
+  contentStatus() { return this.contentExec().status(); }
+  contentCancel() { return this.contentExec().cancel(); }
+
   /** Drops cached per-profile services (after local profile adoption). */
   resetCache() { this.cache.clear(); }
 
@@ -55,7 +67,9 @@ class ManagerService {
       const skills = this.adapter.skillProfile ? new SkillRegistry({ store: store('skills'), profile: this.adapter.skillProfile }) : null;
       // V0.4 Plan V2 records live in their own store; legacy plan.v1 records stay readable and untouched.
       const plansV2 = new PlanV2Service({ store: store('plans-v2'), adapter: this.adapter });
-      this.cache.set(key, { templates, plans, skills, plansV2 });
+      // V0.5 WP9: native content execution (one job per profile; last job kept locally so it survives navigation).
+      const contentExec = this.planning ? new ContentExecution({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: store('content-exec') }) : null;
+      this.cache.set(key, { templates, plans, skills, plansV2, contentExec });
     }
     return this.cache.get(key);
   }

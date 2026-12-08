@@ -212,6 +212,12 @@ app.whenReady().then(() => {
   handle('plans2:quickFixStatus', (runRef) => manager.planV2QuickFixStatus(str(runRef, 60)));
   handle('plans2:quickFixRetry', (runRef) => manager.planV2QuickFixRetry(str(runRef, 60)));
   handle('plans2:quickFixCancel', (runRef) => manager.planV2QuickFixCancel(str(runRef, 60)));
+  // --- V0.5 WP9 Native content execution (Content Project items; no WordPress publish) -------------------
+  const taskList = (v) => { if (!Array.isArray(v) || v.length > 50) throw new Error('invalid task ids'); return v.map(int); };
+  handle('content:queue', (req) => manager.contentQueue({ siteId: int(req && req.siteId), month: req && req.month ? str(req.month, 7) : null, taskIds: req && req.taskIds ? req.taskIds.map(int).slice(0, 500) : null }));
+  handle('content:start', (req) => manager.contentStart({ siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 8), provider: str(req && req.provider, 80), taskIds: taskList(req && req.taskIds), origin: req && req.origin ? { planId: req.origin.planId ? str(req.origin.planId, 80) : null } : null }));
+  handle('content:status', () => manager.contentStatus());
+  handle('content:cancel', () => manager.contentCancel());
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
   const P = () => { if (!manager.planning) throw Object.assign(new Error('Sản phẩm này không có Content Planning.'), { kind: 'unsupported' }); return manager.planning; };

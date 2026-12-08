@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
+import { ContentExecutionPanel } from './ContentExecutionPanel';
 
 const STEPS = [['candidates', '1 · Chọn ứng viên'], ['ideas', '2 · Content Ideas'], ['publishing', '3 · Publish'], ['completed', '4 · Hoàn tất']];
 const SCOPES = [['outside_projects', 'Ngoài Content Projects'], ['inside_projects', 'Trong Content Projects (đang chạy + lưu trữ)'], ['entire_site', 'Toàn website']];
@@ -30,6 +31,7 @@ export function ContentPlansView({ siteId, dataLanguage, provider, siteLabel, on
         {!planRef ? (
           <div className="stack" data-cp="landing">
             <AgentFirst plans={plans} onOpen={setPlanRef} onGo={onGo} />
+            <ContentExecutionPanel siteId={siteId} dataLanguage={dataLanguage} provider={provider} />
             <details className="card manual-plan" data-cp="manual">
               <summary>Tạo thủ công theo số lượng và tỷ lệ (tùy chọn)</summary>
               <StepCandidates siteId={siteId} dataLanguage={dataLanguage} siteLabel={siteLabel} onCreated={async (ref) => { await loadPlans(); setPlanRef(ref); }} />
