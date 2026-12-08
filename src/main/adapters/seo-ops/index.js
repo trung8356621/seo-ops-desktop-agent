@@ -238,6 +238,10 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
     planV2Context({ siteId, dataLanguage, ledgerKey = null }) {
       return adapter.planV2Call('context', 'GET', { site_id: siteId, data_language: dataLanguage, ...(ledgerKey ? { ledger_key: ledgerKey } : {}) });
     },
+    /** V0.5 WP7: complete affected-resource list for up to 5 records (backend aggregation). */
+    planV2Dependencies({ siteId, dataLanguage, refs }) {
+      return adapter.planV2Call('dependencies', 'GET', { site_id: siteId, data_language: dataLanguage, refs });
+    },
     async planV2Hydrate({ siteId, dataLanguage, refs }) {
       const out = { records: {}, unavailable: [], impact_summary: {} };
       for (let i = 0; i < refs.length; i += 500) {

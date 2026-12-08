@@ -9,6 +9,7 @@ const { validateResponse, contractForAgents } = require('./core/output/typed-out
 const { SkillRegistry } = require('./core/skills/skill-registry');
 const { PlanV2Service } = require('./core/plans/plan-v2');
 const OV2 = require('./core/output/output-v2');
+const WC = require('./core/plans/work-center');
 
 /** Ledger key of a conversation (server-side retrieval ledger, D-85). */
 const ledgerKeyOf = (conversationId) => `conv-${String(conversationId).replace(/[^A-Za-z0-9_.:-]/g, '').slice(0, 100)}`;
@@ -21,9 +22,11 @@ const refsIn = (text) => [...new Set([...String(text || '').matchAll(REF_RE)].ma
  * manager context. Stores are per product + SEO-OPS profile, so connections never share templates or plans.
  */
 class ManagerService {
-  constructor({ adapter, rootDir, profileId }) {
+  constructor({ adapter, rootDir, profileId, storeFactory = null }) {
     this.adapter = adapter;
     this.rootDir = rootDir;
+    // V0.5 WP1: (product, profile, kind) => JsonStore-compatible store (SQLite in the app; JSON files in tests).
+    this.storeFactory = storeFactory || ((product, profile, kind) => new JsonStore(path.join(rootDir, product, profile, kind)));
     this.profileId = profileId; // () => current profile id or null
     this.cache = new Map();
     this.taskRunner = null; // set by the session layer: (req) => Promise<{ text, conversationId }>
@@ -32,6 +35,9 @@ class ManagerService {
   }
 
   setTaskRunner(fn) { this.taskRunner = fn; }
+
+  /** Drops cached per-profile services (after local profile adoption). */
+  resetCache() { this.cache.clear(); }
 
   runTask(req) {
     if (!this.taskRunner) throw Object.assign(new Error('Agent task runner chưa sẵn sàng.'), { kind: 'unavailable' });
@@ -43,12 +49,12 @@ class ManagerService {
     if (!profile) throw Object.assign(new Error('Chưa kết nối sản phẩm.'), { kind: 'offline' });
     const key = `${this.adapter.id}:${profile}`;
     if (!this.cache.has(key)) {
-      const base = path.join(this.rootDir, this.adapter.id, profile);
-      const templates = new TemplateRegistry({ adapter: this.adapter, store: new JsonStore(path.join(base, 'templates')) });
-      const plans = new PlanService({ adapter: this.adapter, templates, store: new JsonStore(path.join(base, 'plans')), scope: () => this.scope() });
-      const skills = this.adapter.skillProfile ? new SkillRegistry({ store: new JsonStore(path.join(base, 'skills')), profile: this.adapter.skillProfile }) : null;
+      const store = (kind) => this.storeFactory(this.adapter.id, profile, kind);
+      const templates = new TemplateRegistry({ adapter: this.adapter, store: store('templates') });
+      const plans = new PlanService({ adapter: this.adapter, templates, store: store('plans'), scope: () => this.scope() });
+      const skills = this.adapter.skillProfile ? new SkillRegistry({ store: store('skills'), profile: this.adapter.skillProfile }) : null;
       // V0.4 Plan V2 records live in their own store; legacy plan.v1 records stay readable and untouched.
-      const plansV2 = new PlanV2Service({ store: new JsonStore(path.join(base, 'plans-v2')), adapter: this.adapter });
+      const plansV2 = new PlanV2Service({ store: store('plans-v2'), adapter: this.adapter });
       this.cache.set(key, { templates, plans, skills, plansV2 });
     }
     return this.cache.get(key);
@@ -202,8 +208,11 @@ class ManagerService {
       return { record: null, merged: false, issues: merged.issues };
     }
     const skill = this.assessmentSkill();
-    const record = plansV2.create(env, { ctx, origin: { kind: 'agent', conversationId, provider, ...(skill ? { skill: { id: skill.skill, version: skill.version, hash: skill.hash } } : {}) }, attempts, warnings });
-    return { record, merged: false, issues: [] };
+    const origin = { kind: 'agent', conversationId, provider, ...(skill ? { skill: { id: skill.skill, version: skill.version, hash: skill.hash } } : {}) };
+    // V0.5 WP4: one investigation → one Plan per Module Type (Group → Items kept inside each Plan).
+    const resources = [...new Set(env.plan.groups.flatMap((g) => g.items.map((i) => i.ref)))];
+    const { records, investigation } = plansV2.createModular(env, { ctx, origin, attempts, warnings, resources });
+    return { record: records[0], records, investigation, merged: false, issues: [] };
   }
 
   plansV2() { return this.ctx().plansV2.list(); }
@@ -237,6 +246,45 @@ class ManagerService {
     }
     return { ...plansV2.view(id), lastGroup: r.group };
   }
+
+  /** V0.5 WP5: Execute an approved Audit Required group (impact revalidated right before execution). */
+  async planV2Execute(id, groupId) {
+    const { plansV2 } = this.ctx();
+    await plansV2.hydrate(id).catch(() => null);
+    const r = await plansV2.executeGroup(id, groupId);
+    return { ...plansV2.view(id), lastGroup: r.group };
+  }
+
+  /**
+   * V0.5 WP5 Direct Execution: the Manager's Execute click is the authorization for a supported operation.
+   * Quick Fix: selection recorded and the controlled batch started in the same action (cost guards unchanged:
+   * FreeOnly generation, one item per job). Other direct routes apply immediately (backend revalidates).
+   */
+  async planV2ExecuteDirect(id, groupId, refs) {
+    const { plansV2 } = this.ctx();
+    const rec = plansV2.get(id);
+    const g = rec.plan.groups.find((x) => x.id === groupId);
+    if (!g) throw Object.assign(new Error('Group not found'), { kind: 'not_found' });
+    if (WC.processingOf(g.action) !== 'direct') throw Object.assign(new Error('Nhóm này cần duyệt theo luồng Audit trước khi thực thi.'), { kind: 'invalid' });
+    await plansV2.hydrate(id).catch(() => null);
+    const r = await plansV2.approveGroup(id, groupId, { refs, hash: null, execute: true });
+    if (r.group.status === 'approved' && r.group.result && r.group.result.route === 'quick_fix') {
+      const q = await plansV2.startQuickFix(id, groupId);
+      return { ...plansV2.view(id), lastGroup: plansV2.get(id).groups[groupId], quickFixRun: q.run };
+    }
+    return { ...plansV2.view(id), lastGroup: r.group };
+  }
+
+  /** V0.5 WP7: full dependency list of one record of a Plan (scope taken from the Plan, never from the renderer). */
+  async planV2Dependencies(id, ref) {
+    const rec = this.ctx().plansV2.get(id);
+    if (!/^(keyword|topic|article):[1-9]\d*$/.test(ref)) throw Object.assign(new Error('invalid ref'), { kind: 'invalid' });
+    const siteId = Number(String(rec.ctx.site).split(':')[1]);
+    const r = await this.adapter.planV2Dependencies({ siteId, dataLanguage: rec.ctx.dataLanguage, refs: [ref] });
+    return (r.records || {})[ref] || null;
+  }
+
+  planV2AddDependency(id, dep) { this.ctx().plansV2.addDependency(id, dep); return this.ctx().plansV2.view(id); }
 
   planV2Reject(id, groupId, reason) { this.ctx().plansV2.rejectGroup(id, groupId, reason); return this.ctx().plansV2.view(id); }
 

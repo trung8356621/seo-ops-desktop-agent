@@ -9,6 +9,9 @@ import { api, unwrap } from '../api';
  */
 
 const PAGE = 50;
+const MODULE_NAME = { keyword: 'Keyword', topic: 'Topic', article: 'Article', quick_fix: 'Quick Fix', internal_link: 'Internal Link', system: 'System' };
+const PROCESSING_NAME = { audit_required: 'Cần duyệt', direct: 'Thực thi trực tiếp', capability_gap: 'Cần phát triển' };
+const PLAN_STATUS = { draft: 'Chờ duyệt', partially_decided: 'Đã quyết định một phần', decided: 'Đã quyết định', rejected: 'Từ chối' };
 const GROUP_STATUS = {
   pending: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Từ chối', applying: 'Đang áp dụng', applied: 'Đã áp dụng',
   partially_applied: 'Áp dụng một phần', failed: 'Lỗi', handed_off: 'Đã chuyển', decision_recorded: 'Đã ghi quyết định',
@@ -27,37 +30,107 @@ const ACTION_LABEL = {
   'article.keep': 'Giữ', 'article.limit': 'Giữ, không mở rộng', 'article.quick_fix': 'Sửa nhanh', 'article.rewrite': 'Viết lại', 'article.full_rewrite': 'Viết lại toàn bộ', 'article.quarantine': 'Cách ly',
   'internal_link.need_inbound': 'Cần inbound link', 'link_pool.replenish': 'Bổ sung Link Pool', 'content_plan.start': 'Mở Content Plan',
 };
+const QF_STATUS = { queued: 'Đang chờ', running: 'Đang chạy', completed: 'Hoàn tất', completed_with_errors: 'Hoàn tất (có lỗi)', cancelled: 'Đã dừng' };
+const RESULT_LABEL = { applied: 'Đã áp dụng', unchanged: 'Không đổi', recorded: 'Đã ghi', rejected: 'Bị từ chối', failed: 'Lỗi', queued: 'Đang chờ', running: 'Đang chạy', succeeded: 'Thành công', noop: 'Không cần sửa', blocked: 'Bị chặn', cancelled: 'Đã dừng' };
 const RESULT_STATE = { applied: 'ok', unchanged: 'ok', recorded: 'ok', rejected: 'error', failed: 'error', queued: 'partial', running: 'partial', succeeded: 'ok', noop: 'ok', blocked: 'error', cancelled: 'unavailable' };
 
 const fmtDate = (v) => (v ? String(v).slice(0, 10) : '—');
-const textOf = (v) => (v === null || v === undefined || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+const blank = (v) => v === null || v === undefined || v === '';
 
-function OriginalCell({ item }) {
-  const o = item.original;
-  if (!o) return <span className="muted small">Không tìm thấy trong website (giữ nguyên, đánh dấu chưa xác định)</span>;
-  const t = item.ref.split(':')[0];
-  return (
-    <div className="pv2-orig">
-      {t === 'keyword' && <><b>{o.phrase}</b>
-        <div className="muted small">{[o.search_volume != null ? `SV ${o.search_volume}` : null, o.topic ? `Chủ đề: ${o.topic.name}${o.topic.membership_locked ? ' 🔒' : ''}` : 'Chưa có chủ đề', o.keyword_group ? `Nhóm: ${o.keyword_group.name}` : null, o.focus_article_ref ? `Bài trọng tâm ${o.focus_article_ref}` : null, o.excluded_in_website ? 'Đang bị loại khỏi website' : null].filter(Boolean).join(' · ')}</div></>}
-      {t === 'topic' && <><b>{o.name}</b><div className="muted small">{o.keyword_count} từ khóa · {o.article_count} bài{o.locked ? ' · 🔒' : ''}{o.mcp_excluded ? ' · đang loại khỏi MCP' : ''}</div></>}
-      {t === 'article' && <><b>{o.title}</b>
-        <div className="muted small">{[o.focus_keyword ? `Từ khóa: ${o.focus_keyword}` : null, o.seo_score != null ? `SEO ${o.seo_score}` : null, o.inbound_sources != null ? `${o.inbound_sources} inbound` : null, `${o.outbound_internal || 0} outbound`, o.quarantined ? 'Đang cách ly' : null].filter(Boolean).join(' · ')}</div>
-        {o.url && <div className="small pv2-url" title={o.url}>{o.url}</div>}</>}
-      {t === 'keyword_group' && <><b>{o.name}</b><div className="muted small">{o.size} từ khóa</div></>}
-    </div>
-  );
+// V0.5 WP6 — business wording only: no raw field names, no JSON, destination names instead of refs.
+const URGENCY = { 1: 'Rất gấp', 2: 'Gấp', 3: 'Bình thường', 4: 'Có thể chờ', 5: 'Không gấp' };
+const FIX_LABEL = { faq: 'FAQ', featured_snippet: 'Featured Snippet', cta: 'CTA', meta: 'Meta (tiêu đề/mô tả)' };
+const CONFIDENCE = { high: 'Độ tin cậy cao', medium: 'Độ tin cậy trung bình', low: 'Độ tin cậy thấp' };
+const INTENT = { informational: 'Thông tin', commercial: 'Thương mại', transactional: 'Giao dịch', navigational: 'Điều hướng' };
+const ENRICH_LABEL = { search_intent: 'Ý định tìm kiếm', audience: 'Đối tượng', industry: 'Ngành', product_category: 'Nhóm sản phẩm', semantic_tags: 'Thẻ ngữ nghĩa' };
+const PROCESSING_NOTE = {
+  audit_required: 'Cần duyệt: Điều tra → Đánh giá tác động → Xem xét → Duyệt → Thực thi → Kiểm tra',
+  direct: 'Thực thi trực tiếp: Kiểm tra → Chọn → Thực thi → Theo dõi (không cần bước duyệt riêng)',
+  capability_gap: 'Chưa có chức năng hệ thống cho việc này',
+};
+const DEP_COUNTS = [
+  ['keywords', 'từ khóa thành viên'], ['articles', 'bài viết'], ['internal_links_anchor', 'link nội bộ dùng anchor'], ['internal_links_to_articles', 'link nội bộ trỏ tới bài'],
+  ['content_project_tasks', 'việc trong Content Project'], ['reservations', 'đang được Content Plan giữ'], ['locked_memberships', 'thành viên bị khóa'], ['manual_memberships', 'thành viên thủ công'],
+];
+const UNKNOWN_FAMILY = {
+  member_keywords: 'từ khóa thành viên', keywords: 'từ khóa', keyword_membership: 'thành viên khóa/thủ công', focus_articles: 'bài trọng tâm', focus_keyword_articles: 'bài theo từ khóa chính',
+  internal_links_anchor: 'link nội bộ dùng anchor', articles: 'bài viết', internal_links_to_articles: 'link nội bộ trỏ tới bài', content_project_tasks: 'Content Project', reservations: 'Content Plan',
+};
+/** Count families each unknown family makes unknown (shown as "chưa xác định", never 0). */
+const UNKNOWN_AFFECTS = {
+  member_keywords: ['keywords', 'articles', 'internal_links_anchor', 'locked_memberships', 'manual_memberships', 'content_project_tasks', 'reservations'], keywords: ['keywords'],
+  keyword_membership: ['locked_memberships', 'manual_memberships'], focus_articles: ['articles'], focus_keyword_articles: ['articles'], internal_links_anchor: ['internal_links_anchor'],
+  articles: ['articles'], internal_links_to_articles: ['internal_links_to_articles'], content_project_tasks: ['content_project_tasks'], reservations: ['reservations'],
+};
+const EFFECT_LABEL = {
+  topic_membership: 'thành viên chủ đề', keyword_group_membership: 'thành viên nhóm từ khóa', website_candidate_pool: 'ứng viên của website', topic_mcp_visibility: 'hiển thị chủ đề trong MCP',
+  member_keywords_to_move: 'từ khóa cần chuyển', candidate_pools: 'nhóm ứng viên', content: 'nội dung bài', articles_needing_content_review: 'bài cần rà nội dung', anchor_links_to_review: 'anchor link cần rà',
+  articles: 'bài viết', internal_links: 'link nội bộ', keyword_identity: 'định danh từ khóa', focus_article: 'bài trọng tâm', member_keywords: 'từ khóa thành viên', wordpress_post: 'bài WordPress',
+  inbound_links: 'link trỏ về', article_id: 'ID bài', url: 'URL',
+};
+const membershipText = (m) => (!m ? '' : [m.locked ? '🔒 khóa' : null, m.source === 'manual' ? 'thủ công' : null].filter(Boolean).join(', '));
+const effectList = (obj) => Object.entries(obj || {}).map(([k, v]) => `${EFFECT_LABEL[k] || k.replace(/_/g, ' ')}${typeof v === 'number' ? ` (${v})` : ''}`).join(', ');
+
+/** Name of a referenced record (topic/keyword/group/article), never the bare ref. */
+function NameOf({ refv, names }) {
+  if (!refv) return <span className="muted">—</span>;
+  const n = names && names[refv];
+  return n ? <span title={refv}>{n}</span> : <span className="muted" title={refv}>Bản ghi #{String(refv).split(':')[1]} (chưa đọc được tên)</span>;
 }
 
-function ProposedCell({ item, action }) {
+/** Aligned comparison rows: label | existing | proposed. Article: keyword / title / description; Keyword/Topic: source vs target. */
+function compareRows(item, action, names) {
+  const o = item.original || {};
   const p = item.proposed || {};
-  const keys = Object.keys(p);
+  const t = item.ref.split(':')[0];
+  const rows = [];
+  if (t === 'article') {
+    rows.push(['Từ khóa chính', o.focus_keyword, p.primary_keyword || (p.meta && p.meta.focus_keyword)]);
+    rows.push(['Tiêu đề', o.title, p.title || (p.meta && p.meta.title)]);
+    rows.push(['Mô tả', o.meta_description, p.description || (p.meta && p.meta.meta_description)]);
+    if (p.writing_direction) rows.push(['Hướng viết', null, p.writing_direction]);
+    if (p.fixes) rows.push(['Hạng mục sửa', null, p.fixes.map((f) => FIX_LABEL[f] || f).join(', ')]);
+    if (p.anchor_hint) rows.push(['Gợi ý anchor', null, p.anchor_hint]);
+  }
+  if (t === 'keyword') {
+    rows.push(['Từ khóa', o.phrase, null]);
+    if (action === 'keyword.assign_topic') rows.push(['Chủ đề', o.topic ? `${o.topic.name}${o.topic.membership_locked ? ' 🔒' : ''}` : 'Chưa có chủ đề', <NameOf refv={p.topic_ref} names={names} />]);
+    else if (action === 'keyword.assign_group') rows.push(['Nhóm từ khóa', o.keyword_group ? o.keyword_group.name : 'Chưa có nhóm', <NameOf refv={p.group_ref} names={names} />]);
+    else rows.push(['Chủ đề', o.topic ? o.topic.name : 'Chưa có chủ đề', null]);
+    if (p.duplicate_of) rows.push(['Trùng với', null, <NameOf refv={p.duplicate_of} names={names} />]);
+    if (action === 'keyword.new_article') { rows.push(['Tiêu đề bài mới', null, p.title]); rows.push(['Mô tả', null, p.description]); }
+  }
+  if (t === 'topic') {
+    rows.push(['Chủ đề', o.name, action === 'topic.merge_into' ? <>Gộp vào: <NameOf refv={p.into_ref} names={names} /></> : null]);
+    if (p.note) rows.push(['Ghi chú', null, p.note]);
+  }
+  if (t === 'keyword_group') rows.push(['Nhóm', o.name, null]);
+  if (p.urgency) rows.push(['Mức gấp', null, URGENCY[p.urgency] || p.urgency]);
+  return rows;
+}
+
+function CompareCell({ item, action, names }) {
+  if (!item.original) return <div className="muted small">Không tìm thấy trong website (giữ nguyên, đánh dấu chưa xác định)</div>;
+  const rows = compareRows(item, action, names);
+  const sub = [];
+  const o = item.original;
+  if (o.search_volume != null) sub.push(`SV ${o.search_volume}`);
+  if (o.seo_score != null) sub.push(`Điểm SEO ${o.seo_score}`); else if (item.ref.startsWith('article:')) sub.push('Điểm SEO: chưa có');
+  if (o.keyword_count != null) sub.push(`${o.keyword_count} từ khóa · ${o.article_count} bài`);
+  if (o.quarantined) sub.push('Đang cách ly');
+  if (o.excluded_in_website) sub.push('Đang bị loại khỏi website');
   return (
-    <div className="pv2-prop">
-      <span className="tag">{ACTION_LABEL[action] || action || 'Cần năng lực hệ thống'}</span>
-      {keys.length > 0 && <dl className="pv2-kv">{keys.map((k) => <React.Fragment key={k}><dt>{k}</dt><dd>{textOf(p[k])}</dd></React.Fragment>)}</dl>}
-      {item.reason && <div className="small">{item.reason}</div>}
-      {item.enrichment && <div className="muted small">Phân loại: {Object.entries(item.enrichment).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(', ') : v}`).join(' · ')}</div>}
+    <div className="pv2-cmp">
+      <div className="pv2-cmp-grid">
+        {rows.map(([label, cur, next], i) => (
+          <React.Fragment key={i}>
+            <div className="pv2-cmp-l">{label}</div>
+            <div className="pv2-cmp-a">{blank(cur) ? <span className="muted">—</span> : cur}</div>
+            <div className={`pv2-cmp-b${blank(next) ? '' : ' changed'}`}>{blank(next) ? <span className="muted">Giữ nguyên</span> : next}</div>
+          </React.Fragment>
+        ))}
+      </div>
+      {(sub.length > 0 || o.url) && <div className="muted small">{sub.join(' · ')}{o.url ? <span className="pv2-url" title={o.url}> · {o.url}</span> : null}</div>}
     </div>
   );
 }
@@ -77,53 +150,123 @@ function IndexChip({ index }) {
   );
 }
 
-function ImpactCell({ impact }) {
-  if (!impact) return <span className="muted small">—</span>;
+/** Compact authoritative impact (WP7). Unknown families are shown as unknown, never as 0. */
+function ImpactSummary({ deps, impact }) {
+  if (deps && deps.counts) {
+    const unknown = new Set(deps.unknown || []);
+    const parts = DEP_COUNTS.filter(([k]) => deps.counts[k] > 0 && ![...unknown].some((u) => (UNKNOWN_AFFECTS[u] || []).includes(k))).map(([k, l]) => `${deps.counts[k]} ${l}`);
+    return (
+      <div className="small">
+        {parts.length ? parts.slice(0, 3).join(' · ') : (unknown.size ? null : <span className="muted">Không có quan hệ</span>)}{parts.length > 3 ? ' …' : ''}
+        {unknown.size > 0 && <div><span className="pill pill-partial" title="Chưa đọc được — không coi là 0">Chưa xác định: {[...unknown].map((u) => UNKNOWN_FAMILY[u] || u).join(', ')}</span></div>}
+      </div>
+    );
+  }
+  if (deps && deps.status === 'unavailable') return <span className="pill pill-partial">Chưa đọc được tác động</span>;
+  if (!impact) return <span className="muted small">Chưa đánh giá</span>;
   const total = (impact.direct_count || 0) + (impact.indirect_count || 0);
-  if (total === 0) return <span className="muted small">Không có quan hệ</span>;
+  return <span className="small">{total === 0 ? 'Không có quan hệ' : `Trực tiếp ${impact.direct_count} · Gián tiếp ${impact.indirect_count}`}</span>;
+}
+
+/** Full affected-resource list, loaded on demand from the authoritative analysis (site/language scoped). */
+function ImpactDetail({ planId, item, action }) {
+  const [full, setFull] = useState(null);
+  const [err, setErr] = useState(null);
+  const d = full || item.dependencies;
+  const load = async () => { setErr(null); try { setFull(await unwrap(api.plansV2.dependencies(planId, item.ref))); } catch (e) { setErr(e.message); } };
+  const impact = item.impact;
+  const titles = new Map(((full && full.articles) || []).map((a) => [a.ref, a.title]));
+  const artTitle = (ref) => titles.get(ref) || `bài #${String(ref).split(':')[1]}`;
   return (
-    <details className="pv2-impact">
-      <summary className="small">Trực tiếp {impact.direct_count} · Gián tiếp {impact.indirect_count}</summary>
-      {['direct', 'indirect'].map((lvl) => (impact[lvl] || []).map((r, i) => (
-        <div key={`${lvl}${i}`} className="small"><b>{lvl === 'direct' ? 'TT' : 'GT'}</b> {r.label}: {r.count}{r.refs && r.refs.length ? <span className="muted"> ({r.refs.slice(0, 6).join(', ')}{r.refs.length > 6 ? '…' : ''})</span> : null}</div>
-      )))}
-    </details>
+    <div className="pv2-impact-full">
+      {d && d.counts ? (
+        <>
+          <div className="small"><b>Tác động</b> {d.status === 'complete' ? <span className="pill pill-ok">đầy đủ</span> : <span className="pill pill-partial">chưa đầy đủ</span>} <span className="muted">· {d.scope ? `website ${d.scope.site_id} · ${d.scope.data_language}` : ''} · {fmtDate(d.computed_at)}</span></div>
+          <ul className="small">{DEP_COUNTS.map(([k, l]) => <li key={k}>{(d.unknown || []).some((u) => (UNKNOWN_AFFECTS[u] || []).includes(k)) ? <span className="muted">chưa xác định</span> : d.counts[k]} {l}</li>)}</ul>
+          {d.operation_effects && d.operation_effects[action] && <div className="small muted">Thao tác này thay đổi: {effectList(d.operation_effects[action].changes) || '—'} · giữ nguyên: {effectList(d.operation_effects[action].preserves) || '—'}{d.operation_effects[action].content_change ? ' · có thay đổi nội dung' : ''}</div>}
+          {full ? (
+            <>
+              {(full.keywords || []).length > 0 && <details><summary className="small">{full.keywords.length} từ khóa</summary><ul className="small">{full.keywords.map((k) => <li key={k.ref}>{k.phrase || `#${k.ref.split(':')[1]}`}{membershipText(k.membership) ? ` · ${membershipText(k.membership)}` : ''}{k.focus_article_ref ? ` · bài chính: ${artTitle(k.focus_article_ref)}` : ''}</li>)}</ul></details>}
+              {(full.articles || []).length > 0 && <details><summary className="small">{full.articles.length} bài viết</summary><ul className="small">{full.articles.map((a) => <li key={a.ref}>{a.title}{a.seo_score != null ? ` · điểm ${a.seo_score}` : ' · điểm: chưa có'}{a.inbound_links ? ` · ${a.inbound_links} inbound` : ''}{a.open_tasks ? ' · đang trong Content Project' : ''}{a.reserved ? ' · đang được giữ' : ''}</li>)}</ul></details>}
+              {(full.internal_links || []).length > 0 && <details><summary className="small">{full.internal_links.length} link nội bộ</summary><ul className="small">{full.internal_links.map((l, i) => <li key={i}>“{l.anchor || '—'}” · {artTitle(l.source_ref)} → {l.target_ref ? artTitle(l.target_ref) : 'chưa xác định đích'}</li>)}</ul></details>}
+              {(full.content_project_tasks || []).length > 0 && <details><summary className="small">{full.content_project_tasks.length} việc Content Project</summary><ul className="small">{full.content_project_tasks.map((t, i) => <li key={i}>{t.project} · {t.keyword || (t.article_ref ? artTitle(t.article_ref) : '')} · {t.status}</li>)}</ul></details>}
+              {(full.reservations || []).length > 0 && <details><summary className="small">{full.reservations.length} giữ chỗ Content Plan</summary><ul className="small">{full.reservations.map((r, i) => <li key={i}>{r.plan_ref} · {r.plan_status} · {r.state}{r.ref ? ` · ${r.ref.startsWith('article:') ? artTitle(r.ref) : 'từ khóa #' + r.ref.split(':')[1]}` : ''}</li>)}</ul></details>}
+              {full.truncated && <div className="muted small">Danh sách đã rút gọn; tổng số ở trên là đầy đủ.</div>}
+            </>
+          ) : <button className="link small" onClick={load}>Xem toàn bộ tài nguyên bị ảnh hưởng</button>}
+        </>
+      ) : impact ? (
+        <div className="small">{['direct', 'indirect'].map((lvl) => (impact[lvl] || []).map((r, i) => <div key={`${lvl}${i}`}>{lvl === 'direct' ? 'Trực tiếp' : 'Gián tiếp'} · {r.label}: {r.count}</div>))}
+          {item.ref.match(/^(keyword|topic|article):/) && <button className="link small" onClick={load}>Phân tích tác động đầy đủ</button>}</div>
+      ) : <span className="muted small">Chưa có dữ liệu tác động.</span>}
+      {err && <div className="banner warn small">{err}</div>}
+    </div>
   );
 }
 
-function GroupCard({ plan, g, st, onAct, busy }) {
+function SupportingDetails({ planId, item, action }) {
+  const e = item.enrichment || {};
+  const ek = Object.keys(e);
+  return (
+    <div className="pv2-support">
+      <div>
+        {item.reason && <p className="small"><b>Lý do:</b> {item.reason}</p>}
+        {item.confidence && <div className="muted small">{CONFIDENCE[item.confidence] || item.confidence}</div>}
+        {ek.length > 0 && <div className="small">{ek.map((k) => <span key={k} className="tag">{ENRICH_LABEL[k] || k}: {k === 'search_intent' ? INTENT[e[k]] || e[k] : Array.isArray(e[k]) ? e[k].join(', ') : e[k]}</span>)}</div>}
+        {(item.evidence || []).length > 0 && <div className="muted small">Dựa trên {item.evidence.length} bản ghi đã đọc</div>}
+        {item.index && <div className="small"><IndexChip index={item.index} /></div>}
+      </div>
+      <ImpactDetail planId={planId} item={item} action={action} />
+    </div>
+  );
+}
+
+function GroupCard({ plan, g, st, names, onAct, busy }) {
   const [open, setOpen] = useState(g.items.length <= 10);
   const [page, setPage] = useState(0);
+  const [expanded, setExpanded] = useState(new Set());
   const [sel, setSel] = useState(new Set(st.selected || []));
   useEffect(() => setSel(new Set(st.selected || [])), [st.selected && st.selected.join('|')]);
   const pages = Math.max(1, Math.ceil(g.items.length / PAGE));
   const rows = g.items.slice(page * PAGE, page * PAGE + PAGE);
   const pending = st.status === 'pending' || st.status === 'failed';
   const toggle = (ref) => { const n = new Set(sel); n.has(ref) ? n.delete(ref) : n.add(ref); setSel(n); };
+  const toggleOpen = (ref) => { const n = new Set(expanded); n.has(ref) ? n.delete(ref) : n.add(ref); setExpanded(n); };
   const all = (on) => setSel(new Set(on ? g.items.map((i) => i.ref) : []));
   const result = st.result || {};
   const resultBy = new Map(((result.apply && result.apply.results) || []).map((r) => [r.ref, r]));
   const outcome = result.outcome || null;
   const isCP = result.route === 'content_plan_explicit' || result.route === 'content_plan_parameters';
   const isQF = result.route === 'quick_fix';
+  const modular = !!plan.module;
+  const processing = g.processing || (g.action ? 'direct' : 'capability_gap');
+  const direct = modular && processing === 'direct';
+  const nSel = g.item_type !== 'none' ? `${sel.size}/${g.items.length}` : 'nhóm';
+  const gap = !g.action || g.capability_required;
 
   return (
     <div className="card pv2-group">
       <div className="row between">
         <div>
-          <h3 className="pv2-title">{g.title} <span className={`pill pill-${GROUP_PILL[st.status] || 'partial'}`}>{GROUP_STATUS[st.status] || st.status}</span></h3>
+          <h3 className="pv2-title">{g.title} <span className={`pill pill-${GROUP_PILL[st.status] || 'partial'}`}>{gap && st.status === 'decision_recorded' ? 'Đã ghi nhu cầu · chưa hoàn tất' : (st.status === 'approved' && result.pendingExecution ? 'Đã duyệt · chờ thực thi' : GROUP_STATUS[st.status] || st.status)}</span></h3>
           <div className="small"><b>Vấn đề:</b> {g.problem}</div>
           <div className="small"><b>Hướng xử lý:</b> {g.direction}</div>
           <div className="muted small">
-            <span className="tag">{ACTION_LABEL[g.action] || (g.action ? g.action : 'Cần năng lực hệ thống')}</span> {g.items.length} bản ghi · {g.coverage ? g.coverage.text : ''}{g.priority ? ` · Ưu tiên P${g.priority}` : ''}
+            <span className="tag">{ACTION_LABEL[g.action] || 'Cần năng lực hệ thống'}</span> {g.items.length} bản ghi{g.coverage ? ` · ${g.coverage.text}` : ''}{g.priority ? ` · Ưu tiên P${g.priority}` : ''}
+            {modular && <> · <span title={PROCESSING_NOTE[processing]}>{processing === 'audit_required' ? 'Cần duyệt' : processing === 'direct' ? 'Thực thi trực tiếp' : 'Cần phát triển'}</span></>}
+            {g.high_impact && <> · <span className="pill pill-partial" title="Duyệt bị chặn nếu dữ liệu tác động chưa đầy đủ">Tác động cao</span></>}
           </div>
-          {g.capability_required && <div className="banner warn small">Cần năng lực hệ thống: {g.capability_required.title} — {g.capability_required.reason}</div>}
+          {gap && <div className="banner warn small">Chưa có chức năng hệ thống: {g.capability_required ? `${g.capability_required.title} — ${g.capability_required.reason}` : 'không có thao tác tương ứng'}. Ghi nhận nhu cầu không làm nhóm này hoàn tất; có thể hỏi Agent hoặc gửi yêu cầu phát triển.</div>}
           {g.coverage && g.coverage.status === 'incomplete' && <div className="banner neutral small">Phạm vi chưa đầy đủ: mới đánh giá {g.coverage.evaluated}/{g.coverage.total}. {g.coverage.next ? 'Có thể tiếp tục từ trang kế tiếp.' : ''}</div>}
         </div>
         <div className="pv2-actions">
           {g.coverage && g.coverage.next && plan.origin && plan.origin.conversationId && <button disabled={busy} onClick={() => onAct('continue', g)}>Tiếp tục 100 bản ghi</button>}
-          {pending && <button className="primary" disabled={busy || (g.item_type !== 'none' && sel.size === 0)} onClick={() => onAct('approve', g, [...sel])}>Duyệt {g.item_type !== 'none' ? `${sel.size}/${g.items.length}` : 'nhóm'}</button>}
+          {pending && direct && !gap && <button className="primary" disabled={busy || (g.item_type !== 'none' && sel.size === 0)} onClick={() => onAct('executeDirect', g, [...sel])}>Thực thi {nSel}</button>}
+          {pending && !direct && !gap && <button className="primary" disabled={busy || (g.item_type !== 'none' && sel.size === 0)} onClick={() => onAct('approve', g, [...sel])}>Duyệt {nSel}</button>}
+          {st.status === 'pending' && gap && <button disabled={busy} onClick={() => onAct('approve', g, [])}>Ghi nhận nhu cầu phát triển</button>}
+          {plan.origin && plan.origin.conversationId && onAct.ask && <button disabled={busy} onClick={() => onAct('ask', g)}>Hỏi Agent</button>}
           {st.status === 'pending' && <button className="danger-ghost" disabled={busy} onClick={() => onAct('reject', g)}>Từ chối</button>}
+          {st.status === 'approved' && result.pendingExecution && <button className="primary" disabled={busy} onClick={() => onAct('execute', g)}>Thực thi {st.selected.length} bản ghi đã duyệt</button>}
           {st.status === 'approved' && isCP && <button className="primary" disabled={busy} onClick={() => onAct('handoff', g)}>Tạo Content Plan ({st.selected.length})</button>}
           {st.status === 'approved' && isQF && <button className="primary" disabled={busy} onClick={() => onAct('quickfix', g)}>Bắt đầu Sửa nhanh ({st.selected.length})</button>}
           {outcome && outcome.quickFixRun && <button disabled={busy} onClick={() => onAct('qfstatus', g, outcome.quickFixRun.run_ref)}>Tiến độ Sửa nhanh</button>}
@@ -132,11 +275,11 @@ function GroupCard({ plan, g, st, onAct, busy }) {
       {outcome && (
         <div className="banner info small">
           {outcome.ref ? <>Đã chuyển: <code>{outcome.ref}</code> · </> : null}nhận {(outcome.accepted || []).length} · từ chối {(outcome.rejected || []).length}
-          {(outcome.rejected || []).length > 0 && <ul>{outcome.rejected.slice(0, 20).map((r, i) => <li key={i}><code>{r.ref}</code> — {REJECT_REASON[r.reason] || r.reason}</li>)}</ul>}
-          {outcome.error && <div>Lỗi: {outcome.error.code} {outcome.error.message}</div>}
+          {(outcome.rejected || []).length > 0 && <ul>{outcome.rejected.slice(0, 20).map((r, i) => <li key={i}>{(names && names[r.ref]) || r.ref} — {REJECT_REASON[r.reason] || r.reason}</li>)}</ul>}
+          {outcome.error && <div>Lỗi: {outcome.error.message || outcome.error.code}</div>}
         </div>
       )}
-      {result.apply && <div className="muted small">Kết quả áp dụng: {result.apply.applied} thành công · {result.apply.failed} lỗi/từ chối</div>}
+      {result.apply && <div className="muted small">Kết quả thực thi: {result.apply.applied} thành công · {result.apply.failed} lỗi/từ chối</div>}
       {g.items.length > 0 && (
         <>
           <div className="row between">
@@ -145,20 +288,23 @@ function GroupCard({ plan, g, st, onAct, busy }) {
           </div>
           {open && (
             <>
-              <table className="rt-table cp-compare pv2-table">
-                <thead><tr><th />{/* select */}<th>Hiện tại (hệ thống)</th><th>Đề xuất</th><th>Đánh giá</th><th>Ảnh hưởng</th><th>Index</th></tr></thead>
+              <table className="rt-table pv2-table pv2-v5">
+                <thead><tr><th />{/* select */}<th><div className="pv2-cmp-head"><span /><span>Hiện tại</span><span>Đề xuất</span></div></th><th>Đánh giá</th><th>Ảnh hưởng</th><th /></tr></thead>
                 <tbody>{rows.map((it) => {
                   const r = resultBy.get(it.ref);
                   const rel = RELEVANCE[it.relevance];
+                  const isOpen = expanded.has(it.ref);
                   return (
-                    <tr key={it.ref} className={it.resolved ? '' : 'pv2-unresolved'}>
-                      <td>{pending ? <input type="checkbox" checked={sel.has(it.ref)} onChange={() => toggle(it.ref)} /> : (r ? <span className={`pill pill-${RESULT_STATE[r.state] || 'partial'}`} title={r.reason || ''}>{r.state}</span> : null)}<div className="muted small"><code>{it.ref}</code></div></td>
-                      <td><OriginalCell item={it} /></td>
-                      <td><ProposedCell item={it} action={g.action} /></td>
-                      <td>{rel ? <span className={`pill pill-${rel[1]}`}>{rel[0]}</span> : null}{it.priority ? <div><span className="tag">P{it.priority}</span></div> : null}{it.confidence ? <div className="muted small">{it.confidence}</div> : null}</td>
-                      <td><ImpactCell impact={it.impact} /></td>
-                      <td>{it.index ? <IndexChip index={it.index} /> : <span className="muted small">—</span>}</td>
-                    </tr>
+                    <React.Fragment key={it.ref}>
+                      <tr className={it.resolved ? '' : 'pv2-unresolved'}>
+                        <td>{pending ? <input type="checkbox" checked={sel.has(it.ref)} onChange={() => toggle(it.ref)} /> : (r ? <span className={`pill pill-${RESULT_STATE[r.state] || 'partial'}`} title={r.reason || ''}>{RESULT_LABEL[r.state] || r.state}</span> : null)}<div className="pv2-id">#{it.ref.split(':')[1]}</div></td>
+                        <td><CompareCell item={it} action={g.action} names={names} /></td>
+                        <td>{rel ? <span className={`pill pill-${rel[1]}`}>{rel[0]}</span> : null}{it.priority ? <div><span className="tag">P{it.priority}</span></div> : null}{it.index && it.index.warn ? <div><span className="pill pill-partial" title="Bài xuất bản gần đây — kiểm tra index">⚠ {it.index.label}</span></div> : null}</td>
+                        <td><ImpactSummary deps={it.dependencies} impact={it.impact} /></td>
+                        <td><button className="link small" onClick={() => toggleOpen(it.ref)}>{isOpen ? 'Ẩn' : 'Chi tiết'}</button></td>
+                      </tr>
+                      {isOpen && <tr className="pv2-detail-row"><td /><td colSpan={4}><SupportingDetails planId={plan.id} item={it} action={g.action} /></td></tr>}
+                    </React.Fragment>
                   );
                 })}</tbody>
               </table>
@@ -193,7 +339,19 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
         const rej = (r.rejected || []).length;
         setMsg(r.contentPlan
           ? `Đã duyệt nhóm "${g.title}" và đưa ${(r.contentPlan.items || []).length} bản ghi vào Content Plan ${r.contentPlan.plan_ref} (Bước 2 · Content Ideas)${rej ? ` — ${rej} bản ghi không còn đủ điều kiện, không thay thế` : ''}. Mở Content Plans để tiếp tục.`
-          : r.handoffError ? `Đã duyệt nhóm "${g.title}" nhưng chưa tạo được Content Plan: ${r.handoffError}. Bấm "Tạo Content Plan" để thử lại.` : `Đã duyệt nhóm "${g.title}".`);
+          : r.handoffError ? `Đã duyệt nhóm "${g.title}" nhưng chưa tạo được Content Plan: ${r.handoffError}. Bấm "Tạo Content Plan" để thử lại.`
+          : r.lastGroup && r.lastGroup.result && r.lastGroup.result.pendingExecution ? `Đã duyệt nhóm "${g.title}". Chưa có thay đổi dữ liệu — bấm "Thực thi" để chạy (hệ thống kiểm tra lại trước khi thực thi).` : `Đã duyệt nhóm "${g.title}".`);
+      }
+      if (kind === 'executeDirect') {
+        const r = await unwrap(api.plansV2.executeDirect(id, g.id, arg)); setRec(r);
+        if (r.quickFixRun) setQf(r.quickFixRun);
+        const lg = r.lastGroup || {};
+        setMsg(r.quickFixRun ? `Đã bắt đầu Sửa nhanh cho ${(lg.selected || []).length} bài (chạy nền, từng bài).` : `Đã thực thi nhóm "${g.title}": ${lg.result && lg.result.apply ? `${lg.result.apply.applied} thành công · ${lg.result.apply.failed} lỗi/từ chối` : GROUP_STATUS[lg.status] || lg.status}.`);
+      }
+      if (kind === 'execute') {
+        const r = await unwrap(api.plansV2.execute(id, g.id)); setRec(r);
+        const lg = r.lastGroup || {};
+        setMsg(`Đã thực thi nhóm "${g.title}" sau khi kiểm tra lại: ${lg.result && lg.result.apply ? `${lg.result.apply.applied} thành công · ${lg.result.apply.failed} lỗi/từ chối` : GROUP_STATUS[lg.status] || lg.status}.`);
       }
       if (kind === 'reject') { setRec(await unwrap(api.plansV2.reject(id, g.id, 'Manager từ chối'))); }
       if (kind === 'handoff') { const r = await unwrap(api.plansV2.handoff(id, g.id)); setRec(r); setMsg(r.contentPlan ? `Đã tạo Content Plan ${r.contentPlan.plan_ref} — mở màn hình Content Plan để tiếp tục Bước 2–4.` : 'Không tạo được Content Plan (xem lý do từ chối).'); }
@@ -217,7 +375,8 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
       <div className="tv-head">
         <div>
           <h2>{rec.plan.title}</h2>
-          <div className="muted small"><span className="pill pill-plan-approved">Plan V2</span> · {rec.status} · revision {rec.revision} · {rec.batches} lô · {counts.groups} nhóm · {counts.items} bản ghi · {rec.ctx.site} · {rec.ctx.dataLanguage}{rec.origin.provider ? ` · ${rec.origin.provider}` : ''}</div>
+          <div className="muted small">{rec.module ? <span className="tag">{MODULE_NAME[rec.module] || rec.module}</span> : <span className="pill pill-unavailable" title="Plan V0.4 nhiều module — vẫn xem và xử lý như trước">Plan V2 cũ</span>} {rec.processing ? `· ${PROCESSING_NAME[rec.processing] || ''} ` : ''}· {PLAN_STATUS[rec.status] || rec.status} · {counts.groups} nhóm · {counts.items} bản ghi · website {String(rec.ctx.site).split(':')[1]} · ngôn ngữ {rec.ctx.dataLanguage}{rec.batches > 1 ? ` · ${rec.batches} lô` : ''}{rec.origin.skill ? ` · Skill ${rec.origin.skill.id} v${rec.origin.skill.version}` : ''}</div>
+          {rec.investigation && rec.investigation.plans && rec.investigation.plans.length > 1 && <div className="muted small">Cùng một lần điều tra với {rec.investigation.plans.length - 1} Plan khác.</div>}
         </div>
         <div className="row"><button disabled={busy} onClick={() => load(true).catch((e) => setMsg(e.message))}>Làm mới dữ liệu hệ thống</button></div>
       </div>
@@ -227,21 +386,23 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
         <p><b>Mục tiêu:</b> {rec.plan.objective}</p>
         {rec.summary && <p className="small">{rec.summary}</p>}
         {(rec.notes || []).length > 0 && <ul className="small muted">{rec.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
-        {(rec.validation.warnings || []).length > 0 && <details><summary className="small">{rec.validation.warnings.length} cảnh báo kiểm tra</summary>{rec.validation.warnings.map((w, i) => <div key={i} className="banner warn small">⚠ {w.path}: {w.message}</div>)}</details>}
+        {(rec.validation.warnings || []).length > 0 && <details><summary className="small">{rec.validation.warnings.length} cảnh báo kiểm tra</summary>{rec.validation.warnings.map((w, i) => <div key={i} className="banner warn small">⚠ {w.message}</div>)}</details>}
         {rec.validation.attempts && rec.validation.attempts.length > 1 && <div className="muted small">Agent đã sửa định dạng {rec.validation.attempts.length - 1} lần trước khi Plan hợp lệ.</div>}
       </div>
       {qf && (
         <div className="card">
-          <b>Sửa nhanh <code>{qf.run.run_ref}</code></b> <span className={`pill pill-${qf.run.status === 'completed' ? 'ok' : qf.run.status === 'completed_with_errors' ? 'partial' : 'partial'}`}>{qf.run.status}</span>
+          <b>Sửa nhanh</b> <span className="muted small">{qf.run.run_ref}</span> <span className={`pill pill-${qf.run.status === 'completed' ? 'ok' : 'partial'}`}>{QF_STATUS[qf.run.status] || qf.run.status}</span>
           <span className="muted small"> {Object.entries(qf.counts || {}).map(([k, v]) => `${k} ${v}`).join(' · ')}</span>
           <div className="row"><button onClick={() => onAct('qfstatus', null, qf.run.run_ref)}>↻</button>
             {(qf.counts || {}).failed > 0 && <button onClick={async () => setQf(await unwrap(api.plansV2.quickFixRetry(qf.run.run_ref)))}>Chạy lại mục lỗi</button>}
             {['queued', 'running'].includes(qf.run.status) && <button className="danger-ghost" onClick={async () => setQf(await unwrap(api.plansV2.quickFixCancel(qf.run.run_ref)))}>Dừng</button>}</div>
           <table className="rt-table"><thead><tr><th>Bài</th><th>Thao tác</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
-            <tbody>{qf.items.map((i, k) => <tr key={k}><td><code>{i.ref}</code></td><td>{i.operation}</td><td><span className={`pill pill-${RESULT_STATE[i.state] || 'partial'}`}>{i.state}</span></td><td className="small">{i.error_code || (i.result && i.result.reason) || ''}</td></tr>)}</tbody></table>
+            <tbody>{qf.items.map((i, k) => <tr key={k}><td>{(rec.names || {})[i.ref] || `Bài #${String(i.ref).split(':')[1]}`}</td><td>{FIX_LABEL[i.operation] || i.operation}</td><td><span className={`pill pill-${RESULT_STATE[i.state] || 'partial'}`}>{RESULT_LABEL[i.state] || i.state}</span></td><td className="small">{i.error_code || (i.result && i.result.reason) || ''}</td></tr>)}</tbody></table>
         </div>
       )}
-      {view.groups.map((g) => <GroupCard key={g.id} plan={rec} g={g} st={rec.groups[g.id] || { status: 'pending', selected: [] }} onAct={onAct} busy={busy} />)}
+      {rec.processing && <div className="banner neutral small">{PROCESSING_NOTE[rec.processing]}</div>}
+      {(rec.dependencies || []).length > 0 && <div className="card small"><b>Phụ thuộc</b><ul>{rec.dependencies.map((d, i) => <li key={i}>{d.title || 'Plan đã xoá'} — {d.reason || 'phải hoàn tất trước'} · {d.complete ? <span className="pill pill-ok">đã xong</span> : <span className="pill pill-partial">chưa xong</span>}</li>)}</ul></div>}
+      {view.groups.map((g) => <GroupCard key={g.id} plan={rec} g={g} names={rec.names || {}} st={rec.groups[g.id] || { status: 'pending', selected: [] }} onAct={onAct} busy={busy} />)}
       {(rec.plan.open_questions || []).length > 0 && <div className="card"><b>Câu hỏi mở</b><ul>{rec.plan.open_questions.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
       <details className="card"><summary><b>Lịch sử Plan</b></summary><ul className="small">{rec.history.map((h, i) => <li key={i}>{String(h.at).replace('T', ' ').slice(0, 19)} · {h.event}{h.group ? ` · ${h.group}` : ''}{h.status ? ` · ${h.status}` : ''}{h.items !== undefined ? ` · ${h.items} bản ghi` : ''}</li>)}</ul></details>
     </>

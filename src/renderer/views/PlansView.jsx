@@ -7,6 +7,74 @@ import { TopicGroupReadiness } from './TopicGroupReadiness';
 const V2_STATUS = { draft: 'Chờ duyệt', partially_decided: 'Duyệt một phần', decided: 'Đã quyết định', rejected: 'Từ chối' };
 const isV2 = (pid) => typeof pid === 'string' && pid.startsWith('plan2_');
 
+// V0.5 WP4 — Plan Work Center
+const MODULE_TABS = [['all', 'Tất cả'], ['keyword', 'Keyword'], ['topic', 'Topic'], ['article', 'Article'], ['quick_fix', 'Quick Fix'], ['internal_link', 'Internal Link'], ['system', 'System'], ['legacy', 'Plan cũ']];
+const MODULE_LABEL = Object.fromEntries(MODULE_TABS);
+const WORK_STATUS = {
+  awaiting_review: ['Chờ duyệt', 'partial'], ready: ['Sẵn sàng thực thi', 'plan-approved'], in_progress: ['Đang xử lý', 'partial'], executing: ['Đang thực thi', 'partial'],
+  attention: ['Cần xử lý lỗi', 'error'], waiting_dependencies: ['Chờ Plan phụ thuộc', 'partial'], completed: ['Hoàn tất', 'ok'], rejected: ['Từ chối', 'error'],
+};
+const PRIORITY = { high: ['Cao', 'error'], medium: ['Trung bình', 'partial'], low: ['Thấp', 'unavailable'] };
+const PROCESSING = { audit_required: 'Cần duyệt', direct: 'Thực thi trực tiếp', capability_gap: 'Cần phát triển' };
+const siteNum = (s) => (s ? Number(String(s).split(':').pop()) : null);
+
+function WorkCenter({ list, scope, onOpen, onReload }) {
+  const [tab, setTab] = useState('all');
+  const [siteOnly, setSiteOnly] = useState(true);
+  const [q, setQ] = useState('');
+  const inScope = (p) => !siteOnly || !scope || !scope.siteId || p.format === 'v1' || siteNum(p.site) === Number(scope.siteId);
+  const scoped = list.filter(inScope);
+  const moduleOf = (p) => (p.format === 'v1' ? 'legacy' : p.module || 'legacy');
+  const counts = scoped.reduce((m, p) => { m[moduleOf(p)] = (m[moduleOf(p)] || 0) + 1; return m; }, {});
+  const needle = q.trim().toLowerCase();
+  const rows = scoped.filter((p) => (tab === 'all' || moduleOf(p) === tab) && (!needle || `${p.title} ${p.description || ''}`.toLowerCase().includes(needle)));
+  return (
+    <div className="wc">
+      <div className="row between">
+        <h2>Plan Work Center</h2>
+        <div className="row">
+          <input className="wc-search" placeholder="Tìm Plan…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <label className="small"><input type="checkbox" checked={siteOnly} onChange={(e) => setSiteOnly(e.target.checked)} /> Chỉ website đang chọn</label>
+          <button onClick={onReload}>↻</button>
+        </div>
+      </div>
+      <TopicGroupReadiness scope={scope} />
+      <div className="wc-tabs">{MODULE_TABS.map(([k, label]) => (k === 'all' || counts[k]) ? (
+        <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label} <span className="muted">{k === 'all' ? scoped.length : counts[k]}</span></button>
+      ) : null)}</div>
+      <table className="dt wc-table">
+        <thead><tr><th>Plan</th><th>Module</th><th>Bản ghi</th><th>Ưu tiên</th><th>Trạng thái</th><th>Tiến độ</th><th>Phụ thuộc</th></tr></thead>
+        <tbody>{rows.map((p) => {
+          if (p.format === 'v1') {
+            return (
+              <tr key={p.id} onClick={() => onOpen(p.id)}>
+                <td><b>{p.title}</b><div className="muted small">Plan định dạng cũ · {p.steps} bước · chỉ xem</div></td>
+                <td><span className="tag">Plan cũ</span></td><td>{p.steps}</td><td>—</td>
+                <td><span className={`pill pill-plan-${p.status}`}>{STATUS_LABEL[p.status] || p.status}</span></td><td>—</td><td>—</td>
+              </tr>
+            );
+          }
+          const ws = WORK_STATUS[p.workStatus] || [p.workStatus, 'partial'];
+          const pr = PRIORITY[p.priority] || PRIORITY.medium;
+          const pg = p.progress || { percent: 0, done: 0, total: 0 };
+          const openDeps = (p.dependencies || []).filter((d) => !d.complete);
+          return (
+            <tr key={p.id} onClick={() => onOpen(p.id)}>
+              <td><b>{p.title}</b><div className="muted small wc-desc">{p.description || `${p.groups} nhóm`}{p.processing ? ` · ${PROCESSING[p.processing] || ''}` : ''}</div></td>
+              <td><span className="tag">{MODULE_LABEL[p.module] || p.module}</span></td>
+              <td>{p.items}</td>
+              <td><span className={`pill pill-${pr[1]}`}>{pr[0]}</span></td>
+              <td><span className={`pill pill-${ws[1]}`}>{ws[0]}</span>{pg.gaps ? <div className="muted small">{pg.gaps} nhu cầu phát triển</div> : null}</td>
+              <td><div className="wc-progress" title={`${pg.done}/${pg.total} bản ghi`}><span style={{ width: `${pg.percent}%` }} /></div><span className="muted small">{pg.percent}%</span></td>
+              <td>{(p.dependencies || []).length === 0 ? <span className="muted small">—</span> : <span className="small" title={(p.dependencies || []).map((d) => `${d.title || d.planId}${d.complete ? ' ✓' : ''}`).join(' · ')}>{openDeps.length ? `Chờ ${openDeps.length}` : 'Đã xong'} / {p.dependencies.length}</span>}</td>
+            </tr>
+          );
+        })}{rows.length === 0 && <tr><td colSpan={7} className="muted small">Chưa có Plan trong bộ lọc này. Yêu cầu Agent điều tra để tạo Plan.</td></tr>}</tbody>
+      </table>
+    </div>
+  );
+}
+
 const STATUS_LABEL = { draft: 'Nháp', validated: 'Hợp lệ', invalid: 'Không hợp lệ', approved: 'Đã duyệt', rejected: 'Từ chối', executed: 'Đã áp dụng', partially_executed: 'Áp dụng một phần', approved_not_executed: 'Đã duyệt · chưa thực thi' };
 
 /** Plans area: list, preview (steps, dependencies, contracts, template diff), edit, validate, approve. */
@@ -54,21 +122,11 @@ export function PlansView({ initialId, scope, onScope }) {
     setPreview((x) => ({ ...x, [tp.step]: p }));
   };
 
+  if (!id) return <WorkCenter list={list} scope={scope} onOpen={setId} onReload={() => loadList().catch((e) => setMsg(e.message))} />;
   return (
-    <div className="plans">
-      <aside className="tpl-list">
-        <div className="row between"><b>Plans</b><button onClick={loadList}>↻</button></div>
-        <TopicGroupReadiness scope={scope} />
-        <ul>{list.map((p) => (
-          <li key={p.id} className={p.id === id ? 'active' : ''} onClick={() => (p.id === id ? load(p.id).catch((e) => setMsg(e.message)) : setId(p.id))}>
-            <div>{p.title}</div>
-            {p.format === 'v2'
-              ? <div className="muted small"><span className="pill pill-plan-approved">V2</span> <span className={`pill pill-plan-${p.status}`}>{V2_STATUS[p.status] || p.status}</span> {p.groups} nhóm · {p.items} bản ghi</div>
-              : <div className="muted small"><span className="pill pill-unavailable" title="Plan định dạng cũ (plan.v1) — chỉ xem, không áp dụng theo luồng V2">Cũ · chỉ đọc</span> <span className={`pill pill-plan-${p.status}`}>{STATUS_LABEL[p.status] || p.status}</span> {p.steps} bước · {(p.modules || []).join(', ')}</div>}
-          </li>
-        ))}{list.length === 0 && <li className="muted small">Chưa có Plan. Yêu cầu Agent lập kế hoạch hoặc sửa template.</li>}</ul>
-      </aside>
+    <div className="plans wc-detail">
       <section className="tpl-main">
+        <button className="link small" onClick={() => { setId(null); setRec(null); loadList().catch(() => {}); }}>← Plan Work Center</button>
         {isV2(id) && <PlanV2Detail id={id} scope={scope} onChanged={() => loadList().catch(() => {})} />}
         {!isV2(id) && !rec && <div className="empty">Chọn một Plan để xem trước.</div>}
         {!isV2(id) && rec && (

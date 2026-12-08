@@ -109,7 +109,11 @@ class SeoOpsMcpClient {
    */
   async manager(method, relPath, { query = null, body = null } = {}) {
     const url = new URL(`${this.baseUrl}/api/v1/external-agent/manager/${relPath.replace(/^\/+/, '')}`);
-    for (const [k, v] of Object.entries(query || {})) if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, String(v));
+    for (const [k, v] of Object.entries(query || {})) {
+      if (v === undefined || v === null || v === '') continue;
+      if (Array.isArray(v)) for (const x of v) url.searchParams.append(`${k}[]`, String(x)); // PHP array: refs[]=a&refs[]=b
+      else url.searchParams.set(k, String(v));
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     let res;

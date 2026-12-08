@@ -80,7 +80,7 @@ function walk(root, rel, out, excluded) {
  * @param {{ userData: string, include: string[], now?: Date, appVersion?: string }} opts include = top-level dirs under userData
  * @returns {{ buffer: Buffer, manifest: object }}
  */
-function buildBackup({ userData, include, now = new Date(), appVersion = '0' }) {
+function buildBackup({ userData, include, now = new Date(), appVersion = '0', extra = [] }) {
   const files = [];
   const excluded = [];
   for (const top of include) {
@@ -96,11 +96,12 @@ function buildBackup({ userData, include, now = new Date(), appVersion = '0' }) 
     if (bytes > MAX_BYTES) throw Object.assign(new Error('Backup quá lớn (dung lượng).'), { kind: 'unsupported' });
     return { name: `data/${rel}`, data, mtime: fs.statSync(abs).mtime };
   });
+  for (const e of extra) entries.push({ name: `data/${e.name}`, data: Buffer.from(JSON.stringify(e.value, null, 2)), mtime: now });
   const manifest = {
     schema: 'native-manager.backup.v1',
     created_at: now.toISOString(),
     app_version: appVersion,
-    files: files.length,
+    files: files.length + extra.length,
     bytes,
     included: include,
     excluded_count: excluded.length,

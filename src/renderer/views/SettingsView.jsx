@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { api, unwrap } from '../api';
 
 const STATUS_TEXT = {
@@ -46,6 +46,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
           </dl>
         )}
       </section>
+      <StorageCard session={session} />
       <BackupCard enabled={!!(session && session.connected && session.principal && session.principal.verifiedBy === 'backend')} />
       <section className="card">
         <h3>AI Provider</h3>
@@ -92,6 +93,26 @@ function BackupCard({ enabled }) {
       <div className="muted small">Dữ liệu Native Manager nằm trên máy này. Bản sao lưu ZIP gồm Template, Plan, Skill và lịch sử; không bao gồm connection key, API key hay thông tin đăng nhập provider.</div>
       {msg && <div className="banner small" data-backup="msg">{msg}</div>}
       <div className="row"><button onClick={save} disabled={!enabled} data-act="backup">Tạo bản sao lưu ZIP…</button>{!enabled && <span className="muted small">Chỉ Manager đã xác thực.</span>}</div>
+    </section>
+  );
+}
+
+/** V0.5 WP1: where local state lives. Business data stays on the SEO-OPS server; the key stays in the OS keystore. */
+function StorageCard({ session }) {
+  const [st, setSt] = useState(null);
+  useEffect(() => { if (api.storageStatus) unwrap(api.storageStatus()).then(setSt).catch(() => setSt(null)); }, [session && session.connected]);
+  if (!st) return null;
+  const adopted = st.lastAdoption && st.lastAdoption.adopted ? st.lastAdoption.adopted.length : 0;
+  return (
+    <section className="card" data-card="storage">
+      <h3>Lưu trữ cục bộ</h3>
+      <dl className="kv">
+        <dt>Cơ sở dữ liệu</dt><dd>{st.engine === 'sqlite' ? `SQLite (schema v${st.schemaVersion})` : `JSON (SQLite không khả dụng: ${st.error || '—'})`}</dd>
+        <dt>Dữ liệu</dt><dd>{st.engine === 'sqlite' ? `${st.conversations} hội thoại · ${st.records} bản ghi (Plan, Skill, Template, checkpoint)` : '—'}</dd>
+        <dt>Connection key</dt><dd>{st.keyStorage === 'os-keystore' ? 'Đã lưu, mã hóa bằng OS keystore (không lưu trong database)' : 'Chưa lưu'}</dd>
+        {adopted > 0 && <><dt>Hợp nhất hồ sơ</dt><dd>Đã gộp dữ liệu của {adopted} connection cũ cùng tài khoản ({st.lastAdoption.moved} mục).</dd></>}
+      </dl>
+      <p className="muted small">Dữ liệu nghiệp vụ, duyệt và đồng bộ WordPress vẫn do server SEO-OPS quản lý.</p>
     </section>
   );
 }

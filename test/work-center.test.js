@@ -1,0 +1,128 @@
+'use strict';
+// V0.5 WP4/WP5 — module Plans from one investigation, Audit Required vs Direct Execution, impact gate, progress.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { LocalDb } = require('../src/main/store/local-db');
+const { PlanV2Service } = require('../src/main/core/plans/plan-v2');
+const WC = require('../src/main/core/plans/work-center');
+
+const item = (ref, proposed = {}) => ({ ref, proposed, reason: 'r', relevance: 'direct', priority: 2 });
+function mixedEnv() {
+  return {
+    schema: 'native-manager.output.v2', kind: 'decision', summary: 'Điều tra tổng hợp',
+    plan: {
+      title: 'Điều tra site', objective: 'Làm sạch', open_questions: [],
+      groups: [
+        { id: 'g1', key: 'kw-ex', title: 'Loại từ khóa', problem: 'p', direction: 'd', action: 'keyword.exclude', item_type: 'keyword', population: 'x', items: [item('keyword:1', { duplicate_of: 'keyword:2' }), item('keyword:3')] },
+        { id: 'g2', key: 'qf', title: 'Thiếu FAQ', problem: 'p', direction: 'd', action: 'article.quick_fix', item_type: 'article', population: 'x', items: [item('article:10', { fixes: ['faq'] })] },
+        { id: 'g3', key: 'rw', title: 'Viết lại', problem: 'p', direction: 'd', action: 'article.rewrite', item_type: 'article', population: 'x', items: [item('article:11', { title: 'T' })] },
+        { id: 'g4', key: 'tk', title: 'Giữ chủ đề', problem: 'p', direction: 'd', action: 'topic.keep', item_type: 'topic', population: 'x', items: [item('topic:5')] },
+        { id: 'g5', key: 'gap', title: 'Cần đồng bộ điểm', problem: 'p', direction: 'd', action: null, item_type: 'none', population: 'x', capability_required: { title: 'Score sync', reason: 'n/a' }, items: [] },
+      ],
+    },
+  };
+}
+const ctx = { site: 'site:5', dataLanguage: 'vi', bindings: {}, ledger: { keyword: new Set(), topic: new Set(), article: new Set() }, next: {} };
+
+function fakeAdapter({ completeImpact = true } = {}) {
+  const calls = { apply: [], quickFix: [], contentPlan: [] };
+  return {
+    calls,
+    async planV2Hydrate({ refs }) {
+      return { records: Object.fromEntries(refs.map((r) => [r, { original: { title: r }, impact: { direct_count: 0, indirect_count: 0 }, dependencies: completeImpact ? { status: 'complete', counts: { articles: 0 } } : { status: 'partial' } }])), unavailable: [] };
+    },
+    async planV2Apply(req) { calls.apply.push(req); return { results: req.items.map((i) => ({ ref: i.ref, state: 'applied' })) }; },
+    async planV2QuickFixStart(req) { calls.quickFix.push(req); return { run: { run_ref: 'qf_1', status: 'queued' }, items: req.items.flatMap((i) => i.fixes.map((f) => ({ ref: i.ref, operation: f, state: 'queued' }))) }; },
+    async planV2ContentPlan(req) { calls.contentPlan.push(req); return { plan: { plan_ref: 'cp_1', items: req.candidates.map((c) => ({ ref: c.ref })) }, rejected: [] }; },
+  };
+}
+const svcOf = (adapter) => new PlanV2Service({ store: new LocalDb(':memory:').recordStore('seo-ops:p:plans-v2'), adapter });
+
+test('WP4: one investigation becomes one Plan per module, each keeping origin, scope, resources and Group → Items', () => {
+  const svc = svcOf(fakeAdapter());
+  const { records, investigation } = svc.createModular(mixedEnv(), { ctx, origin: { conversationId: 'conv-1', provider: 'agy', skill: { id: 's', version: 3 } }, resources: ['keyword:1'] });
+  assert.deepEqual(records.map((r) => r.module), ['keyword', 'topic', 'article', 'quick_fix', 'system']);
+  assert.ok(records.every((r) => r.investigation.id === investigation.id && r.origin.conversationId === 'conv-1' && r.origin.skill.version === 3 && r.ctx.site === 'site:5'));
+  assert.equal(records.find((r) => r.module === 'article').plan.groups.length, 1);
+  assert.equal(records.find((r) => r.module === 'keyword').processing, 'audit_required');
+  assert.equal(records.find((r) => r.module === 'quick_fix').processing, 'direct');
+  const list = svc.list();
+  assert.equal(list.length, 5);
+  assert.ok(list.every((p) => p.module && p.progress && p.priority && p.workStatus));
+  assert.equal(list.find((p) => p.module === 'keyword').priority, 'high', 'high-impact module');
+});
+
+test('WP5: Direct Execution — Quick Fix runs from one Execute click (no approval step); keep groups apply immediately', async () => {
+  const adapter = fakeAdapter();
+  const svc = svcOf(adapter);
+  const { records } = svc.createModular(mixedEnv(), { ctx });
+  const qf = records.find((r) => r.module === 'quick_fix');
+  // ManagerService.planV2ExecuteDirect = approve(execute) + startQuickFix
+  await svc.approveGroup(qf.id, 'g2', { execute: true });
+  const r = await svc.startQuickFix(qf.id, 'g2');
+  assert.equal(r.run.run.run_ref, 'qf_1');
+  assert.equal(adapter.calls.quickFix.length, 1);
+  assert.equal(svc.get(qf.id).groups.g2.status, 'handed_off');
+  const topic = records.find((r) => r.module === 'topic');
+  await svc.approveGroup(topic.id, 'g4', { execute: true });
+  assert.equal(svc.get(topic.id).groups.g4.status, 'applied');
+});
+
+test('WP5/WP7: Audit Required — high-impact approval blocked without complete impact; approve then execute', async () => {
+  const partial = svcOf(fakeAdapter({ completeImpact: false }));
+  const p1 = partial.createModular(mixedEnv(), { ctx }).records.find((r) => r.module === 'keyword');
+  await partial.hydrate(p1.id);
+  await assert.rejects(() => partial.approveGroup(p1.id, 'g1', {}), (e) => e.kind === 'impact_required');
+
+  const adapter = fakeAdapter();
+  const svc = svcOf(adapter);
+  const kw = svc.createModular(mixedEnv(), { ctx }).records.find((r) => r.module === 'keyword');
+  await svc.hydrate(kw.id);
+  const a = await svc.approveGroup(kw.id, 'g1', { refs: ['keyword:1'] });
+  assert.equal(a.group.status, 'approved');
+  assert.equal(adapter.calls.apply.length, 0, 'approval alone changes nothing');
+  const e = await svc.executeGroup(kw.id, 'g1');
+  assert.equal(e.group.status, 'applied');
+  assert.deepEqual(adapter.calls.apply[0].items.map((i) => i.ref), ['keyword:1'], 'partial approval kept');
+  await assert.rejects(() => svc.executeGroup(kw.id, 'g1'), /approved group/);
+});
+
+test('WP5: an acknowledged capability gap never counts as completed; progress and dependencies are tracked', async () => {
+  const svc = svcOf(fakeAdapter());
+  const { records } = svc.createModular(mixedEnv(), { ctx });
+  const sys = records.find((r) => r.module === 'system');
+  await svc.approveGroup(sys.id, 'g5', {});
+  assert.equal(svc.get(sys.id).groups.g5.status, 'decision_recorded');
+  assert.notEqual(svc.list().find((p) => p.id === sys.id).workStatus, 'completed');
+  assert.equal(WC.progressOf(svc.get(sys.id)).gaps, 1);
+
+  const kw = records.find((r) => r.module === 'keyword');
+  const art = records.find((r) => r.module === 'article');
+  svc.addDependency(kw.id, { planId: art.id, reason: 'Bài liên quan phải được sửa trước' });
+  await svc.hydrate(kw.id);
+  await svc.approveGroup(kw.id, 'g1', {});
+  await svc.executeGroup(kw.id, 'g1');
+  const row = svc.list().find((p) => p.id === kw.id);
+  assert.equal(row.progress.percent, 100);
+  assert.equal(row.workStatus, 'waiting_dependencies', 'parent not completed while dependency open');
+  assert.equal(row.dependencies[0].complete, false);
+});
+
+test('WP4: legacy mixed V2 Plans stay listed (module legacy) and keep V0.4 approve-applies behaviour', async () => {
+  const adapter = fakeAdapter();
+  const svc = svcOf(adapter);
+  const legacy = svc.create(mixedEnv(), { ctx });
+  assert.equal(svc.list()[0].module, 'legacy');
+  await svc.approveGroup(legacy.id, 'g1', {});
+  assert.equal(svc.get(legacy.id).groups.g1.status, 'applied', 'no impact gate / execute split for legacy records');
+});
+
+test('WP7: Manager GET query sends arrays as PHP arrays (refs[]=a&refs[]=b)', async () => {
+  const { SeoOpsMcpClient } = require('../src/main/seoops/mcp-client');
+  let seen = '';
+  const c = new SeoOpsMcpClient({ baseUrl: 'https://seo.example', apiKey: 'k', fetchImpl: async (u) => { seen = u; return { ok: true, status: 200, json: async () => ({}), text: async () => '{}' }; } });
+  try { await c.manager('GET', 'workflows/content-planning/plan-v2.dependencies', { query: { site_id: 5, refs: ['topic:5', 'keyword:9'] } }); } catch { /* response shape irrelevant */ }
+  const u = new URL(seen);
+  assert.deepEqual(u.searchParams.getAll('refs[]'), ['topic:5', 'keyword:9']);
+  assert.equal(u.searchParams.get('site_id'), '5');
+});

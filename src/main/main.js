@@ -5,6 +5,8 @@ const { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } = req
 const { SettingsStore } = require('./store/settings-store');
 const { validateSettingsPatch } = require('./store/settings-validation');
 const { ConversationStore } = require('./store/conversation-store');
+const { LocalDb, SqliteConversationStore } = require('./store/local-db');
+const { JsonStore } = require('./core/store/json-store');
 const { SessionService } = require('./session-service');
 const { buildProviders } = require('./providers');
 const webSession = require('./seoops/web-session');
@@ -88,12 +90,28 @@ app.whenReady().then(() => {
     return res.status === 200;
   };
   const adapter = createSeoOpsAdapter();
-  const manager = new ManagerService({ adapter, rootDir: path.join(userData, 'manager'), profileId: () => (service && service.seo ? service.seo.profileId : null) });
+  // V0.5 WP1: SQLite local state. Legacy JSON (history/, manager/) is imported idempotently and kept as a backup.
+  let localDb = null;
+  let storageError = null;
+  try {
+    localDb = new LocalDb(path.join(userData, 'native-manager.sqlite'));
+    const report = localDb.importLegacy({ historyRoot: path.join(userData, 'history'), managerRoot: path.join(userData, 'manager') });
+    console.log(`[desktop-agent] local db ready: +${report.conversations} conversations, +${report.records} records, ${report.skipped} sources already migrated${report.errors.length ? `, ${report.errors.length} errors` : ''}`);
+  } catch (err) {
+    storageError = err.message;
+    console.error(`[desktop-agent] SQLite unavailable, using JSON files: ${err.message}`);
+    localDb = null;
+  }
+  const storeFactory = localDb
+    ? (product, profile, kind) => localDb.recordStore(`${product}:${profile}:${kind}`)
+    : (product, profile, kind) => new JsonStore(path.join(userData, 'manager', product, profile, kind));
+  const manager = new ManagerService({ adapter, rootDir: path.join(userData, 'manager'), storeFactory, profileId: () => (service && service.seo ? service.seo.profileId : null) });
   service = new SessionService({
     adapter,
     manager,
     settingsStore,
-    conversations: new ConversationStore(path.join(userData, 'history')),
+    conversations: localDb ? new SqliteConversationStore(localDb) : new ConversationStore(path.join(userData, 'history')),
+    localDb,
     providers: buildProviders({ settings: () => settingsStore.get(), runtimeDir: path.join(profile.physical, 'runtime') }),
     workspaceRoot: path.join(profile.physical, 'workspaces'),
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
@@ -140,6 +158,23 @@ app.whenReady().then(() => {
     return { accepted: false };
   });
   handle('seoops:connect', () => service.connectSeoOps());
+  // V0.5 WP1: UI selection (website, data language, provider, view) survives restarts. No secrets.
+  const UI_KEYS = ['siteId', 'dataLanguage', 'provider', 'view'];
+  handle('ui:get', () => (localDb ? localDb.getState('ui.selection', {}) : {}));
+  handle('ui:set', (patch) => {
+    if (!localDb) return {};
+    const cur = localDb.getState('ui.selection', {});
+    const next = { ...cur };
+    for (const k of UI_KEYS) {
+      if (!patch || !(k in patch)) continue;
+      const v = patch[k];
+      if (v === null) next[k] = null;
+      else if (k === 'siteId') next[k] = int(v);
+      else next[k] = str(String(v), 64);
+    }
+    return localDb.setState('ui.selection', next);
+  });
+  handle('storage:status', () => ({ engine: localDb ? 'sqlite' : 'json', error: storageError, ...(localDb ? localDb.stats() : {}), lastAdoption: service.lastAdoption || null, keyStorage: settingsStore.hasKey() ? 'os-keystore' : 'none' }));
   // --- Native Manager Workspace ---------------------------------------------------------------------
   const scopeArg = (s) => ({ siteId: s && s.siteId != null ? int(s.siteId) : null, dataLanguage: s && s.dataLanguage ? str(s.dataLanguage, 16) : null });
   const assertScope = (s) => { if (s.siteId) service.assertDataLanguage(s.siteId, s.dataLanguage || service.defaultDataLanguage(s.siteId)); return s; };
@@ -168,6 +203,10 @@ app.whenReady().then(() => {
   handle('plans2:reject', (id, groupId, reason) => manager.planV2Reject(str(id, 80), str(groupId, 60), str(reason || '', 500)));
   handle('plans2:handoff', (id, groupId) => manager.planV2Handoff(str(id, 80), str(groupId, 60)));
   handle('plans2:quickFixStart', (id, groupId) => manager.planV2StartQuickFix(str(id, 80), str(groupId, 60)));
+  handle('plans2:execute', (id, groupId) => manager.planV2Execute(str(id, 80), str(groupId, 60)));
+  handle('plans2:executeDirect', (id, groupId, refs) => manager.planV2ExecuteDirect(str(id, 80), str(groupId, 60), refList(refs)));
+  handle('plans2:dependencies', (id, ref) => manager.planV2Dependencies(str(id, 80), str(ref, 40)));
+  handle('plans2:addDependency', (id, dep) => manager.planV2AddDependency(str(id, 80), { planId: str(dep && dep.planId, 80), groupId: dep && dep.groupId ? str(dep.groupId, 60) : null, reason: dep && dep.reason ? str(dep.reason, 500) : '', required: !(dep && dep.required === false) }));
   handle('topicGroups:status', (scope) => manager.topicGroupStatus(assertScope(scopeArg(scope))));
   handle('topicGroups:prepare', (scope, refresh) => manager.topicGroupPrepare(assertScope(scopeArg(scope)), refresh === true));
   handle('plans2:quickFixStatus', (runRef) => manager.planV2QuickFixStatus(str(runRef, 60)));
@@ -246,7 +285,7 @@ app.whenReady().then(() => {
     const sess = manager.session();
     if (!sess.connected || !sess.principal || sess.principal.verifiedBy !== 'backend') throw Object.assign(new Error('Chỉ Manager đã được backend xác thực mới được sao lưu.'), { kind: 'permission_denied' });
     const { buildBackup } = require('./core/backup');
-    const { buffer, manifest } = buildBackup({ userData, include: ['manager', 'history'], appVersion: app.getVersion() });
+    const { buffer, manifest } = buildBackup({ userData, include: ['manager', 'history'], appVersion: app.getVersion(), extra: localDb ? [{ name: 'native-manager-local-db.json', value: localDb.exportJson() }] : [] });
     const { canceled, filePath } = await dialog.showSaveDialog(win, { title: 'Lưu bản sao lưu Native Manager', defaultPath: `native-manager-backup-${new Date().toISOString().slice(0, 10)}.zip`, filters: [{ name: 'ZIP', extensions: ['zip'] }] });
     if (canceled || !filePath) return { saved: false };
     require('node:fs').writeFileSync(filePath, buffer);
@@ -298,5 +337,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (service) service.shutdown();
+  if (service && service.localDb) service.localDb.close();
   app.quit();
 });

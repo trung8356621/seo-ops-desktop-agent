@@ -11,9 +11,11 @@
 
 const crypto = require('node:crypto');
 const C = require('../output/output-v2');
+const WC = require('./work-center');
 
 const GROUP_STATUSES = ['pending', 'approved', 'rejected', 'applying', 'applied', 'partially_applied', 'failed', 'handed_off', 'decision_recorded'];
 const newId = () => `plan2_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+const newInvestigationId = () => `inv_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
 const hashOf = (v) => crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 20);
 const err = (kind, message) => Object.assign(new Error(message), { kind });
 const APPLY_BATCH = 100; // O7 technical batch (not a group capacity limit)
@@ -49,13 +51,70 @@ class PlanV2Service {
   }
 
   list() {
-    return this.store.ids().map((id) => this.store.load(id)).filter(Boolean)
+    const all = this.store.ids().map((id) => this.store.load(id)).filter(Boolean);
+    const byId = new Map(all.map((p) => [p.id, p]));
+    return all
       .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
-      .map((p) => ({
-        id: p.id, format: 'v2', title: p.plan.title, status: p.status, revision: p.revision,
-        groups: p.plan.groups.length, items: p.plan.groups.reduce((n, g) => n + g.items.length, 0),
-        updatedAt: p.updatedAt, origin: p.origin,
-      }));
+      .map((p) => {
+        const deps = this.dependencyState(p, byId);
+        return {
+          id: p.id, format: 'v2', title: p.plan.title, status: p.status, revision: p.revision,
+          groups: p.plan.groups.length, items: p.plan.groups.reduce((n, g) => n + g.items.length, 0),
+          updatedAt: p.updatedAt, origin: p.origin,
+          // V0.5 Work Center fields (legacy mixed Plans: module "legacy", still readable and actionable as in V0.4)
+          module: p.module || 'legacy', processing: p.processing || null, description: p.description || null,
+          investigation: p.investigation || null, priority: WC.priorityOf(p), progress: WC.progressOf(p),
+          workStatus: WC.workStatusOf(p, deps.open), dependencies: deps.list,
+          site: p.ctx && p.ctx.site, dataLanguage: p.ctx && p.ctx.dataLanguage,
+        };
+      });
+  }
+
+  /** Dependency status: each entry resolved against the referenced Plan's current progress. */
+  dependencyState(rec, byId = null) {
+    const list = (rec.dependencies || []).map((d) => {
+      const other = byId ? byId.get(d.planId) : (() => { try { return this.store.load(d.planId); } catch { return null; } })();
+      const prog = other ? WC.progressOf(other) : null;
+      const complete = !!(other && prog.total > 0 && prog.done >= prog.total);
+      return { ...d, title: other ? other.plan.title : null, module: other ? other.module || 'legacy' : null, complete, missing: !other };
+    });
+    return { list, open: list.filter((d) => d.required !== false && !d.complete).length };
+  }
+
+  /** Records a dependency of one Plan on another (e.g. Keyword remediation waits for Article content work). */
+  addDependency(id, dep) {
+    const rec = this.get(id);
+    if (!dep || !dep.planId || dep.planId === id) throw err('invalid', 'Invalid dependency.');
+    this.get(dep.planId);
+    rec.dependencies = (rec.dependencies || []).filter((d) => !(d.planId === dep.planId && (d.groupId || null) === (dep.groupId || null)));
+    rec.dependencies.push({ planId: dep.planId, groupId: dep.groupId || null, reason: String(dep.reason || '').slice(0, 500), required: dep.required !== false, at: this.now().toISOString() });
+    rec.updatedAt = this.now().toISOString();
+    rec.history.push({ at: rec.updatedAt, event: 'dependency_added', depends_on: dep.planId, reason: dep.reason || null });
+    this.store.save(id, rec);
+    return rec;
+  }
+
+  /**
+   * V0.5 WP4: one validated decision → one Plan per Module Type, linked by an investigation id. Every module Plan
+   * keeps the same origin (conversation, provider, Skill version), scope, bindings and ledger, so each can be
+   * reviewed, discussed and executed independently. A single-module decision yields one Plan.
+   */
+  createModular(env, { ctx, origin = {}, attempts = [], warnings = [], resources = [] }) {
+    if (!env || env.kind !== 'decision' || !env.plan) throw err('invalid', 'Only a validated decision with a plan can be stored.');
+    const investigation = { id: newInvestigationId(), title: env.plan.title, objective: env.plan.objective || null, at: this.now().toISOString() };
+    const parts = WC.splitByModule(env.plan);
+    const records = parts.map(([module, groups]) => {
+      const label = WC.MODULES[module].label;
+      const plan = { ...env.plan, title: parts.length > 1 ? `${label} · ${env.plan.title}` : env.plan.title, groups };
+      return this.create({ ...env, plan }, { ctx, origin, attempts, warnings, extra: {
+        module, processing: WC.planProcessing(groups), description: WC.describe(module, groups), investigation, resources: resources.slice(0, 200),
+      } });
+    });
+    for (const r of records) {
+      r.investigation = { ...investigation, plans: records.map((x) => ({ id: x.id, module: x.module })) };
+      this.store.save(r.id, r);
+    }
+    return { investigation: { ...investigation, plans: records.map((x) => x.id) }, records };
   }
 
   get(id) {
@@ -69,7 +128,7 @@ class PlanV2Service {
    * @param env validated envelope (kind decision)
    * @param ctx validation context (site, dataLanguage, bindings, ledger Sets, next)
    */
-  create(env, { ctx, origin = {}, attempts = [], warnings = [] }) {
+  create(env, { ctx, origin = {}, attempts = [], warnings = [], extra = null }) {
     if (!env || env.kind !== 'decision' || !env.plan) throw err('invalid', 'Only a validated decision with a plan can be stored.');
     const now = this.now().toISOString();
     const id = newId();
@@ -85,6 +144,7 @@ class PlanV2Service {
       origin: { kind: origin.kind || 'agent', conversationId: origin.conversationId || null, provider: origin.provider || null, skill: origin.skill || null, site: ctx.site, dataLanguage: ctx.dataLanguage },
       createdAt: now, updatedAt: now,
       history: [{ at: now, event: 'drafted', by: origin.kind || 'agent', revision: 1, attempts: attempts.length }],
+      ...(extra ? { module: extra.module, processing: extra.processing, description: extra.description, investigation: extra.investigation, resources: extra.resources || [], dependencies: [], revisions: [{ revision: 1, at: now, by: origin.kind || 'agent', event: 'created', hash: hashOf(env.plan) }] } : {}),
     };
     this.store.save(id, record);
     return record;
@@ -139,7 +199,20 @@ class PlanV2Service {
       impact: (ref) => (records[ref] ? records[ref].impact || null : null),
       now: this.now(),
     }, this.ctxOf(rec));
-    return { ...rec, view: h.plan, hydrationIssues: rec.hydration ? h.issues : [] };
+    // V0.5 WP6/WP7: destination names (never raw refs in the review), authoritative dependency summary per item,
+    // processing type per group. Pure presentation data derived from the stored hydration.
+    const names = {};
+    for (const [ref, r] of Object.entries(records)) {
+      const o = r && r.original;
+      if (o) names[ref] = o.name || o.phrase || o.title || null;
+    }
+    const groups = (h.plan.groups || []).map((g) => ({
+      ...g,
+      processing: WC.processingOf(g.action),
+      high_impact: WC.isHighImpact(g.action),
+      items: (g.items || []).map((it) => ({ ...it, dependencies: records[it.ref] ? records[it.ref].dependencies || null : null })),
+    }));
+    return { ...rec, view: { ...h.plan, groups }, names, dependencies: this.dependencyState(rec).list, hydrationIssues: rec.hydration ? h.issues : [] };
   }
 
   setSelection(id, groupId, refs) {
@@ -162,7 +235,19 @@ class PlanV2Service {
    *  - quick_fix → approval stores the selection; execution is started explicitly (WP9);
    *  - decision-only routes are recorded.
    */
-  async approveGroup(id, groupId, { refs, hash, by = 'manager' } = {}) {
+  /**
+   * V0.5 WP7: refs of a high-impact group whose authoritative dependency analysis is missing or incomplete.
+   * Unknown is never treated as zero: approval is blocked until the backend reports `complete`.
+   */
+  impactGaps(rec, items) {
+    const records = (rec.hydration && rec.hydration.records) || {};
+    return items.filter((it) => {
+      const d = records[it.ref] && records[it.ref].dependencies;
+      return !d || d.status !== 'complete';
+    }).map((it) => it.ref);
+  }
+
+  async approveGroup(id, groupId, { refs, hash, by = 'manager', execute = false } = {}) {
     const rec = this.get(id);
     if (hash && hash !== rec.hash) throw err('conflict', 'The plan changed after it was shown; review the current revision.');
     const g = rec.plan.groups.find((x) => x.id === groupId);
@@ -173,7 +258,12 @@ class PlanV2Service {
     const chosen = new Set(refs || st.selected);
     const items = g.items.filter((i) => chosen.has(i.ref));
     if (a && a.level === 'item' && items.length === 0) throw err('invalid', 'Select at least one record.');
+    if (rec.module && WC.isHighImpact(g.action)) {
+      const gaps = this.impactGaps(rec, items);
+      if (gaps.length) throw err('impact_required', `Chưa đủ dữ liệu tác động bắt buộc cho ${gaps.length}/${items.length} bản ghi (${gaps.slice(0, 5).join(', ')}${gaps.length > 5 ? '…' : ''}). Làm mới dữ liệu hệ thống hoặc yêu cầu Agent điều tra bổ sung trước khi duyệt.`);
+    }
     const now = this.now().toISOString();
+    if (st.status === 'failed') execute = true; // retry of a failed execution runs again (explicit Manager click)
     st.selected = items.map((i) => i.ref);
     st.at = now;
     let result = null;
@@ -198,6 +288,10 @@ class PlanV2Service {
     } else if (g.item_type === 'none') {
       st.status = 'decision_recorded';
       result = { route, note: 'Workflow-level action: open the workflow to continue.' };
+    } else if (rec.module && WC.processingOf(g.action) === 'audit_required' && !execute) {
+      // V0.5 WP5 Audit Required: Approve records the Manager decision; Execute runs it after revalidation.
+      st.status = 'approved';
+      result = { route, pendingExecution: true };
     } else {
       st.status = 'applying';
       this.store.save(id, rec);
@@ -211,6 +305,32 @@ class PlanV2Service {
     rec.history.push({ at: rec.updatedAt, event: 'group_approved', by, group: groupId, action: g.action, items: items.length, status: st.status });
     this.store.save(id, rec);
     return { plan: rec, group: st };
+  }
+
+  /** V0.5 WP5: Execute an approved Audit Required group (backend revalidates every item; impact rechecked by caller). */
+  async executeGroup(id, groupId, { by = 'manager' } = {}) {
+    const rec = this.get(id);
+    const g = rec.plan.groups.find((x) => x.id === groupId);
+    const st = rec.groups[groupId];
+    if (!g || !st) throw err('not_found', 'Group not found');
+    if (st.status !== 'approved' || !st.result || !st.result.pendingExecution) throw err('invalid', 'Only an approved group waiting for execution can be executed.');
+    const items = g.items.filter((i) => (st.selected || []).includes(i.ref));
+    if (WC.isHighImpact(g.action)) {
+      const gaps = this.impactGaps(rec, items);
+      if (gaps.length) throw err('impact_required', `Dữ liệu tác động đã thay đổi hoặc chưa đầy đủ cho ${gaps.length} bản ghi; làm mới và xem lại trước khi thực thi.`);
+    }
+    st.status = 'applying';
+    this.store.save(id, rec);
+    const apply = await this.applyRemote(rec, g, items);
+    const fresh = this.get(id);
+    const fst = fresh.groups[groupId];
+    fst.result = { route: st.result.route, apply, executedAt: this.now().toISOString() };
+    fst.status = apply.failed === 0 ? 'applied' : (apply.applied > 0 ? 'partially_applied' : 'failed');
+    fresh.status = this.planStatus(fresh);
+    fresh.updatedAt = this.now().toISOString();
+    fresh.history.push({ at: fresh.updatedAt, event: 'group_executed', by, group: groupId, action: g.action, items: items.length, status: fst.status });
+    this.store.save(id, fresh);
+    return { plan: fresh, group: fst };
   }
 
   /** Backend apply in technical batches of 100 (O7); every item is revalidated server-side. */

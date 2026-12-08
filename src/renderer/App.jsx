@@ -50,7 +50,11 @@ export default function App() {
     setProvider((cur) => (cur && list.some((p) => p.id === cur && p.usable) ? cur : (list.find((p) => p.usable && p.kind === 'acp') || list.find((p) => p.usable) || {}).id || ''));
   }, []);
 
-  const connect = useCallback(async () => {
+  const pendingLanguage = useRef(null);
+  const restored = useRef(false);
+  const retryTimer = useRef(null);
+  const connect = useCallback(async (attempt = 0) => {
+    clearTimeout(retryTimer.current);
     setConnectError(null);
     setConnecting(true);
     try {
@@ -58,10 +62,29 @@ export default function App() {
       const s = await unwrap(api.manager.session());
       setSession(s);
       setTemplates(await unwrap(api.templates.list()));
+      // V0.5 WP1: restore the last website / data language / provider / view (local SQLite state).
+      if (!restored.current && api.ui) {
+        restored.current = true;
+        const ui = await unwrap(api.ui.get()).catch(() => ({}));
+        const ids = (s.resources || []).map((r) => r.id);
+        if (ui.siteId && ids.includes(ui.siteId)) { pendingLanguage.current = ui.dataLanguage || null; setSiteId(ui.siteId); }
+        if (ui.provider) setProvider((cur) => cur || ui.provider);
+        if (ui.view && NAV.some(([k]) => k === ui.view) && ui.view !== 'settings') setView(ui.view);
+      }
       setRefreshKey((k) => k + 1);
     } catch (err) {
       setSession({ connected: false });
-      setConnectError(err.message);
+      if (err.kind === 'auth_required') {
+        // The saved key is still encrypted on this machine, but the server no longer accepts it (replaced / revoked).
+        setConnectError('SEO-OPS từ chối connection key đã lưu (key đã bị thay thế hoặc thu hồi trên server). Nhập key mới trong Settings — hội thoại và Plan cục bộ được giữ nguyên.');
+        setView('settings');
+      } else if (['offline', 'timeout', 'provider_error'].includes(err.kind) && attempt < 5) {
+        const wait = Math.min(30000, 2000 * 2 ** attempt);
+        setConnectError(`${err.message} — key vẫn được lưu; tự thử kết nối lại sau ${Math.round(wait / 1000)} giây (lần ${attempt + 1}/5).`);
+        retryTimer.current = setTimeout(() => connect(attempt + 1), wait);
+      } else {
+        setConnectError(err.message);
+      }
     } finally { setConnecting(false); }
   }, []);
 
@@ -70,11 +93,16 @@ export default function App() {
     refreshProviders().catch(() => {});
     return api.onEvent((ev) => { if (ev.type === 'provider.status') refreshProviders().catch(() => {}); });
   }, [refreshProviders]);
-  useEffect(() => { if (settings && settings.keyConfigured && !session.connected) connect(); }, [settings]); // eslint-disable-line
+  useEffect(() => { if (settings && settings.keyConfigured && !session.connected) connect(0); }, [settings]); // eslint-disable-line
+
+  // Persist the selection so a restart (npm start, update) reopens the same website / language / area.
+  useEffect(() => {
+    if (!session.connected || !restored.current || !api.ui) return;
+    api.ui.set({ siteId: siteId || null, dataLanguage: dataLanguage || null, provider: provider || null, view }).catch(() => {});
+  }, [session.connected, siteId, dataLanguage, provider, view]);
 
   const resources = session.resources || [];
   const site = useMemo(() => resources.find((r) => r.id === siteId) || null, [resources, siteId]);
-  const pendingLanguage = useRef(null);
   useEffect(() => {
     if (!site) return;
     const wanted = pendingLanguage.current;
@@ -138,7 +166,7 @@ export default function App() {
             ) : <span className="pill pill-error">{connecting ? 'Đang kết nối…' : 'Chưa kết nối'}</span>}
           </div>
         </header>
-        {connectError && <div className="banner danger" data-error="connect">{connectError} <button onClick={connect}>Thử lại</button></div>}
+        {connectError && <div className="banner danger" data-error="connect">{connectError} <button onClick={() => connect(0)}>Thử lại</button></div>}
         {session.connected && session.managerApi === false && view !== 'settings' && (
           <div className="banner warn small">Backend SEO-OPS này chưa có Native Manager API: Manager-only access, Operations, Members và một số chỉ số hiển thị “không khả dụng” (capability gap). Không dùng số liệu giả.</div>
         )}
@@ -169,7 +197,7 @@ export default function App() {
           {view === 'skills' && session.connected && <SkillsView siteId={siteId || (resources[0] && resources[0].id)} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'settings' && (
             <SettingsView settings={settings} session={session} providers={providers} connecting={connecting}
-              onSaved={async (s) => { setSettings(s); await connect(); await refreshProviders(); }} onRefreshProviders={refreshProviders} onReconnect={connect} />
+              onSaved={async (s) => { setSettings(s); await connect(0); await refreshProviders(); }} onRefreshProviders={refreshProviders} onReconnect={() => connect(0)} />
           )}
         </main>
       </div>

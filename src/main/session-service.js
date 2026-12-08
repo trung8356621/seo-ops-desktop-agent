@@ -6,7 +6,7 @@ const { createSeoOpsAdapter } = require('./adapters/seo-ops');
 const { extractTypedOutput } = require('./core/output/extract');
 const { validateResponse } = require('./core/output/typed-output');
 const { syncSkills } = require('./seoops/skill-sync');
-const { profileIdFor } = require('./store/conversation-store');
+const { profileIdFor, legacyProfileCandidates } = require('./store/conversation-store');
 const { STATUS, isUsable } = require('./provider-status');
 const { routingHistory, routingTrace, planRoutedTurn, productDataToolCalls, readModePrefix, typedSummary } = require('./core/routed-turn');
 const { SEO_OPS_PRODUCT } = require('./seoops/product');
@@ -42,8 +42,9 @@ function toolName(tool, title) {
 const NO_PROVIDER_NOTE = 'Câu hỏi này cần phân tích. Chưa có native provider khả dụng nên Desktop chỉ hiển thị dữ liệu SEO-OPS ở trên; không dùng model trả phí.';
 
 class SessionService {
-  constructor({ settingsStore, conversations, providers, workspaceRoot, emit, fetchImpl = globalThis.fetch, adapter = null, manager = null }) {
+  constructor({ settingsStore, conversations, providers, workspaceRoot, emit, fetchImpl = globalThis.fetch, adapter = null, manager = null, localDb = null }) {
     this.settingsStore = settingsStore;
+    this.localDb = localDb; // V0.5 WP1: SQLite local state (profiles, adoption); optional for tests
     this.conversations = conversations;
     this.providers = providers;
     this.workspaceRoot = workspaceRoot;
@@ -68,8 +69,29 @@ class SessionService {
     await this.adapter.connect({ baseUrl: s.baseUrl, apiKey: key });
     const st = this.adapter.raw();
     const profileId = profileIdFor(st.client.baseUrl, st.connection);
+    this.adoptLegacyProfiles(st.client.baseUrl, st.connection, profileId);
     this.seo = { client: st.client, profileId, connection: st.connection, sites: st.sites, tools: st.tools, protocolVersion: st.protocolVersion };
     return this.seoView();
+  }
+
+  /**
+   * V0.5 WP1: local data recorded under an older connection of the same server + account (legacy profile ids were
+   * derived from the connection id) is adopted into the stable account profile. Never deletes anything.
+   */
+  adoptLegacyProfiles(baseUrl, connection, profileId) {
+    if (!this.localDb) return null;
+    try {
+      this.localDb.rememberProfile({ profileId, baseUrl, connection });
+      const candidates = legacyProfileCandidates(baseUrl, connection);
+      const orphans = this.localDb.knownProfileIds().filter((p) => p !== profileId && candidates.has(p));
+      const res = orphans.length ? this.localDb.adoptProfiles(profileId, orphans) : { moved: 0, kept: 0 };
+      this.lastAdoption = { profileId, adopted: orphans.map((p) => ({ profile: p, connectionId: candidates.get(p) })), ...res };
+      if (orphans.length && this.manager && typeof this.manager.resetCache === 'function') this.manager.resetCache();
+      return this.lastAdoption;
+    } catch (err) {
+      this.lastAdoption = { profileId, error: err.message };
+      return this.lastAdoption;
+    }
   }
 
   seoView() {
@@ -454,13 +476,20 @@ class SessionService {
       return;
     }
     conv.planV2Continue = null;
-    const rec = created.record;
-    let view = null;
-    try { view = await withTimeout(this.manager.planV2(rec.id, { refresh: true }), POST_STEP_TIMEOUT_MS, 'Tải dữ liệu Plan'); } catch { view = null; }
-    const groups = (view && view.view ? view.view.groups : rec.plan.groups).map((g) => ({ id: g.id, title: g.title, action: g.action, items: g.items.length, coverage: g.coverage ? g.coverage.text : null, next: g.coverage ? g.coverage.next : null }));
-    turn.planV2 = { ok: true, planId: rec.id, merged: created.merged, attempts: attempts.length, ledger: ledgerStats, warnings: warnings.length,
-      blocks: [{ type: 'plan_v2', plan_ref: rec.id, title: rec.plan.title, summary: v.envelope.summary, revision: rec.revision, batches: rec.batches, merged: created.merged, groups, attempts: attempts.length }] };
-    this.emit({ type: 'plan_v2.created', conversationId: conv.id, planId: rec.id, merged: created.merged });
+    const recs = created.records || [created.record];
+    const blocks = [];
+    for (const rec of recs) {
+      let view = null;
+      try { view = await withTimeout(this.manager.planV2(rec.id, { refresh: true }), POST_STEP_TIMEOUT_MS, 'Tải dữ liệu Plan'); } catch { view = null; }
+      const groups = (view && view.view ? view.view.groups : rec.plan.groups).map((g) => ({ id: g.id, title: g.title, action: g.action, items: g.items.length, coverage: g.coverage ? g.coverage.text : null, next: g.coverage ? g.coverage.next : null }));
+      blocks.push({ type: 'plan_v2', plan_ref: rec.id, title: rec.plan.title, module: rec.module || null, processing: rec.processing || null, investigation: rec.investigation ? rec.investigation.id : null,
+        summary: recs.length > 1 ? (rec.description || v.envelope.summary) : v.envelope.summary, revision: rec.revision, batches: rec.batches, merged: created.merged, groups, attempts: attempts.length });
+    }
+    if (recs.length > 1) blocks.unshift({ type: 'text', text: `${v.envelope.summary}
+
+Đã tách thành ${recs.length} Plan theo module (cùng một lần điều tra) — mở Plan Work Center để duyệt từng Plan.` });
+    turn.planV2 = { ok: true, planId: recs[0].id, planIds: recs.map((r) => r.id), investigation: created.investigation ? created.investigation.id : null, merged: created.merged, attempts: attempts.length, ledger: ledgerStats, warnings: warnings.length, blocks };
+    for (const rec of recs) this.emit({ type: 'plan_v2.created', conversationId: conv.id, planId: rec.id, merged: created.merged });
   }
 
   /** Continue a Plan V2 group from the next page the ledger knows (same conversation, merged into the same plan). */

@@ -78,10 +78,32 @@ function assertSlug(value) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(value)) throw new Error('invalid identifier');
 }
 
-/** Profile id: hash of server origin + connection id + account owner (no key material). */
+/**
+ * Profile id (V0.5 WP1): stable per SEO-OPS server + account owner, so replacing or rotating a connection key
+ * never orphans local conversations, Plans, Skills or Templates. No key material is hashed.
+ */
 function profileIdFor(baseUrl, connection) {
+  const owner = connection && connection.account_owner_id;
+  if (owner === undefined || owner === null || owner === '') return legacyProfileIdFor(baseUrl, connection);
+  return crypto.createHash('sha256').update(`${baseUrl}|account:${owner}`).digest('hex').slice(0, 16);
+}
+
+/** Pre-V0.5 profile id: server + connection id + account owner (changed whenever the connection was replaced). */
+function legacyProfileIdFor(baseUrl, connection) {
   const basis = `${baseUrl}|${connection && connection.id}|${connection && connection.account_owner_id}`;
   return crypto.createHash('sha256').update(basis).digest('hex').slice(0, 16);
 }
 
-module.exports = { ConversationStore, profileIdFor };
+/**
+ * Legacy profile ids that belonged to the same server + account (any earlier connection id up to the current one
+ * plus a margin). Used to adopt orphaned local data after a key was replaced.
+ */
+function legacyProfileCandidates(baseUrl, connection, maxId = null) {
+  const current = Number(connection && connection.id) || 0;
+  const upto = Math.max(current + 50, Number(maxId) || 0, 200);
+  const out = new Map();
+  for (let id = 1; id <= upto; id++) out.set(legacyProfileIdFor(baseUrl, { id, account_owner_id: connection && connection.account_owner_id }), id);
+  return out;
+}
+
+module.exports = { ConversationStore, profileIdFor, legacyProfileIdFor, legacyProfileCandidates };
