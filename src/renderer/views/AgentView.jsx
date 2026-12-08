@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, unwrap, ERROR_TEXT } from '../api';
+import { autocompleteQuery, insertTag } from '../refs';
 import { RichText } from '../RichText';
 import { TypedBlocks } from '../output/TypedBlocks';
 import ToolActivity from './ToolActivity';
@@ -148,22 +149,21 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
       if (r.conversationId) {
         UI.convByScope.set(scopeKey, r.conversationId);
         const c = await openConversation(r.conversationId).catch(() => null);
-        if (!c) { UI.convByScope.delete(scopeKey); setConv(null); setNotice('Hội thoại gốc không còn trong phạm vi này — câu hỏi sẽ mở hội thoại mới (ngữ cảnh Plan vẫn được gửi qua tham chiếu §).'); }
+        if (!c) { UI.convByScope.delete(scopeKey); setConv(null); setNotice('Hội thoại gốc không còn trong phạm vi này — câu hỏi sẽ mở hội thoại mới (ngữ cảnh Plan vẫn được gửi qua tham chiếu $).'); }
       }
       setInput(r.draft || '');
     })();
   }, [openRequest, siteId, dataLanguage, provider, scopeKey, openConversation]);
 
-  // § reference autocomplete
+  // V0.6 WP9: `$` reference autocomplete (legacy § still accepted); prices like "$100" never open it.
   const [suggest, setSuggest] = useState([]);
   const onInput = (v) => {
     setInput(v);
-    const m = v.match(/§([^\s§]*)$/);
+    const m = autocompleteQuery(v);
     if (!m || !siteId) { setSuggest([]); return; }
-    const q = m[1].replace(/^(Plan|Article|Keyword|Topic|Task):?/i, '');
-    unwrap(api.plansV2.suggestRefs({ siteId, query: q })).then((list) => setSuggest(list || [])).catch(() => setSuggest([]));
+    unwrap(api.plansV2.suggestRefs({ siteId, query: m.query, kind: m.kind })).then((list) => setSuggest(list || [])).catch(() => setSuggest([]));
   };
-  const pickRef = (tag) => { setInput((v) => v.replace(/§[^\s§]*$/, `${tag} `)); setSuggest([]); };
+  const pickRef = (tag) => { setInput((v) => insertTag(v, tag)); setSuggest([]); };
 
   const newConversation = async () => {
     setLive(null);
@@ -184,14 +184,29 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
     if (!res.ok) setNotice(ERROR_TEXT[res.error.kind] || res.error.message);
   };
 
+  // V0.6 WP4/WP7: Master Strategy Directions. Generate = exactly one active Direction + a short request.
+  const [directions, setDirections] = useState([]);
+  const [directionId, setDirectionId] = useState('');
+  const [generate, setGenerate] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setDirectionId(''); setGenerate(false);
+    if (!api.foundation) return undefined;
+    unwrap(api.foundation.strategy(siteId)).then((d) => { if (alive) setDirections(d && d.active ? d.active.body.directions.filter((x) => x.status === 'active') : []); }).catch(() => alive && setDirections([]));
+    return () => { alive = false; };
+  }, [siteId]);
+  const direction = directions.find((d) => d.id === directionId) || null;
+
   const send = async (preset) => {
-    const text = (preset || input).trim();
+    const raw = (preset || input).trim();
     let c = conv;
-    if (!text || (live && live.status === 'running') || (c && c.running)) return;
+    if (!raw || (live && live.status === 'running') || (c && c.running)) return;
+    if (generate && (!direction || raw.length > 600)) { setNotice(!direction ? 'Generate cần chọn đúng một Direction.' : 'Yêu cầu Generate cần ngắn gọn (tối đa 600 ký tự).'); return; }
+    const text = generate ? `Generate theo hướng “${direction.name}”: ${raw}` : raw;
     if (!c) c = await newConversation();
     setInput('');
     setConv({ ...c, messages: [...c.messages, { role: 'user', text }] });
-    await runTurn(c, () => api.send({ siteId, dataLanguage, provider, conversationId: c.id, text }));
+    await runTurn(c, () => api.send({ siteId, dataLanguage, provider, conversationId: c.id, text, directionId: direction ? direction.id : null, mode: generate ? 'generate' : null }));
   };
 
   const retry = async () => {
@@ -250,13 +265,25 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
           </div>
           {showJump && <button className="jump-bottom" onClick={jumpToBottom} data-jump-bottom>↓ Mới nhất</button>}
         </div>
+        {directions.length > 0 && (
+          <div className="composer-direction row small" data-direction-bar>
+            <label>Direction
+              <select value={directionId} onChange={(e) => { setDirectionId(e.target.value); if (!e.target.value) setGenerate(false); }} data-direction-select>
+                <option value="">Không chọn (hỏi chung)</option>
+                {directions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+            </label>
+            <label className="row"><input type="checkbox" checked={generate} disabled={!directionId} onChange={(e) => setGenerate(e.target.checked)} data-generate-toggle /> Generate (một Direction + yêu cầu ngắn)</label>
+            {generate && <span className="muted">Agent đề xuất nội dung mới trước cho hướng “{direction && direction.name}”; không đề xuất dọn dẹp.</span>}
+          </div>
+        )}
         <footer className="composer">
           {suggest.length > 0 && (
             <ul className="ref-suggest" data-ref-suggest>{suggest.slice(0, 12).map((x) => (
               <li key={x.tag} onMouseDown={(e) => { e.preventDefault(); pickRef(x.tag); }}><code>{x.tag}</code> <span className="muted small">{x.label}</span></li>
             ))}</ul>
           )}
-          <textarea value={input} placeholder="Hỏi, yêu cầu báo cáo, hoặc lập kế hoạch… Gõ § để tham chiếu Plan / bài viết / từ khóa (§Plan:024, §Article:373)" disabled={!seo.connected || !provider}
+          <textarea value={input} maxLength={generate ? 600 : 8000} placeholder={generate ? 'Yêu cầu ngắn, ví dụ: 10 bài mới cho khách mua sỉ' : 'Hỏi, yêu cầu báo cáo, hoặc lập kế hoạch… Gõ $ để tham chiếu Plan / bài viết / từ khóa ($Plan:024, $Article:373)'} disabled={!seo.connected || !provider}
             onChange={(e) => onInput(e.target.value)} onKeyDown={(e) => {
               if (e.key === 'Tab' && suggest.length) { e.preventDefault(); pickRef(suggest[0].tag); return; }
               if (e.key === 'Escape' && suggest.length) { setSuggest([]); return; }

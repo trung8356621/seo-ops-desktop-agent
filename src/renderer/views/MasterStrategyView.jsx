@@ -1,0 +1,242 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { api, unwrap } from '../api';
+
+/**
+ * V0.6 WP2 / WP6 / WP7 — Master Strategy of one website (PostgreSQL, revisions, one active).
+ * Topic = how keywords are organised; Direction = a growth line; Tag = intent/attribute of a keyword.
+ * Directions are not fixed in number. The new-article ratio stays "not configured" until the Manager sets it.
+ */
+const TEXT = [
+  ['business_profile', 'Hồ sơ doanh nghiệp', 4], ['industry', 'Ngành', 1], ['products_services', 'Sản phẩm / dịch vụ', 3], ['audiences', 'Khách hàng mục tiêu', 3],
+  ['goals', 'Mục tiêu', 3], ['focus', 'Trọng tâm hiện tại', 2], ['content_scope', 'Phạm vi nội dung', 3], ['restrictions', 'Giới hạn / không làm', 3], ['foundation_summary', 'Tóm tắt khởi tạo', 3],
+];
+const DIR_FIELDS = [['name', 'Tên hướng'], ['goal', 'Mục tiêu'], ['audience', 'Đối tượng'], ['content_scope', 'Phạm vi nội dung'], ['limits', 'Giới hạn'], ['focus', 'Trọng tâm'], ['keywords_hint', 'Từ khóa gợi ý (phẩy)']];
+const ORIGIN = { initialization: 'Khởi tạo', generated: 'Agent đề xuất', manual: 'Thủ công' };
+const emptyDir = () => ({ name: '', goal: '', audience: '', content_scope: '', limits: '', focus: '', keywords_hint: [], status: 'active' });
+const listText = (v) => (Array.isArray(v) ? v.join(', ') : v || '');
+const toList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }) {
+  const [data, setData] = useState(null);
+  const [tab, setTab] = useState('active');
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => { const d = await unwrap(api.foundation.strategy(siteId)); setData(d); return d; }, [siteId]);
+  useEffect(() => { setData(null); load().then((d) => setTab(d.active ? 'active' : 'draft')).catch((e) => setMsg(e.message)); }, [load]);
+  const act = async (fn, ok) => {
+    setBusy(true); setMsg(null);
+    try { const r = await fn(); await load(); if (ok) setMsg(typeof ok === 'function' ? ok(r) : ok); return r; } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
+  };
+  if (!data) return <div className="stack" data-view="master-strategy"><h3>Master Strategy</h3>{msg ? <div className="banner danger small">{msg}</div> : <div className="muted">Đang tải…</div>}</div>;
+  const { active, draft, history } = data;
+  return (
+    <div className="stack" data-view="master-strategy">
+      <div className="row between">
+        <h3>Master Strategy · {siteLabel}</h3>
+        <div className="tabs">
+          <button className={tab === 'active' ? 'on' : ''} onClick={() => setTab('active')} data-tab="active">Đang hiệu lực{active ? ` · v${active.version}` : ''}</button>
+          <button className={tab === 'draft' ? 'on' : ''} onClick={() => setTab('draft')} data-tab="draft">Bản nháp{draft ? ` · v${draft.version}` : ''}</button>
+          <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')} data-tab="history">Lịch sử ({(history || []).length})</button>
+        </div>
+      </div>
+      {msg && <div className="banner small" data-ms="msg">{msg}</div>}
+      <div className="muted small">Topic tổ chức từ khóa · Direction là hướng tăng trưởng · Tag mô tả ý định/thuộc tính của từ khóa. Mỗi thay đổi tạo một revision mới; chỉ một revision hiệu lực.</div>
+      {tab === 'active' && (active
+        ? <ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => setTab('draft')} />
+        : <div className="card">Chưa có Master Strategy hiệu lực. {draft ? 'Duyệt bản nháp ở tab “Bản nháp”.' : 'Khởi tạo trong Keyword Foundation hoặc soạn bản nháp.'}</div>)}
+      {tab === 'draft' && <DraftEditor key={draft ? `d${draft.version}` : active ? `a${active.version}` : 'new'} base={draft || active} isDraft={!!draft} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />}
+      {tab === 'history' && <History siteId={siteId} history={history || []} />}
+    </div>
+  );
+}
+
+function Field({ label, value }) {
+  if (!value || (Array.isArray(value) && !value.length)) return null;
+  return <div className="small"><b>{label}:</b> {Array.isArray(value) ? value.join(', ') : value}</div>;
+}
+
+function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft, onEdit }) {
+  const b = s.body;
+  const [editing, setEditing] = useState(null); // direction id | 'new'
+  return (
+    <div className="stack">
+      <div className="card stack" data-ms="active">
+        <div className="row between"><b>Revision v{s.version}</b><span className="muted small">{s.approved_at ? `duyệt ${String(s.approved_at).slice(0, 16).replace('T', ' ')}` : ''}{s.change_note ? ` · ${s.change_note}` : ''}</span></div>
+        {TEXT.map(([k, l]) => <Field key={k} label={l} value={b[k]} />)}
+        <Field label="Topic cốt lõi" value={b.core_topics} />
+        <Field label="Topic hỗ trợ" value={b.support_topics} />
+        <div className="row"><button onClick={onEdit} data-act="edit-strategy">{hasDraft ? 'Mở bản nháp' : 'Sửa (tạo bản nháp)'}</button></div>
+      </div>
+      <Ratio s={s} siteId={siteId} busy={busy} act={act} />
+      <div className="card stack" data-ms="directions">
+        <div className="row between"><b>Directions ({b.directions.filter((d) => d.status === 'active').length} đang hoạt động)</b><button disabled={busy} onClick={() => setEditing('new')} data-act="add-direction">+ Thêm hướng</button></div>
+        {editing === 'new' && <DirectionForm d={emptyDir()} busy={busy} onCancel={() => setEditing(null)} onSave={(d) => act(() => unwrap(api.foundation.direction(siteId, 'add', d)), 'Đã thêm hướng (revision mới).').then((r) => r && setEditing(null))} />}
+        <table className="rt-table">
+          <thead><tr><th>Hướng</th><th>Mục tiêu</th><th>Nguồn</th><th>Trạng thái</th><th /></tr></thead>
+          <tbody>{b.directions.map((d) => (
+            <React.Fragment key={d.id}>
+              <tr data-direction={d.id}>
+                <td><b>{d.name}</b>{d.keywords_hint && d.keywords_hint.length ? <div className="muted small">{d.keywords_hint.slice(0, 6).join(', ')}</div> : null}</td>
+                <td className="small">{d.goal}</td>
+                <td className="small">{ORIGIN[d.origin] || d.origin}{d.created_in ? ` · v${d.created_in}` : ''}</td>
+                <td><span className={`pill ${d.status === 'active' ? 'pill-ok' : 'pill-unavailable'}`}>{d.status === 'active' ? 'Hoạt động' : 'Tạm dừng'}</span></td>
+                <td className="row">
+                  <button disabled={busy} onClick={() => setEditing(d.id)} data-act="edit-direction">Sửa</button>
+                  {d.status === 'active'
+                    ? <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.direction(siteId, 'pause', { id: d.id })), `Đã tạm dừng “${d.name}”.`)} data-act="pause-direction">Tạm dừng</button>
+                    : <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.direction(siteId, 'resume', { id: d.id })), `Đã bật lại “${d.name}”.`)} data-act="resume-direction">Bật lại</button>}
+                </td>
+              </tr>
+              {editing === d.id && <tr><td colSpan={5}><DirectionForm d={d} busy={busy} onCancel={() => setEditing(null)} onSave={(x) => act(() => unwrap(api.foundation.direction(siteId, 'update', { ...x, id: d.id })), 'Đã cập nhật hướng (revision mới).').then((r) => r && setEditing(null))} /></td></tr>}
+            </React.Fragment>
+          ))}{b.directions.length === 0 && <tr><td colSpan={5} className="empty">Chưa có hướng nào.</td></tr>}</tbody>
+        </table>
+      </div>
+      <GenDirections siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} />
+    </div>
+  );
+}
+
+/** WP7: the new/rewrite ratio lives here (moved from Content Plans). Null = not configured (never assumed). */
+function Ratio({ s, siteId, busy, act }) {
+  const [on, setOn] = useState(s.new_article_ratio !== null && s.new_article_ratio !== undefined);
+  const [v, setV] = useState(s.new_article_ratio ?? 50);
+  useEffect(() => { setOn(s.new_article_ratio !== null && s.new_article_ratio !== undefined); setV(s.new_article_ratio ?? 50); }, [s.version, s.new_article_ratio]);
+  const changed = on ? v !== s.new_article_ratio : s.new_article_ratio !== null && s.new_article_ratio !== undefined;
+  return (
+    <div className="card stack" data-ms="ratio">
+      <b>Tỷ lệ bài mới / bài cũ</b>
+      <label className="row small"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} data-ms="ratio-on" /> Cấu hình tỷ lệ (bỏ chọn = không cấu hình; Agent và Content Projects không tự giả định)</label>
+      {on && <div className="row"><input type="range" min={0} max={100} step={5} value={v} onChange={(e) => setV(Number(e.target.value))} style={{ flex: 1 }} data-ms="ratio" /><span className="small"><b>{v}%</b> bài mới · {100 - v}% viết lại/cải thiện</span></div>}
+      {!on && <div className="muted small">Hiện tại: {s.new_article_ratio === null || s.new_article_ratio === undefined ? 'chưa cấu hình' : `${s.new_article_ratio}% bài mới`}</div>}
+      <div className="row"><button disabled={busy || !changed} onClick={() => act(() => unwrap(api.foundation.ratio(siteId, on ? v : null)), 'Đã lưu tỷ lệ (revision mới).')} data-act="save-ratio">Lưu tỷ lệ</button></div>
+    </div>
+  );
+}
+
+function DirectionForm({ d, onSave, onCancel, busy }) {
+  const [x, setX] = useState({ ...emptyDir(), ...d });
+  return (
+    <div className="stack direction-form" data-ms="direction-form">
+      {DIR_FIELDS.map(([k, l]) => (
+        <label key={k} className="small">{l}
+          {k === 'name'
+            ? <input value={x.name} onChange={(e) => setX({ ...x, name: e.target.value })} data-df={k} />
+            : <textarea rows={k === 'keywords_hint' ? 1 : 2} value={k === 'keywords_hint' ? listText(x.keywords_hint) : x[k] || ''} onChange={(e) => setX({ ...x, [k]: k === 'keywords_hint' ? toList(e.target.value) : e.target.value })} data-df={k} />}
+        </label>
+      ))}
+      <div className="row"><button className="primary" disabled={busy || !x.name.trim()} onClick={() => onSave(x)} data-act="save-direction">Lưu</button><button onClick={onCancel}>Hủy</button></div>
+    </div>
+  );
+}
+
+/** WP6 "Gen hướng mới": research → proposals (duplicate-checked) → Manager approves each → new revision. */
+function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
+  const [goal, setGoal] = useState('');
+  const [res, setRes] = useState(null);
+  const [running, setRunning] = useState(false);
+  const [err, setErr] = useState(null);
+  const [done, setDone] = useState({});
+  const run = async () => {
+    setRunning(true); setErr(null); setRes(null); setDone({});
+    try { setRes(await unwrap(api.foundation.proposeDirections({ siteId, dataLanguage, provider, goal }))); } catch (e) { setErr(e.message); } finally { setRunning(false); }
+  };
+  return (
+    <div className="card stack" data-ms="gen-directions">
+      <b>Gen hướng mới</b>
+      <div className="muted small">Agent nghiên cứu Topic còn mỏng và xu hướng (phải dẫn nguồn và ngày; không bịa số liệu), đề xuất hướng chưa có, kiểm tra trùng với hướng hiện có. Manager duyệt từng đề xuất.</div>
+      <textarea rows={2} placeholder="Mục tiêu (tùy chọn), ví dụ: mở rộng sang khách hàng doanh nghiệp" value={goal} onChange={(e) => setGoal(e.target.value)} data-ms="gen-goal" />
+      <div className="row"><button className="primary" disabled={running || busy || !provider} onClick={run} data-act="gen-directions">{running ? 'Agent đang nghiên cứu…' : 'Gen hướng mới'}</button>{!provider && <span className="muted small">Chọn provider trước.</span>}</div>
+      {err && <div className="banner danger small">{err}</div>}
+      {res && res.proposals.length === 0 && <div className="muted small">Agent không tìm thấy hướng mới có đủ bằng chứng.</div>}
+      {res && res.proposals.map((p, i) => (
+        <div key={i} className="card stack proposal" data-proposal={i}>
+          <div className="row between"><b>{p.name}</b>{p.duplicate_of && <span className="pill pill-error">Có thể trùng “{p.duplicate_of.name}” ({Math.round(p.duplicate_of.score * 100)}%)</span>}</div>
+          {p.goal && <div className="small">{p.goal}</div>}
+          {p.audience && <div className="small muted">Đối tượng: {p.audience}</div>}
+          {(p.evidence || []).length > 0 && <div className="small">Bằng chứng: {(p.evidence || []).map((e, j) => <span key={j} className="tag">{e.note || e.ref}</span>)}</div>}
+          <div className="small">Nguồn xu hướng: {(p.trend_sources || []).length ? (p.trend_sources || []).map((s, j) => <span key={j} className="tag" title={s.url}>{s.title || s.url} · {s.date}</span>) : <span className="muted">không có (không suy diễn số liệu)</span>}</div>
+          <div className="row">
+            {done[i] ? <span className="pill pill-ok">{done[i]}</span> : <>
+              <button className="primary" disabled={busy} onClick={() => act(() => unwrap(api.foundation.addDirection(siteId, p, { provider, conversationId: res.conversationId })), `Đã thêm “${p.name}” (revision mới).`).then((r) => r && setDone((d) => ({ ...d, [i]: 'Đã duyệt' })))} data-act="approve-proposal">Duyệt hướng này</button>
+              <button onClick={() => setDone((d) => ({ ...d, [i]: 'Đã bỏ qua' }))} data-act="skip-proposal">Bỏ qua</button>
+            </>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DraftEditor({ base, isDraft, siteId, dataLanguage, provider, busy, act, onActivated }) {
+  const b = base ? base.body : {};
+  const [form, setForm] = useState(() => ({
+    ...Object.fromEntries(TEXT.map(([k]) => [k, b[k] || ''])),
+    core_topics: listText(b.core_topics), support_topics: listText(b.support_topics),
+    directions: (b.directions || []).map((d) => ({ ...d })),
+  }));
+  const [note, setNote] = useState(isDraft ? base.change_note || '' : '');
+  const [redraftNote, setRedraftNote] = useState('');
+  const body = () => ({ ...Object.fromEntries(TEXT.map(([k]) => [k, form[k]])), core_topics: toList(form.core_topics), support_topics: toList(form.support_topics), directions: form.directions.filter((d) => d.name.trim()) });
+  const setDir = (i, patch) => setForm((f) => ({ ...f, directions: f.directions.map((d, j) => (j === i ? { ...d, ...patch } : d)) }));
+  const canActivate = isDraft && form.business_profile.trim() && form.directions.some((d) => d.name.trim() && d.status !== 'paused');
+  return (
+    <div className="stack" data-ms="draft">
+      {!isDraft && base && <div className="banner small">Đang soạn từ revision v{base.version}; lưu sẽ tạo bản nháp mới, chưa ảnh hưởng revision hiệu lực.</div>}
+      {isDraft && base.provenance && base.provenance.source && <div className="muted small">Nguồn bản nháp: {base.provenance.source === 'agent_initialization' ? 'Agent soạn từ tổng quan website' : base.provenance.source}{base.provenance.provider ? ` · ${base.provenance.provider}` : ''}</div>}
+      <div className="card stack">
+        {TEXT.map(([k, l, rows]) => <label key={k} className="small">{l}{rows > 1 ? <textarea rows={rows} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} data-mf={k} /> : <input value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} data-mf={k} />}</label>)}
+        <label className="small">Topic cốt lõi (phẩy)<input value={form.core_topics} onChange={(e) => setForm({ ...form, core_topics: e.target.value })} data-mf="core_topics" /></label>
+        <label className="small">Topic hỗ trợ (phẩy)<input value={form.support_topics} onChange={(e) => setForm({ ...form, support_topics: e.target.value })} data-mf="support_topics" /></label>
+      </div>
+      <div className="card stack">
+        <div className="row between"><b>Directions ({form.directions.length})</b><button onClick={() => setForm((f) => ({ ...f, directions: [...f.directions, emptyDir()] }))} data-act="draft-add-direction">+ Thêm hướng</button></div>
+        {form.directions.map((d, i) => (
+          <div key={d.id || `n${i}`} className="direction-row stack" data-draft-direction={i}>
+            <div className="row"><input value={d.name} placeholder="Tên hướng" onChange={(e) => setDir(i, { name: e.target.value })} style={{ flex: 1 }} />
+              <select value={d.status || 'active'} onChange={(e) => setDir(i, { status: e.target.value })}><option value="active">Hoạt động</option><option value="paused">Tạm dừng</option></select></div>
+            <textarea rows={2} value={d.goal || ''} placeholder="Mục tiêu" onChange={(e) => setDir(i, { goal: e.target.value })} />
+            <input value={listText(d.keywords_hint)} placeholder="Từ khóa gợi ý (phẩy)" onChange={(e) => setDir(i, { keywords_hint: toList(e.target.value) })} />
+          </div>
+        ))}
+        <div className="muted small">Hướng bị xóa khỏi bản nháp sẽ được giữ ở trạng thái tạm dừng (không mất lịch sử).</div>
+      </div>
+      <label className="small">Ghi chú thay đổi<input value={note} onChange={(e) => setNote(e.target.value)} data-mf="change_note" /></label>
+      <div className="row">
+        <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })), 'Đã lưu bản nháp.')} data-act="save-draft">Lưu bản nháp</button>
+        {isDraft && <button className="primary" disabled={busy || !canActivate} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })).then(() => unwrap(api.foundation.strategyActivate(siteId, base.version))), `Đã duyệt revision v${base.version}.`).then((r) => r && onActivated())} data-act="activate">Duyệt & kích hoạt v{base.version}</button>}
+        {isDraft && !canActivate && <span className="muted small">Cần hồ sơ doanh nghiệp và ít nhất một hướng đang hoạt động.</span>}
+      </div>
+      <details className="card"><summary>Nhờ Agent soạn lại bản nháp</summary>
+        <div className="stack"><textarea rows={2} value={redraftNote} placeholder="Ghi chú cho Agent (tùy chọn)" onChange={(e) => setRedraftNote(e.target.value)} />
+          <button disabled={busy || !provider} onClick={() => act(() => unwrap(api.foundation.redraftStrategy({ siteId, dataLanguage, provider, note: redraftNote })), 'Agent đã soạn bản nháp mới — tải lại tab Bản nháp.')} data-act="redraft">Soạn lại bằng Agent</button></div>
+      </details>
+    </div>
+  );
+}
+
+function History({ siteId, history }) {
+  const [open, setOpen] = useState(null);
+  const [view, setView] = useState(null);
+  useEffect(() => { if (open) unwrap(api.foundation.strategy(siteId, open)).then((d) => setView(d.version)).catch(() => setView(null)); }, [open, siteId]);
+  const STATUS = { active: ['Hiệu lực', 'pill-ok'], draft: ['Nháp', 'pill-partial'], superseded: ['Đã thay thế', 'pill-unavailable'] };
+  return (
+    <div className="card stack" data-ms="history">
+      <table className="rt-table">
+        <thead><tr><th>Revision</th><th>Trạng thái</th><th>Ghi chú</th><th>Duyệt lúc</th><th /></tr></thead>
+        <tbody>{history.map((h) => {
+          const [l, c] = STATUS[h.status] || [h.status, ''];
+          return <tr key={h.version}><td>v{h.version}</td><td><span className={`pill ${c}`}>{l}</span></td><td className="small">{h.change_note || ''}</td><td className="small muted">{h.approved_at ? String(h.approved_at).slice(0, 16).replace('T', ' ') : ''}</td><td><button onClick={() => setOpen(h.version)}>Xem</button></td></tr>;
+        })}</tbody>
+      </table>
+      {view && (
+        <div className="card stack" data-ms="history-view">
+          <b>Revision v{view.version}</b>
+          {TEXT.map(([k, l]) => <Field key={k} label={l} value={view.body[k]} />)}
+          <Field label="Directions" value={view.body.directions.map((d) => `${d.name}${d.status === 'paused' ? ' (tạm dừng)' : ''}`)} />
+          <Field label="Tỷ lệ bài mới" value={view.new_article_ratio === null ? 'chưa cấu hình' : `${view.new_article_ratio}%`} />
+        </div>
+      )}
+    </div>
+  );
+}

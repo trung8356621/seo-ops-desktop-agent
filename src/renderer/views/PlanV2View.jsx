@@ -418,8 +418,8 @@ export function PlanV2Detail({ id, scope, provider, onChanged, onAskAgent }) {
       if (kind === 'reload') { await load(false); }
       if (kind === 'ask') {
         // WP10: Ask Agent at Plan / Group / Item level → originating conversation, with § references prefilled.
-        const tags = [`§Plan:${rec.number}${g ? `#${g.id}` : ''}`];
-        const ent = arg && /^(article|keyword|topic):\d+$/.test(arg) ? `§${{ article: 'Article', keyword: 'Keyword', topic: 'Topic' }[arg.split(':')[0]]}:${arg.split(':')[1]}` : null;
+        const tags = [`$Plan:${rec.number}${g ? `#${g.id}` : ''}`];
+        const ent = arg && /^(article|keyword|topic):\d+$/.test(arg) ? `$${{ article: 'Article', keyword: 'Keyword', topic: 'Topic' }[arg.split(':')[0]]}:${arg.split(':')[1]}` : null;
         if (ent) tags.push(ent);
         if (onAskAgent) onAskAgent({ siteId: Number(String(rec.ctx.site).split(':')[1]), dataLanguage: rec.ctx.dataLanguage, provider: rec.origin.provider || null, conversationId: rec.origin.conversationId || null, draft: `${tags.join(' ')} ` });
         setBusy(false);

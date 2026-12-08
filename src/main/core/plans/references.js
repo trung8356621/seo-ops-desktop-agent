@@ -1,8 +1,9 @@
 'use strict';
 
 /**
- * V0.5 WP10 — § Reference Tags for the Plan dialogue.
+ * V0.5 WP10 / V0.6 WP9 — Reference Tags for the Plan dialogue. `$` is the V0.6 prefix; legacy `§` stays valid.
  *
+ *   $Plan:024 (= §Plan:024)
  *   §Plan:024          a Plan of this profile (short number or full id)
  *   §Plan:024#g2       one group of that Plan
  *   §Article:373  §Keyword:12  §Topic:5   SEO-OPS records (read through the site-scoped backend)
@@ -12,7 +13,31 @@
  * itself and never receives records outside the selected website.
  */
 
-const TAG_RE = /§(Plan|Article|Keyword|Topic|Task):([A-Za-z0-9_]+)(?:#(g\d{1,2}))?/g;
+// A tag needs the exact kind word and a colon right after the prefix, and must not be glued to a preceding word
+// character or currency mark: "$100", "US$5", "giá $1.200" or "$plan" never trigger a reference.
+const TAG_RE = /(?<![\w$§])[$§](Plan|Article|Keyword|Topic|Task):([A-Za-z0-9_]+)(?:#(g\d{1,2}))?/g;
+const KINDS = ['Plan', 'Article', 'Keyword', 'Topic', 'Task'];
+const PREFIX = '$';
+
+/**
+ * Autocomplete trigger for the text before the caret: `$` or `§` at a word start followed by nothing, a kind
+ * prefix ("$Art") or "Kind:query". Returns null for prices and anything else ("$100", "$ 5", "a$b").
+ * @returns {{ kind: string|null, query: string, raw: string } | null}
+ */
+function autocompleteQuery(textBeforeCaret) {
+  const m = String(textBeforeCaret || '').match(/(?:^|[\s(\[{,;"'“])([$§])([^\s$§]*)$/);
+  if (!m) return null;
+  const rest = m[2];
+  if (rest === '') return { kind: null, query: '', raw: m[1] };
+  const km = rest.match(/^([A-Za-z]+)(?::(\S*))?$/);
+  if (!km) return null; // "$100", "$1.200", "$-" …
+  const word = km[1].toLowerCase();
+  const exact = KINDS.find((k) => k.toLowerCase() === word);
+  if (km[2] !== undefined) return exact ? { kind: exact, query: km[2], raw: m[1] + rest } : null;
+  const partial = KINDS.filter((k) => k.toLowerCase().startsWith(word));
+  if (!partial.length) return null;
+  return { kind: partial.length === 1 ? partial[0] : null, query: '', raw: m[1] + rest };
+}
 const ENTITY = { Article: 'article', Keyword: 'keyword', Topic: 'topic' };
 const REASSESS_RE = /(đánh giá lại|danh gia lai|reassess|re-assess|cập nhật plan|cap nhat plan|điều chỉnh plan|sửa plan|làm lại plan|xem xét lại plan)/i;
 const MAX_TAGS = 20;
@@ -46,4 +71,4 @@ function contextBlock(payload, { reassess }) {
   ].join('\n');
 }
 
-module.exports = { parseTags, isReassess, entityRef, contextBlock, TAG_RE };
+module.exports = { parseTags, isReassess, entityRef, contextBlock, autocompleteQuery, TAG_RE, KINDS, PREFIX };

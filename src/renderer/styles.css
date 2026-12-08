@@ -369,3 +369,18 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .ref-suggest li:hover { background: var(--brand-soft); }
 .wc-num { font-family: ui-monospace, monospace; font-size: 11px; color: var(--muted, #888); }
 .kf-text { width: 100%; min-height: 60px; }
+
+/* V0.6 Keyword Foundation / Master Strategy / lock */
+.progress { height: 8px; border-radius: 4px; background: #eef0f4; overflow: hidden; }
+.progress .bar { height: 100%; background: var(--brand, #3b6ef5); transition: width .3s; }
+.checks { list-style: none; padding: 0; margin: 0; }
+.checks li.ok { color: var(--ok, #1d7a3e); } .checks li.bad { color: var(--err, #b42318); }
+.danger-text { color: var(--err, #b42318); }
+.nav-lock { margin-left: auto; font-size: 11px; opacity: .7; }
+.nav.nav-sub { padding-left: 22px; font-size: 12px; }
+.lock-banner { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.locked-view { max-width: 640px; }
+.composer-direction { padding: 6px 12px; border-top: 1px solid #eef0f4; }
+.direction-form textarea, .direction-form input, .direction-row textarea, .direction-row input { width: 100%; }
+.quick-fix { padding: 8px; background: #fafbfc; border-radius: 6px; }
+.proposal { border-left: 3px solid var(--brand-soft, #dfe7ff); }

@@ -254,31 +254,43 @@ class SessionService {
   }
 
   /** Sends one user-typed prompt. Each turn starts here; nothing runs in the background. */
-  async send({ siteId, dataLanguage, provider, conversationId, text }) {
+  async send({ siteId, dataLanguage, provider, conversationId, text, directionId = null, mode = null }) {
     dataLanguage ||= this.defaultDataLanguage(siteId);
     this.assertDataLanguage(siteId, dataLanguage);
     const prompt = String(text || '').trim();
     if (prompt === '' || prompt.length > 8000) throw tagged('unsupported', 'Prompt rỗng hoặc quá dài (tối đa 8000 ký tự).');
+    // V0.6 WP1/WP4: growth gate + Master Strategy context. Checked before the conversation changes, so a locked
+    // website leaves no half-started turn. A failed status read does not lock (the backend gate still applies).
+    let foundation = null;
+    if (this.manager && typeof this.manager.foundationContext === 'function') {
+      try { foundation = await this.manager.foundationContext({ siteId, dataLanguage, directionId }); } catch { foundation = null; }
+      if (foundation && foundation.locked) throw tagged('foundation_required', 'Website này chưa hoàn tất Keyword Foundation: Agent tăng trưởng đang khóa. Mở “Keyword Foundation” để khảo sát và duyệt kế hoạch khởi tạo.', { code: 'foundation_required' });
+    }
+    if (mode === 'generate') {
+      const sel = foundation && foundation.strategy && foundation.strategy.selected_direction;
+      if (!directionId || !sel || sel.status !== 'active') throw tagged('unsupported', 'Generate cần chọn đúng một Direction đang hoạt động trong Master Strategy.');
+      if (prompt.length > 600) throw tagged('unsupported', 'Yêu cầu Generate cần ngắn gọn (tối đa 600 ký tự).');
+    }
     const conv = this.settleInterrupted(this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, conversationId));
     if (!conv) throw tagged('unsupported', 'Hội thoại không tồn tại trong phạm vi này.');
     if (this.activeTurns.has(conv.id)) throw tagged('busy', 'Hội thoại đang chạy.');
 
     const p = this.provider(provider);
-    const turn = { convId: conv.id, siteId, dataLanguage, provider, startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], approvals: [], notices: [], usage: null, sessionId: null, phase: 'routing', providerPrompts: 0 };
+    const turn = { convId: conv.id, siteId, dataLanguage, provider, startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], approvals: [], notices: [], usage: null, sessionId: null, phase: 'routing', providerPrompts: 0, foundation, mode, directionId };
     this.activeTurns.set(conv.id, turn);
     this.emit({ type: 'turn.started', conversationId: conv.id, startedAt: turn.startedAt });
     conv.activeTurn = { startedAt: new Date(turn.startedAt).toISOString() };
-    conv.messages.push({ role: 'user', text: prompt, at: new Date().toISOString() });
+    conv.messages.push({ role: 'user', text: prompt, at: new Date().toISOString(), ...(directionId ? { directionId } : {}), ...(mode ? { mode } : {}), ...(foundation && foundation.strategy ? { strategyVersion: foundation.strategy.strategy_version } : {}) });
     if (conv.messages.filter((m) => m.role === 'user').length === 1) conv.title = prompt.slice(0, 60);
     this.conversations.save(conv);
 
     let outcome = 'completed';
     let error = null;
     try {
-      // V0.5 WP10: § reference tags → authorized structured context (selected website only).
-      if (this.manager && typeof this.manager.referenceContext === 'function' && prompt.includes('§')) {
+      // V0.5 WP10 / V0.6 WP9: $ (legacy §) reference tags → authorized structured context (selected website only).
+      if (this.manager && typeof this.manager.referenceContext === 'function' && /(?<![\w$§])[$§](Plan|Article|Keyword|Topic|Task):/.test(prompt)) {
         try { turn.references = await this.manager.referenceContext({ siteId, dataLanguage, text: prompt }); } catch (err) {
-          const n = { kind: 'warning', text: `Không đọc được tham chiếu §: ${err.message}` };
+          const n = { kind: 'warning', text: `Không đọc được tham chiếu $: ${err.message}` };
           turn.notices.push(n); this.emit({ type: 'turn.notice', conversationId: conv.id, notice: n });
         }
       }
@@ -286,10 +298,14 @@ class SessionService {
       const questionOnly = !!(turn.references && turn.references.payload.plans.length && !turn.references.reassessPlanId);
       if (outcome === 'completed' && turn.providerCalled && V2_MARK.test(turn.text) && questionOnly) {
         // WP10: a question about a Plan never changes or creates Plans.
-        const n = { kind: 'info', text: 'Đây là câu hỏi về Plan nên không tạo hay sửa Plan. Muốn cập nhật, hãy yêu cầu "đánh giá lại" kèm §Plan.' };
+        const n = { kind: 'info', text: 'Đây là câu hỏi về Plan nên không tạo hay sửa Plan. Muốn cập nhật, hãy yêu cầu "đánh giá lại" kèm $Plan.' };
         turn.notices.push(n); this.emit({ type: 'turn.notice', conversationId: conv.id, notice: n });
       } else if (outcome === 'completed' && turn.providerCalled && V2_MARK.test(turn.text) && this.manager && this.manager.planV2Supported && this.manager.planV2Supported()) {
         await this.processPlanV2(conv, turn, prompt);
+        const ms = turn.foundation && turn.foundation.strategy;
+        if (ms && turn.planV2 && turn.planV2.ok && Array.isArray(turn.planV2.planIds)) {
+          try { this.manager.planV2Annotate(turn.planV2.planIds, { version: ms.strategy_version, directionId: turn.directionId || null, directionName: ms.selected_direction ? ms.selected_direction.name : null }); } catch { /* annotation is informative */ }
+        }
       }
       if (outcome === 'completed' && turn.planV2 && turn.planV2.ok === false) outcome = 'failed_validation';
     } catch (err) {
@@ -356,7 +372,7 @@ class SessionService {
     if (!conv) throw tagged('unsupported', 'Hội thoại không tồn tại trong phạm vi này.');
     const last = [...conv.messages].reverse().find((m) => m.role === 'user');
     if (!last) throw tagged('unsupported', 'Không có câu hỏi để chạy lại.');
-    return this.send({ siteId, dataLanguage, provider, conversationId, text: last.text });
+    return this.send({ siteId, dataLanguage, provider, conversationId, text: last.text, directionId: last.directionId || null, mode: last.mode || null });
   }
 
   /**
@@ -639,7 +655,7 @@ class SessionService {
     if (this.manager && managerContext) {
       try { promptText = `${plan.text}
 
-${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.dataLanguage, conversationId: conv.id })}`; } catch (err) {
+${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.dataLanguage, conversationId: conv.id, foundation: turn.foundation || null, mode: turn.mode || null })}`; } catch (err) {
         this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không gắn được Manager context: ${err.message}` });
       }
     }

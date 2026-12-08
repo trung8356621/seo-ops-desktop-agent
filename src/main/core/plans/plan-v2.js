@@ -74,6 +74,8 @@ class PlanV2Service {
           id: p.id, number: numbers.get(p.id), format: 'v2', title: p.plan.title, status: p.status, revision: p.revision,
           groups: p.plan.groups.length, items: p.plan.groups.reduce((n, g) => n + g.items.length, 0),
           updatedAt: p.updatedAt, origin: p.origin,
+          // V0.6 WP4: strategy revision + Direction the Plan was generated under (null for older Plans)
+          strategy: p.strategy || null,
           // V0.5 Work Center fields (legacy mixed Plans: module "legacy", still readable and actionable as in V0.4)
           module: p.module || 'legacy', processing: p.processing || null, description: p.description || null,
           investigation: p.investigation || null, priority: WC.priorityOf(p), progress: WC.progressOf(p),

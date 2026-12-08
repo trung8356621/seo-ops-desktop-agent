@@ -60,7 +60,7 @@ function WorkCenter({ list, scope, onOpen, onReload }) {
           const openDeps = (p.dependencies || []).filter((d) => !d.complete);
           return (
             <tr key={p.id} onClick={() => onOpen(p.id)}>
-              <td><span className="wc-num">§Plan:{p.number}</span> <b>{p.title}</b><div className="muted small wc-desc">{p.description || `${p.groups} nhóm`}{p.processing ? ` · ${PROCESSING[p.processing] || ''}` : ''}</div></td>
+              <td><span className="wc-num">$Plan:{p.number}</span> <b>{p.title}</b><div className="muted small wc-desc">{p.description || `${p.groups} nhóm`}{p.processing ? ` · ${PROCESSING[p.processing] || ''}` : ''}{p.strategy ? ` · Strategy v${p.strategy.version}${p.strategy.directionName ? ` · ${p.strategy.directionName}` : ''}` : ''}</div></td>
               <td><span className="tag">{MODULE_LABEL[p.module] || p.module}</span></td>
               <td>{p.items}</td>
               <td><span className={`pill pill-${pr[1]}`}>{pr[0]}</span></td>

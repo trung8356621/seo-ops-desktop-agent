@@ -27,4 +27,6 @@ export const ERROR_TEXT = {
   unsupported: 'Thao tác không được hỗ trợ.',
   busy: 'Hội thoại đang chạy.',
   conflict: 'Nội dung đã thay đổi; xem lại phiên bản hiện tại.',
+  foundation_required: 'Website chưa hoàn tất Keyword Foundation: Agent tăng trưởng đang khóa. Mở Keyword Foundation để khởi tạo.',
+  capability_required: 'Backend SEO-OPS chưa có chức năng này (cần deploy backend mới).',
 };

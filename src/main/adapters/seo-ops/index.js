@@ -15,6 +15,7 @@ const { DEFAULT_TEMPLATES } = require('./templates');
 const { WRITE_CONTRACTS, validateSeoPlan } = require('./contracts');
 const { skillProfile } = require('./skills');
 const { ContentPlanning } = require('./content-planning');
+const { Foundation } = require('./foundation');
 
 const CACHE_MS = 60_000;
 const MANAGER_GAP = 'Native Manager API chưa có trên backend SEO-OPS này (chưa deploy). Số liệu không khả dụng — không dùng số giả.';
@@ -94,6 +95,9 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
 
     /** SEO-OPS Content Planning / Quarantine / Link Pool / SEO Audit / Skill research workflows. */
     createPlanning({ skills, runTask }) { return new ContentPlanning({ adapter, skills, runTask }); },
+
+    /** V0.6 Keyword Foundation + Master Strategy (workflow foundation): survey runner, strategy, growth gate. */
+    createFoundation({ call, runTask, store }) { return new Foundation({ call, runTask, store }); },
 
     get client() { return state.client; },
 

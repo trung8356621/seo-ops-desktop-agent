@@ -1,0 +1,226 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const REF = require('../src/main/core/plans/references');
+const { Foundation, similarity } = require('../src/main/adapters/seo-ops/foundation');
+const { JsonStore } = require('../src/main/core/store/json-store');
+const { SessionService } = require('../src/main/session-service');
+const { ConversationStore } = require('../src/main/store/conversation-store');
+
+// ---- WP9: $ reference tags ------------------------------------------------------------------------------
+test('WP9: $ tags resolve, legacy § stays compatible, prices never trigger', () => {
+  assert.deepEqual(REF.parseTags('xem $Plan:024#g2 và §Article:12, ($Keyword:5)').map((t) => t.raw), ['$Plan:024#g2', '§Article:12', '$Keyword:5']);
+  for (const t of ['giá $100', 'chỉ $1.200 thôi', 'US$Plan:3', '$plan:3', 'a$Topic:4', '$ 5']) assert.deepEqual(REF.parseTags(t), [], t);
+  assert.equal(REF.autocompleteQuery('giá $100'), null);
+  assert.equal(REF.autocompleteQuery('a$b'), null);
+  assert.deepEqual(REF.autocompleteQuery('hỏi $'), { kind: null, query: '', raw: '$' });
+  assert.deepEqual(REF.autocompleteQuery('hỏi $Art'), { kind: 'Article', query: '', raw: '$Art' });
+  assert.deepEqual(REF.autocompleteQuery('$Keyword:bal'), { kind: 'Keyword', query: 'bal', raw: '$Keyword:bal' });
+  assert.equal(REF.autocompleteQuery('$Pricing:1'), null);
+  assert.equal(REF.entityRef(REF.parseTags('$Article:373')[0]), 'article:373');
+});
+
+test('WP9 / B-107: typing $Art lists article records, not Plans whose title contains "Article"', () => {
+  const { ManagerService } = require('../src/main/manager-service');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refs-'));
+  const adapter = { id: 'seo-ops', resourceType: 'site', view: () => ({ resources: [] }) };
+  const m = new ManagerService({ adapter, rootDir: dir, profileId: () => 'p1' });
+  const recs = {
+    a: { id: 'a', ctx: { site: 'site:5' }, hydration: { records: { 'article:326': { original: { title: 'Balo du lịch' } }, 'keyword:9': { original: { phrase: 'balo' } } } } },
+  };
+  m.ctx().plansV2.list = () => [{ id: 'p', site: 'site:5', number: '024', title: 'Article cleanup plan' }];
+  m.ctx().plansV2.store = { ids: () => Object.keys(recs), load: (id) => recs[id] };
+  const art = m.referenceSuggest({ siteId: 5, query: '', kind: 'Article' });
+  assert.deepEqual(art.map((x) => x.tag), ['$Article:326']);
+  const plan = m.referenceSuggest({ siteId: 5, query: '', kind: 'Plan' });
+  assert.deepEqual(plan.map((x) => x.tag), ['$Plan:024']);
+  const any = m.referenceSuggest({ siteId: 5, query: 'balo' });
+  assert.equal(any[0].kind !== 'plan', true, 'name queries rank records first');
+});
+
+// ---- WP1: survey runner ---------------------------------------------------------------------------------
+function fakeBackend({ keywords = 120, withStrategy = true } = {}) {
+  const state = { ledger: new Map(), started: 0, strategy: withStrategy ? { version: 1, status: 'active', body: { business_profile: 'x', focus: '', content_scope: '', restrictions: '', core_topics: [], directions: [{ id: 'dir_aaaaaa', name: 'Mua sỉ', goal: 'g', status: 'active' }] } } : null, saved: [], proposals: [] };
+  const all = Array.from({ length: keywords }, (_, i) => ({ ref: `keyword:${i + 1}`, phrase: `balo ${i + 1}`, topic: null }));
+  const cov = () => {
+    const done = [...state.ledger.values()].filter((v) => v === 'evaluated' || v === 'proposed').length;
+    return { inventory_total: keywords, evaluated: done, pending: keywords - done, percent: Math.round((done * 1000) / keywords) / 10 };
+  };
+  const call = async (wf, action, method, data) => {
+    assert.equal(wf, 'foundation');
+    switch (action) {
+      case 'status': return { state: 'surveying', gate: true, unlocked: false, coverage: cov(), strategy: { active_version: state.strategy && state.strategy.status === 'active' ? 1 : null } };
+      case 'start': state.started++; return { run_ref: 'fnd_run000001' };
+      case 'overview': return { inventory_total: keywords, topics: [{ ref: 'topic:1', name: 'Balo' }] };
+      case 'strategy': return { active: state.strategy && state.strategy.status === 'active' ? state.strategy : null, draft: state.strategy && state.strategy.status === 'draft' ? state.strategy : null, history: [] };
+      case 'strategy-save': state.saved.push(data); state.strategy = { version: 1, status: 'draft', body: { ...data.body, directions: data.body.directions.map((d, i) => ({ id: `dir_new00${i}`, ...d })) } }; return { draft: state.strategy };
+      case 'batch': {
+        const items = all.filter((k) => !state.ledger.has(k.ref) || state.ledger.get(k.ref) === 'retrieved').slice(0, data.size);
+        for (const k of items) state.ledger.set(k.ref, 'retrieved');
+        return { items, batch_no: items.length ? 1 : null, coverage: cov(), done: items.length === 0 && cov().pending === 0 };
+      }
+      case 'propose': {
+        for (const it of data.items) { assert.ok(state.ledger.has(it.ref)); state.ledger.set(it.ref, it.decision === 'quarantine' ? 'proposed' : 'evaluated'); state.proposals.push(it); }
+        return { counts: {}, coverage: cov() };
+      }
+      default: throw new Error(`unexpected ${action}`);
+    }
+  };
+  return { state, call };
+}
+
+/** A provider that answers every keyword of the batch (plus one invented ref the runner must drop). */
+function fakeTasks({ failFirst = 0 } = {}) {
+  const calls = [];
+  let fails = failFirst;
+  const runTask = async (req) => {
+    calls.push(req);
+    if (fails > 0) { fails--; throw Object.assign(new Error('provider hiccup'), { kind: 'provider_error' }); }
+    const payload = JSON.parse(req.prompt.split('\n').find((l) => l.startsWith('{')));
+    if (req.kind === 'foundation.strategy') return { conversationId: 'c-s', text: '```manager-task\n{"business_profile":"Shop balo","directions":[{"name":"Mua sỉ","goal":"B2B"},{"name":"Du lịch","goal":"B2C"}]}\n```' };
+    const items = payload.keywords.map((k, i) => ({ ref: k.ref, decision: i % 10 === 0 ? 'quarantine' : 'keep', reason: 'r', directions: ['dir_aaaaaa'] }));
+    items.push({ ref: 'keyword:99999', decision: 'quarantine' });
+    return { conversationId: `c-${calls.length}`, text: `\`\`\`manager-task\n${JSON.stringify({ items })}\n\`\`\`` };
+  };
+  return { calls, runTask };
+}
+
+const wait = async (f, ms = 5000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timeout'); await new Promise((r) => setTimeout(r, 5)); } };
+
+test('WP1: runner surveys every keyword per batch, drops invented refs, checkpoints, and finishes at review', async () => {
+  const be = fakeBackend({ keywords: 120 });
+  const tasks = fakeTasks();
+  const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
+  const events = [];
+  const f = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => store, emit: (e) => events.push(e) });
+  await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => f.runnerState(5).status === 'done');
+  assert.equal(be.state.ledger.size, 120);
+  assert.equal([...be.state.ledger.values()].filter((v) => v === 'retrieved').length, 0, 'every handed-out keyword evaluated');
+  assert.equal(be.state.proposals.length, 120, 'invented refs never reach the backend');
+  assert.equal(tasks.calls.filter((c) => c.kind === 'foundation.survey').length, 3, '50-keyword batches');
+  assert.ok(tasks.calls.every((c) => JSON.parse(c.prompt.split('\n').find((l) => l.startsWith('{'))).keywords.length <= 50));
+  const cp = f.runnerState(5);
+  assert.equal(cp.phase, 'review');
+  assert.equal(cp.runRef, 'fnd_run000001');
+  assert.ok(events.some((e) => e.type === 'foundation.progress'));
+});
+
+test('WP1: no strategy yet → Agent drafts one (saved as draft, never activated) before the survey', async () => {
+  const be = fakeBackend({ keywords: 10, withStrategy: false });
+  const tasks = fakeTasks();
+  const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
+  const f = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => store });
+  await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => f.runnerState(5).status === 'done');
+  assert.equal(be.state.saved.length, 1);
+  assert.equal(be.state.saved[0].body.directions.length, 2, 'directions are not a fixed number');
+  assert.ok(be.state.saved[0].body.directions.every((d) => d.origin === 'initialization'));
+  assert.equal(be.state.strategy.status, 'draft');
+});
+
+test('WP1: pause stops after the current batch; restart recovery marks interrupted; resume continues from the ledger', async () => {
+  const be = fakeBackend({ keywords: 200 });
+  const tasks = fakeTasks();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-'));
+  const store = new JsonStore(dir);
+  const f = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => store });
+  await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  f.pause(5);
+  await wait(() => !f.runnerState(5).live);
+  assert.equal(f.runnerState(5).status, 'paused');
+  const evaluatedAtPause = [...be.state.ledger.values()].filter((v) => v !== 'retrieved').length;
+  assert.ok(evaluatedAtPause < 200);
+
+  // Simulate a crash mid-run: checkpoint says running, a new process recovers it as interrupted.
+  store.save('site-5', { ...store.load('site-5'), status: 'running' });
+  const f2 = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => new JsonStore(dir) });
+  assert.equal(f2.recoverInterrupted(), 1);
+  assert.equal(f2.runnerState(5).status, 'interrupted');
+  await f2.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => f2.runnerState(5).status === 'done');
+  assert.equal([...be.state.ledger.values()].filter((v) => v === 'retrieved').length, 0);
+  assert.equal(be.state.proposals.length, 200, 'no keyword evaluated twice, none skipped');
+  assert.equal(be.state.started, 2, 'resume reuses the same server run (start is idempotent)');
+});
+
+test('WP1: a provider error is retried once; a second failure stops with an error checkpoint (no data loss)', async () => {
+  const be = fakeBackend({ keywords: 30 });
+  const ok = fakeTasks({ failFirst: 1 });
+  const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
+  const f = new Foundation({ call: be.call, runTask: ok.runTask, store: () => store });
+  await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => !f.runnerState(5).live);
+  assert.equal(f.runnerState(5).status, 'done');
+
+  const be2 = fakeBackend({ keywords: 30 });
+  const bad = fakeTasks({ failFirst: 5 });
+  const store2 = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
+  const f2 = new Foundation({ call: be2.call, runTask: bad.runTask, store: () => store2 });
+  await f2.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => !f2.runnerState(5).live);
+  assert.equal(f2.runnerState(5).status, 'error');
+  assert.match(f2.runnerState(5).error, /provider hiccup/);
+  assert.equal(be2.state.proposals.length, 0);
+});
+
+test('WP6: generated directions are duplicate-checked; trend sources without url+date are dropped', async () => {
+  assert.ok(similarity('Balo mua sỉ doanh nghiệp', 'Mua sỉ balo cho doanh nghiệp') >= 0.5);
+  assert.ok(similarity('Balo du lịch', 'Túi xách công sở') < 0.2);
+  const be = fakeBackend();
+  const call = async (wf, action, method, data) => (action === 'scope' ? { growth: {} } : be.call(wf, action, method, data));
+  const runTask = async () => ({ conversationId: 'c', text: '```manager-task\n{"proposals":[{"name":"Mua sỉ balo","goal":"B2B","trend_sources":[{"title":"x","url":"https://a.test","date":"2026-11-02"},{"title":"no date","url":"https://b.test"}]},{"name":"Balo học sinh","goal":"mùa tựu trường","trend_sources":[{"title":"made up","url":"","date":"2026-01-01"}]}]}\n```' });
+  const f = new Foundation({ call, runTask, store: () => null });
+  const r = await f.proposeDirections({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  assert.equal(r.proposals[0].duplicate_of.name, 'Mua sỉ');
+  assert.equal(r.proposals[0].trend_sources.length, 1);
+  assert.equal(r.proposals[1].duplicate_of, null);
+  assert.equal(r.proposals[1].trend_sources.length, 0);
+});
+
+// ---- WP1 gate in the Agent send path --------------------------------------------------------------------
+test('WP1: a locked website refuses the Agent turn before the conversation changes; Generate needs one active Direction', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-'));
+  const conversations = new ConversationStore(path.join(dir, 'h'));
+  const svc = new SessionService({ settingsStore: { get: () => ({ baseUrl: 'https://seo.test' }), getKey: () => 'k' }, conversations, providers: [], workspaceRoot: path.join(dir, 'w'), emit: () => {} });
+  svc.seo = { profileId: 'p1', sites: [{ siteId: 5, languages: [{ code: 'vi' }], primaryLanguage: 'vi' }] };
+  svc.assertDataLanguage = () => {};
+  svc.defaultDataLanguage = () => 'vi';
+  const conv = conversations.create('p1', 5, 'vi', 'mock');
+  conversations.save(conv);
+  let ctx = { locked: true, strategy: null };
+  svc.manager = { foundationContext: async () => ctx };
+  await assert.rejects(svc.send({ siteId: 5, dataLanguage: 'vi', provider: 'mock', conversationId: conv.id, text: 'Đề xuất bài mới' }), (e) => e.kind === 'foundation_required');
+  assert.equal(conversations.get('p1', 5, 'vi', 'mock', conv.id).messages.length, 0, 'nothing written for a refused turn');
+
+  ctx = { locked: false, strategy: { strategy_version: 3, selected_direction: null } };
+  await assert.rejects(svc.send({ siteId: 5, dataLanguage: 'vi', provider: 'mock', conversationId: conv.id, text: '10 bài', mode: 'generate' }), (e) => e.kind === 'unsupported' && /Direction/.test(e.message));
+  ctx = { locked: false, strategy: { strategy_version: 3, selected_direction: { id: 'dir_aaaaaa', name: 'Mua sỉ', status: 'paused' } } };
+  await assert.rejects(svc.send({ siteId: 5, dataLanguage: 'vi', provider: 'mock', conversationId: conv.id, text: '10 bài', mode: 'generate', directionId: 'dir_aaaaaa' }), (e) => e.kind === 'unsupported');
+  assert.equal(conversations.get('p1', 5, 'vi', 'mock', conv.id).messages.length, 0);
+});
+
+test('WP4: Agent context carries the Master Strategy, the selected Direction and the create-first growth rules', async () => {
+  const { ManagerService } = require('../src/main/manager-service');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ctx-'));
+  const adapter = { id: 'seo-ops', resourceType: 'site', view: () => ({ resources: [] }), bindingCatalog: () => [] };
+  const m = new ManagerService({ adapter, rootDir: dir, profileId: () => 'p1' });
+  m.dataSnapshot = async () => ({ status: 'ok', values: {} });
+  m.planV2Context = async () => null;
+  const ctx = m.ctx();
+  ctx.templates.agentView = () => []; ctx.templates.catalog = () => []; ctx.plans.contractCatalog = () => [];
+  const foundation = { strategy: { strategy_version: 4, new_article_ratio: null, directions: [{ id: 'dir_aaaaaa', name: 'Mua sỉ' }], selected_direction: { id: 'dir_aaaaaa', name: 'Mua sỉ', status: 'active' } }, scope: { growth: { keywords: 10 } } };
+  const text = await m.agentContext({ siteId: 5, dataLanguage: 'vi', foundation, mode: 'generate' });
+  assert.match(text, /"master_strategy"/);
+  assert.match(text, /ONE Direction: "Mua sỉ"/);
+  assert.match(text, /create-first/);
+  assert.match(text, /do not propose cleanup/);
+  assert.match(text, /never fabricate search volumes/);
+  assert.match(text, /ratio is not configured/);
+  assert.match(text, /Generate request/);
+  const none = await m.agentContext({ siteId: 5, dataLanguage: 'vi' });
+  assert.doesNotMatch(none, /master_strategy/);
+});

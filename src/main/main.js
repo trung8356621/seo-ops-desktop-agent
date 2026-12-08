@@ -157,7 +157,16 @@ app.whenReady().then(() => {
     await service.stopRuntime(id);
     return { accepted: false };
   });
-  handle('seoops:connect', () => service.connectSeoOps());
+  // V0.6: a survey loop left "running" by an earlier process is shown as interrupted (resume continues from the server ledger).
+  const recovered = new Set();
+  handle('seoops:connect', async () => {
+    const r = await service.connectSeoOps();
+    try {
+      const prof = service.seo && service.seo.profileId;
+      if (manager.foundation && prof && !recovered.has(prof)) { recovered.add(prof); manager.foundation.recoverInterrupted(); }
+    } catch { /* local state only */ }
+    return r;
+  });
   // V0.5 WP1: UI selection (website, data language, provider, view) survives restarts. No secrets.
   const UI_KEYS = ['siteId', 'dataLanguage', 'provider', 'view'];
   handle('ui:get', () => (localDb ? localDb.getState('ui.selection', {}) : {}));
@@ -225,7 +234,7 @@ app.whenReady().then(() => {
     treatments: (Array.isArray(p && p.treatments) && p.treatments.length <= 1000 ? p.treatments : []).map((t) => ({ ref: str(t.ref, 40), treatment: str(t.treatment, 20), title: t.title ? str(t.title, 500) : '', note: t.note ? str(t.note, 500) : '', score: typeof t.score === 'number' ? t.score : null })),
   }));
   handle('plans2:tracking', (id) => manager.planV2RefreshTracking(str(id, 80)));
-  handle('refs:suggest', (req) => manager.referenceSuggest({ siteId: int(req && req.siteId), query: req && req.query ? str(req.query, 80) : '' }));
+  handle('refs:suggest', (req) => manager.referenceSuggest({ siteId: int(req && req.siteId), query: req && req.query ? str(req.query, 80) : '', kind: req && req.kind ? str(req.kind, 16) : null }));
   handle('plans2:knowledge', (id, text) => manager.planKnowledgeFeedback(str(id, 80), str(text, 2000)));
   handle('plans2:addDependency', (id, dep) => manager.planV2AddDependency(str(id, 80), { planId: str(dep && dep.planId, 80), groupId: dep && dep.groupId ? str(dep.groupId, 60) : null, reason: dep && dep.reason ? str(dep.reason, 500) : '', required: !(dep && dep.required === false) }));
   handle('topicGroups:status', (scope) => manager.topicGroupStatus(assertScope(scopeArg(scope))));
@@ -241,6 +250,7 @@ app.whenReady().then(() => {
   handle('content:cancel', () => manager.contentCancel());
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
+  manager.setEmitter((event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); });
   const P = () => { if (!manager.planning) throw Object.assign(new Error('Sản phẩm này không có Content Planning.'), { kind: 'unsupported' }); return manager.planning; };
   const S = () => { const s = manager.ctx().skills; if (!s) throw Object.assign(new Error('Sản phẩm này không có Skills.'), { kind: 'unsupported' }); return s; };
   const ref = (v) => str(v, 80);
@@ -278,6 +288,54 @@ app.whenReady().then(() => {
     }
     throw Object.assign(new Error('Không tìm thấy mục cách ly.'), { kind: 'unsupported' });
   });
+  // --- V0.6 Keyword Foundation / Master Strategy / Growth scope / Quick Fix link -----------------------------
+  const F = () => { if (!manager.foundation) throw Object.assign(new Error('Sản phẩm này không có Keyword Foundation.'), { kind: 'unsupported' }); return manager.foundation; };
+  const runRefArg = (v) => { const r = str(v, 40); if (!/^fnd_[a-z0-9]{6,32}$/.test(r)) throw new Error('invalid run'); return r; };
+  const after = (siteId) => (r) => { manager.forgetFoundation(siteId); return r; };
+  handle('fnd:status', (siteId) => F().status(int(siteId), { fresh: true }));
+  handle('fnd:runner', (siteId) => F().runnerState(int(siteId)));
+  handle('fnd:run', (r) => F().run({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), restart: !!(r && r.restart === true) }).then(after(int(r.siteId))));
+  handle('fnd:pause', (siteId) => F().pause(int(siteId)));
+  handle('fnd:overview', (siteId) => F().overview(int(siteId)));
+  const CATS = ['quarantine', 'topic', 'new_topic', 'tags', 'directions', 'keep'];
+  const STATES = ['retrieved', 'evaluated', 'proposed', 'approved', 'rejected', 'applied', 'stale', 'failed'];
+  handle('fnd:review', (siteId, runRef, f) => F().review(int(siteId), runRefArg(runRef), {
+    page: f && f.page ? int(f.page) : 1, per_page: 50,
+    ...(f && CATS.includes(f.category) ? { category: f.category } : {}), ...(f && STATES.includes(f.state) ? { state: f.state } : {}), ...(f && f.search ? { search: str(f.search, 120) } : {}),
+  }));
+  handle('fnd:decide', (siteId, runRef, sel, approve) => F().decide(int(siteId), runRefArg(runRef), {
+    ...(sel && Array.isArray(sel.ledgerIds) ? { ledger_ids: ids(sel.ledgerIds) } : {}), ...(sel && CATS.includes(sel.category) ? { category: sel.category } : {}),
+  }, approve !== false).then(after(int(siteId))));
+  handle('fnd:apply', (siteId, runRef) => F().apply(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
+  handle('fnd:retry', (siteId, runRef) => F().retry(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
+  handle('fnd:verify', (siteId, runRef) => F().verify(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
+  handle('fnd:scope', (siteId, dl) => F().scope(int(siteId), lang(dl)));
+  handle('fnd:remediation', (siteId, dl, page, linksPage) => F().remediation(int(siteId), lang(dl), page ? int(page) : 1, linksPage ? int(linksPage) : 1));
+  handle('fnd:strategy', (siteId, version) => F().strategy(int(siteId), version ? int(version) : null));
+  const ratioArg = (v) => (v === null || v === undefined || v === '' ? null : Math.max(0, Math.min(100, Math.round(Number(v)))));
+  handle('fnd:strategySave', (siteId, req) => F().strategySave(int(siteId), { body: obj(req && req.body, 200000), changeNote: req && req.changeNote ? str(req.changeNote, 500) : '', ...(req && 'newArticleRatio' in req ? { newArticleRatio: ratioArg(req.newArticleRatio) } : {}) }).then(after(int(siteId))));
+  handle('fnd:strategyActivate', (siteId, version) => F().strategyActivate(int(siteId), int(version)).then(after(int(siteId))));
+  handle('fnd:direction', (siteId, op, direction) => {
+    if (!['add', 'update', 'pause', 'resume'].includes(op)) throw new Error('invalid op');
+    return F().direction(int(siteId), op, obj(direction, 20000), { source: 'manual' }).then(after(int(siteId)));
+  });
+  handle('fnd:ratio', (siteId, v) => F().ratio(int(siteId), ratioArg(v)).then(after(int(siteId))));
+  handle('fnd:proposeDirections', (r) => F().proposeDirections({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), goal: r && r.goal ? str(r.goal, 1000) : '' }));
+  handle('fnd:addDirection', (siteId, proposal, meta) => F().addDirection(int(siteId), obj(proposal, 20000), { provider: meta && meta.provider ? str(meta.provider, 64) : null, conversationId: meta && meta.conversationId ? str(meta.conversationId, 64) : null }).then(after(int(siteId))));
+  handle('fnd:redraftStrategy', async (r) => {
+    const siteId = int(r && r.siteId);
+    const overview = await F().overview(siteId);
+    return F().draftStrategy({ siteId, dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), overview, note: r && r.note ? str(r.note, 1000) : '' }).then(after(siteId));
+  });
+  handle('fnd:linkPreview', (siteId, linkId, runRef) => F().linkPreview(int(siteId), int(linkId), runRef ? str(runRef, 40) : null));
+  handle('fnd:linkApply', (siteId, req) => F().linkApply(int(siteId), {
+    link_id: int(req && req.linkId),
+    ...(req && req.newAnchor !== undefined ? { new_anchor: str(req.newAnchor, 300) } : {}), ...(req && req.newUrl !== undefined ? { new_url: str(req.newUrl, 2000) } : {}),
+    expected_version: req && req.expectedVersion != null ? Number(req.expectedVersion) : null, expected_body_hash: str(req && req.expectedBodyHash, 128),
+    ...(req && Number.isInteger(req.occurrence) ? { occurrence: req.occurrence } : {}),
+  }));
+  // WordPress sync of a Quick Fix runs only on an explicit Manager click (never automatically after apply).
+  handle('fnd:linkSync', (siteId, runRef) => F().linkSync(int(siteId), { run_ref: str(runRef, 40) }));
   handle('pool:list', (siteId, status) => P().pool(int(siteId), status ? str(status, 16) : null));
   handle('pool:propose', (r) => P().proposeReplenish({ ...scopeOf(r), provider: str(r.provider, 64) }));
   handle('pool:confirm', (siteId, dataLanguage, entries) => {
@@ -327,6 +385,7 @@ app.whenReady().then(() => {
   handle('conv:delete', (siteId, dataLanguage, provider, id) => service.deleteConversation(int(siteId), str(dataLanguage, 16), str(provider, 64), str(id, 64)));
   handle('chat:send', (req) => service.send({
     siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 16), provider: str(req && req.provider, 64), conversationId: str(req && req.conversationId, 64), text: str(req && req.text, 8000),
+    directionId: req && req.directionId ? str(req.directionId, 40) : null, mode: req && req.mode === 'generate' ? 'generate' : null,
   }));
   handle('chat:cancel', (conversationId) => service.cancel(str(conversationId, 64)));
   handle('chat:active', (conversationId) => service.activeTurn(str(conversationId, 64)));

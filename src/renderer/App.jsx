@@ -10,22 +10,35 @@ import { SeoAuditView } from './views/SeoAuditView';
 import { QuarantineView } from './views/QuarantineView';
 import { LinkPoolView } from './views/LinkPoolView';
 import { SkillsView } from './views/SkillsView';
+import { FoundationView } from './views/FoundationView';
+import { MasterStrategyView } from './views/MasterStrategyView';
 
+// V0.6 WP7 navigation. "Content Plans" is gone as a menu (its services live on under Content Projects).
 const NAV = [
   ['overview', 'Overview', '◧'],
+  ['master-strategy', 'Master Strategy', '◈'],
+  ['foundation', 'Keyword Foundation', '▦'],
+  ['quarantine', 'Quarantine', '⊘'],
+  ['agent', 'Agent', '✦'],
+  ['plans', 'Plans', '☰'],
+  ['content-projects', 'Content Projects', '✎'],
+  ['seo-audit', 'SEO Audit', '◎'],
+  ['skills', 'Skills & Knowledge', '❖'],
+  ['settings', 'Settings', '⛭'],
+];
+// Secondary areas kept reachable (reports and read views, templates, link pool) under "Khác".
+const MORE = [
   ['reports', 'Reports', '▤'],
   ['operations', 'Operations', '⚙'],
   ['members', 'Members', '◉'],
-  ['agent', 'Agent', '✦'],
   ['templates', 'Templates', '⧉'],
-  ['plans', 'Plans', '☰'],
-  ['content-plans', 'Content Plans', '✎'],
-  ['seo-audit', 'SEO Audit', '◎'],
   ['link-pool', 'Link Pool', '⇄'],
-  ['quarantine', 'Quarantine', '⊘'],
-  ['skills', 'Skills', '❖'],
-  ['settings', 'Settings', '⛭'],
 ];
+const ALL_VIEWS = [...NAV, ...MORE];
+// Growth areas locked until the website's Keyword Foundation is verified (WP1). Overview, read stats, Settings,
+// connection management, Master Strategy, Keyword Foundation and Quarantine stay open.
+const LOCKED_VIEWS = ['agent', 'plans', 'content-projects', 'seo-audit', 'skills', 'link-pool', 'templates'];
+const LEGACY_VIEW = { 'content-plans': 'content-projects' };
 
 /** Native Manager Workspace shell: Dashboard-first, scope bar (website + data language), product-neutral areas. */
 export default function App() {
@@ -69,7 +82,8 @@ export default function App() {
         const ids = (s.resources || []).map((r) => r.id);
         if (ui.siteId && ids.includes(ui.siteId)) { pendingLanguage.current = ui.dataLanguage || null; setSiteId(ui.siteId); }
         if (ui.provider) setProvider((cur) => cur || ui.provider);
-        if (ui.view && NAV.some(([k]) => k === ui.view) && ui.view !== 'settings') setView(ui.view);
+        const v = LEGACY_VIEW[ui.view] || ui.view;
+        if (v && ALL_VIEWS.some(([k]) => k === v) && v !== 'settings') setView(v);
       }
       setRefreshKey((k) => k + 1);
     } catch (err) {
@@ -118,10 +132,32 @@ export default function App() {
     setSiteId(id);
   }, [resources, siteId, dataLanguage]);
   // Site-scoped areas need one website: default to the first one in scope.
-  const needsSite = ['reports', 'agent', 'content-plans', 'link-pool'].includes(view);
+  const needsSite = ['reports', 'agent', 'content-projects', 'link-pool', 'foundation', 'master-strategy'].includes(view);
   useEffect(() => { if (needsSite && !siteId && resources[0]) setSiteId(resources[0].id); }, [needsSite, resources]); // eslint-disable-line
   const scope = useMemo(() => ({ siteId, dataLanguage: dataLanguage || (site && site.primaryLanguage) || 'all' }), [siteId, dataLanguage, site]);
   const siteLabel = site ? `${site.label} · ${dataLanguage === 'all' ? 'tất cả ngôn ngữ' : dataLanguage}` : 'Toàn bộ website';
+
+  // V0.6 WP1: growth lock of the scoped website (backend-verified Initialization). Failed reads never lock.
+  const lockSiteId = siteId || (resources[0] && resources[0].id) || null;
+  const [fnd, setFnd] = useState(null);
+  const loadFnd = useCallback(async () => {
+    if (!session.connected || !lockSiteId || !api.foundation) { setFnd(null); return; }
+    try {
+      const s = await unwrap(api.foundation.status(lockSiteId));
+      setFnd({ siteId: lockSiteId, locked: s.gate !== false && !s.unlocked && s.state !== 'unavailable', state: s.state, coverage: s.coverage });
+    } catch { setFnd(null); }
+  }, [session.connected, lockSiteId]);
+  useEffect(() => { loadFnd(); }, [loadFnd, refreshKey]);
+  useEffect(() => api.onEvent((ev) => { if (ev.type === 'foundation.progress' && ev.siteId === lockSiteId && ['done', 'error', 'paused'].includes(ev.checkpoint && ev.checkpoint.status)) loadFnd(); }), [lockSiteId, loadFnd]);
+  const locked = !!(fnd && fnd.locked && fnd.siteId === lockSiteId);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const startFoundation = async () => {
+    if (!siteId && lockSiteId) setSiteId(lockSiteId);
+    setView('foundation');
+    if (provider && fnd && fnd.state === 'not_started') {
+      await unwrap(api.foundation.run({ siteId: lockSiteId, dataLanguage: scope.dataLanguage, provider })).catch(() => {});
+    }
+  };
 
   const goPlan = (id) => { setOpenPlan(id); setView('plans'); };
   // V0.5 WP10: Plan dialogue — return to the originating conversation (website, language, provider) with a draft.
@@ -142,8 +178,14 @@ export default function App() {
       <nav className="rail">
         <div className="logo">NM<small>SEO-OPS</small></div>
         {NAV.map(([k, label, icon]) => (
-          <button key={k} className={`nav ${view === k ? 'on' : ''}`} onClick={() => setView(k)} disabled={!session.connected && !['settings'].includes(k)} data-nav={k}>
-            <span className="ico">{icon}</span><span>{label}</span>
+          <button key={k} className={`nav ${view === k ? 'on' : ''}`} onClick={() => setView(k)} disabled={!session.connected && !['settings'].includes(k)} data-nav={k} title={locked && LOCKED_VIEWS.includes(k) ? 'Khóa cho đến khi hoàn tất Keyword Foundation' : undefined}>
+            <span className="ico">{icon}</span><span>{label}</span>{locked && LOCKED_VIEWS.includes(k) && <span className="nav-lock">🔒</span>}
+          </button>
+        ))}
+        <button className={`nav nav-more ${MORE.some(([k]) => k === view) ? 'on' : ''}`} onClick={() => setMoreOpen((o) => !o)} disabled={!session.connected} data-nav="more"><span className="ico">⋯</span><span>Khác</span></button>
+        {(moreOpen || MORE.some(([k]) => k === view)) && MORE.map(([k, label, icon]) => (
+          <button key={k} className={`nav nav-sub ${view === k ? 'on' : ''}`} onClick={() => setView(k)} disabled={!session.connected} data-nav={k}>
+            <span className="ico">{icon}</span><span>{label}</span>{locked && LOCKED_VIEWS.includes(k) && <span className="nav-lock">🔒</span>}
           </button>
         ))}
       </nav>
@@ -179,7 +221,20 @@ export default function App() {
         {session.connected && session.managerApi === false && view !== 'settings' && (
           <div className="banner warn small">Backend SEO-OPS này chưa có Native Manager API: Manager-only access, Operations, Members và một số chỉ số hiển thị “không khả dụng” (capability gap). Không dùng số liệu giả.</div>
         )}
+        {session.connected && locked && view !== 'settings' && (
+          <div className="banner warn lock-banner" data-lock="foundation">
+            <b>Website chưa hoàn tất Keyword Foundation.</b> Agent tăng trưởng, Plans, Content Projects, SEO Audit và Skills đang khóa cho website này cho đến khi Manager duyệt kế hoạch khởi tạo và kiểm tra đạt. Overview, số liệu, Settings và kết nối vẫn dùng bình thường; quy trình Web của nhân viên không bị ảnh hưởng.
+            {view !== 'foundation' && <button className="primary" onClick={startFoundation} data-act="start-foundation">{fnd && fnd.state === 'not_started' ? 'Bắt đầu khởi tạo' : 'Mở Keyword Foundation'}</button>}
+          </div>
+        )}
         <main className="content">
+          {session.connected && locked && LOCKED_VIEWS.includes(view) ? (
+            <div className="card stack locked-view" data-locked-view={view}>
+              <h3>Khu vực này đang khóa</h3>
+              <div className="small">Hoàn tất Keyword Foundation{fnd && fnd.coverage ? ` (đã đánh giá ${fnd.coverage.evaluated || 0}/${fnd.coverage.inventory_total ?? '—'} từ khóa)` : ''} để mở.</div>
+              <div className="row"><button className="primary" onClick={startFoundation} data-act="start-foundation-inline">Đi tới Keyword Foundation</button></div>
+            </div>
+          ) : <>
           {view === 'overview' && session.connected && (
             <div className="stack">
               {siteId ? <TemplateView templateId="site-overview" scope={scope} onEdit={goEdit} refreshKey={refreshKey} /> : <TemplateView templateId="account-overview" scope={scope} onEdit={goEdit} refreshKey={refreshKey} />}
@@ -199,15 +254,18 @@ export default function App() {
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
-          {view === 'content-plans' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
+          {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
+          {view === 'foundation' && session.connected && siteId && <FoundationView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} onUnlocked={loadFnd} />}
+          {view === 'master-strategy' && session.connected && siteId && <MasterStrategyView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} />}
           {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'link-pool' && session.connected && siteId && <LinkPoolView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
-          {view === 'quarantine' && session.connected && <QuarantineView siteId={siteId} />}
+          {view === 'quarantine' && session.connected && <QuarantineView siteId={siteId} dataLanguage={scope.dataLanguage} />}
           {view === 'skills' && session.connected && <SkillsView siteId={siteId || (resources[0] && resources[0].id)} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'settings' && (
             <SettingsView settings={settings} session={session} providers={providers} connecting={connecting}
               onSaved={async (s) => { setSettings(s); await connect(0); await refreshProviders(); }} onRefreshProviders={refreshProviders} onReconnect={() => connect(0)} />
           )}
+          </>}
         </main>
       </div>
     </div>

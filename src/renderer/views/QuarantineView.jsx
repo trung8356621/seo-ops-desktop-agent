@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, unwrap } from '../api';
+import { RemediationView } from './RemediationView';
 
 /** Shared persistent Quarantine (website + article/keyword): one store for Web dismiss and Desktop Plan quarantine. */
-export function QuarantineView({ siteId }) {
+export function QuarantineView({ siteId, dataLanguage }) {
   const [type, setType] = useState('article');
   const [data, setData] = useState({ items: [], total: 0, page: 1, per_page: 50 });
   const [page, setPage] = useState(1);
   const [sel, setSel] = useState({});
   const [msg, setMsg] = useState(null);
-  const load = useCallback(async () => { setData(await unwrap(api.quarantine.list(siteId, type, page))); setSel({}); }, [siteId, type, page]);
+  const load = useCallback(async () => { if (type === 'remediation') return; setData(await unwrap(api.quarantine.list(siteId, type, page))); setSel({}); }, [siteId, type, page]);
   useEffect(() => { load().catch((e) => setMsg(e.message)); }, [load]);
   const chosen = data.items.filter((it) => sel[it.ref]);
   const restore = async (items) => {
@@ -27,9 +28,10 @@ export function QuarantineView({ siteId }) {
     <div className="stack" data-view="quarantine">
       <div className="row between">
         <h3>Quarantine · {siteId ? `site:${siteId}` : 'mọi website trong phạm vi'}</h3>
-        <div className="tabs">{[['article', 'Bài viết'], ['keyword', 'Từ khóa']].map(([k, l]) => <button key={k} className={type === k ? 'on' : ''} onClick={() => { setType(k); setPage(1); }} data-qtype={k}>{l}</button>)}</div>
+        <div className="tabs">{[['article', 'Bài viết'], ['keyword', 'Từ khóa'], ...(siteId ? [['remediation', 'Khắc phục (Remediation)']] : [])].map(([k, l]) => <button key={k} className={type === k ? 'on' : ''} onClick={() => { setType(k); setPage(1); }} data-qtype={k}>{l}</button>)}</div>
       </div>
-      <div className="muted small">Cách ly là lâu dài và dùng chung giữa Web (Bỏ qua gợi ý) và Desktop (Cách ly trong Content Plan). Mục bị cách ly không được đề xuất lại cho đến khi khôi phục.</div>
+      {type === 'remediation' && siteId ? <RemediationView siteId={siteId} dataLanguage={dataLanguage} /> : <>
+      <div className="muted small">Cách ly là lâu dài và dùng chung giữa Web (Bỏ qua gợi ý) và Desktop (Cách ly trong Content Plan). Mục bị cách ly không được đề xuất lại cho đến khi khôi phục. Từ khóa bị cách ly và bài có từ khóa chính bị cách ly nằm ngoài phạm vi tăng trưởng của Agent.</div>
       {msg && <div className="banner small" data-q="msg">{msg}</div>}
       <div className="row"><button disabled={!chosen.length} onClick={() => restore(chosen)} data-act="restore-selected">Khôi phục ({chosen.length})</button><span className="muted small">{data.total} mục</span></div>
       <div className="table-wrap">
@@ -52,6 +54,7 @@ export function QuarantineView({ siteId }) {
         </table>
       </div>
       {pages > 1 && <div className="row"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button><span className="small">{page}/{pages}</span><button disabled={page >= pages} onClick={() => setPage(page + 1)}>›</button></div>}
+      </>}
     </div>
   );
 }

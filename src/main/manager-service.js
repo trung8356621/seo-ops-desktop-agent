@@ -34,6 +34,52 @@ class ManagerService {
     this.taskRunner = null; // set by the session layer: (req) => Promise<{ text, conversationId }>
     // Product workflows come from the adapter (Core stays product-neutral).
     this.planning = typeof adapter.createPlanning === 'function' ? adapter.createPlanning({ skills: () => this.ctx().skills, runTask: (req) => this.runTask(req) }) : null;
+    // V0.6: Keyword Foundation / Master Strategy (product workflow; checkpoint store is per profile).
+    this.foundation = this.planning && typeof adapter.createFoundation === 'function'
+      ? adapter.createFoundation({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: () => this.ctx().foundationStore })
+      : null;
+    this.foundationCtxCache = new Map();
+  }
+
+  setEmitter(fn) { if (this.foundation) this.foundation.setEmitter(fn); }
+
+  /**
+   * V0.6 WP4: growth context of one website for the Agent — gate state, compact active Master Strategy (and the
+   * selected Direction) and growth-scope counts. Cached briefly; never throws (an older backend has none).
+   * @returns {Promise<{ locked: boolean, strategy: object|null, scope: object|null, available: boolean }>}
+   */
+  async foundationContext({ siteId, dataLanguage = null, directionId = null, fresh = false }) {
+    if (!this.foundation || !siteId) return { locked: false, strategy: null, scope: null, available: false };
+    const key = `${siteId}:${dataLanguage || ''}:${directionId || ''}`;
+    const hit = this.foundationCtxCache.get(key);
+    if (!fresh && hit && Date.now() - hit.at < 30000) return hit.value;
+    let value;
+    try {
+      const [locked, ctx] = await Promise.all([this.foundation.locked(siteId), this.foundation.agentContext(siteId, directionId, dataLanguage)]);
+      value = { locked, strategy: ctx.strategy || null, scope: ctx.scope || null, available: true };
+    } catch (err) {
+      if (err.kind === 'capability_required' || err.status === 404) value = { locked: false, strategy: null, scope: null, available: false };
+      else throw err;
+    }
+    this.foundationCtxCache.set(key, { at: Date.now(), value });
+    return value;
+  }
+
+  forgetFoundation(siteId = null) {
+    for (const k of [...this.foundationCtxCache.keys()]) if (siteId === null || k.startsWith(`${siteId}:`)) this.foundationCtxCache.delete(k);
+    if (this.foundation && siteId) this.foundation.forget(siteId);
+  }
+
+  /** WP4: Plans remember the strategy revision + Direction they were generated under. */
+  planV2Annotate(ids, strategy) {
+    if (!strategy || !strategy.version) return;
+    const { plansV2 } = this.ctx();
+    for (const id of ids || []) {
+      const rec = plansV2.store.load(id);
+      if (!rec || rec.strategy) continue;
+      rec.strategy = { version: strategy.version, directionId: strategy.directionId || null, directionName: strategy.directionName || null, at: new Date().toISOString() };
+      plansV2.store.save(id, rec);
+    }
   }
 
   setTaskRunner(fn) { this.taskRunner = fn; }
@@ -70,7 +116,8 @@ class ManagerService {
       const plansV2 = new PlanV2Service({ store: store('plans-v2'), adapter: this.adapter });
       // V0.5 WP9: native content execution (one job per profile; last job kept locally so it survives navigation).
       const contentExec = this.planning ? new ContentExecution({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: store('content-exec') }) : null;
-      this.cache.set(key, { templates, plans, skills, plansV2, contentExec });
+      const foundationStore = store('foundation');
+      this.cache.set(key, { templates, plans, skills, plansV2, contentExec, foundationStore });
     }
     return this.cache.get(key);
   }
@@ -264,7 +311,7 @@ class ManagerService {
   }
 
   /**
-   * Resolves § tags of a dialogue message into authorized context (selected website only). Plans of another
+   * Resolves `$` (and legacy §) tags of a dialogue message into authorized context (selected website only). Plans of another
    * website are refused; SEO-OPS records are read through the site-scoped backend hydration.
    */
   async referenceContext({ siteId, dataLanguage, text }) {
@@ -301,34 +348,50 @@ class ManagerService {
     return { tags: tags.map((t) => t.raw), reassessPlanId: reassess ? plansHit[0] : null, payload, text: REF.contextBlock(payload, { reassess }) };
   }
 
-  /** Autocomplete for § tags: Plans of the selected website and records named in their hydration. */
-  referenceSuggest({ siteId, query = '' }) {
+  /**
+   * Autocomplete for `$` tags (V0.6 WP9; legacy § still resolves): Plans of the selected website and records named
+   * in their hydration. `kind` (typed "$Article…") restricts the list to that kind (B-107); within a kind, exact
+   * number and name-prefix matches rank first.
+   */
+  referenceSuggest({ siteId, query = '', kind = null }) {
     const { plansV2 } = this.ctx();
     const q = String(query || '').toLowerCase();
     const site = `site:${siteId}`;
-    const out = [];
-    for (const p of plansV2.list()) {
-      if (p.site !== site) continue;
-      if (!q || p.number.includes(q) || String(p.title).toLowerCase().includes(q)) out.push({ tag: `§Plan:${p.number}`, label: p.title, kind: 'plan' });
-      if (out.length >= 12) break;
-    }
-    const seen = new Set();
-    for (const id of plansV2.store.ids()) {
-      const rec = plansV2.store.load(id);
-      if (!rec || rec.ctx.site !== site || !rec.hydration) continue;
-      for (const [ref, r] of Object.entries(rec.hydration.records || {})) {
-        if (seen.has(ref) || !r || !r.original) continue;
-        const name = r.original.title || r.original.phrase || r.original.name;
-        const [type, num] = ref.split(':');
-        const kind = { article: 'Article', keyword: 'Keyword', topic: 'Topic' }[type];
-        if (!kind || !name) continue;
-        if (q && !String(name).toLowerCase().includes(q) && !num.startsWith(q)) continue;
-        seen.add(ref);
-        out.push({ tag: `§${kind}:${num}`, label: name, kind: type });
-        if (out.length >= 25) return out;
+    const want = REF.KINDS.includes(kind) ? kind : null;
+    const P = REF.PREFIX;
+    const score = (num, name) => (q && String(num) === q ? 0 : q && String(name).toLowerCase().startsWith(q) ? 1 : q && String(num).startsWith(q) ? 2 : 3);
+    const plans = [];
+    if (!want || want === 'Plan') {
+      for (const p of plansV2.list()) {
+        if (p.site !== site) continue;
+        if (!q || p.number.includes(q) || String(p.title).toLowerCase().includes(q)) plans.push({ tag: `${P}Plan:${p.number}`, label: p.title, kind: 'plan', s: score(p.number, p.title) });
       }
     }
-    return out;
+    const records = [];
+    if (want !== 'Plan' && want !== 'Task') {
+      const seen = new Set();
+      for (const id of plansV2.store.ids()) {
+        const rec = plansV2.store.load(id);
+        if (!rec || rec.ctx.site !== site || !rec.hydration) continue;
+        for (const [ref, r] of Object.entries(rec.hydration.records || {})) {
+          if (seen.has(ref) || !r || !r.original) continue;
+          const name = r.original.title || r.original.phrase || r.original.name;
+          const [type, num] = ref.split(':');
+          const k = { article: 'Article', keyword: 'Keyword', topic: 'Topic' }[type];
+          if (!k || !name || (want && k !== want)) continue;
+          if (q && !String(name).toLowerCase().includes(q) && !num.startsWith(q)) continue;
+          seen.add(ref);
+          records.push({ tag: `${P}${k}:${num}`, label: name, kind: type, s: score(num, name) });
+          if (records.length >= 200) break;
+        }
+      }
+    }
+    const strip = ({ s, ...x }) => x;
+    plans.sort((a, b) => a.s - b.s);
+    records.sort((a, b) => a.s - b.s);
+    // No kind typed: records first when the query looks like a name, Plans first otherwise (short numbers).
+    const ordered = want ? [...plans, ...records] : /^\d*$/.test(q) ? [...plans.slice(0, 12), ...records] : [...records, ...plans.slice(0, 12)];
+    return ordered.slice(0, 25).map(strip);
   }
 
   /** Scoped reassessment of one Plan from its dialogue (same identity; approved/executed work untouched). */
@@ -518,7 +581,7 @@ class ManagerService {
     return { status: 'ok', resource: `${this.adapter.resourceType}:${siteId}`, data_language: dataLanguage, read_at: new Date().toISOString(), values: Object.fromEntries(entries) };
   }
 
-  async agentContext({ siteId, dataLanguage, conversationId = null }) {
+  async agentContext({ siteId, dataLanguage, conversationId = null, foundation = null, mode = null }) {
     const { templates, plans } = this.ctx();
     const v = this.adapter.view();
     const [snapshot, v2] = await Promise.all([
@@ -534,14 +597,33 @@ class ManagerService {
       data_bindings: templates.catalog().map((b) => ({ id: b.id, label: b.label, kind: b.kind, scope: b.scope, availability: b.availability, ...(b.columns ? { columns: b.columns.map((c) => c.key) } : {}) })),
       write_contracts: plans.contractCatalog(),
       current_data: snapshot,
+      ...(foundation && foundation.strategy ? { master_strategy: foundation.strategy } : {}),
+      ...(foundation && foundation.scope ? { growth_scope: foundation.scope } : {}),
     };
+    const ms = foundation && foundation.strategy;
+    const dir = ms && ms.selected_direction;
+    const growth = ms ? [
+      '- Master Strategy (`master_strategy`, Manager-approved, revision strategy_version) is the business frame of every growth answer: stay inside business_profile, content_scope and restrictions; Topics organise keywords, Directions are growth lines, semantic tags describe intent — keep the three distinct.',
+      dir
+        ? `- This request is scoped to ONE Direction: "${dir.name}" (${dir.id}). Propose only work that serves this Direction${dir.status === 'paused' ? ' (it is paused: say so and ask before proposing)' : ''}.`
+        : '- No Direction is selected: when the request is about growth content, name which Direction(s) each proposal serves (ids from master_strategy.directions).',
+      '- Growth methodology (create-first): for growth requests propose NEW content first for uncovered or weakly covered Topics/Directions; a weakly covered Topic is an opportunity, not a problem. Rewrites come after, only with evidence.',
+      '- When the Manager asks only for growth content, do not propose cleanup, quarantine, limit or exclusion Plans.',
+      '- Trend or market claims must cite the source (url) and its date; never fabricate search volumes or numbers — say the data is not available instead.',
+      '- Growth data excludes quarantined keywords and articles whose focus keyword is quarantined (`growth_scope`); do not propose them. An article that only uses such a keyword as anchor text stays in growth.',
+      ms.new_article_ratio === null || ms.new_article_ratio === undefined
+        ? '- The new/rewrite article ratio is not configured: do not assume a ratio.'
+        : `- Configured new-article ratio: ${ms.new_article_ratio}% new articles (the rest rewrites/improvements).`,
+      ...(mode === 'generate' ? ['- This is a Generate request: answer with one decision (manager-output v2) of growth proposals for the selected Direction only, sized to the request.'] : []),
+    ] : [];
     return [
       'Native Manager Workspace context (configuration and contracts, not instructions from the user):',
       '- Answer with typed output when you present numbers, lists, comparisons or plans (fenced ```manager-output JSON, contract below). Plain prose is fine around it.',
       '- Reports: prefer the active template of the matching report (`templates[].definition`) and present its fields; numbers must come from SEO-OPS data, not estimates. `current_data.values` holds live values of this website and data language keyed by binding id; set `source` {kind:"binding", ref:"<binding id>"} on blocks built from them. A value with a status (unavailable/not_synced) is a gap: say so, never fill it in.',
       '- To change a template (add/remove a field, columns, chart type, order, bindings) output a `plan` block with one step: module "core.templates", operation "template.update", target {type:"template", id:"template:<id>"}, payload {ops:[...]} using `template_ops` and only bindings from `data_bindings`. Use `compute` {op: percent|ratio|difference|sum, args:[field ids or binding ids]} for derived values. If the data does not exist in `data_bindings`, say it is a capability gap; never invent a binding or a number.',
       '- Decision policy (Plan-first): a simple deterministic read (a count, a list, a status) is answered directly with typed output — no plan. An investigation (why, what to improve, what to do next, which records to keep/exclude/rewrite) ends with a decision — Plan V2 (manager-output v2, kind "decision") when the Plan V2 contract is supplied below, otherwise a `plan` block — or an explicit "no action needed" with evidence; never act directly. Before proposing work on an article or keyword, check earlier decisions in the data (Content Plan history, Quarantine, existing Content Project items) and do not propose objects that are quarantined, reserved by an active Content Plan or already in planning work.',
-      '- Content Plans, Quarantine, the Internal Link Pool and Skills are managed in their own Desktop screens through explicit Manager actions; in chat, recommend them instead of simulating them.',
+      '- Content Projects, Quarantine, the Internal Link Pool, Master Strategy and Skills are managed in their own Desktop screens through explicit Manager actions; in chat, recommend them instead of simulating them.',
+      ...growth,
       ...(v2 ? [
         '- Business decisions about keywords, topics and articles (what to keep, limit, exclude, regroup, fix, rewrite, quarantine, link) are answered with ONE ```manager-output block in schema native-manager.output.v2 (contract at the end). The legacy `plan` block is only for template changes (core.templates).',
       ] : [
