@@ -168,6 +168,8 @@ app.whenReady().then(() => {
   handle('plans2:reject', (id, groupId, reason) => manager.planV2Reject(str(id, 80), str(groupId, 60), str(reason || '', 500)));
   handle('plans2:handoff', (id, groupId) => manager.planV2Handoff(str(id, 80), str(groupId, 60)));
   handle('plans2:quickFixStart', (id, groupId) => manager.planV2StartQuickFix(str(id, 80), str(groupId, 60)));
+  handle('topicGroups:status', (scope) => manager.topicGroupStatus(assertScope(scopeArg(scope))));
+  handle('topicGroups:prepare', (scope, refresh) => manager.topicGroupPrepare(assertScope(scopeArg(scope)), refresh === true));
   handle('plans2:quickFixStatus', (runRef) => manager.planV2QuickFixStatus(str(runRef, 60)));
   handle('plans2:quickFixRetry', (runRef) => manager.planV2QuickFixRetry(str(runRef, 60)));
   handle('plans2:quickFixCancel', (runRef) => manager.planV2QuickFixCancel(str(runRef, 60)));
@@ -183,7 +185,7 @@ app.whenReady().then(() => {
   const scopeOf = (r) => ({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage) });
   const ARTICLE_SCOPES = ['outside_projects', 'inside_projects', 'entire_site'];
   handle('cp:stats', (r) => P().stats({ ...scopeOf(r), scope: ARTICLE_SCOPES.includes(r && r.scope) ? r.scope : 'outside_projects', count: r && r.count ? int(r.count) : null, rewritePercent: Math.max(0, Math.min(100, Number(r && r.rewritePercent) || 0)) }));
-  handle('cp:create', (r) => P().createPlan({ ...scopeOf(r), scope: ARTICLE_SCOPES.includes(r.scope) ? r.scope : 'outside_projects', count: int(r.count), rewritePercent: Math.max(0, Math.min(100, Number(r.rewritePercent) || 0)), acceptShortage: r.acceptShortage === true, title: r.title ? str(r.title, 300) : '' }));
+  handle('cp:create', (r) => P().createPlan({ ...scopeOf(r), scope: ARTICLE_SCOPES.includes(r.scope) ? r.scope : 'outside_projects', count: int(r.count), rewritePercent: Math.max(0, Math.min(100, Number(r.rewritePercent) || 0)), acceptShortage: r.acceptShortage === true, title: r.title ? str(r.title, 300) : '', expectedRewrite: Number.isInteger(r.expectedRewrite) ? r.expectedRewrite : null, expectedNew: Number.isInteger(r.expectedNew) ? r.expectedNew : null }));
   handle('cp:list', (siteId) => P().list(siteId ? int(siteId) : null));
   handle('cp:get', (planRef) => P().get(ref(planRef)));
   handle('cp:ideas', (r) => P().generateIdeas({ ...scopeOf(r), planRef: ref(r.planRef), provider: str(r.provider, 64), refs: r.refs ? refs(r.refs) : null }));
@@ -261,6 +263,8 @@ app.whenReady().then(() => {
     siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 16), provider: str(req && req.provider, 64), conversationId: str(req && req.conversationId, 64), text: str(req && req.text, 8000),
   }));
   handle('chat:cancel', (conversationId) => service.cancel(str(conversationId, 64)));
+  handle('chat:active', (conversationId) => service.activeTurn(str(conversationId, 64)));
+  handle('chat:retry', (req) => service.retry({ siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 16), provider: str(req && req.provider, 64), conversationId: str(req && req.conversationId, 64) }));
   handle('plans2:continue', (req) => service.continuePlanV2({
     siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 16), provider: str(req && req.provider, 64), conversationId: str(req && req.conversationId, 64),
     planId: str(req && req.planId, 80), groupId: str(req && req.groupId, 60),

@@ -223,6 +223,18 @@ class ManagerService {
     const { plansV2 } = this.ctx();
     await plansV2.hydrate(id).catch(() => null); // impact revalidated right before execution
     const r = await plansV2.approveGroup(id, groupId, { refs, hash });
+    // Agent-first (owner correction item 9): approving a Content-Plan group IS the Manager's decision — the
+    // approved records go straight into the existing Content Plan workflow (Step 2 Ideas), with no second
+    // "create Content Plan" click and no candidate re-selection. The handoff is one-shot (status handed_off).
+    const st = plansV2.get(id).groups[groupId];
+    if (st && st.status === 'approved' && st.result && st.result.handoff && typeof this.adapter.planV2ContentPlan === 'function') {
+      try {
+        const h = await plansV2.handoffContentPlan(id, groupId);
+        return { ...plansV2.view(id), lastGroup: r.group, contentPlan: h.contentPlan, rejected: h.rejected };
+      } catch (err) {
+        return { ...plansV2.view(id), lastGroup: r.group, handoffError: err.message };
+      }
+    }
     return { ...plansV2.view(id), lastGroup: r.group };
   }
 
@@ -241,6 +253,8 @@ class ManagerService {
   }
 
   planV2QuickFixStatus(runRef) { return this.adapter.planV2QuickFixStatus({ runRef }); }
+  topicGroupStatus(scope) { return this.adapter.topicGroupStatus(scope); }
+  topicGroupPrepare(scope, refresh = false) { return this.adapter.topicGroupPrepare({ ...scope, refresh }); }
   planV2QuickFixRetry(runRef) { return this.adapter.planV2QuickFixRetry({ runRef }); }
   planV2QuickFixCancel(runRef) { return this.adapter.planV2QuickFixCancel({ runRef }); }
 

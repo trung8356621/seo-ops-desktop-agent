@@ -7,7 +7,7 @@ const STATE_LABEL = { candidate: 'Ứng viên', idea: 'Idea', excluded: 'Đã lo
 const nextMonth = () => { const d = new Date(); d.setMonth(d.getMonth() + 1); return d.toISOString().slice(0, 7); };
 
 /** Content Plans (Agent Plan): Step 1 candidates → Step 2 Ideas → Step 3 Publish (system) → Step 4 Completed. */
-export function ContentPlansView({ siteId, dataLanguage, provider, siteLabel }) {
+export function ContentPlansView({ siteId, dataLanguage, provider, siteLabel, onGo }) {
   const [plans, setPlans] = useState([]);
   const [planRef, setPlanRef] = useState(null);
   const [msg, setMsg] = useState(null);
@@ -21,17 +21,56 @@ export function ContentPlansView({ siteId, dataLanguage, provider, siteLabel }) 
         <ul>{plans.map((p) => (
           <li key={p.plan_ref} className={p.plan_ref === planRef ? 'active' : ''} onClick={() => setPlanRef(p.plan_ref)} data-plan={p.plan_ref}>
             <div>{p.title || p.plan_ref}</div>
-            <div className="muted small"><span className={`pill pill-plan-${p.status}`}>B{p.step} · {p.status}</span> {p.requested_count} mục · Rewrite {p.rewrite_percent}%</div>
+            <div className="muted small"><span className={`pill pill-plan-${p.status}`}>B{p.step} · {p.status}</span> <span className="tag" data-plan-mode={p.mode}>{p.mode === 'explicit' ? 'Từ Agent' : 'Thủ công'}</span> {p.requested_count} mục · Rewrite {p.rewrite_percent}%</div>
           </li>
         ))}{plans.length === 0 && <li className="muted small">Chưa có Content Plan cho website này.</li>}</ul>
       </aside>
       <section className="tpl-main">
         {msg && <div className="banner danger small">{msg}</div>}
-        {!planRef ? <StepCandidates siteId={siteId} dataLanguage={dataLanguage} siteLabel={siteLabel} onCreated={async (ref) => { await loadPlans(); setPlanRef(ref); }} />
+        {!planRef ? (
+          <div className="stack" data-cp="landing">
+            <AgentFirst plans={plans} onOpen={setPlanRef} onGo={onGo} />
+            <details className="card manual-plan" data-cp="manual">
+              <summary>Tạo thủ công theo số lượng và tỷ lệ (tùy chọn)</summary>
+              <StepCandidates siteId={siteId} dataLanguage={dataLanguage} siteLabel={siteLabel} onCreated={async (ref) => { await loadPlans(); setPlanRef(ref); }} />
+            </details>
+          </div>
+        )
           : <PlanDetail key={planRef} planRef={planRef} siteId={siteId} dataLanguage={dataLanguage} provider={provider} onChanged={loadPlans} />}
       </section>
     </div>
   );
+}
+
+/**
+ * Agent-first entry (owner correction item 9): the Agent proposes in a conversation, the Manager approves a group
+ * in Plans, and the approved records arrive here directly at Step 2 (Content Ideas). Manual creation stays below.
+ */
+function AgentFirst({ plans, onOpen, onGo }) {
+  const fromAgent = plans.filter((p) => p.mode === 'explicit' && ['ideas', 'candidates'].includes(p.status));
+  return (
+    <div className="card stack" data-cp="agent-first">
+      <h3>Content Plan theo đề xuất của Agent</h3>
+      <ol className="small agent-first-steps">
+        <li>Hỏi Agent, ví dụ: “Đề xuất các bài nên viết lại và chủ đề nên viết mới cho website này”.</li>
+        <li>Duyệt nhóm đề xuất trong <b>Plans</b> — khi duyệt, các bản ghi được đưa thẳng vào Content Plan ở Bước 2 (Content Ideas), không cần chọn lại ứng viên.</li>
+        <li>Rà Content Ideas, rồi Publish như quy trình hiện có.</li>
+      </ol>
+      <div className="row">
+        {onGo && <button className="primary" onClick={() => onGo('agent')} data-act="ask-agent">Hỏi Agent đề xuất</button>}
+        {onGo && <button onClick={() => onGo('plans')} data-act="open-plans">Duyệt đề xuất trong Plans</button>}
+      </div>
+      {fromAgent.length > 0 && (
+        <div className="small" data-cp="agent-plans">Đang chờ rà Content Ideas: {fromAgent.map((p) => <button key={p.plan_ref} className="link" onClick={() => onOpen(p.plan_ref)}>{p.title || p.plan_ref} ({p.requested_count})</button>)}</div>
+      )}
+    </div>
+  );
+}
+
+/** Rewrite/New split of a request — identical to ContentPlanCandidateService::allocation (round half up). */
+export function splitCount(count, percent) {
+  const rewrite = Math.round((count * percent) / 100);
+  return { rewrite, new: count - rewrite };
 }
 
 function StepCandidates({ siteId, dataLanguage, siteLabel, onCreated }) {
@@ -50,10 +89,15 @@ function StepCandidates({ siteId, dataLanguage, siteLabel, onCreated }) {
     return () => { alive = false; clearTimeout(t); };
   }, [siteId, dataLanguage, scope, count, percent]);
   const a = stats && stats.allocation;
+  // Counts follow the slider immediately (same rounding as the backend allocation); the backend preview is only
+  // used once it describes exactly this count + ratio, and Create is refused while it is stale (item 10).
+  const want = splitCount(count, percent);
+  const fresh = !!(a && a.requested === count && a.rewrite_percent === percent && stats.stats && stats.stats.article_scope === scope);
+  const ord = stats && stats.stats && stats.stats.ordering;
   const create = async (acceptShortage = false) => {
     setBusy(true); setErr(null);
     try {
-      const res = await unwrap(api.contentPlans.create({ siteId, dataLanguage, scope, count, rewritePercent: percent, acceptShortage }));
+      const res = await unwrap(api.contentPlans.create({ siteId, dataLanguage, scope, count, rewritePercent: percent, acceptShortage, expectedRewrite: want.rewrite, expectedNew: want.new }));
       if (res.shortage) { setShortage(res.allocation); return; }
       setShortage(null);
       onCreated(res.plan.plan_ref);
@@ -69,7 +113,9 @@ function StepCandidates({ siteId, dataLanguage, siteLabel, onCreated }) {
         <div className="field">
           <div className="row between small"><span>Rewrite (bài cũ) {percent}%</span><span>Bài mới {100 - percent}%</span></div>
           <input type="range" min={0} max={100} step={5} value={percent} onChange={(e) => setPercent(Number(e.target.value))} data-cp="ratio" style={{ width: '100%' }} />
-          <div className="row between small muted"><span>{a ? a.rewrite_wanted : '—'} bài rewrite</span><span>{a ? a.new_wanted : '—'} bài mới</span></div>
+          <div className="row between small muted"><span data-cp="rewrite-wanted">{want.rewrite} bài rewrite</span><span data-cp="new-wanted">{want.new} bài mới</span></div>
+          {!fresh && <div className="muted small" data-cp="preview-stale">Đang cập nhật số ứng viên cho {count} mục · {percent}% rewrite…</div>}
+          {ord && <div className="muted small" data-cp="ordering">Thứ tự ứng viên: rewrite {ord.rewrite_with_seo_score > 0 ? `SEO Score thấp trước (${ord.rewrite_with_seo_score} bài có điểm), rồi bài lâu chưa cập nhật` : 'bài lâu chưa cập nhật trước — chưa có SEO Score nào trong phạm vi này'} · bài mới {ord.new_with_search_volume > 0 ? 'search volume cao trước' : 'theo thứ tự từ khóa — chưa có search volume'}.</div>}
         </div>
         <div className="field">Phạm vi bài viết
           <div className="tabs" data-cp="scope">{SCOPES.map(([k, l]) => <button key={k} className={scope === k ? 'on' : ''} onClick={() => setScope(k)} data-scope-mode={k}>{l}</button>)}</div>

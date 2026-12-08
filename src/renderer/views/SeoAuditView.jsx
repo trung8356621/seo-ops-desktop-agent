@@ -64,6 +64,15 @@ export function SeoAuditView({ dataLanguage, provider }) {
     try { const r = await fn(); await Promise.all([loadDrafts(), loadOverview()]); setSel({}); if (after) setMsg(after(r)); } catch (e) { setMsg(e.message); } finally { setBusy(null); }
   };
   const autoLimit = limitInfo && limitInfo.auto_limit;
+  // Partial removal: the backend archives the removable items and lists the ones it skipped with a reason.
+  const removedMessage = (r) => {
+    const removed = r && r.removed != null ? r.removed : (r && r.result && r.result.metadata && r.result.metadata.affected_count) || 0;
+    const skipped = (r && Array.isArray(r.skipped) ? r.skipped : []);
+    const head = `Đã gỡ ${removed} mục khỏi Draft (bài viết gốc được giữ nguyên).`;
+    if (!skipped.length) return head;
+    const reasons = [...new Set(skipped.map((x) => x.reason))].join(' ');
+    return `${head} Bỏ qua ${skipped.length} mục (#${skipped.slice(0, 8).map((x) => x.task_id).join(', #')}${skipped.length > 8 ? ', …' : ''}): ${reasons}`;
+  };
   const effectiveLimit = limitInfo ? limitInfo.limit : 0;
   const canPublish = !!month && effectiveLimit > 0;
   const sites = (drafts && drafts.sites) || {};
@@ -130,7 +139,7 @@ export function SeoAuditView({ dataLanguage, provider }) {
             <span className="small"><b>{ids.length}</b> đã chọn</span>
             <button disabled={!!busy} onClick={() => run('review', () => unwrap(api.seoAudit.review(ids, true)), (r) => `Đã đánh dấu duyệt ${r.changed} mục.`)} data-act="review">Đánh dấu đã duyệt</button>
             <button disabled={!!busy} onClick={() => run('unreview', () => unwrap(api.seoAudit.review(ids, false)), (r) => `Bỏ duyệt ${r.changed} mục.`)} data-act="unreview">Bỏ duyệt</button>
-            <button className="danger-ghost" disabled={!!busy} onClick={() => { if (window.confirm(`Gỡ ${ids.length} mục khỏi Draft? Bài SEO Audit sẽ được cách ly theo tên miền.`)) run('remove', () => unwrap(api.seoAudit.remove(ids, null)), (r) => `Đã gỡ ${r.result && r.result.metadata && r.result.metadata.archived_count != null ? r.result.metadata.archived_count : ids.length} mục khỏi Draft.`); }} data-act="remove">Gỡ khỏi Draft</button>
+            <button className="danger-ghost" disabled={!!busy} onClick={() => { if (window.confirm(`Gỡ ${ids.length} mục khỏi Draft? Bài SEO Audit sẽ được cách ly theo tên miền.`)) run('remove', () => unwrap(api.seoAudit.remove(ids, null)), removedMessage); }} data-act="remove">Gỡ khỏi Draft</button>
           </div>
         )}
       </div>

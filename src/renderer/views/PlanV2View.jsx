@@ -182,7 +182,13 @@ export function PlanV2Detail({ id, scope, provider, onChanged }) {
   const onAct = async (kind, g, arg) => {
     setBusy(true); setMsg(null);
     try {
-      if (kind === 'approve') { const r = await unwrap(api.plansV2.approve(id, g.id, arg, rec.hash)); setRec(r); setMsg(`Đã duyệt nhóm "${g.title}".`); }
+      if (kind === 'approve') {
+        const r = await unwrap(api.plansV2.approve(id, g.id, arg, rec.hash)); setRec(r);
+        const rej = (r.rejected || []).length;
+        setMsg(r.contentPlan
+          ? `Đã duyệt nhóm "${g.title}" và đưa ${(r.contentPlan.items || []).length} bản ghi vào Content Plan ${r.contentPlan.plan_ref} (Bước 2 · Content Ideas)${rej ? ` — ${rej} bản ghi không còn đủ điều kiện, không thay thế` : ''}. Mở Content Plans để tiếp tục.`
+          : r.handoffError ? `Đã duyệt nhóm "${g.title}" nhưng chưa tạo được Content Plan: ${r.handoffError}. Bấm "Tạo Content Plan" để thử lại.` : `Đã duyệt nhóm "${g.title}".`);
+      }
       if (kind === 'reject') { setRec(await unwrap(api.plansV2.reject(id, g.id, 'Manager từ chối'))); }
       if (kind === 'handoff') { const r = await unwrap(api.plansV2.handoff(id, g.id)); setRec(r); setMsg(r.contentPlan ? `Đã tạo Content Plan ${r.contentPlan.plan_ref} — mở màn hình Content Plan để tiếp tục Bước 2–4.` : 'Không tạo được Content Plan (xem lý do từ chối).'); }
       if (kind === 'quickfix') { const r = await unwrap(api.plansV2.quickFixStart(id, g.id)); setRec(r); setQf(r.quickFixRun); setMsg('Đã bắt đầu Sửa nhanh (chạy nền, từng bài).'); }

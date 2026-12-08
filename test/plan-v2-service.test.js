@@ -221,7 +221,9 @@ test('SessionService.processPlanV2: invalid answer → exactly one correction tu
   assert.equal(created.length, 0, 'no plan');
   assert.equal(turn.planV2.ok, false);
   assert.equal(turn.planV2.raw.length, 2);
-  assert.match(turn.planV2.blocks[0].text, /Không tạo Plan/);
+  assert.match(turn.planV2.blocks[0].text, /Chưa tạo Plan/);
+  assert.match(turn.planV2.blocks[0].text, /Chạy lại/);
+  assert.doesNotMatch(turn.planV2.blocks[0].text, /[{}]|schema/, "concise, no raw JSON in the user-facing error");
 
   // 3) valid first time → no correction
   prompts.length = 0;

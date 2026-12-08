@@ -162,7 +162,7 @@ export default function App() {
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
-          {view === 'content-plans' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} />}
+          {view === 'content-plans' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
           {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'link-pool' && session.connected && siteId && <LinkPoolView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'quarantine' && session.connected && <QuarantineView siteId={siteId} />}

@@ -16,6 +16,7 @@ const DEFAULT_TEXT = Object.freeze({
   incomplete: 'The list is incomplete: more records exist than were returned.',
   moreAvailable: (next) => `Ask for the next page (offset ${next}) to see more.`,
   noRecords: 'No records.',
+  topicGroupsNotPrepared: 'this website has no Topic Groups yet (prepare them in Plans → Topic Groups).',
   references: 'References',
   states: {
     empty: 'No matching records were found.',
@@ -182,6 +183,11 @@ function renderEvidence(evidence, labels = {}) {
     if (!src || !isPlainObject(src.data)) continue;
     const d = src.data;
     const head = (labels.sources && labels.sources[src.name]) || humanizeKey(src.name || '');
+    if (src.name === 'topic_groups' && (!Array.isArray(d.groups) || d.groups.length === 0)) {
+      // No matching group is not "no records": say whether the site has groups at all (readiness), or skip.
+      if (d.groups_loaded === 0) blocks.push({ type: 'text', text: `${head}: ${textOf(labels, 'topicGroupsNotPrepared')}` });
+      continue;
+    }
     if (head) blocks.push({ type: 'heading', text: head });
     const scalars = {};
     for (const [k, v] of Object.entries(d)) {

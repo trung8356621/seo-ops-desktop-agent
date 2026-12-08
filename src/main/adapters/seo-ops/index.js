@@ -264,6 +264,16 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
       return adapter.planV2Call('quick-fix-start', 'POST', { site_id: siteId, plan_ref: planRef, group_key: groupKey, items });
     },
     planV2QuickFixStatus({ runRef }) { return adapter.planV2Call('quick-fix-status', 'GET', { run_ref: runRef }); },
+    /** Topic Group readiness / idempotent preparation (existing keyword-group analysis, local semantic service). */
+    async topicGroups(action, method, data) {
+      const res = await adapter.workflow('topic-groups', action, method, data);
+      if (res.status >= 200 && res.status < 300) return res.body || {};
+      const e = (res.body && res.body.error) || {};
+      if (res.status === 404 && (!e.code || e.code === 'unknown_action' || e.code === 'workflow_unavailable')) throw tagged('capability_required', 'System Capability Required: backend chưa có Topic Group readiness.', { code: 'topic_groups_unavailable' });
+      throw tagged(res.status === 403 ? 'permission_denied' : res.status === 409 ? 'conflict' : 'rejected', e.message || `HTTP ${res.status}`, { code: e.code || null, status: res.status, body: res.body });
+    },
+    topicGroupStatus({ siteId, dataLanguage }) { return adapter.topicGroups('status', 'GET', { site_id: siteId, data_language: dataLanguage || 'all' }); },
+    topicGroupPrepare({ siteId, dataLanguage, refresh = false }) { return adapter.topicGroups('prepare', 'POST', { site_id: siteId, data_language: dataLanguage || 'all', refresh: refresh === true }); },
     planV2QuickFixRetry({ runRef }) { return adapter.planV2Call('quick-fix-retry', 'POST', { run_ref: runRef }); },
     planV2QuickFixCancel({ runRef }) { return adapter.planV2Call('quick-fix-cancel', 'POST', { run_ref: runRef }); },
 

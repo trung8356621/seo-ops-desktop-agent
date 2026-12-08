@@ -57,7 +57,7 @@ class ContentPlanning {
     if (res.status === 207) return res.body;
     const err = (res.body && res.body.error) || {};
     if (err.code === 'workflow_unavailable' || res.status === 404 && !err.code) throw tagged('capability_required', 'System Capability Required: backend SEO-OPS này chưa có Native Manager workflow (cần deploy backend V0.3).', { code: 'workflow_unavailable' });
-    throw tagged(res.status === 403 ? 'permission_denied' : res.status === 409 ? 'conflict' : 'rejected', err.message || `HTTP ${res.status}`, { code: err.code || null, status: res.status, body: res.body });
+    throw tagged(res.status === 403 ? 'permission_denied' : res.status === 409 ? 'conflict' : 'rejected', err.message || (res.body && res.body.result && res.body.result.message) || `HTTP ${res.status}`, { code: err.code || null, status: res.status, body: res.body });
   }
 
   // ---- Step 1 ---------------------------------------------------------------------------------------
@@ -65,9 +65,10 @@ class ContentPlanning {
     return this.call('content-plans', 'stats', 'GET', { site_id: siteId, data_language: dataLanguage, article_scope: scope, ...(count ? { count, rewrite_percent: rewritePercent } : {}) });
   }
 
-  async createPlan({ siteId, dataLanguage, scope, count, rewritePercent, acceptShortage = false, title = '' }) {
+  async createPlan({ siteId, dataLanguage, scope, count, rewritePercent, acceptShortage = false, title = '', expectedRewrite = null, expectedNew = null }) {
     try {
-      return await this.call('content-plans', 'create', 'POST', { site_id: siteId, data_language: dataLanguage, article_scope: scope, count, rewrite_percent: rewritePercent, accept_shortage: acceptShortage === true, title });
+      const expected = Number.isInteger(expectedRewrite) && Number.isInteger(expectedNew) ? { expected_rewrite: expectedRewrite, expected_new: expectedNew } : {};
+      return await this.call('content-plans', 'create', 'POST', { site_id: siteId, data_language: dataLanguage, article_scope: scope, count, rewrite_percent: rewritePercent, accept_shortage: acceptShortage === true, title, ...expected });
     } catch (err) {
       if (err.code === 'candidate_shortage') return { shortage: true, allocation: err.body && err.body.allocation };
       throw err;

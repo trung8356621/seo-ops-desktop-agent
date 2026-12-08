@@ -72,3 +72,14 @@ test('renderRoute: typed payload first; evidence only when typed data has no dat
   const ev = renderRoute({ context: { direct_response: { message: 'prose' }, evidence: typed.context.evidence } }, SEO_OPS_OUTPUT_LABELS);
   assert.ok(ev.markdown.includes('| x |'));
 });
+
+test('site totals (biz.site.counts): every requested aggregate as facts — no list, no pagination warning', () => {
+  const { blocks } = renderTypedData({
+    schema: 'agent.typed-data.v1', capability: 'biz.site.counts', state: 'ok', datasets: [],
+    summary: { website_articles: 8213, website_category_pages: 170, unpublished_articles: 153, unpublished_in_content_projects: 105, keywords: 1200, topics: 40, keywords_with_topic: 900, keywords_without_topic: 300 },
+  }, SEO_OPS_OUTPUT_LABELS);
+  assert.equal(blocks[0].text, 'Tổng quan số lượng website');
+  assert.ok(!blocks.some((b) => b.type === 'table' || b.type === 'warning'));
+  const labels = blocks.find((b) => b.type === 'facts').items.map((f) => f.label);
+  for (const l of ['Bài viết đang đăng trên website', 'Từ khóa', 'Chủ đề', 'Bản nháp (chưa lên website, không tính vào tổng)']) assert.ok(labels.includes(l), l);
+});

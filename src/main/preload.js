@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('agent', {
   deleteConversation: (siteId, dataLanguage, provider, id) => call('conv:delete', siteId, dataLanguage, provider, id),
   send: (req) => call('chat:send', req),
   cancel: (conversationId) => call('chat:cancel', conversationId),
+  activeTurn: (conversationId) => call('chat:active', conversationId),
+  retry: (req) => call('chat:retry', req),
   resolvePermission: (provider, requestKey, allow) => call('perm:resolve', provider, requestKey, allow),
   openSeoOps: (relPath) => call('open:seoops', relPath),
   seoApiLogin: () => call('seoapi:login'),
@@ -44,6 +46,10 @@ contextBridge.exposeInMainWorld('agent', {
     approve: (id, hash) => call('plans:approve', id, hash),
     reject: (id, reason) => call('plans:reject', id, reason),
     execute: (id) => call('plans:execute', id),
+  },
+  topicGroups: {
+    status: (scope) => call('topicGroups:status', scope),
+    prepare: (scope, refresh) => call('topicGroups:prepare', scope, refresh),
   },
   plansV2: {
     list: () => call('plans2:list'),

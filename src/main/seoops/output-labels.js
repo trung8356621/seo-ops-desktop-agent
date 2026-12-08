@@ -11,6 +11,7 @@ const SEO_OPS_OUTPUT_LABELS = Object.freeze({
     incomplete: 'Danh sách chưa đầy đủ: còn bản ghi chưa được trả về.',
     moreAvailable: (next) => `Hỏi "xem tiếp" để lấy trang sau (từ vị trí ${next}).`,
     noRecords: 'không có bản ghi nào trong phạm vi website đã chọn.',
+    topicGroupsNotPrepared: 'website chưa có Topic Group (chưa chuẩn bị) — chuẩn bị ở Plans → Topic Groups.',
     references: 'Tham chiếu',
     states: {
       empty: 'Không có bản ghi phù hợp trong phạm vi đã chọn.',
@@ -42,6 +43,7 @@ const SEO_OPS_OUTPUT_LABELS = Object.freeze({
     'biz.link.orphans': 'Trang mồ côi',
     'biz.link.broken': 'Link hỏng',
     'biz.ops.data_quality': 'Chất lượng dữ liệu',
+    'biz.site.counts': 'Tổng quan số lượng website',
     'biz.ops.wp_sync': 'Đồng bộ WordPress',
     'work.stats': 'Thống kê công việc',
     'work.history': 'Lịch sử công việc',
@@ -53,6 +55,7 @@ const SEO_OPS_OUTPUT_LABELS = Object.freeze({
     content_projects: 'Content Project',
     seo_audit: 'SEO Audit',
     links: 'Liên kết',
+    topic_groups: 'Topic Groups liên quan',
   },
   types: {
     keyword: 'Từ khóa',
@@ -79,6 +82,7 @@ const SEO_OPS_OUTPUT_LABELS = Object.freeze({
     topics_read: 'Chủ đề đã đọc', eligible_keywords: 'Từ khóa đủ điều kiện', topics_without_articles: 'Chủ đề chưa có bài',
     coverage_counts: 'Độ phủ', strong: 'Mạnh', medium: 'Trung bình', weak: 'Yếu', other: 'Khác', counted: 'Đã tính', complete: 'Đầy đủ',
     source_updated_at: 'Dữ liệu cập nhật', status_counts: 'Theo trạng thái', total: 'Tổng', topics: 'Chủ đề', articles: 'Bài viết',
+    website_articles: 'Bài viết đang đăng trên website', website_category_pages: 'Trong đó: trang danh mục', unpublished_articles: 'Bản nháp (chưa lên website, không tính vào tổng)', unpublished_in_content_projects: 'Trong đó: thuộc Content Project', keywords: 'Từ khóa', keywords_with_topic: 'Từ khóa đã có chủ đề', keywords_without_topic: 'Từ khóa chưa có chủ đề', unpublished_excluded: 'Bản nháp không tính (đếm riêng)', scope: 'Phạm vi',
     items: 'Mục', projects: 'Content Project', issues: 'Vấn đề', main_issues: 'Vấn đề chính',
   },
 });

@@ -76,3 +76,63 @@ test('write-capable connection keys are refused', async () => {
   const { svc } = service(fetchImpl);
   await assert.rejects(svc.connectSeoOps(), (e) => e.kind === 'permission_denied');
 });
+
+test('P0 lifecycle: run survives renderer, snapshot while running, single terminal event, counts', async () => {
+  const { fetchImpl } = fakeSeoOps();
+  const { svc, events, dir } = service(fetchImpl);
+  await svc.connectSeoOps();
+  const conv = svc.createConversation(5, 'mock-acp');
+  const pending = svc.send({ siteId: 5, provider: 'mock-acp', conversationId: conv.id, text: 'slow question' });
+  // "Navigate away and back": the renderer only re-reads state; the run keeps executing in main.
+  await new Promise((r) => setTimeout(r, 300));
+  const snap = svc.activeTurn(conv.id);
+  assert.ok(snap, 'snapshot available while running');
+  assert.equal(snap.conversationId, conv.id);
+  assert.ok(['routing', 'provider'].includes(snap.phase));
+  const mid = svc.getConversation(5, 'mock-acp', conv.id);
+  assert.equal(mid.running, true);
+  assert.equal(mid.messages.filter((m) => m.role === 'assistant').length, 0, 'not settled as interrupted while live');
+  assert.ok(svc.listConversations(5, 'mock-acp').find((c) => c.id === conv.id).running);
+  await assert.rejects(svc.send({ siteId: 5, provider: 'mock-acp', conversationId: conv.id, text: 'again' }), (e) => e.kind === 'busy');
+  const r = await pending;
+  assert.equal(r.outcome, 'completed');
+  assert.equal(svc.activeTurn(conv.id), null);
+  const finished = events.filter((e) => e.type === 'turn.finished' && e.conversationId === conv.id);
+  assert.equal(finished.length, 1, 'exactly one terminal event');
+  assert.equal(finished[0].outcome, 'completed');
+  assert.equal(events.filter((e) => e.type === 'turn.started' && e.conversationId === conv.id).length, 1);
+  const saved = svc.getConversation(5, 'mock-acp', conv.id);
+  assert.equal(saved.running, false);
+  assert.equal(saved.activeTurn, null);
+  assert.equal(saved.messages.length, 2);
+  assert.equal(saved.messages[1].metrics.providerPrompts, 1, 'one provider invocation');
+  svc.shutdown();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('P0 lifecycle: stale running marker settles once as interrupted; retry is explicit and re-sends', async () => {
+  const { fetchImpl } = fakeSeoOps();
+  const { svc, events, dir } = service(fetchImpl);
+  await svc.connectSeoOps();
+  const conv = svc.createConversation(5, 'mock-acp');
+  // Simulate an app crash mid-run: the user message and the running marker were persisted, no answer.
+  const stored = svc.conversations.get(svc.seo.profileId, 5, conv.dataLanguage, 'mock-acp', conv.id);
+  stored.messages.push({ role: 'user', text: 'Website có bao nhiêu bài?', at: new Date().toISOString() });
+  stored.activeTurn = { startedAt: new Date(Date.now() - 5000).toISOString() };
+  svc.conversations.save(stored);
+  const first = svc.getConversation(5, 'mock-acp', conv.id);
+  assert.equal(first.running, false);
+  assert.equal(first.messages.length, 2);
+  assert.equal(first.messages[1].outcome, 'interrupted');
+  const second = svc.getConversation(5, 'mock-acp', conv.id);
+  assert.equal(second.messages.length, 2, 'settled only once; reopening never resubmits');
+  assert.equal(events.filter((e) => e.type === 'turn.started').length, 0, 'no automatic run on reopen');
+  const r = await svc.retry({ siteId: 5, provider: 'mock-acp', conversationId: conv.id });
+  assert.equal(r.outcome, 'completed');
+  const after = svc.getConversation(5, 'mock-acp', conv.id);
+  assert.equal(after.messages.length, 4);
+  assert.equal(after.messages[2].text, 'Website có bao nhiêu bài?');
+  assert.equal(events.filter((e) => e.type === 'turn.finished').length, 1);
+  svc.shutdown();
+  fs.rmSync(dir, { recursive: true, force: true });
+});

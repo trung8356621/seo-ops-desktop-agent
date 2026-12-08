@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, unwrap } from '../api';
 import { TypedBlocks } from '../output/TypedBlocks';
 import { PlanV2Detail } from './PlanV2View';
+import { TopicGroupReadiness } from './TopicGroupReadiness';
 
 const V2_STATUS = { draft: 'Chờ duyệt', partially_decided: 'Duyệt một phần', decided: 'Đã quyết định', rejected: 'Từ chối' };
 const isV2 = (pid) => typeof pid === 'string' && pid.startsWith('plan2_');
@@ -57,6 +58,7 @@ export function PlansView({ initialId, scope, onScope }) {
     <div className="plans">
       <aside className="tpl-list">
         <div className="row between"><b>Plans</b><button onClick={loadList}>↻</button></div>
+        <TopicGroupReadiness scope={scope} />
         <ul>{list.map((p) => (
           <li key={p.id} className={p.id === id ? 'active' : ''} onClick={() => (p.id === id ? load(p.id).catch((e) => setMsg(e.message)) : setId(p.id))}>
             <div>{p.title}</div>

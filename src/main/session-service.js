@@ -15,6 +15,13 @@ const OV2 = require('./core/output/output-v2');
 const { ledgerKeyOf } = require('./manager-service');
 
 const V2_MARK = /"schema"\s*:\s*"native-manager\.output\.v2"/;
+/** Post-provider steps (validation context, plan view) are bounded; provider reasoning itself has no deadline. */
+const POST_STEP_TIMEOUT_MS = 120000;
+const INTERRUPTED = { kind: 'interrupted', message: 'Lượt chạy bị gián đoạn (ứng dụng hoặc runtime đã dừng trước khi có kết quả). Bấm "Chạy lại" để gửi lại câu hỏi.' };
+function withTimeout(promise, ms, what) {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(tagged('timeout', `${what} quá ${Math.round(ms / 1000)} giây.`)), ms); })]).finally(() => clearTimeout(timer));
+}
 const issueLines = (issues, n = 12) => issues.filter((i) => i.level === 'error').slice(0, n).map((i) => `- ${i.path}: ${i.message}`).join('\n');
 
 /**
@@ -165,7 +172,32 @@ class SessionService {
   listConversations(siteId, dataLanguage, provider) {
     if (provider === undefined) { provider = dataLanguage; dataLanguage = this.defaultDataLanguage(siteId); }
     this.assertDataLanguage(siteId, dataLanguage);
-    return this.conversations.list(this.seo.profileId, siteId, dataLanguage, provider);
+    return this.conversations.list(this.seo.profileId, siteId, dataLanguage, provider).map((c) => ({ ...c, running: this.activeTurns.has(c.id) }));
+  }
+
+  /**
+   * A conversation whose persisted turn marker has no live turn in this process was interrupted (app closed,
+   * runtime crashed). It gets a terminal "interrupted" answer once, so it never shows as running forever.
+   */
+  settleInterrupted(conv) {
+    if (!conv || !conv.activeTurn || this.activeTurns.has(conv.id)) return conv;
+    conv.messages.push({ role: 'assistant', text: '', outcome: 'interrupted', error: INTERRUPTED, at: new Date().toISOString(), metrics: { totalMs: Date.now() - Date.parse(conv.activeTurn.startedAt || new Date().toISOString()), toolCalls: 0, tools: [], blocked: [] } });
+    conv.activeTurn = null;
+    this.conversations.save(conv);
+    return conv;
+  }
+
+  /** Snapshot of the running turn of a conversation (survives renderer navigation); null when idle. */
+  activeTurn(conversationId) {
+    const t = this.activeTurns.get(conversationId);
+    if (!t) return null;
+    return { conversationId, phase: t.phase || 'routing', startedAt: t.startedAt, text: t.text, tools: t.tools, blocked: t.blocked, approvals: t.approvals || [],
+      preliminary: t.preliminary || null, routing: t.routing || null, providerPrompts: t.providerPrompts || 0, notices: t.notices || [] };
+  }
+
+  setPhase(turn, phase, extra = {}) {
+    turn.phase = phase;
+    this.emit({ type: 'turn.phase', conversationId: turn.convId, phase, ...extra });
   }
 
   createConversation(siteId, dataLanguage, provider) {
@@ -177,7 +209,8 @@ class SessionService {
   getConversation(siteId, dataLanguage, provider, id) {
     if (id === undefined) { id = provider; provider = dataLanguage; dataLanguage = this.defaultDataLanguage(siteId); }
     this.assertDataLanguage(siteId, dataLanguage);
-    return this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, id);
+    const conv = this.settleInterrupted(this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, id));
+    return conv ? { ...conv, running: this.activeTurns.has(conv.id) } : conv;
   }
 
   deleteConversation(siteId, dataLanguage, provider, id) {
@@ -196,13 +229,15 @@ class SessionService {
     this.assertDataLanguage(siteId, dataLanguage);
     const prompt = String(text || '').trim();
     if (prompt === '' || prompt.length > 8000) throw tagged('unsupported', 'Prompt rỗng hoặc quá dài (tối đa 8000 ký tự).');
-    const conv = this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, conversationId);
+    const conv = this.settleInterrupted(this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, conversationId));
     if (!conv) throw tagged('unsupported', 'Hội thoại không tồn tại trong phạm vi này.');
     if (this.activeTurns.has(conv.id)) throw tagged('busy', 'Hội thoại đang chạy.');
 
     const p = this.provider(provider);
-    const turn = { convId: conv.id, siteId, dataLanguage, provider, startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null };
+    const turn = { convId: conv.id, siteId, dataLanguage, provider, startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], approvals: [], notices: [], usage: null, sessionId: null, phase: 'routing', providerPrompts: 0 };
     this.activeTurns.set(conv.id, turn);
+    this.emit({ type: 'turn.started', conversationId: conv.id, startedAt: turn.startedAt });
+    conv.activeTurn = { startedAt: new Date(turn.startedAt).toISOString() };
     conv.messages.push({ role: 'user', text: prompt, at: new Date().toISOString() });
     if (conv.messages.filter((m) => m.role === 'user').length === 1) conv.title = prompt.slice(0, 60);
     this.conversations.save(conv);
@@ -214,6 +249,7 @@ class SessionService {
       if (outcome === 'completed' && turn.providerCalled && V2_MARK.test(turn.text) && this.manager && this.manager.planV2Supported && this.manager.planV2Supported()) {
         await this.processPlanV2(conv, turn, prompt);
       }
+      if (outcome === 'completed' && turn.planV2 && turn.planV2.ok === false) outcome = 'failed_validation';
     } catch (err) {
       if (err.kind === 'cancelled' || turn.cancelRequested) {
         outcome = 'cancelled';
@@ -231,10 +267,12 @@ class SessionService {
       this.activeTurns.delete(conv.id);
     }
 
+    this.setPhase(turn, 'persisting');
     const output = this.typedOutputOf(conv, turn);
     const endedAt = Date.now();
     const fresh = this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, conv.id) || conv;
     fresh.providerSessionId = conv.providerSessionId;
+    fresh.activeTurn = null;
     fresh.messages.push({
       role: 'assistant',
       text: turn.text,
@@ -248,6 +286,7 @@ class SessionService {
         tools: turn.tools,
         blocked: turn.blocked,
         usage: turn.usage,
+        providerPrompts: turn.providerPrompts || 0,
         ...(turn.execution ? { execution: turn.execution } : {}),
         ...(turn.routing ? { routing: { ...turn.routing, providerCalled: turn.providerCalled === true, seoDataToolCalls: productDataToolCalls(turn.tools, SEO_OPS_PRODUCT), context: turn.contextFit || null } } : {}),
         ...(turn.typed ? { typed: turn.typed } : {}),
@@ -257,12 +296,25 @@ class SessionService {
         ...(turn.planV2 ? { planV2: { ok: turn.planV2.ok, planId: turn.planV2.planId || null, attempts: turn.planV2.attempts, ledger: turn.planV2.ledger || null, merged: turn.planV2.merged || false } } : {}),
       },
       ...(turn.blocks ? { blocks: turn.blocks } : {}),
+      ...(turn.preliminary && turn.providerCalled ? { preliminary: turn.preliminary } : {}),
+      ...(turn.notices && turn.notices.length ? { notices: turn.notices } : {}),
       ...(output ? { output } : {}),
       ...(turn.planV2 && turn.planV2.raw ? { planV2Raw: turn.planV2.raw } : {}),
       ...(turn.refs && turn.refs.length ? { refs: turn.refs } : {}),
     });
     this.conversations.save(fresh);
+    this.emit({ type: 'turn.finished', conversationId: conv.id, outcome, error, planId: turn.planV2 && turn.planV2.planId ? turn.planV2.planId : null });
     return { outcome, error };
+  }
+
+  /** Explicit Manager retry: re-sends the last question of the conversation (never automatic). */
+  async retry({ siteId, dataLanguage, provider, conversationId }) {
+    dataLanguage ||= this.defaultDataLanguage(siteId);
+    const conv = this.getConversation(siteId, dataLanguage, provider, conversationId);
+    if (!conv) throw tagged('unsupported', 'Hội thoại không tồn tại trong phạm vi này.');
+    const last = [...conv.messages].reverse().find((m) => m.role === 'user');
+    if (!last) throw tagged('unsupported', 'Không có câu hỏi để chạy lại.');
+    return this.send({ siteId, dataLanguage, provider, conversationId, text: last.text });
   }
 
   /**
@@ -275,6 +327,11 @@ class SessionService {
     const plan = await this.routeTurn(conv, turn, prompt, { providerAvailable });
     if (plan.escalated && turn.routing) turn.routing.escalated = plan.escalated;
     if (turn.cancelRequested) return 'cancelled';
+    if (plan.mode === 'provider' && plan.fallback && Array.isArray(plan.fallback.blocks) && plan.fallback.blocks.length) {
+      // Progressive display: authoritative SEO-OPS data already retrieved, shown before the Agent's reasoning ends.
+      turn.preliminary = validateResponse(plan.fallback.blocks).blocks;
+      this.emit({ type: 'turn.preliminary', conversationId: conv.id, blocks: turn.preliminary });
+    }
     turn.readMode = plan.readMode || null;
     turn.contextFit = plan.context || null;
     if (plan.mode === 'render' || plan.mode === 'local') return this.answerLocally(conv, turn, plan, 'answered_by_router');
@@ -287,7 +344,31 @@ class SessionService {
       }
       if (p.kind === 'local') return this.answerLocally(conv, turn, { text: NO_PROVIDER_NOTE }, 'answered_from_data');
     }
+    if (plan.mode === 'provider') await this.ensureTopicGroups(conv, turn);
     return this.sendViaAcp(conv, turn, plan);
+  }
+
+  /**
+   * Topic Group readiness before a reasoning turn (owner correction item 7): when the website has no Topic Groups,
+   * start the existing idempotent preparation (backend refuses duplicate runs; local semantic service, no paid
+   * route) and tell the Manager. Never blocks the turn on the preparation itself; failures become a notice.
+   */
+  async ensureTopicGroups(conv, turn) {
+    if (!this.manager || typeof this.manager.topicGroupStatus !== 'function' || !turn.siteId) return;
+    const note = (kind, text) => { const n = { kind, text }; turn.notices.push(n); this.emit({ type: 'turn.notice', conversationId: conv.id, notice: n }); };
+    try {
+      const scope = { siteId: turn.siteId, dataLanguage: turn.dataLanguage };
+      const st = await withTimeout(this.manager.topicGroupStatus(scope), 15000, 'Kiểm tra Topic Group');
+      if (!st || st.state === 'ready') return;
+      if (st.state === 'preparing') { note('topic_groups', 'Topic Group của website đang được chuẩn bị ở nền; kết quả nhóm có thể chưa đầy đủ trong lượt này.'); return; }
+      if (st.state === 'no_keywords') { note('topic_groups', 'Website chưa có từ khóa nên chưa có Topic Group; đề xuất theo nhóm sẽ bị giới hạn.'); return; }
+      const r = await withTimeout(this.manager.topicGroupPrepare(scope, false), 15000, 'Chuẩn bị Topic Group');
+      note('topic_groups', r && (r.result === 'queued' || r.result === 'already_running')
+        ? 'Website chưa có Topic Group: đã tự động bắt đầu chuẩn bị (chạy nền, dịch vụ ngữ nghĩa nội bộ, không tốn phí). Theo dõi tiến trình ở Plans → Topic Groups.'
+        : 'Website chưa có Topic Group.');
+    } catch (err) {
+      note('topic_groups_blocked', `Chưa chuẩn bị được Topic Group: ${err.message}`);
+    }
   }
 
   /**
@@ -321,13 +402,20 @@ class SessionService {
    */
   async processPlanV2(conv, turn, prompt) {
     const scope = { siteId: turn.siteId, dataLanguage: turn.dataLanguage, conversationId: conv.id, prompt, prepared: turn.prepared || null };
-    let ctx = await this.manager.planV2ValidationContext(scope);
+    this.setPhase(turn, 'validating');
+    let ctx;
+    try {
+      ctx = await withTimeout(this.manager.planV2ValidationContext(scope), POST_STEP_TIMEOUT_MS, 'Đọc ngữ cảnh kiểm tra Plan');
+    } catch (err) {
+      turn.planV2 = { ok: false, attempts: [], raw: [turn.text.slice(0, 200000)], blocks: [{ type: 'warning', text: `Không kiểm tra được kết quả của Agent: ${err.message} Chưa tạo Plan; bấm "Chạy lại" để thử lại.` }] };
+      return;
+    }
     const attempts = [];
     let text = turn.text;
     let v = OV2.validate(text, ctx);
     attempts.push({ ok: v.ok, issues: v.issues, raw: text.slice(0, 200000) });
     if (!v.ok && !turn.cancelRequested) {
-      this.emit({ type: 'notice', conversationId: conv.id, level: 'info', message: 'Kết quả chưa đúng hợp đồng Plan V2 — yêu cầu Agent sửa một lần.' });
+      this.setPhase(turn, 'correcting');
       const offset = turn.text.length;
       const sep = '\n\n---\n';
       turn.text += sep;
@@ -337,17 +425,19 @@ class SessionService {
         issueLines(v.issues, 20),
       ].join('\n');
       const conn = await this.runtime(turn.provider);
+      turn.providerPrompts = (turn.providerPrompts || 0) + 1;
       const stop = await conn.prompt(turn.sessionId, correction);
       if (stop !== 'cancelled' && !turn.cancelRequested) {
+        this.setPhase(turn, 'validating', { correction: true });
         text = turn.text.slice(offset + sep.length);
-        ctx = await this.manager.planV2ValidationContext(scope);
+        ctx = await withTimeout(this.manager.planV2ValidationContext(scope), POST_STEP_TIMEOUT_MS, 'Đọc ngữ cảnh kiểm tra Plan');
         v = OV2.validate(text, ctx);
         attempts.push({ ok: v.ok, issues: v.issues, raw: text.slice(0, 200000), correction: true });
       }
     }
     const ledgerStats = Object.fromEntries(Object.entries(ctx.ledger).map(([k, set]) => [k, set.size]));
     if (!v.ok) {
-      const msg = `Không tạo Plan: câu trả lời của Agent chưa đúng hợp đồng Plan V2 sau ${attempts.length} lần. Câu trả lời gốc vẫn được lưu trong hội thoại.\n${issueLines(v.issues)}`;
+      const msg = `Chưa tạo Plan: kết quả của Agent vẫn chưa hợp lệ sau ${attempts.length} lần (${v.issues.filter((i) => i.level === 'error').length} lỗi). Bấm "Chạy lại" để thử lại; chi tiết kỹ thuật được lưu trong phần chẩn đoán.`;
       turn.planV2 = { ok: false, attempts: attempts.map((a) => ({ ok: a.ok, issues: a.issues, correction: !!a.correction })), raw: attempts.map((a) => a.raw), ledger: ledgerStats,
         blocks: [{ type: 'warning', text: msg }] };
       return;
@@ -357,6 +447,7 @@ class SessionService {
       return;
     }
     const warnings = v.issues.filter((i) => i.level === 'warning');
+    this.setPhase(turn, 'saving_plan');
     const created = this.manager.createPlanV2(v.envelope, { ctx, conversationId: conv.id, provider: turn.provider, attempts, warnings, continuePlanId: conv.planV2Continue || null });
     if (!created.record) {
       turn.planV2 = { ok: false, attempts: attempts.length, blocks: [{ type: 'warning', text: `Không gộp được lô tiếp theo vào Plan: \n${issueLines(created.issues)}` }] };
@@ -365,7 +456,7 @@ class SessionService {
     conv.planV2Continue = null;
     const rec = created.record;
     let view = null;
-    try { view = await this.manager.planV2(rec.id, { refresh: true }); } catch { view = null; }
+    try { view = await withTimeout(this.manager.planV2(rec.id, { refresh: true }), POST_STEP_TIMEOUT_MS, 'Tải dữ liệu Plan'); } catch { view = null; }
     const groups = (view && view.view ? view.view.groups : rec.plan.groups).map((g) => ({ id: g.id, title: g.title, action: g.action, items: g.items.length, coverage: g.coverage ? g.coverage.text : null, next: g.coverage ? g.coverage.next : null }));
     turn.planV2 = { ok: true, planId: rec.id, merged: created.merged, attempts: attempts.length, ledger: ledgerStats, warnings: warnings.length,
       blocks: [{ type: 'plan_v2', plan_ref: rec.id, title: rec.plan.title, summary: v.envelope.summary, revision: rec.revision, batches: rec.batches, merged: created.merged, groups, attempts: attempts.length }] };
@@ -474,6 +565,8 @@ ${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.data
       }
     }
     turn.promptBytes = Buffer.byteLength(promptText, 'utf8');
+    this.setPhase(turn, 'provider');
+    turn.providerPrompts = (turn.providerPrompts || 0) + 1;
     const stop = await conn.prompt(turn.sessionId, promptText);
     return stop === 'cancelled' || turn.cancelRequested ? 'cancelled' : 'completed';
   }
@@ -481,6 +574,7 @@ ${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.data
   /** Calls seo.intent_route once for this turn and records the routing trace. */
   async routeTurn(conv, turn, prompt, { providerAvailable = false } = {}) {
     const started = Date.now();
+    this.setPhase(turn, 'routing');
     let route = null;
     let error = null;
     try {
@@ -524,6 +618,7 @@ ${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.data
   }
 
   resolvePermission(provider, requestKey, allow) {
+    for (const t of this.activeTurns.values()) if (t.approvals) t.approvals = t.approvals.filter((a) => a.requestKey !== requestKey);
     const rt = this.runtimes.get(provider);
     return rt ? rt.conn.resolvePermission(requestKey, allow === true) : false;
   }
@@ -547,6 +642,8 @@ ${await this.manager.agentContext({ siteId: turn.siteId, dataLanguage: turn.data
         turn.blocked.push({ id: event.toolCallId || null, name: toolName(event.tool, event.title), title: event.title, by: event.by, ...(event.reason ? { reason: event.reason, reasonText: event.reasonText || null } : {}), ...(event.request ? { request: event.request } : {}) });
       } else if (event.type === 'usage.updated') {
         turn.usage = { used: event.used, size: event.size, cost: event.cost };
+      } else if (event.type === 'approval.required') {
+        turn.approvals.push(event);
       } else if (event.type === 'run.failed') {
         turn.failedEmitted = true;
       }
