@@ -73,7 +73,7 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
             for (const [k, path] of Object.entries(fields)) { const v = pick(d.data, path); row[k] = typeof v === 'number' ? v : (v === undefined ? row[k] : Number(v) || 0); }
           } catch (err) { row.errors.push(`${resource}: ${err.message}`); }
         };
-        await grab('articles', { articles: ['summary', 'total'], published: ['summary', 'status_counts', 'published'], draft: ['summary', 'status_counts', 'draft'] });
+        await grab('articles', { articles: ['summary', 'total'], published: ['summary', 'status_counts', 'published'], draft: ['summary', 'unpublished_excluded'] });
         await grab('keyword_inventory', { keywords: ['summary', 'keyword_total'] });
         await grab('keywords', { topics: ['summary', 'topic_count'] });
         return row;

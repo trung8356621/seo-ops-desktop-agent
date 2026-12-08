@@ -36,7 +36,7 @@ const BINDINGS = [
   // Per website + data language (seo.data_read)
   { id: 'articles.total', label: 'Tổng bài viết', kind: 'scalar', scope: 'resource', source: { via: 'data_read', resource: 'articles', path: ['summary', 'total'] } },
   { id: 'articles.published', label: 'Bài đã đăng', kind: 'scalar', scope: 'resource', source: { via: 'data_read', resource: 'articles', path: ['summary', 'status_counts', 'published'] } },
-  { id: 'articles.draft', label: 'Bài nháp', kind: 'scalar', scope: 'resource', source: { via: 'data_read', resource: 'articles', path: ['summary', 'status_counts', 'draft'] } },
+  { id: 'articles.draft', label: 'Chưa đăng (không tính vào website)', kind: 'scalar', scope: 'resource', source: { via: 'data_read', resource: 'articles', path: ['summary', 'unpublished_excluded'] } },
   { id: 'articles.status_distribution', label: 'Phân bố trạng thái bài viết', kind: 'distribution', scope: 'resource', source: { via: 'data_read', resource: 'articles', path: ['summary', 'status_counts'] } },
   { id: 'articles.recent', label: 'Bài viết (cập nhật cũ nhất trước)', kind: 'records', scope: 'resource', columns: ARTICLE_COLUMNS, source: { via: 'data_read', resource: 'articles', list: 'articles', args: { limit: 25 } } },
   { id: 'keywords.total', label: 'Tổng từ khóa', kind: 'scalar', scope: 'resource', source: { via: 'data_read', resource: 'keyword_inventory', path: ['summary', 'keyword_total'] } },

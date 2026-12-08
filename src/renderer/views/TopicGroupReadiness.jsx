@@ -8,6 +8,11 @@ const STATE_TEXT = {
   failed: 'Lần chuẩn bị trước bị lỗi',
   no_keywords: 'Chưa có từ khóa',
 };
+const RUN_ERROR = {
+  'dataset changed before finalize': 'từ khóa của website thay đổi trong lúc phân nhóm (có từ khóa mới được thêm), nên kết quả không được ghi để tránh lệch dữ liệu. Thử lại khi website ít thay đổi từ khóa.',
+  'semantic service unreachable': 'không kết nối được dịch vụ ngữ nghĩa nội bộ.',
+  'no eligible keywords': 'không có từ khóa đủ điều kiện để phân nhóm.',
+};
 const fmt = (n) => (n == null ? '—' : Number(n).toLocaleString('vi-VN'));
 
 /**
@@ -50,7 +55,7 @@ export function TopicGroupReadiness({ scope }) {
         <div className="muted small">
           {fmt(st.groups)} nhóm{st.manual_or_locked_groups ? ` (${fmt(st.manual_or_locked_groups)} thủ công/khóa — được giữ nguyên)` : ''} · {fmt(st.keywords)} từ khóa · ngôn ngữ {st.data_language}
           {st.state === 'preparing' && run && <div>Tiến trình: {run.phase}{run.member_count ? ` · ${fmt(run.member_count)} từ khóa đã xếp nhóm` : ''}{run.worker_late ? ' · worker đang chậm' : ''}</div>}
-          {st.state === 'failed' && run && run.error && <div>Lỗi: {run.error}</div>}
+          {st.state === 'failed' && run && run.error && <div>Lỗi: {RUN_ERROR[run.error] || run.error}</div>}
         </div>
       )}
       {st && ['not_prepared', 'failed'].includes(st.state) && (

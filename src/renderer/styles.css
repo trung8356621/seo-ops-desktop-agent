@@ -143,12 +143,12 @@ table.dt tr.active-row td { background: var(--brand-soft); }
 .chart-empty { color: var(--muted); font-size: 12px; padding: 20px; text-align: center; }
 
 /* Agent */
-.agent { display: grid; grid-template-columns: 250px 1fr; gap: 14px; height: calc(100vh - 110px); }
+.agent { display: grid; grid-template-columns: 250px 1fr; grid-template-rows: minmax(0, 1fr); gap: 14px; height: calc(100vh - 110px); }
 .agent-side { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px; overflow: auto; }
 .convs { list-style: none; margin: 6px 0 0; padding: 0; }
 .convs li { padding: 6px 8px; border-radius: 7px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
 .convs li:hover { background: #f3f5fb; } .convs li.active { background: var(--brand-soft); }
-.chat { display: flex; flex-direction: column; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.chat { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
 .chat-head { padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .messages { flex: 1; min-height: 0; overflow-anchor: none; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
 .messages-wrap { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }

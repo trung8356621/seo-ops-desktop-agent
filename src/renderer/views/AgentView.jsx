@@ -86,13 +86,18 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
     if (!el) return;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
     stickRef.current = near;
-    if (near) setShowJump(false);
+    setShowJump(!near);
     if (convRef.current) UI.scroll.set(convRef.current.id, el.scrollTop);
   };
   useLayoutEffect(() => {
     const el = boxRef.current;
     if (!el) return;
-    if (restoreRef.current != null) { el.scrollTop = restoreRef.current; restoreRef.current = null; return; }
+    if (restoreRef.current != null) {
+      el.scrollTop = restoreRef.current; restoreRef.current = null;
+      const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      stickRef.current = near; setShowJump(!near);
+      return;
+    }
     if (stickRef.current) el.scrollTop = el.scrollHeight;
     else setShowJump(true);
   }, [conv, live]);
@@ -275,7 +280,7 @@ function Message({ m, onOpenPlan, onRetry }) {
           {onRetry && <button className="small" onClick={onRetry} data-retry>Chạy lại</button>}
           {m.metrics && m.metrics.totalMs != null && <span>{m.metrics.ttftMs != null ? `TTFT ${(m.metrics.ttftMs / 1000).toFixed(1)}s · ` : ''}Tổng {(m.metrics.totalMs / 1000).toFixed(1)}s · {m.metrics.toolCalls} tool{m.metrics.blocked && m.metrics.blocked.length ? ` · chặn ${m.metrics.blocked.length}` : ''}{m.metrics.providerPrompts ? ` · ${m.metrics.providerPrompts} lần gọi provider` : ''}</span>}
           {m.metrics && m.metrics.readMode && <span className="tag warn">Chế độ đọc · chưa áp dụng thay đổi</span>}
-          {m.metrics && m.metrics.routing && <span className="tag route" title={m.metrics.routing.skill || ''}>route: {[m.metrics.routing.capability || m.metrics.routing.outcome, POLICY_TEXT[m.metrics.routing.policy] || m.metrics.routing.policy].filter(Boolean).join(' · ')}</span>}
+          {m.metrics && m.metrics.routing && <span className="tag route" title={m.metrics.routing.skill || ''}>route: {[m.metrics.routing.capability || m.metrics.routing.outcome, POLICY_TEXT[m.metrics.routing.providerCalled === false ? 'answer_from_routing' : m.metrics.routing.policy] || m.metrics.routing.policy].filter(Boolean).join(' · ')}</span>}
         </div>
       )}
     </div>

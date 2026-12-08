@@ -17,7 +17,7 @@ const DEFAULT_TEMPLATES = [
         { id: 'sites', label: 'Website', binding: 'account.sites' },
         { id: 'articles', label: 'Bài viết', binding: 'account.articles.total' },
         { id: 'published', label: 'Đã đăng', binding: 'account.articles.published' },
-        { id: 'draft', label: 'Nháp', binding: 'account.articles.draft' },
+        { id: 'draft', label: 'Chưa đăng (ngoài website)', binding: 'account.articles.draft' },
         { id: 'keywords', label: 'Từ khóa', binding: 'account.keywords.total' },
         { id: 'topics', label: 'Chủ đề', binding: 'account.topics.total' },
         { id: 'published_rate', label: 'Tỷ lệ đã đăng', compute: { op: 'percent', args: ['published', 'articles'] }, format: 'percent' },
@@ -40,7 +40,7 @@ const DEFAULT_TEMPLATES = [
       { id: 'content', type: 'metric', title: 'Nội dung', fields: [
         { id: 'articles', label: 'Bài viết', binding: 'articles.total' },
         { id: 'published', label: 'Đã đăng', binding: 'articles.published' },
-        { id: 'draft', label: 'Nháp', binding: 'articles.draft' },
+        { id: 'draft', label: 'Chưa đăng (ngoài website)', binding: 'articles.draft' },
         { id: 'keywords', label: 'Từ khóa', binding: 'keywords.total' },
         { id: 'topics', label: 'Chủ đề', binding: 'topics.total' },
         { id: 'projects', label: 'Content Project', binding: 'content_projects.total' },
@@ -60,7 +60,7 @@ const DEFAULT_TEMPLATES = [
       { id: 'summary', type: 'metric', title: 'Tóm tắt bài viết', fields: [
         { id: 'total', label: 'Tổng bài viết', binding: 'articles.total' },
         { id: 'published', label: 'Đã đăng', binding: 'articles.published' },
-        { id: 'draft', label: 'Nháp', binding: 'articles.draft' },
+        { id: 'draft', label: 'Chưa đăng (ngoài website)', binding: 'articles.draft' },
         { id: 'published_rate', label: 'Tỷ lệ đã đăng', compute: { op: 'percent', args: ['published', 'total'] }, format: 'percent' },
       ] },
       { id: 'status', type: 'chart', title: 'Trạng thái', chart: 'pie', binding: 'articles.status_distribution', series_name: 'Bài viết' },
