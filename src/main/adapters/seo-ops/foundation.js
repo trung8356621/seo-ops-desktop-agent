@@ -108,6 +108,9 @@ class Foundation {
   }
 
   overview(siteId) { return this.call('overview', 'GET', { site_id: siteId, topic_limit: 300 }); }
+  siteContext(siteId) { return this.call('site-context', 'GET', { site_id: siteId }); }
+  synthesize(siteId, runRef) { return this.call('synthesize', 'POST', { site_id: siteId, run_ref: runRef }); }
+  topicProposals(siteId, runRef) { return this.call('topic-proposals', 'GET', { site_id: siteId, run_ref: runRef }); }
   review(siteId, runRef, filter = {}) { return this.call('review', 'GET', { site_id: siteId, run_ref: runRef, ...filter }); }
   scope(siteId, dataLanguage) { return this.call('scope', 'GET', { site_id: siteId, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) }); }
   remediation(siteId, dataLanguage, page = 1, linksPage = 1) {
@@ -189,34 +192,61 @@ class Foundation {
     return this.runnerState(siteId);
   }
 
+  /** Official site context from overview or optional dedicated endpoint (404 → null). */
+  async loadSiteContext(siteId, overview) {
+    if (overview && overview.site_context) return overview.site_context;
+    try { return await this.siteContext(siteId); } catch (err) {
+      if (err.kind === 'capability_required' || err.status === 404) return null;
+      throw err;
+    }
+  }
+
   async loop(siteId, dataLanguage, provider, runRef, ctl) {
     const status = await this.status(siteId, { fresh: true });
+  // 1) Load overview + official site context (RC2: context phase before survey; no pre-survey strategy draft).
+    this.saveCheckpoint(siteId, { phase: 'context' });
     const overview = await this.overview(siteId);
-    let strat = await this.strategy(siteId);
-    // 1) Master Strategy draft from the website overview (Manager approves it in Master Strategy).
-    if (!strat.active && !strat.draft) {
-      this.saveCheckpoint(siteId, { phase: 'strategy' });
-      await this.draftStrategy({ siteId, dataLanguage, provider, overview });
-      strat = await this.strategy(siteId);
-    }
+    const siteContext = await this.loadSiteContext(siteId, overview);
+    this.saveCheckpoint(siteId, {
+      phase: 'context',
+      analysis_orientation: 'Định hướng sơ bộ — chờ tổng hợp sau khảo sát',
+      methodology_version: overview.methodology_version ?? status.methodology_version ?? null,
+    });
+    const strat = await this.strategy(siteId);
     const s = strat.draft || strat.active;
     const directions = s ? s.body.directions.filter((d) => d.status === 'active').map((d) => ({ id: d.id, name: d.name, goal: d.goal })) : [];
     const topics = (overview.topics || []).map((t) => ({ ref: t.ref, name: t.name }));
-    // 2) Survey every keyword in batches; each batch is checkpointed by the server ledger + this record.
+    // 2) Survey every keyword in batches.
     this.saveCheckpoint(siteId, { phase: 'survey', inventoryTotal: status.coverage ? status.coverage.inventory_total : overview.inventory_total });
     let batches = (this.checkpoint(siteId) || {}).batches || 0;
     for (;;) {
       if (ctl.stop) { this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey' }); return; }
       const b = await this.call('batch', 'POST', { site_id: siteId, run_ref: runRef, size: BATCH_SIZE });
       if (!b.items || b.items.length === 0) {
-        this.saveCheckpoint(siteId, { status: b.done ? 'done' : 'paused', phase: b.done ? 'review' : 'survey', coverage: b.coverage });
-        return;
+        if (!b.done) {
+          this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', coverage: b.coverage });
+          return;
+        }
+        break;
       }
-      const proposals = await this.classify({ siteId, dataLanguage, provider, items: b.items, directions, topics, strategy: s, batchNo: b.batch_no });
+      const proposals = await this.classify({ siteId, dataLanguage, provider, items: b.items, directions, topics, strategy: s, siteContext, overview, batchNo: b.batch_no });
       const res = await this.call('propose', 'POST', { site_id: siteId, run_ref: runRef, items: proposals.items, meta: { provider, skill: 'foundation.survey.v1' } });
       batches += 1;
       this.saveCheckpoint(siteId, { batches, lastBatch: b.batch_no, coverage: res.coverage, lastCounts: res.counts, error: null });
     }
+    // 3) Synthesize survey evidence, then draft Master Strategy (never before survey; never auto-activate).
+    this.saveCheckpoint(siteId, { phase: 'synthesize' });
+    let synthesis = null;
+    try { synthesis = await this.synthesize(siteId, runRef); } catch (err) {
+      if (err.kind !== 'capability_required' && err.status !== 404) throw err;
+    }
+    const stratAfter = await this.strategy(siteId);
+    if (!stratAfter.active) {
+      this.saveCheckpoint(siteId, { phase: 'strategy' });
+      await this.draftStrategy({ siteId, dataLanguage, provider, overview, siteContext, synthesis });
+    }
+    const cov = (await this.status(siteId, { fresh: true })).coverage;
+    this.saveCheckpoint(siteId, { status: 'done', phase: 'review', coverage: cov });
   }
 
   async withRetry(fn) {
@@ -227,25 +257,52 @@ class Foundation {
     throw lastErr;
   }
 
-  async classify({ siteId, dataLanguage, provider, items, directions, topics, strategy, batchNo }) {
+  siteContextForClassify(siteContext) {
+    if (!siteContext) return null;
+    const pick = (arr, n) => (Array.isArray(arr) ? arr.slice(0, n) : []);
+    return {
+      website_type: siteContext.website_type,
+      company: siteContext.company,
+      short_description: siteContext.short_description,
+      important_pages: pick(siteContext.important_pages, 12),
+      domain_link_list: pick(siteContext.domain_link_list, 12),
+    };
+  }
+
+  mapKeywordForClassify(k) {
+    const focus = k.focus_article ? { ref: k.focus_article.ref, title: k.focus_article.title } : null;
+    const page = k.page ? { type: k.page.type, title: k.page.title, url: k.page.url } : (k.page_type || k.target_url ? { type: k.page_type, title: k.page_title, url: k.target_url } : null);
+    return {
+      ref: k.ref, phrase: k.phrase, type: k.type, topic: k.topic, keyword_group: k.keyword_group, quality_codes: k.quality_codes,
+      roles: k.roles, focus_targets: k.focus_targets, anchor_usage: k.anchor_usage, target_url: k.target_url, link_policy_source: k.link_policy_source,
+      page, focus_article: focus,
+    };
+  }
+
+  async classify({ siteId, dataLanguage, provider, items, directions, topics, strategy, siteContext, overview, batchNo }) {
+    const sc = this.siteContextForClassify(siteContext || (overview && overview.site_context));
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
       batch_no: batchNo,
+      site_context: sc,
       strategy: strategy ? { business_profile: strategy.body.business_profile, focus: strategy.body.focus, content_scope: strategy.body.content_scope, restrictions: strategy.body.restrictions, core_topics: strategy.body.core_topics } : null,
       directions,
       topics,
       quality_codes: QUALITY_CODES,
-      keywords: items.map((k) => ({ ref: k.ref, phrase: k.phrase, type: k.type, topic: k.topic, keyword_group: k.keyword_group, quality_codes: k.quality_codes, focus_article: k.focus_article ? { ref: k.focus_article.ref, title: k.focus_article.title } : null })),
-      output_template: '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1 (only when the keyword should move/join an EXISTING topic from `topics`)","new_topic":"(name, only if no existing topic fits)","semantic_tags":[""],"quality_tags":["CODE"],"directions":["dir_..."],"relevance":"core|support|peripheral|off_strategy","confidence":0.0}]}',
+      keywords: items.map((k) => this.mapKeywordForClassify(k)),
+      output_template: '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1 (only when the keyword should move/join an EXISTING topic from `topics`)","new_topic":"(name, only if no existing topic fits AND not duplicating important page / existing topic names)","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support|peripheral|off_strategy","confidence":0.0}]}',
     };
     const rules = [
       'Return exactly one item per keyword ref in `keywords`; never add, drop or swap refs. Judge EACH keyword on its own phrase and data; never generalise from a few samples to the rest of the batch.',
-      'decision "quarantine" only for keywords that cannot be a growth target of this website: junk/malformed text, CTA or generic anchors, sentences, encoding errors, or clearly outside the business (off_strategy). When in doubt, keep.',
+      'When `site_context` is present, it wins over inferring industry or business from topic names alone. Do not judge industry from anchor density or anchor-only keywords.',
+      'Keywords tied to important_pages, product category pages, or focus_targets are usually core or support — not peripheral merely because the topic label is missing.',
+      'decision "quarantine" only for keywords that cannot be a growth target: junk/malformed text, CTA or generic anchors, sentences, encoding errors, or clearly outside the business (off_strategy). When in doubt, keep.',
       'A keyword whose current topic is right keeps it: leave topic_ref empty. Use topic_ref only with a ref from `topics`; never invent topic refs.',
+      'new_topic only when no existing topic fits AND the name does not duplicate an important page title or an existing topic name.',
       'quality_tags only from the codes in `quality_codes`; keep the codes the system already detected when they are right.',
-      'directions only with ids from `directions` (empty list when none fits). semantic_tags are 1–4 short labels of search intent/attribute (e.g. "giá", "mua sỉ", "chất liệu").',
-      'reason: one short sentence in Vietnamese naming the evidence (phrase, topic, focus article). confidence 0..1.',
+      'semantic_tags: 1–4 short intent/attribute labels (propose freely). Always leave directions as an empty array — do not assign growth directions per keyword.',
+      'reason: one short sentence in Vietnamese naming the evidence (phrase, topic, focus article, role). confidence 0..1.',
     ];
     return this.withRetry(async () => {
       const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.survey', title: `Keyword Foundation · lô ${batchNo}`, prompt: taskPrompt('foundation.survey', payload, rules) });
@@ -257,27 +314,44 @@ class Foundation {
     });
   }
 
-  /** Master Strategy draft from the overview (saved as draft; never activated without the Manager). */
-  async draftStrategy({ siteId, dataLanguage, provider, overview, note = '' }) {
+  officialProfileFromContext(siteContext) {
+    if (!siteContext) return {};
+    const body = {};
+    if (siteContext.company && siteContext.short_description) body.business_profile = `${siteContext.company}. ${siteContext.short_description}`.trim();
+    else if (siteContext.company) body.business_profile = String(siteContext.company);
+    else if (siteContext.short_description) body.business_profile = String(siteContext.short_description);
+    if (siteContext.industry) body.industry = String(siteContext.industry);
+    if (siteContext.products_services) body.products_services = String(siteContext.products_services);
+    return body;
+  }
+
+  /** Master Strategy draft after survey + synthesis (saved as draft; never activated without the Manager). */
+  async draftStrategy({ siteId, dataLanguage, provider, overview, siteContext = null, synthesis = null, note = '' }) {
+    const sc = siteContext || overview.site_context || null;
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
-      overview: { inventory_total: overview.inventory_total, keywords_in_topic: overview.keywords_in_topic, topics_total: overview.topics_total, topics: (overview.topics || []).slice(0, 150), quality: overview.quality, quarantine: overview.quarantine },
+      site_context: sc,
+      synthesis: synthesis || null,
+      overview: { inventory_total: overview.inventory_total, keywords_in_topic: overview.keywords_in_topic, topics_total: overview.topics_total, topics: (overview.topics || []).slice(0, 150), quality: overview.quality, quarantine: overview.quarantine, role_breakdown: overview.role_breakdown },
       manager_note: note || null,
       output_template: '{"business_profile":"","industry":"","products_services":"","audiences":"","goals":"","focus":"","content_scope":"","restrictions":"","core_topics":[""],"support_topics":[""],"directions":[{"name":"","goal":"","audience":"","content_scope":"","limits":"","keywords_hint":[""],"focus":""}],"foundation_summary":""}',
     };
     const rules = [
-      'Describe the business only from the evidence in `overview` (topic names, keyword counts). Unknown facts stay empty; never invent products, prices or volumes.',
+      'Inherit company, industry, products_services and website positioning from `site_context` when present. Do NOT regenerate company or industry primarily from keyword or topic names.',
+      'Author goals, directions, core_topics, support_topics, restrictions and foundation_summary from survey evidence (`synthesis` summary and overview topics/quality). Unknown facts stay empty; never invent products, prices or volumes.',
       'Propose as many growth Directions as the evidence supports (no fixed number); each Direction is a distinct growth line, not a topic copy.',
-      'core_topics / support_topics use topic names from overview.topics. Write in Vietnamese.',
+      'core_topics / support_topics prefer topic names from overview.topics that survey evidence supports. Write in Vietnamese.',
     ];
-    const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.strategy', title: 'Master Strategy · bản nháp', prompt: taskPrompt('foundation.strategy', payload, rules) }));
+    const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.strategy', title: 'Master Strategy · bản nháp sau khảo sát', prompt: taskPrompt('foundation.strategy', payload, rules) }));
     const p = parseTaskResult(out.text);
-    const body = {};
-    for (const f of ['business_profile', 'industry', 'products_services', 'audiences', 'goals', 'focus', 'content_scope', 'restrictions', 'foundation_summary']) if (typeof p[f] === 'string') body[f] = p[f];
+    const body = { ...this.officialProfileFromContext(sc) };
+    for (const f of ['business_profile', 'industry', 'products_services', 'audiences', 'goals', 'focus', 'content_scope', 'restrictions', 'foundation_summary']) if (typeof p[f] === 'string' && p[f].trim()) body[f] = p[f];
     for (const f of ['core_topics', 'support_topics']) if (Array.isArray(p[f])) body[f] = p[f].map(String);
     body.directions = (Array.isArray(p.directions) ? p.directions : []).filter((d) => d && d.name).map((d) => ({ ...d, origin: 'initialization', status: 'active' }));
-    return this.strategySave(siteId, { body, changeNote: 'Bản nháp do Agent tạo từ tổng quan website', provenance: { source: 'agent_initialization', provider, note: `task foundation.strategy · conversation ${out.conversationId}` } });
+    if (synthesis && synthesis.foundation_summary && !body.foundation_summary) body.foundation_summary = String(synthesis.foundation_summary);
+    const changeNote = synthesis ? 'Bản nháp sau khảo sát và tổng hợp bằng chứng từ khóa' : 'Bản nháp do Agent tạo sau khảo sát';
+    return this.strategySave(siteId, { body, changeNote, provenance: { source: 'agent_post_survey_rc2', provider, note: `task foundation.strategy · conversation ${out.conversationId}` } });
   }
 
   /**

@@ -78,7 +78,8 @@ function fakeBackend({ keywords = 120, withStrategy = true } = {}) {
     switch (action) {
       case 'status': return { state: 'surveying', gate: true, unlocked: false, coverage: cov(), strategy: { active_version: state.strategy && state.strategy.status === 'active' ? 1 : null } };
       case 'start': state.started++; return { run_ref: 'fnd_run000001' };
-      case 'overview': return { inventory_total: keywords, topics: [{ ref: 'topic:1', name: 'Balo' }] };
+      case 'overview': return { inventory_total: keywords, topics: [{ ref: 'topic:1', name: 'Balo' }], site_context: { company: 'Shop balo', website_type: 'ecommerce', short_description: 'Bán balo' }, methodology_version: 'v0.6-rc2' };
+      case 'synthesize': return { summary: 'Tổng hợp khảo sát', foundation_summary: 'Bằng chứng từ khóa' };
       case 'strategy': return { active: state.strategy && state.strategy.status === 'active' ? state.strategy : null, draft: state.strategy && state.strategy.status === 'draft' ? state.strategy : null, history: [] };
       case 'strategy-save': state.saved.push(data); state.strategy = { version: 1, status: 'draft', body: { ...data.body, directions: data.body.directions.map((d, i) => ({ id: `dir_new00${i}`, ...d })) } }; return { draft: state.strategy };
       case 'batch': {
@@ -105,7 +106,7 @@ function fakeTasks({ failFirst = 0 } = {}) {
     if (fails > 0) { fails--; throw Object.assign(new Error('provider hiccup'), { kind: 'provider_error' }); }
     const payload = JSON.parse(req.prompt.split('\n').find((l) => l.startsWith('{')));
     if (req.kind === 'foundation.strategy') return { conversationId: 'c-s', text: '```manager-task\n{"business_profile":"Shop balo","directions":[{"name":"Mua sỉ","goal":"B2B"},{"name":"Du lịch","goal":"B2C"}]}\n```' };
-    const items = payload.keywords.map((k, i) => ({ ref: k.ref, decision: i % 10 === 0 ? 'quarantine' : 'keep', reason: 'r', directions: ['dir_aaaaaa'] }));
+    const items = payload.keywords.map((k, i) => ({ ref: k.ref, decision: i % 10 === 0 ? 'quarantine' : 'keep', reason: 'r', directions: [] }));
     items.push({ ref: 'keyword:99999', decision: 'quarantine' });
     return { conversationId: `c-${calls.length}`, text: `\`\`\`manager-task\n${JSON.stringify({ items })}\n\`\`\`` };
   };
@@ -133,17 +134,40 @@ test('WP1: runner surveys every keyword per batch, drops invented refs, checkpoi
   assert.ok(events.some((e) => e.type === 'foundation.progress'));
 });
 
-test('WP1: no strategy yet → Agent drafts one (saved as draft, never activated) before the survey', async () => {
+test('RC2: no active strategy → Agent drafts after survey + synthesize, not before', async () => {
   const be = fakeBackend({ keywords: 10, withStrategy: false });
   const tasks = fakeTasks();
   const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
   const f = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => store });
   await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
   await wait(() => f.runnerState(5).status === 'done');
+  const surveyIdx = tasks.calls.findIndex((c) => c.kind === 'foundation.survey');
+  const stratIdx = tasks.calls.findIndex((c) => c.kind === 'foundation.strategy');
+  assert.ok(surveyIdx >= 0 && stratIdx > surveyIdx, 'survey runs before strategy draft');
   assert.equal(be.state.saved.length, 1);
   assert.equal(be.state.saved[0].body.directions.length, 2, 'directions are not a fixed number');
   assert.ok(be.state.saved[0].body.directions.every((d) => d.origin === 'initialization'));
+  assert.equal(be.state.saved[0].provenance.source, 'agent_post_survey_rc2');
   assert.equal(be.state.strategy.status, 'draft');
+  assert.equal(f.runnerState(5).phase, 'review');
+});
+
+test('RC2: classify prompt carries site_context and omits per-keyword directions', async () => {
+  let captured = null;
+  const runTask = async (req) => {
+    captured = req.prompt;
+    return { conversationId: 'c', text: '```manager-task\n{"items":[{"ref":"keyword:1","decision":"keep","directions":[]}]}\n```' };
+  };
+  const store = { load: () => null, save: () => {}, ids: () => [] };
+  const f = new Foundation({ call: async () => ({}), runTask, store: () => store });
+  await f.classify({
+    siteId: 1, dataLanguage: 'vi', provider: 'mock', batchNo: 1, directions: [], topics: [], strategy: null,
+    siteContext: { company: 'ACME', website_type: 'corporate', short_description: 'd', important_pages: [{ title: 'Giới thiệu' }] },
+    items: [{ ref: 'keyword:1', phrase: 'balo', roles: ['focus'], target_url: 'https://x.test/gioi-thieu' }],
+  });
+  assert.match(captured, /site_context/);
+  assert.match(captured, /"directions":\[\]/);
+  assert.match(captured, /leave directions as an empty array/i);
 });
 
 test('WP1: pause stops after the current batch; restart recovery marks interrupted; resume continues from the ledger', async () => {

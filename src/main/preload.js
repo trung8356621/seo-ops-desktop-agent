@@ -103,6 +103,7 @@ contextBridge.exposeInMainWorld('agent', {
     run: (req) => call('fnd:run', req),
     pause: (siteId) => call('fnd:pause', siteId),
     overview: (siteId) => call('fnd:overview', siteId),
+    topicProposals: (siteId, runRef) => call('fnd:topicProposals', siteId, runRef),
     review: (siteId, runRef, filter) => call('fnd:review', siteId, runRef, filter),
     decide: (siteId, runRef, sel, approve) => call('fnd:decide', siteId, runRef, sel, approve),
     apply: (siteId, runRef) => call('fnd:apply', siteId, runRef),

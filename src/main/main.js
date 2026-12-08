@@ -297,7 +297,8 @@ app.whenReady().then(() => {
   handle('fnd:run', (r) => F().run({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), restart: !!(r && r.restart === true) }).then(after(int(r.siteId))));
   handle('fnd:pause', (siteId) => F().pause(int(siteId)));
   handle('fnd:overview', (siteId) => F().overview(int(siteId)));
-  const CATS = ['quarantine', 'topic', 'new_topic', 'tags', 'directions', 'keep'];
+  handle('fnd:topicProposals', (siteId, runRef) => F().topicProposals(int(siteId), runRefArg(runRef)));
+  const CATS = ['quarantine', 'topic', 'new_topic'];
   const STATES = ['retrieved', 'evaluated', 'proposed', 'approved', 'rejected', 'applied', 'stale', 'failed'];
   handle('fnd:review', (siteId, runRef, f) => F().review(int(siteId), runRefArg(runRef), {
     page: f && f.page ? int(f.page) : 1, per_page: 50,
@@ -325,7 +326,13 @@ app.whenReady().then(() => {
   handle('fnd:redraftStrategy', async (r) => {
     const siteId = int(r && r.siteId);
     const overview = await F().overview(siteId);
-    return F().draftStrategy({ siteId, dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), overview, note: r && r.note ? str(r.note, 1000) : '' }).then(after(siteId));
+    const siteContext = await F().loadSiteContext(siteId, overview);
+    let synthesis = null;
+    const runRef = r && r.runRef ? str(r.runRef, 40) : null;
+    if (runRef && /^fnd_[a-z0-9]{6,32}$/.test(runRef)) {
+      try { synthesis = await F().synthesize(siteId, runRef); } catch { /* optional */ }
+    }
+    return F().draftStrategy({ siteId, dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), overview, siteContext, synthesis, note: r && r.note ? str(r.note, 1000) : '' }).then(after(siteId));
   });
   handle('fnd:linkPreview', (siteId, linkId, runRef) => F().linkPreview(int(siteId), int(linkId), runRef ? str(runRef, 40) : null));
   handle('fnd:linkApply', (siteId, req) => F().linkApply(int(siteId), {
