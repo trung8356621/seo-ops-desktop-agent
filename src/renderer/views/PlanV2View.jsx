@@ -71,6 +71,12 @@ const EFFECT_LABEL = {
 const membershipText = (m) => (!m ? '' : [m.locked ? '🔒 khóa' : null, m.source === 'manual' ? 'thủ công' : null].filter(Boolean).join(', '));
 const effectList = (obj) => Object.entries(obj || {}).map(([k, v]) => `${EFFECT_LABEL[k] || k.replace(/_/g, ' ')}${typeof v === 'number' ? ` (${v})` : ''}`).join(', ');
 
+/** Agent free text (summary, notes, open questions): known record refs are shown by name, unknown ones as "#id". */
+const KIND_WORD = { article: 'bài', keyword: 'từ khóa', topic: 'chủ đề', keyword_group: 'nhóm', group: 'nhóm' };
+function humanize(text, names) {
+  return String(text || '').replace(/\b(article|keyword|topic|keyword_group|group):(\d+)\b/g, (m, k, id) => (names && names[m] ? `“${names[m]}”` : `${KIND_WORD[k] || k} #${id}`));
+}
+
 /** Name of a referenced record (topic/keyword/group/article), never the bare ref. */
 function NameOf({ refv, names }) {
   if (!refv) return <span className="muted">—</span>;
@@ -304,8 +310,8 @@ function GroupCard({ plan, g, st, names, onAct, busy }) {
       <div className="row between">
         <div>
           <h3 className="pv2-title">{g.title} <span className={`pill pill-${GROUP_PILL[st.status] || 'partial'}`}>{gap && st.status === 'decision_recorded' ? 'Đã ghi nhu cầu · chưa hoàn tất' : (st.status === 'approved' && result.pendingExecution ? 'Đã duyệt · chờ thực thi' : (st.status === 'pending' && g.processing === 'direct' ? 'Sẵn sàng thực thi' : GROUP_STATUS[st.status] || st.status))}</span></h3>
-          <div className="small"><b>Vấn đề:</b> {g.problem}</div>
-          <div className="small"><b>Hướng xử lý:</b> {g.direction}</div>
+          <div className="small"><b>Vấn đề:</b> {humanize(g.problem, names)}</div>
+          <div className="small"><b>Hướng xử lý:</b> {humanize(g.direction, names)}</div>
           <div className="muted small">
             <span className="tag">{ACTION_LABEL[g.action] || 'Cần năng lực hệ thống'}</span> {g.items.length} bản ghi{g.coverage ? ` · ${g.coverage.text}` : ''}{g.priority ? ` · Ưu tiên P${g.priority}` : ''}
             {modular && <> · <span title={PROCESSING_NOTE[processing]}>{processing === 'audit_required' ? 'Cần duyệt' : processing === 'direct' ? 'Thực thi trực tiếp' : 'Cần phát triển'}</span></>}
@@ -455,8 +461,8 @@ export function PlanV2Detail({ id, scope, provider, onChanged, onAskAgent }) {
       {rec.hydrationError && <div className="banner warn small">Chưa đọc được dữ liệu gốc từ SEO-OPS: {rec.hydrationError}</div>}
       <div className="card">
         <p><b>Mục tiêu:</b> {rec.plan.objective}</p>
-        {rec.summary && <p className="small">{rec.summary}</p>}
-        {(rec.notes || []).length > 0 && <ul className="small muted">{rec.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+        {rec.summary && <p className="small">{humanize(rec.summary, rec.names)}</p>}
+        {(rec.notes || []).length > 0 && <ul className="small muted">{rec.notes.map((n, i) => <li key={i}>{humanize(n, rec.names)}</li>)}</ul>}
         {(rec.validation.warnings || []).length > 0 && <details><summary className="small">{rec.validation.warnings.length} cảnh báo kiểm tra</summary>{rec.validation.warnings.map((w, i) => <div key={i} className="banner warn small">⚠ {w.message}</div>)}</details>}
         {rec.validation.attempts && rec.validation.attempts.length > 1 && <div className="muted small">Agent đã sửa định dạng {rec.validation.attempts.length - 1} lần trước khi Plan hợp lệ.</div>}
       </div>
@@ -475,7 +481,7 @@ export function PlanV2Detail({ id, scope, provider, onChanged, onAskAgent }) {
       {rec.remediation && <div className="banner info small">Plan xử lý nội dung cho <b>"{rec.remediation.from}" → "{rec.remediation.to}"</b>. Bài viết lại đi vào Content Project tháng này; Plan chỉ hoàn tất khi các bài đã được duyệt và đồng bộ. <button className="link" disabled={busy} onClick={() => onAct('tracking', null)}>Kiểm tra tiến độ</button></div>}
       {(rec.dependencies || []).length > 0 && <div className="card small"><b>Phụ thuộc</b><ul>{rec.dependencies.map((d, i) => <li key={i}>{d.title || 'Plan đã xoá'} — {d.reason || 'phải hoàn tất trước'} · {d.complete ? <span className="pill pill-ok">đã xong</span> : <span className="pill pill-partial">chưa xong</span>}</li>)}</ul></div>}
       {view.groups.map((g) => <GroupCard key={g.id} plan={rec} g={g} names={rec.names || {}} st={rec.groups[g.id] || { status: 'pending', selected: [] }} onAct={onAct} busy={busy} />)}
-      {(rec.plan.open_questions || []).length > 0 && <div className="card"><b>Câu hỏi mở</b><ul>{rec.plan.open_questions.map((a, i) => <li key={i}>{a}</li>)}</ul></div>}
+      {(rec.plan.open_questions || []).length > 0 && <div className="card"><b>Câu hỏi mở</b><ul>{rec.plan.open_questions.map((a, i) => <li key={i}>{humanize(a, rec.names)}</li>)}</ul></div>}
       <KnowledgeFeedback busy={busy} onSubmit={(text) => onAct('knowledge', null, text)} />
       {(rec.revisions || []).length > 1 && <details className="card"><summary><b>Các revision</b> <span className="muted small">{rec.revisions.length}</span></summary><ul className="small">{rec.revisions.map((r) => <li key={r.revision}>r{r.revision} · {String(r.at).replace('T', ' ').slice(0, 16)} · {r.event === 'reassessed' ? `đánh giá lại: ${(r.changed || []).length} nhóm sửa, ${(r.added || []).length} nhóm mới, ${(r.kept || []).length} nhóm giữ nguyên` : r.event === 'created' ? 'tạo' : r.event}</li>)}</ul></details>}
       <details className="card"><summary><b>Lịch sử Plan</b></summary><ul className="small">{rec.history.map((h, i) => <li key={i}>{String(h.at).replace('T', ' ').slice(0, 19)} · {h.event}{h.group ? ` · ${h.group}` : ''}{h.status ? ` · ${h.status}` : ''}{h.items !== undefined ? ` · ${h.items} bản ghi` : ''}</li>)}</ul></details>
