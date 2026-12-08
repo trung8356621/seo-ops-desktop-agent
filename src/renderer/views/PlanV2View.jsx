@@ -66,6 +66,7 @@ function IndexChip({ index }) {
       {!index.label && <span className="muted small">chưa có ngày xuất bản</span>}
       {h && <span className={`pill pill-${h.status === 'indexed' ? 'ok' : 'partial'}`} title={`GSC Index Health đã lưu · quan sát ${fmtDate(h.observed_at)}`}>GSC: {h.status} · {fmtDate(h.observed_at)}</span>}
       {index.google_url && <button className="link small" onClick={() => api.plansV2.openGoogleSite(index.google_url)}>site: ↗</button>}
+      {index.url_missing && <span className="muted small" title="Bài chưa có URL WordPress chính thức trong dữ liệu; không tạo link site:.">chưa có URL chính thức</span>}
     </span>
   );
 }

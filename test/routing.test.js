@@ -372,3 +372,11 @@ test('native turn: server without seo.intent_route degrades to provider tools, w
   }
 });
 
+
+test('V0.4 feedback loop: approved assessments in the routed context reach the provider turn', () => {
+  const route = { ...ROUTE_WITH_CONTEXT, context: { ...ROUTE_WITH_CONTEXT.context, approved_assessments: { note: 'n', records: { 'keyword:7': { relevance: 'limited', _source: ['native_manager_plan'] } } } } };
+  const p = planRoutedTurn(route, 'Xem lại keyword:7', OPTS);
+  assert.equal(p.mode, 'provider');
+  assert.ok(p.text.includes('"approved_assessments":{"note":"n","records":{"keyword:7":{"relevance":"limited"'));
+  assert.ok(!planRoutedTurn(ROUTE_WITH_CONTEXT, 'x', OPTS).text.includes('"approved_assessments":{'));
+});

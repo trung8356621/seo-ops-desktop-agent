@@ -189,7 +189,7 @@ class ManagerService {
     const explicit = refsIn(prompt);
     add(explicit, 'explicit_request');
     const bindings = { ...((c && c.bindings) || {}) };
-    if (explicit.length) bindings['request.records'] = { label: 'Bản ghi được yêu cầu trong câu hỏi', item_type: null, total: explicit.length, source: 'prompt' };
+    if (explicit.length) bindings['request.records'] = { label: 'Bản ghi được yêu cầu trong câu hỏi', item_type: null, total: explicit.length, refs: explicit, source: 'prompt' };
     return { site: `site:${siteId}`, dataLanguage, bindings, ledger, next, sources, semantic: (c && c.semantic) || null, ledgerReads: c && c.ledger ? c.ledger.reads : 0 };
   }
 
@@ -201,7 +201,8 @@ class ManagerService {
       if (merged.ok) return { record: merged.plan, merged: true, issues: merged.issues };
       return { record: null, merged: false, issues: merged.issues };
     }
-    const record = plansV2.create(env, { ctx, origin: { kind: 'agent', conversationId, provider }, attempts, warnings });
+    const skill = this.assessmentSkill();
+    const record = plansV2.create(env, { ctx, origin: { kind: 'agent', conversationId, provider, ...(skill ? { skill: { id: skill.skill, version: skill.version, hash: skill.hash } } : {}) }, attempts, warnings });
     return { record, merged: false, issues: [] };
   }
 
@@ -255,7 +256,25 @@ class ManagerService {
       sem ? `SEMANTIC STRUCTURE (existing Keyword Groups and Topics of this website — reference them as keyword_group:<id> / topic:<id> in keyword.assign_group / keyword.assign_topic; groups ${sem.groups_total}, topics ${sem.topics_total}, largest ${sem.limit} listed):\n${JSON.stringify({ groups: sem.groups.map((g) => [g.ref, g.name, g.size]), topics: sem.topics.map((t) => [t.ref, t.name, t.size]) })}` : '',
       read ? `ALREADY READ IN THIS CONVERSATION (system ledger): ${read}. Continue from the next page instead of re-reading.` : '',
       'Read the records with the SEO-OPS tools before judging them (records you did not read cannot be placed). Large populations: evaluate in pages of up to 100 records per answer; say in notes what remains.',
+      this.assessmentSkillText(),
     ].filter(Boolean).join('\n');
+  }
+
+  /** Active revision of the approved assessment Skill (Dynamic Skills), or null when the product has none. */
+  assessmentSkill() {
+    const reg = this.ctx().skills;
+    if (!reg) return null;
+    try { return reg.forTask('seo-strategy-assessment'); } catch { return null; }
+  }
+
+  assessmentSkillText() {
+    const s = this.assessmentSkill();
+    if (!s) return '';
+    const c = s.content;
+    return [
+      `ASSESSMENT SKILL "${s.title}" v${s.version} (${s.hash}) — approved methodology for relevance, priority and treatment. The website Business Profile in the SEO-OPS context is the business fact source; apply this method to it:`,
+      c.knowledge, c.instructions, `Workflow:\n${c.workflow}`, `Item format: ${c.output_template}`,
+    ].join('\n');
   }
 
   /** Manager context for the native agent: output contract, active templates, data catalog, write contracts. */

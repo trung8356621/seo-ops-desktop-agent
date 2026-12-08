@@ -231,3 +231,45 @@ test('SessionService.processPlanV2: invalid answer → exactly one correction tu
   assert.equal(prompts.length, 0);
   assert.equal(turn.planV2.ok, true);
 });
+
+test('V0.4 stabilization: approved SEO Strategy Assessment Skill is injected into the Plan V2 contract (versioned), without record-specific rules', async () => {
+  const { skillProfile } = require('../src/main/adapters/seo-ops/skills');
+  const adapter = {
+    id: 'seo-ops', resourceType: 'site',
+    view: () => ({ connected: true, resources: [{ ref: 'site:5', label: 'x' }] }),
+    async planV2Context() { return { bindings: { 'keywords.all': { label: 'Từ khóa', item_type: 'keyword', total: 10 } }, semantic: null, ledger: { reads: 0, types: {} } }; },
+    readBinding: async () => ({ status: 'unavailable' }),
+    defaultTemplates: () => [], bindings: () => [], writeContracts: () => [],
+    skillProfile,
+  };
+  const m = new ManagerService({ adapter, rootDir: tmp(), profileId: () => 'p1' });
+  const s = m.assessmentSkill();
+  assert.equal(s.skill, 'seo-strategy-assessment');
+  assert.equal(s.version, 1);
+  const text = await m.agentContext({ siteId: 5, dataLanguage: 'vi', conversationId: 'c_1' });
+  assert.ok(text.includes(`ASSESSMENT SKILL "SEO Strategy Assessment" v1 (${s.hash})`));
+  assert.match(text, /Limited không phải loại bỏ/);
+  assert.match(text, /lý do kinh doanh cụ thể/);
+  assert.doesNotMatch(text.slice(text.indexOf('ASSESSMENT SKILL')), /keyword:\d+/, 'no hard-coded records in the methodology');
+  // A Manager revision (approved) replaces the injected text; history keeps v1.
+  const reg = m.ctx().skills;
+  const cur = reg.get('seo-strategy-assessment');
+  const r = reg.revise('seo-strategy-assessment', { content: { ...cur.revisions[0].content, knowledge: `${cur.revisions[0].content.knowledge}\nGhi chú Manager.` }, note: 'test' });
+  const draft = r.skill.revisions.find((x) => x.version === r.version);
+  reg.evaluate('seo-strategy-assessment', draft.version);
+  reg.approve('seo-strategy-assessment', draft.version, draft.content_hash);
+  assert.equal(m.assessmentSkill().version, 2);
+  assert.match(await m.agentContext({ siteId: 5, dataLanguage: 'vi', conversationId: 'c_1' }), /v2 .*\n[\s\S]*Ghi chú Manager\./);
+});
+
+test('B-69: request.records coverage counts only the named records of the group type (never "read 23/19")', () => {
+  const env = { schema: 'native-manager.output.v2', kind: 'decision', scope: { site: 'site:5', data_language: 'vi' }, summary: 's',
+    plan: { title: 't', objective: 'o', groups: [{ id: 'g1', title: 'g', problem: 'p', direction: 'd', item_type: 'keyword', action: 'keyword.limit', population: 'request.records', evaluated: 2, method: 'm',
+      items: [{ ref: 'keyword:1', relevance: 'limited', reason: 'r' }, { ref: 'keyword:2', relevance: 'limited', reason: 'r' }] }] } };
+  const ctx = { bindings: { 'request.records': { label: 'req', item_type: null, total: 3, refs: ['keyword:1', 'keyword:2', 'article:9'] } },
+    ledger: { keyword: new Set(['keyword:1', 'keyword:2', 'keyword:7', 'keyword:8']), topic: new Set(), article: new Set() } };
+  const h = C.hydrate(env, { lookup: () => ({}) }, ctx);
+  assert.equal(h.plan.groups[0].coverage.total, 2);
+  assert.equal(h.plan.groups[0].coverage.retrieved, 2);
+  assert.match(h.plan.groups[0].coverage.text, /Đã đọc 2\/2/);
+});

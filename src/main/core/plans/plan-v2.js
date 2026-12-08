@@ -82,7 +82,7 @@ class PlanV2Service {
       ctx: { site: ctx.site, dataLanguage: ctx.dataLanguage, bindings: ctx.bindings || {}, ledger: ledgerToJson(ctx.ledger), next: ctx.next || {} },
       hydration: null, groups, batches: 1,
       validation: { ok: true, warnings, attempts: attempts.map((a) => ({ ok: a.ok, issues: a.issues })) },
-      origin: { kind: origin.kind || 'agent', conversationId: origin.conversationId || null, provider: origin.provider || null, site: ctx.site, dataLanguage: ctx.dataLanguage },
+      origin: { kind: origin.kind || 'agent', conversationId: origin.conversationId || null, provider: origin.provider || null, skill: origin.skill || null, site: ctx.site, dataLanguage: ctx.dataLanguage },
       createdAt: now, updatedAt: now,
       history: [{ at: now, event: 'drafted', by: origin.kind || 'agent', revision: 1, attempts: attempts.length }],
     };

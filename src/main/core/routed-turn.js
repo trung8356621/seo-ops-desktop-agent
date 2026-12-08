@@ -338,6 +338,7 @@ function contextPrompt(route, prompt, product, readMode) {
     read_mode: readMode ? { change_requested: true, changes_applied: readMode.changesApplied } : null,
     verified_facts: structuredFacts(context.direct_response),
     evidence: context.evidence || null,
+    approved_assessments: context.approved_assessments || null,
     limitations: context.limitations || [],
     conversation_context: context.conversation_context || null,
   });

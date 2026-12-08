@@ -222,8 +222,11 @@ function hydrate(env, sys = {}, ctx = {}) {
   const impact = sys.impact || (() => null);
   const groups = env.plan.groups.map((g, gi) => {
     const b = ctx.bindings ? ctx.bindings[g.population] : null;
-    const retrieved = ctx.ledger && g.item_type !== 'none' ? (ctx.ledger[g.item_type] ? ctx.ledger[g.item_type].size : 0) : null;
-    const total = b ? (b.eligible ?? b.total) : null;
+    // A request-scoped population (request.records) counts only the named records of this type (B-69).
+    const scoped = b && Array.isArray(b.refs) && g.item_type !== 'none' ? b.refs.filter((r) => r.startsWith(`${g.item_type}:`)) : null;
+    const read = ctx.ledger && g.item_type !== 'none' ? (ctx.ledger[g.item_type] || new Set()) : null;
+    const retrieved = read ? (scoped ? scoped.filter((r) => read.has(r)).length : read.size) : null;
+    const total = scoped ? scoped.length : (b ? (b.eligible ?? b.total) : null);
     const coverage = {
       population: b ? b.label : g.population, total, retrieved, evaluated: g.evaluated, recommended: g.items.length, approved: null,
       status: total === null ? 'unknown' : (g.evaluated === 0 ? 'none' : (g.evaluated >= total ? 'complete' : 'incomplete')),
@@ -313,13 +316,13 @@ function providerContract(bindings = {}) {
     '1. One group = one shared problem + one treatment (action). No nesting. Different problems or treatments = different groups.',
     '2. Put EVERY evaluated record that belongs to a group in items. Never pick examples. More than 100 records: answer the first 100; the system continues the same group key in the next batch (it knows the next page from what was actually read).',
     '3. Three separate dimensions per record: relevance (strategic fit to THIS business), priority (1 = handle first … 5 = later; owner scale), treatment (= the group action). High relevance does not mean high priority; a core record that is already good is "keep".',
-    '4. Relevance: irrelevant = no useful link to the business or its audience; limited = weak link, keep existing value but do not expand; adjacent = not a product, but serves the same audience and can bring traffic/internal links (e.g. lifestyle content for bag buyers); direct = about a product/service the business sells; core = the main business offer. Do not invent traffic, ranking or conversion numbers.',
+    '4. Relevance: irrelevant = no useful link to the business or its audience; limited = weak link, keep existing value but do not expand; adjacent = not a product, but serves the same audience and can bring traffic/internal links; direct = about a product/service the business sells; core = the main business offer. Do not invent traffic, ranking or conversion numbers.',
     '5. limited ≠ excluded. Keywords are never merged: related keywords are kept and grouped (keyword.assign_group) or moved to the right topic (keyword.assign_topic); a genuinely redundant duplicate may be excluded with duplicate_of pointing to the retained keyword, but sharing search intent or meaning alone is NOT a reason to exclude. Use *.limit to keep without expanding; use *.exclude only for irrelevant/duplicate records. Exclusion removes a record from candidate pools only; it never deletes data.',
     '6. Article treatment: keep (no change) · limit · quick_fix (only small targeted fixes: faq, featured_snippet, cta, meta) · rewrite (same topic/direction) · full_rewrite (new content on the same article ID; keyword/title/direction may change; URL never changes) · quarantine (out of future planning; never deletes or unpublishes WordPress).',
     '7. Do NOT write original/current values, relationship counts, URLs, dates or index status. The system shows them.',
     '8. population must be ONE id from POPULATIONS below (use request.records only for the specific records the user asked about). evaluated = records you actually looked at, never more than were read. The system computes totals, retrieved counts, coverage and the next page.',
     '9. action must be a registry id and item_type must match. If no action fits and the system truly cannot do it, action null + capability_required. Never invent an action.',
-    '10. enrichment = classification you already formed for retained records (not for excluded/quarantined ones). It is written back only after the Manager approves.',
+    '10. enrichment = classification you already formed for retained records (not for excluded/quarantined ones). It is written back only after the Manager approves. Reads may return approved_assessments (earlier Manager-approved classifications per record): start from them, keep source "manual" values, and change a value only with a stated reason (reassessment).',
     '11. A plain fact question is kind "analysis" with no plan. Nothing is executed by your answer.',
     'POPULATIONS:', bl,
     'ACTION REGISTRY:', actions,
