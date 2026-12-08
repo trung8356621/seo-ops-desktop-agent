@@ -23,7 +23,7 @@ test('WP9: $ tags resolve, legacy § stays compatible, prices never trigger', ()
   assert.equal(REF.entityRef(REF.parseTags('$Article:373')[0]), 'article:373');
 });
 
-test('WP9 / B-107: typing $Art lists article records, not Plans whose title contains "Article"', () => {
+test('WP9 / B-107: typing $Art lists article records, not Plans whose title contains "Article"', async () => {
   const { ManagerService } = require('../src/main/manager-service');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refs-'));
   const adapter = { id: 'seo-ops', resourceType: 'site', view: () => ({ resources: [] }) };
@@ -33,12 +33,36 @@ test('WP9 / B-107: typing $Art lists article records, not Plans whose title cont
   };
   m.ctx().plansV2.list = () => [{ id: 'p', site: 'site:5', number: '024', title: 'Article cleanup plan' }];
   m.ctx().plansV2.store = { ids: () => Object.keys(recs), load: (id) => recs[id] };
-  const art = m.referenceSuggest({ siteId: 5, query: '', kind: 'Article' });
+  const art = await m.referenceSuggest({ siteId: 5, query: '', kind: 'Article' });
   assert.deepEqual(art.map((x) => x.tag), ['$Article:326']);
-  const plan = m.referenceSuggest({ siteId: 5, query: '', kind: 'Plan' });
+  const plan = await m.referenceSuggest({ siteId: 5, query: '', kind: 'Plan' });
   assert.deepEqual(plan.map((x) => x.tag), ['$Plan:024']);
-  const any = m.referenceSuggest({ siteId: 5, query: 'balo' });
+  const any = await m.referenceSuggest({ siteId: 5, query: 'balo' });
   assert.equal(any[0].kind !== 'plan', true, 'name queries rank records first');
+});
+
+test('B-125: Keyword / Article / Topic suggestions come from the website (no local Plan needed), Plans stay local', async () => {
+  const { ManagerService } = require('../src/main/manager-service');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'refs-'));
+  const calls = [];
+  const adapter = { id: 'seo-ops', resourceType: 'site', view: () => ({ resources: [] }),
+    searchRefs: async (siteId, lang, kind, q, n) => { calls.push([siteId, lang, kind, q, n]);
+      if (kind === 'Keyword') return [{ ref: 'keyword:2557', name: 'Túi Quà Tặng Vải Không Dệt' }];
+      if (kind === 'Article') return [{ ref: 'article:1147', name: 'Túi Vải Sự Kiện', status: 'published' }];
+      if (kind === 'Topic') throw new Error('read failed'); return []; } };
+  const m = new ManagerService({ adapter, rootDir: dir, profileId: () => 'p1' });
+  m.ctx().plansV2.list = () => [{ id: 'p', site: 'site:4', number: '009', title: 'Kế hoạch quà tặng' }];
+  m.ctx().plansV2.store = { ids: () => [], load: () => null };
+  const kw = await m.referenceSuggest({ siteId: 4, query: 'quà', kind: 'Keyword', dataLanguage: 'vi' });
+  assert.deepEqual(kw.map((x) => x.tag), ['$Keyword:2557']);
+  assert.deepEqual(calls[0], [4, 'vi', 'Keyword', 'quà', 15], 'site + language + limit passed to the scoped read');
+  const plan = await m.referenceSuggest({ siteId: 4, query: '', kind: 'Plan' });
+  assert.deepEqual(plan.map((x) => x.tag), ['$Plan:009']);
+  assert.equal(calls.length, 1, 'Plan suggestions never call the website read');
+  const any = await m.referenceSuggest({ siteId: 4, query: 'quà' });
+  assert.deepEqual(any.map((x) => x.tag), ['$Keyword:2557', '$Article:1147', '$Plan:009'], 'failed Topic read is skipped, local Plan kept');
+  const num = await m.referenceSuggest({ siteId: 4, query: '00' });
+  assert.deepEqual(num.map((x) => x.tag), ['$Plan:009'], 'numeric query without kind = Plan number, no website search');
 });
 
 // ---- WP1: survey runner ---------------------------------------------------------------------------------

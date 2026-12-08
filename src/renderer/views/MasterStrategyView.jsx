@@ -219,7 +219,7 @@ function History({ siteId, history }) {
   const [open, setOpen] = useState(null);
   const [view, setView] = useState(null);
   useEffect(() => { if (open) unwrap(api.foundation.strategy(siteId, open)).then((d) => setView(d.version)).catch(() => setView(null)); }, [open, siteId]);
-  const STATUS = { active: ['Hiệu lực', 'pill-ok'], draft: ['Nháp', 'pill-partial'], superseded: ['Đã thay thế', 'pill-unavailable'] };
+  const STATUS = { active: ['Hiệu lực', 'pill-ok'], draft: ['Nháp', 'pill-partial'], superseded: ['Đã thay thế', 'pill-unavailable'], withdrawn: ['Thu hồi · chưa được Owner xác nhận', 'pill-unavailable'] };
   return (
     <div className="card stack" data-ms="history">
       <table className="rt-table">

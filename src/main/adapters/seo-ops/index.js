@@ -18,6 +18,7 @@ const { ContentPlanning } = require('./content-planning');
 const { Foundation } = require('./foundation');
 
 const CACHE_MS = 60_000;
+const TOPIC_CACHE_MS = 10 * 60_000; // B-125: the topic list for reference suggestions (paged read) changes rarely
 const MANAGER_GAP = 'Native Manager API chưa có trên backend SEO-OPS này (chưa deploy). Số liệu không khả dụng — không dùng số giả.';
 
 function tagged(kind, message, extra = {}) { const e = new Error(message); e.kind = kind; return Object.assign(e, extra); }
@@ -98,6 +99,51 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
 
     /** V0.6 Keyword Foundation + Master Strategy (workflow foundation): survey runner, strategy, growth gate. */
     createFoundation({ call, runTask, store }) { return new Foundation({ call, runTask, store }); },
+
+    /**
+     * V0.6 B-125 — website entity search for `$Keyword:` / `$Article:` / `$Topic:` reference tags through the
+     * read-only seo.data_read capability (site scope enforced by the backend; default data_scope = growth, so
+     * quarantined keywords and growth-excluded articles are never suggested). Returns [{ref, name, status?}].
+     */
+    async searchRefs(siteId, lang, kind, query, limit = 10) {
+      siteOf(siteId);
+      const q = String(query || '').trim().slice(0, 80);
+      const n = Math.max(1, Math.min(25, Number(limit) || 10));
+      const ok = (d) => d && (!d.status || d.status === 'ok') && d.data;
+      if (kind === 'Keyword') {
+        if (q.length < 2) return [];
+        const d = await dataRead(siteId, lang, 'keyword_inventory', { query: q, search_mode: 'exact_and_contains', limit: n });
+        if (!ok(d)) return [];
+        const rows = [...(d.data.items || []), ...((d.data.contains_candidates && d.data.contains_candidates.items) || [])];
+        const seen = new Set();
+        return rows.filter((r) => r && r.keyword_ref && !seen.has(r.keyword_ref) && seen.add(r.keyword_ref)).slice(0, n).map((r) => ({ ref: r.keyword_ref, name: r.phrase || r.keyword || r.keyword_ref }));
+      }
+      if (kind === 'Article') {
+        if (q.length < 2) return [];
+        const d = await dataRead(siteId, lang, 'articles', { query: q, search_mode: 'contains', limit: n });
+        if (!ok(d)) return [];
+        return (d.data.articles || []).filter((a) => a && a.article_ref).slice(0, n).map((a) => ({ ref: a.article_ref, name: a.title || a.article_ref, status: a.status || null }));
+      }
+      if (kind === 'Topic') {
+        // Topic lookup by query is exact-name only: keep the website's topic list (paged, capped) briefly cached and filter here.
+        const tkey = `topics-all:${siteId}:${lang}`;
+        const hit = state.topicCache && state.topicCache.get(tkey);
+        if (!hit || now() - hit.at > TOPIC_CACHE_MS) {
+          if (!state.topicCache) state.topicCache = new Map();
+          state.topicCache.set(tkey, { at: now(), promise: (async () => {
+          const first = await state.client.dataRead(siteId, lang, 'topics', { page: 1 });
+          const pages = Math.min(12, Number(first && first.data && first.data.pagination && first.data.pagination.total_pages) || 1);
+          const rest = await mapLimit(Array.from({ length: Math.max(0, pages - 1) }, (_, i) => i + 2), 3, (p) => state.client.dataRead(siteId, lang, 'topics', { page: p }).catch(() => null));
+          return [first, ...rest].flatMap((d) => (d && d.data && d.data.topics) || []).filter((t) => t && t.topic_ref);
+          })().catch((err) => { state.topicCache.delete(tkey); throw err; }) });
+        }
+        const all = await state.topicCache.get(tkey).promise;
+        const fold = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/gi, 'd').toLowerCase();
+        const fq = fold(q);
+        return all.filter((t) => !fq || fold(t.name).includes(fq)).slice(0, n).map((t) => ({ ref: t.topic_ref, name: t.name || t.topic_ref, status: t.status || null }));
+      }
+      return [];
+    },
 
     get client() { return state.client; },
 

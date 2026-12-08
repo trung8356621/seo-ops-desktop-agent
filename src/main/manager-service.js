@@ -353,7 +353,27 @@ class ManagerService {
    * in their hydration. `kind` (typed "$Article…") restricts the list to that kind (B-107); within a kind, exact
    * number and name-prefix matches rank first.
    */
-  referenceSuggest({ siteId, query = '', kind = null }) {
+  async referenceSuggest({ siteId, query = '', kind = null, dataLanguage = 'all' }) {
+    const local = this.referenceSuggestLocal({ siteId, query, kind });
+    // V0.6 B-125: Keyword / Article / Topic also come from the website's real data (seo.data_read, growth scope),
+    // not only from records hydrated into a local Plan. Plans stay local. A failed read keeps the local list.
+    const q = String(query || '').trim();
+    const want = REF.KINDS.includes(kind) ? kind : null;
+    const kinds = want ? (['Keyword', 'Article', 'Topic'].includes(want) ? [want] : []) : (q.length >= 2 && !/^\d+$/.test(q) ? ['Keyword', 'Article', 'Topic'] : []);
+    if (!kinds.length || typeof this.adapter.searchRefs !== 'function' || !siteId) return local;
+    const P = REF.PREFIX;
+    const per = want ? 15 : 5;
+    const lists = await Promise.all(kinds.map((k) => this.adapter.searchRefs(siteId, dataLanguage || 'all', k, q, per)
+      .then((rows) => rows.map((r) => ({ tag: `${P}${k}:${String(r.ref).split(':')[1]}`, label: r.name, kind: k.toLowerCase(), source: 'website' })))
+      .catch(() => [])));
+    const remote = lists.flat();
+    const seen = new Set(remote.map((x) => x.tag));
+    const merged = want ? [...local.filter((x) => x.kind === 'plan'), ...remote, ...local.filter((x) => x.kind !== 'plan' && !seen.has(x.tag))]
+      : [...remote, ...local.filter((x) => !seen.has(x.tag))];
+    return merged.slice(0, 25);
+  }
+
+  referenceSuggestLocal({ siteId, query = '', kind = null }) {
     const { plansV2 } = this.ctx();
     const q = String(query || '').toLowerCase();
     const site = `site:${siteId}`;

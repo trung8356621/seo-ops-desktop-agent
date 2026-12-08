@@ -157,13 +157,28 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
 
   // V0.6 WP9: `$` reference autocomplete (legacy § still accepted); prices like "$100" never open it.
   const [suggest, setSuggest] = useState([]);
+  const [refBusy, setRefBusy] = useState(false);
+  // B-125: suggestions may come from the website (server read) — debounce and drop out-of-order answers.
+  const suggestSeq = useRef(0);
+  const suggestTimer = useRef(null);
   const onInput = (v) => {
     setInput(v);
     const m = autocompleteQuery(v);
+    clearTimeout(suggestTimer.current);
+    const seq = ++suggestSeq.current;
     if (!m || !siteId) { setSuggest([]); return; }
-    unwrap(api.plansV2.suggestRefs({ siteId, query: m.query, kind: m.kind })).then((list) => setSuggest(list || [])).catch(() => setSuggest([]));
+    suggestTimer.current = setTimeout(() => {
+      setRefBusy(true);
+      unwrap(api.plansV2.suggestRefs({ siteId, dataLanguage, query: m.query, kind: m.kind }))
+        .then((list) => { if (seq === suggestSeq.current) setSuggest(list || []); })
+        .catch(() => { if (seq === suggestSeq.current) setSuggest([]); })
+        .finally(() => { if (seq === suggestSeq.current) setRefBusy(false); });
+    }, 250);
   };
-  const pickRef = (tag) => { setInput((v) => insertTag(v, tag)); setSuggest([]); };
+  const stopSuggest = () => { suggestSeq.current++; clearTimeout(suggestTimer.current); setSuggest([]); setRefBusy(false); };
+  // Warm the website topic list for $Topic: suggestions (paged read, cached in the main process).
+  useEffect(() => { if (siteId) api.plansV2.suggestRefs({ siteId, dataLanguage, query: '', kind: 'Topic' }).catch(() => {}); }, [siteId, dataLanguage]);
+  const pickRef = (tag) => { setInput((v) => insertTag(v, tag)); stopSuggest(); };
 
   const newConversation = async () => {
     setLive(null);
@@ -278,6 +293,7 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
           </div>
         )}
         <footer className="composer">
+          {refBusy && suggest.length === 0 && <ul className="ref-suggest" data-ref-busy><li className="muted small">Đang tìm trên website…</li></ul>}
           {suggest.length > 0 && (
             <ul className="ref-suggest" data-ref-suggest>{suggest.slice(0, 12).map((x) => (
               <li key={x.tag} onMouseDown={(e) => { e.preventDefault(); pickRef(x.tag); }}><code>{x.tag}</code> <span className="muted small">{x.label}</span></li>
@@ -286,8 +302,8 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
           <textarea value={input} maxLength={generate ? 600 : 8000} placeholder={generate ? 'Yêu cầu ngắn, ví dụ: 10 bài mới cho khách mua sỉ' : 'Hỏi, yêu cầu báo cáo, hoặc lập kế hoạch… Gõ $ để tham chiếu Plan / bài viết / từ khóa ($Plan:024, $Article:373)'} disabled={!seo.connected || !provider}
             onChange={(e) => onInput(e.target.value)} onKeyDown={(e) => {
               if (e.key === 'Tab' && suggest.length) { e.preventDefault(); pickRef(suggest[0].tag); return; }
-              if (e.key === 'Escape' && suggest.length) { setSuggest([]); return; }
-              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); setSuggest([]); send(); }
+              if (e.key === 'Escape' && suggest.length) { stopSuggest(); return; }
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); stopSuggest(); send(); }
             }} />
           {running ? <button className="danger" onClick={cancel}>Dừng</button> : <button className="primary" onClick={() => send()} disabled={!input.trim() || !provider}>Gửi</button>}
         </footer>
