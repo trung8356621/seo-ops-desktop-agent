@@ -211,7 +211,10 @@ function TopicProposalGroups({ siteId, runRef, busy, act, onRefresh }) {
   const list = Array.isArray(groups) ? groups : [];
   if (!list.length) return <div className="muted small">Không có nhóm Topic mới chờ duyệt.</div>;
   const approveGroup = (g) => act(async () => {
-    const selection = g.ledger_ids ? { ledgerIds: g.ledger_ids } : g.group_id ? { group_id: g.group_id, category: 'new_topic' } : { category: 'new_topic', proposal_key: g.proposal_key || g.name };
+    const ledgerIds = Array.isArray(g.ledger_ids) ? g.ledger_ids.filter((n) => Number(n) > 0) : [];
+    const selection = ledgerIds.length
+      ? { ledgerIds }
+      : { category: 'new_topic', group_key: g.group_key || g.name || g.new_topic };
     const r = await unwrap(api.foundation.decide(siteId, runRef, selection, true));
     await onRefresh();
     return r;
@@ -219,12 +222,12 @@ function TopicProposalGroups({ siteId, runRef, busy, act, onRefresh }) {
   return (
     <div className="stack" data-fnd="topic-groups">
       {list.map((g, i) => (
-        <div key={g.group_id || g.name || i} className="card stack small">
+        <div key={g.group_key || g.name || g.new_topic || i} className="card stack small">
           <div className="row between">
             <b>{g.name || g.new_topic}</b>
-            <button className="primary" disabled={busy} onClick={() => approveGroup(g)} data-act="approve-topic-group">Duyệt nhóm</button>
+            <button className="primary" disabled={busy || !(g.pending > 0 || (g.ledger_ids || []).length)} onClick={() => approveGroup(g)} data-act="approve-topic-group">Duyệt nhóm{g.pending ? ` (${g.pending})` : ''}</button>
           </div>
-          <div className="muted small">{(g.keywords || g.phrases || []).length} từ khóa: {(g.keywords || g.phrases || []).slice(0, 12).map((k) => (typeof k === 'string' ? k : k.phrase)).join(', ')}{(g.keywords || g.phrases || []).length > 12 ? '…' : ''}</div>
+          <div className="muted small">{(g.keywords || []).length} từ khóa: {(g.keywords || []).slice(0, 12).map((k) => (typeof k === 'string' ? k : (k.phrase || k.ref))).filter(Boolean).join(', ')}{(g.keywords || []).length > 12 ? '…' : ''}</div>
         </div>
       ))}
     </div>

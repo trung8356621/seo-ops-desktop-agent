@@ -305,7 +305,9 @@ app.whenReady().then(() => {
     ...(f && CATS.includes(f.category) ? { category: f.category } : {}), ...(f && STATES.includes(f.state) ? { state: f.state } : {}), ...(f && f.search ? { search: str(f.search, 120) } : {}),
   }));
   handle('fnd:decide', (siteId, runRef, sel, approve) => F().decide(int(siteId), runRefArg(runRef), {
-    ...(sel && Array.isArray(sel.ledgerIds) ? { ledger_ids: ids(sel.ledgerIds) } : {}), ...(sel && CATS.includes(sel.category) ? { category: sel.category } : {}),
+    ...(sel && Array.isArray(sel.ledgerIds) ? { ledger_ids: ids(sel.ledgerIds) } : {}),
+    ...(sel && CATS.includes(sel.category) ? { category: sel.category } : {}),
+    ...(sel && sel.group_key ? { group_key: str(sel.group_key, 160) } : {}),
   }, approve !== false).then(after(int(siteId))));
   handle('fnd:apply', (siteId, runRef) => F().apply(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
   handle('fnd:retry', (siteId, runRef) => F().retry(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
