@@ -14,6 +14,12 @@ const GROUP_STATUS = {
   partially_applied: 'Áp dụng một phần', failed: 'Lỗi', handed_off: 'Đã chuyển', decision_recorded: 'Đã ghi quyết định',
 };
 const GROUP_PILL = { pending: 'partial', approved: 'plan-approved', rejected: 'error', applying: 'partial', applied: 'ok', partially_applied: 'partial', failed: 'error', handed_off: 'plan-approved', decision_recorded: 'ok' };
+const REJECT_REASON = {
+  wordpress_page_not_in_rewrite_batches: 'Trang WordPress (trang hệ thống hoặc giới thiệu), không đưa vào lô viết lại',
+  quarantined_or_excluded: 'Đang cách ly', reserved_by_active_content_plan: 'Đang được Content Plan khác giữ',
+  not_published_in_website_or_language: 'Không còn đăng trên website hoặc khác ngôn ngữ', in_open_content_project_work: 'Đang trong Content Project',
+  already_has_focus_article: 'Từ khóa đã có bài chính', hidden_from_seo: 'Từ khóa bị ẩn khỏi SEO', not_in_website_keyword_inventory: 'Không có trong kho từ khóa website',
+};
 const RELEVANCE = { irrelevant: ['Không liên quan', 'error'], limited: ['Hạn chế', 'partial'], adjacent: ['Lân cận', 'plan-approved'], direct: ['Trực tiếp', 'ok'], core: ['Cốt lõi', 'ok'] };
 const ACTION_LABEL = {
   'keyword.keep': 'Giữ', 'keyword.limit': 'Giữ, hạn chế', 'keyword.exclude': 'Loại khỏi website', 'keyword.assign_topic': 'Chuyển chủ đề', 'keyword.assign_group': 'Chuyển nhóm từ khóa', 'keyword.new_article': 'Bài mới',
@@ -126,7 +132,7 @@ function GroupCard({ plan, g, st, onAct, busy }) {
       {outcome && (
         <div className="banner info small">
           {outcome.ref ? <>Đã chuyển: <code>{outcome.ref}</code> · </> : null}nhận {(outcome.accepted || []).length} · từ chối {(outcome.rejected || []).length}
-          {(outcome.rejected || []).length > 0 && <ul>{outcome.rejected.slice(0, 20).map((r, i) => <li key={i}><code>{r.ref}</code> — {r.reason}</li>)}</ul>}
+          {(outcome.rejected || []).length > 0 && <ul>{outcome.rejected.slice(0, 20).map((r, i) => <li key={i}><code>{r.ref}</code> — {REJECT_REASON[r.reason] || r.reason}</li>)}</ul>}
           {outcome.error && <div>Lỗi: {outcome.error.code} {outcome.error.message}</div>}
         </div>
       )}

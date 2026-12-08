@@ -127,6 +127,7 @@ function StepCandidates({ siteId, dataLanguage, siteLabel, onCreated }) {
           <Metric label="Đang cách ly" value={stats.stats.rewrite.quarantined} id="rewrite-quarantined" />
           <Metric label="Đang được kế hoạch khác giữ" value={stats.stats.rewrite.reserved} id="rewrite-reserved" />
           <Metric label="Đang trong công việc" value={stats.stats.rewrite.in_planning_work} id="rewrite-open" />
+          {stats.stats.rewrite.wordpress_pages_excluded != null && <Metric label="Trang WordPress (không vào lô rewrite)" value={stats.stats.rewrite.wordpress_pages_excluded} note="Trang hệ thống WooCommerce, giới thiệu, chính sách — xem riêng" id="rewrite-pages" />}
           <Metric label="Từ khóa đủ điều kiện (bài mới)" value={stats.stats.new.eligible} id="new-eligible" />
         </div>
       )}
