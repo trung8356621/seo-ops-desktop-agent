@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { MODULES } = require('./core/plans/work-center');
 const path = require('node:path');
 const { createSeoOpsAdapter } = require('./adapters/seo-ops');
 const { extractTypedOutput } = require('./core/output/extract');
@@ -499,7 +500,7 @@ class SessionService {
       const routed = r.routed || [];
       const keptN = r.kept.length + routed.reduce((n, x) => n + x.kept.length, 0);
       const keptTxt = keptN ? ` ${keptN} nhóm đã duyệt/thực thi được giữ nguyên.` : '';
-      const routedTxt = routed.filter((x) => !x.unchanged).map((x) => `${x.created ? 'Tạo Plan' : 'Cập nhật Plan'} ${this.manager.planNumber(x.planId)} (${x.module}): ${x.changed.length} nhóm sửa, ${x.added.length} nhóm mới.`).join(' ');
+      const routedTxt = routed.filter((x) => !x.unchanged).map((x) => `${x.created ? 'Tạo Plan' : 'Cập nhật Plan'} ${this.manager.planNumber(x.planId)} (${(MODULES[x.module] || { label: x.module }).label}): ${x.changed.length} nhóm sửa, ${x.added.length} nhóm mới.`).join(' ');
       const ownTxt = !r.ownUnchanged ? `Đã cập nhật Plan ${r.view.number} (revision ${r.plan.revision}): ${r.changed.length} nhóm sửa, ${r.added.length} nhóm mới.` : `Plan ${r.view.number} không đổi.`;
       turn.planV2 = { ok: true, planId: r.plan.id, planIds: [r.plan.id], reassessed: true, attempts: attempts.length, ledger: ledgerStats, warnings: warnings.length,
         blocks: [{ type: r.unchanged ? 'warning' : 'text', text: r.unchanged ? `Không có thay đổi áp dụng được cho Plan ${r.view.number}.${keptTxt}` : `${ownTxt}${routedTxt ? ` ${routedTxt}` : ''}${keptTxt}` },
