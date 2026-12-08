@@ -6,16 +6,21 @@ import { api, unwrap } from '../api';
  * Topic = how keywords are organised; Direction = a growth line; Tag = intent/attribute of a keyword.
  * Directions are not fixed in number. The new-article ratio stays "not configured" until the Manager sets it.
  */
+/** Strategy-owned fields only — Official Business Profile is Site Configuration SSOT (read-only panel). */
 const TEXT = [
-  ['business_profile', 'Hồ sơ doanh nghiệp', 4], ['industry', 'Ngành', 1], ['products_services', 'Sản phẩm / dịch vụ', 3], ['audiences', 'Khách hàng mục tiêu', 3],
-  ['goals', 'Mục tiêu', 3], ['focus', 'Trọng tâm hiện tại', 2], ['content_scope', 'Phạm vi nội dung', 3], ['restrictions', 'Giới hạn / không làm', 3], ['foundation_summary', 'Tóm tắt khởi tạo', 3],
+  ['audiences', 'Đối tượng nội dung ưu tiên', 3],
+  ['goals', 'Mục tiêu SEO', 3], ['focus', 'Trọng tâm nội dung', 2], ['content_scope', 'Phạm vi nội dung', 3], ['restrictions', 'Giới hạn / không làm', 3], ['foundation_summary', 'Tóm tắt khởi tạo', 3],
 ];
+const OFFICIAL_KEYS = ['business_profile', 'industry', 'products_services'];
 const DIR_FIELDS = [['name', 'Tên hướng'], ['goal', 'Mục tiêu'], ['audience', 'Đối tượng'], ['content_scope', 'Phạm vi nội dung'], ['limits', 'Giới hạn'], ['focus', 'Trọng tâm'], ['keywords_hint', 'Từ khóa gợi ý (phẩy)']];
 const ORIGIN = { initialization: 'Khởi tạo', generated: 'Agent đề xuất', manual: 'Thủ công' };
 const emptyDir = () => ({ name: '', goal: '', audience: '', content_scope: '', limits: '', focus: '', keywords_hint: [], status: 'active' });
 const listText = (v) => (Array.isArray(v) ? v.join(', ') : v || '');
 const toList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
-const WEBSITE_TYPE = { corporate: 'Doanh nghiệp', ecommerce: 'Thương mại điện tử', blog: 'Blog', marketplace: 'Sàn', other: 'Khác' };
+const WEBSITE_TYPE = {
+  news: 'News', production: 'Manufacturer', 'e-commerce': 'Ecommerce',
+  corporate: 'Doanh nghiệp', ecommerce: 'Thương mại điện tử', blog: 'Blog', marketplace: 'Sàn', other: 'Khác',
+};
 
 function StrategySkeleton() {
   return (
@@ -26,16 +31,49 @@ function StrategySkeleton() {
   );
 }
 
+function normalizeSiteContext(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const id = raw.identity && typeof raw.identity === 'object' ? raw.identity : {};
+  const wc = raw.writing_context && typeof raw.writing_context === 'object' ? raw.writing_context : {};
+  const important = raw.important_pages;
+  const importantItems = Array.isArray(important) ? important : (important && Array.isArray(important.items) ? important.items : []);
+  const links = raw.domain_link_list;
+  const linkItems = Array.isArray(links) ? links : (links && Array.isArray(links.items) ? links.items : []);
+  const company = raw.company || id.company_short_identity || id.brand || id.site_title || null;
+  const shortDescription = raw.short_description || id.short_description || wc.business_summary || null;
+  const industry = raw.industry || id.industry_context_key || id.website_type_label || null;
+  const products = raw.products_services || null;
+  return {
+    ...raw,
+    website_type: raw.website_type || id.website_type || null,
+    website_type_label: raw.website_type_label || id.website_type_label || null,
+    company,
+    short_description: shortDescription,
+    industry,
+    products_services: products,
+    primary_language: raw.primary_language || id.primary_language || null,
+    important_pages: importantItems,
+    important_pages_count: typeof (important && important.total) === 'number' ? important.total : importantItems.length,
+    domain_link_list: linkItems,
+  };
+}
+
 function OfficialProfilePanel({ siteContext }) {
-  if (!siteContext) return null;
-  const n = Array.isArray(siteContext.important_pages) ? siteContext.important_pages.length : (siteContext.important_pages_count ?? null);
+  const sc = normalizeSiteContext(siteContext);
+  if (!sc) return <div className="banner small muted" data-ms="official-profile-missing">Chưa tải được Hồ sơ doanh nghiệp chính thức từ Site Configuration — kiểm tra cấu hình website.</div>;
+  const typeLabel = sc.website_type_label || WEBSITE_TYPE[sc.website_type] || sc.website_type;
   return (
-    <details className="card stack small" data-ms="official-profile">
-      <summary><b>Hồ sơ doanh nghiệp chính thức</b> (chỉ đọc · từ ngữ cảnh website)</summary>
-      {siteContext.website_type && <div>Loại website: <b>{WEBSITE_TYPE[siteContext.website_type] || siteContext.website_type}</b></div>}
-      {siteContext.company && <div>Công ty: <b>{siteContext.company}</b></div>}
-      {siteContext.short_description && <div className="muted">{siteContext.short_description}</div>}
-      {n != null && <div>Trang quan trọng: <b>{n}</b></div>}
+    <details className="card stack small" data-ms="official-profile" open>
+      <summary><b>Hồ sơ doanh nghiệp chính thức</b> (chỉ đọc · Site Configuration)</summary>
+      {typeLabel && <div>Loại website: <b>{typeLabel}</b></div>}
+      {sc.company && <div>Công ty / thương hiệu: <b>{sc.company}</b></div>}
+      {sc.short_description && <div className="muted">{sc.short_description}</div>}
+      {sc.industry && <div>Ngành / ngữ cảnh: <b>{sc.industry}</b></div>}
+      {sc.products_services && <div>Sản phẩm / dịch vụ: <b>{sc.products_services}</b></div>}
+      {sc.primary_language && <div>Ngôn ngữ chính: <b>{sc.primary_language}</b></div>}
+      {sc.important_pages_count != null && <div>Trang quan trọng: <b>{sc.important_pages_count}</b></div>}
+      {Array.isArray(sc.domain_link_list) && sc.domain_link_list.length > 0 && <div>Domain Link List: <b>{sc.domain_link_list.length}</b> mục (mẫu)</div>}
+      <div className="muted small">Không nhập lại tại Master Strategy. Chỉnh tại Site Configuration khi cần bổ sung.</div>
     </details>
   );
 }
@@ -58,7 +96,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
     ]);
     if (gen !== loadGen.current) return d;
     setData(d);
-    setSiteContext((ov && ov.site_context) || (d && d.site_context) || null);
+    setSiteContext(normalizeSiteContext((ov && ov.site_context) || (d && d.site_context) || null));
     setLoading(false);
     return d;
   }, [siteId]);
@@ -92,7 +130,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
       {!loading && tab === 'active' && (active
         ? <ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => setTab('draft')} />
         : <div className="card">Chưa có Master Strategy hiệu lực. {draft ? 'Duyệt bản nháp ở tab “Bản nháp”.' : 'Hoàn tất khảo sát Keyword Foundation để Agent soạn bản nháp, hoặc tự soạn ở tab Bản nháp.'}</div>)}
-      {!loading && tab === 'draft' && <DraftEditor key={`${siteId}-${draft ? `d${draft.version}` : active ? `a${active.version}` : 'new'}`} base={draft || active} isDraft={!!draft} hydrated={!loading} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />}
+      {!loading && tab === 'draft' && <DraftEditor key={`${siteId}-${draft ? `d${draft.version}` : active ? `a${active.version}` : 'new'}`} base={draft || active} isDraft={!!draft} hydrated={!loading} siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />}
       {!loading && tab === 'history' && <History siteId={siteId} history={history || []} />}
     </div>
   );
@@ -110,6 +148,7 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
     <div className="stack">
       <div className="card stack" data-ms="active">
         <div className="row between"><b>Revision v{s.version}</b><span className="muted small">{s.approved_at ? `duyệt ${String(s.approved_at).slice(0, 16).replace('T', ' ')}` : ''}{s.change_note ? ` · ${s.change_note}` : ''}</span></div>
+        {OFFICIAL_KEYS.map((k) => <Field key={k} label={{ business_profile: 'Hồ sơ (tham chiếu)', industry: 'Ngành (tham chiếu)', products_services: 'Sản phẩm/dịch vụ (tham chiếu)' }[k]} value={b[k]} />)}
         {TEXT.map(([k, l]) => <Field key={k} label={l} value={b[k]} />)}
         <Field label="Topic cốt lõi" value={b.core_topics} />
         <Field label="Topic hỗ trợ" value={b.support_topics} />
@@ -216,8 +255,17 @@ function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
   );
 }
 
-function DraftEditor({ base, isDraft, hydrated, siteId, dataLanguage, provider, busy, act, onActivated }) {
-  const b = base ? base.body : {};
+function officialBodyFromContext(siteContext, body = {}) {
+  const sc = normalizeSiteContext(siteContext) || {};
+  const out = {};
+  const profile = [sc.company, sc.short_description].filter(Boolean).join('. ').trim();
+  out.business_profile = profile || body.business_profile || '';
+  out.industry = sc.industry || body.industry || '';
+  out.products_services = sc.products_services || body.products_services || '';
+  return out;
+}
+
+function DraftEditor({ base, isDraft, hydrated, siteId, siteContext, dataLanguage, provider, busy, act, onActivated }) {
   const [form, setForm] = useState({
     ...Object.fromEntries(TEXT.map(([k]) => [k, ''])),
     core_topics: '', support_topics: '', directions: [],
@@ -234,16 +282,24 @@ function DraftEditor({ base, isDraft, hydrated, siteId, dataLanguage, provider, 
     });
     setNote(isDraft && base ? base.change_note || '' : '');
   }, [hydrated, base, isDraft, siteId]);
-  const body = () => ({ ...Object.fromEntries(TEXT.map(([k]) => [k, form[k]])), core_topics: toList(form.core_topics), support_topics: toList(form.support_topics), directions: form.directions.filter((d) => d.name.trim()) });
+  const body = () => ({
+    ...officialBodyFromContext(siteContext, base ? base.body : {}),
+    ...Object.fromEntries(TEXT.map(([k]) => [k, form[k]])),
+    core_topics: toList(form.core_topics),
+    support_topics: toList(form.support_topics),
+    directions: form.directions.filter((d) => d.name.trim()),
+  });
   const setDir = (i, patch) => setForm((f) => ({ ...f, directions: f.directions.map((d, j) => (j === i ? { ...d, ...patch } : d)) }));
-  const canActivate = isDraft && hydrated && form.business_profile.trim() && form.directions.some((d) => d.name.trim() && d.status !== 'paused');
+  const officialOk = !!(officialBodyFromContext(siteContext, base ? base.body : {}).business_profile || '').trim();
+  const canActivate = isDraft && hydrated && officialOk && form.directions.some((d) => d.name.trim() && d.status !== 'paused');
   const formReady = hydrated;
   return (
     <div className="stack" data-ms="draft">
       {!isDraft && base && <div className="banner small">Đang soạn từ revision v{base.version}; lưu sẽ tạo bản nháp mới, chưa ảnh hưởng revision hiệu lực.</div>}
-      {isDraft && base && base.provenance && base.provenance.source && <div className="muted small">Nguồn bản nháp: {base.provenance.source === 'agent_post_survey_rc2' ? 'Agent soạn sau khảo sát (RC2)' : base.provenance.source === 'agent_initialization' ? 'Agent soạn từ tổng quan website' : base.provenance.source}{base.provenance.provider ? ` · ${base.provenance.provider}` : ''}</div>}
+      {isDraft && base && base.provenance && base.provenance.source && <div className="muted small">Nguồn bản nháp: {base.provenance.source === 'agent_post_survey_rc2' ? 'Agent soạn sau khảo sát (RC2)' : base.provenance.source === 'agent_initialization' ? 'Agent soạn từ tổng quan website (RC1 — nên khảo sát lại RC2)' : base.provenance.source}{base.provenance.provider ? ` · ${base.provenance.provider}` : ''}</div>}
       {!formReady && <StrategySkeleton />}
-      <div className="card stack" style={formReady ? undefined : { display: 'none' }}>
+      <div className="card stack" style={formReady ? undefined : { display: 'none' }} data-ms="strategy-fields">
+        <div className="muted small">Chỉ chỉnh dữ liệu chiến lược. Hồ sơ / ngành / sản phẩm lấy từ Official Site Configuration (không nhập lại).</div>
         {TEXT.map(([k, l, rows]) => <label key={k} className="small">{l}{rows > 1 ? <textarea rows={rows} disabled={!formReady} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} data-mf={k} /> : <input disabled={!formReady} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} data-mf={k} />}</label>)}
         <label className="small">Topic cốt lõi (phẩy)<input disabled={!formReady} value={form.core_topics} onChange={(e) => setForm({ ...form, core_topics: e.target.value })} data-mf="core_topics" /></label>
         <label className="small">Topic hỗ trợ (phẩy)<input disabled={!formReady} value={form.support_topics} onChange={(e) => setForm({ ...form, support_topics: e.target.value })} data-mf="support_topics" /></label>
@@ -264,7 +320,7 @@ function DraftEditor({ base, isDraft, hydrated, siteId, dataLanguage, provider, 
       <div className="row">
         <button disabled={busy || !formReady} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })), 'Đã lưu bản nháp.')} data-act="save-draft">Lưu bản nháp</button>
         {isDraft && <button className="primary" disabled={busy || !canActivate} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })).then(() => unwrap(api.foundation.strategyActivate(siteId, base.version))), `Đã duyệt revision v${base.version}.`).then((r) => r && onActivated())} data-act="activate">Duyệt & kích hoạt v{base.version}</button>}
-        {isDraft && !canActivate && <span className="muted small">Cần hồ sơ doanh nghiệp và ít nhất một hướng đang hoạt động.</span>}
+        {isDraft && !canActivate && <span className="muted small">{!officialOk ? 'Thiếu Hồ sơ doanh nghiệp chính thức từ Site Configuration.' : 'Cần ít nhất một hướng đang hoạt động.'}</span>}
       </div>
       <details className="card"><summary>Nhờ Agent soạn lại bản nháp</summary>
         <div className="stack"><textarea rows={2} value={redraftNote} placeholder="Ghi chú cho Agent (tùy chọn)" onChange={(e) => setRedraftNote(e.target.value)} />
@@ -291,6 +347,7 @@ function History({ siteId, history }) {
       {view && (
         <div className="card stack" data-ms="history-view">
           <b>Revision v{view.version}</b>
+          {OFFICIAL_KEYS.map((k) => <Field key={k} label={{ business_profile: 'Hồ sơ (tham chiếu)', industry: 'Ngành (tham chiếu)', products_services: 'Sản phẩm/dịch vụ (tham chiếu)' }[k]} value={view.body[k]} />)}
           {TEXT.map(([k, l]) => <Field key={k} label={l} value={view.body[k]} />)}
           <Field label="Directions" value={view.body.directions.map((d) => `${d.name}${d.status === 'paused' ? ' (tạm dừng)' : ''}`)} />
           <Field label="Tỷ lệ bài mới" value={view.new_article_ratio === null ? 'chưa cấu hình' : `${view.new_article_ratio}%`} />
