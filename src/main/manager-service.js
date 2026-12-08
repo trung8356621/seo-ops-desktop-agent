@@ -332,6 +332,10 @@ class ManagerService {
   }
 
   /** Scoped reassessment of one Plan from its dialogue (same identity; approved/executed work untouched). */
+  planNumber(id) { return this.ctx().plansV2.numbers().get(id) || id; }
+
+  planV2View(id) { return this.ctx().plansV2.view(id); }
+
   planV2Reassess(planId, envelope, { conversationId }) {
     const r = this.ctx().plansV2.revise(planId, envelope, { conversationId });
     return { ...r, view: this.ctx().plansV2.view(planId) };

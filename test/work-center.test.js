@@ -178,7 +178,8 @@ test('WP10: § tags parse; reassessment is a scoped revision of the same Plan th
   env.plan.groups = [
     { ...env.plan.groups[0], items: [item('keyword:1', { duplicate_of: 'keyword:2' })] }, // same key as approved group → kept
     { id: 'g9', key: 'kw-new', title: 'Từ khóa giữ lại', problem: 'p', direction: 'd', action: 'keyword.keep', item_type: 'keyword', population: 'x', items: [item('keyword:7')] },
-    env.plan.groups[1], // article.quick_fix → other module, ignored by a keyword Plan
+    env.plan.groups[1], // article.quick_fix → other module: routed to the Quick Fix sibling of the same investigation
+    { id: 'g8', key: 'il-new', title: 'Cần inbound link', problem: 'p', direction: 'd', action: 'internal_link.need_inbound', item_type: 'article', population: 'x', items: [item('article:12')] }, // no sibling → new module Plan
   ];
   const r = svc.revise(kw.id, env, { conversationId: 'conv-1' });
   assert.equal(r.plan.id, kw.id, 'identity kept');
@@ -189,4 +190,20 @@ test('WP10: § tags parse; reassessment is a scoped revision of the same Plan th
   assert.equal(svc.get(kw.id).revisions.at(-1).event, 'reassessed');
   assert.equal(svc.get(kw.id).plan.groups.length, 2);
   assert.equal(svc.findByNumber('001').id, kw.id, 'number stable after revision');
+  // Cross-module proposals are not dropped: routed to the sibling Plan / a new module Plan in the same investigation.
+  const qfRoute = r.routed.find((x) => x.module === 'quick_fix');
+  assert.equal(qfRoute.created, false);
+  assert.deepEqual(qfRoute.changed, ['g2'], 'same key → the pending sibling group is revised in place');
+  const ilRoute = r.routed.find((x) => x.module === 'internal_link');
+  assert.equal(ilRoute.created, true);
+  const il = svc.get(ilRoute.planId);
+  assert.equal(il.module, 'internal_link');
+  assert.equal(il.investigation.id, kw.investigation.id);
+  assert.equal(il.ctx.site, 'site:5');
+  assert.ok(svc.get(kw.id).investigation.plans.some((x) => x.id === il.id), 'siblings know the new Plan');
+  // A decided group of a sibling is never overwritten by a routed proposal either.
+  await svc.approveGroup(il.id, 'g1', { execute: true });
+  const r2 = svc.revise(kw.id, { ...env, plan: { ...env.plan, groups: [env.plan.groups[3]] } }, { conversationId: 'conv-1' });
+  assert.deepEqual(r2.routed[0].kept.map((k) => k.group), ['g1']);
+  assert.equal(svc.get(il.id).groups.g1.status, 'applied');
 });

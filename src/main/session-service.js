@@ -496,11 +496,23 @@ class SessionService {
     this.setPhase(turn, 'saving_plan');
     if (turn.references && turn.references.reassessPlanId) {
       const r = this.manager.planV2Reassess(turn.references.reassessPlanId, v.envelope, { conversationId: conv.id });
-      const keptTxt = r.kept.length ? ` ${r.kept.length} nhóm đã duyệt/thực thi được giữ nguyên.` : '';
+      const routed = r.routed || [];
+      const keptN = r.kept.length + routed.reduce((n, x) => n + x.kept.length, 0);
+      const keptTxt = keptN ? ` ${keptN} nhóm đã duyệt/thực thi được giữ nguyên.` : '';
+      const routedTxt = routed.filter((x) => !x.unchanged).map((x) => `${x.created ? 'Tạo Plan' : 'Cập nhật Plan'} ${this.manager.planNumber(x.planId)} (${x.module}): ${x.changed.length} nhóm sửa, ${x.added.length} nhóm mới.`).join(' ');
+      const ownTxt = !r.ownUnchanged ? `Đã cập nhật Plan ${r.view.number} (revision ${r.plan.revision}): ${r.changed.length} nhóm sửa, ${r.added.length} nhóm mới.` : `Plan ${r.view.number} không đổi.`;
       turn.planV2 = { ok: true, planId: r.plan.id, planIds: [r.plan.id], reassessed: true, attempts: attempts.length, ledger: ledgerStats, warnings: warnings.length,
-        blocks: [{ type: r.unchanged ? 'warning' : 'text', text: r.unchanged ? `Không có thay đổi áp dụng được cho Plan ${r.view.number}.${keptTxt}` : `Đã cập nhật Plan ${r.view.number} (revision ${r.plan.revision}): ${r.changed.length} nhóm sửa, ${r.added.length} nhóm mới.${keptTxt}` },
+        blocks: [{ type: r.unchanged ? 'warning' : 'text', text: r.unchanged ? `Không có thay đổi áp dụng được cho Plan ${r.view.number}.${keptTxt}` : `${ownTxt}${routedTxt ? ` ${routedTxt}` : ''}${keptTxt}` },
           { type: 'plan_v2', plan_ref: r.plan.id, title: r.plan.plan.title, module: r.plan.module || null, processing: r.plan.processing || null, summary: v.envelope.summary, revision: r.plan.revision, batches: r.plan.batches, merged: true,
             groups: r.plan.plan.groups.map((g) => ({ id: g.id, title: g.title, action: g.action, items: g.items.length })), attempts: attempts.length }] };
+      for (const x of routed.filter((y) => !y.unchanged)) {
+        try {
+          const sv = this.manager.planV2View(x.planId);
+          turn.planV2.blocks.push({ type: 'plan_v2', plan_ref: x.planId, title: sv.plan.title, module: sv.module || null, processing: sv.processing || null, summary: sv.description || null, revision: sv.revision, batches: sv.batches, merged: !x.created,
+            groups: sv.plan.groups.map((g) => ({ id: g.id, title: g.title, action: g.action, items: g.items.length })), attempts: attempts.length });
+          turn.planV2.planIds.push(x.planId);
+        } catch { /* the routed Plan stays visible in the Work Center */ }
+      }
       this.emit({ type: 'plan_v2.created', conversationId: conv.id, planId: r.plan.id, merged: true });
       return;
     }

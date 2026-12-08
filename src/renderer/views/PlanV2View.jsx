@@ -303,7 +303,7 @@ function GroupCard({ plan, g, st, names, onAct, busy }) {
     <div className="card pv2-group">
       <div className="row between">
         <div>
-          <h3 className="pv2-title">{g.title} <span className={`pill pill-${GROUP_PILL[st.status] || 'partial'}`}>{gap && st.status === 'decision_recorded' ? 'Đã ghi nhu cầu · chưa hoàn tất' : (st.status === 'approved' && result.pendingExecution ? 'Đã duyệt · chờ thực thi' : GROUP_STATUS[st.status] || st.status)}</span></h3>
+          <h3 className="pv2-title">{g.title} <span className={`pill pill-${GROUP_PILL[st.status] || 'partial'}`}>{gap && st.status === 'decision_recorded' ? 'Đã ghi nhu cầu · chưa hoàn tất' : (st.status === 'approved' && result.pendingExecution ? 'Đã duyệt · chờ thực thi' : (st.status === 'pending' && g.processing === 'direct' ? 'Sẵn sàng thực thi' : GROUP_STATUS[st.status] || st.status))}</span></h3>
           <div className="small"><b>Vấn đề:</b> {g.problem}</div>
           <div className="small"><b>Hướng xử lý:</b> {g.direction}</div>
           <div className="muted small">
@@ -446,7 +446,7 @@ export function PlanV2Detail({ id, scope, provider, onChanged, onAskAgent }) {
       <div className="tv-head">
         <div>
           <h2>{rec.plan.title}</h2>
-          <div className="muted small">{rec.module ? <span className="tag">{MODULE_NAME[rec.module] || rec.module}</span> : <span className="pill pill-unavailable" title="Plan V0.4 nhiều module — vẫn xem và xử lý như trước">Plan V2 cũ</span>} {rec.processing ? `· ${PROCESSING_NAME[rec.processing] || ''} ` : ''}· {PLAN_STATUS[rec.status] || rec.status} · {counts.groups} nhóm · {counts.items} bản ghi · website {String(rec.ctx.site).split(':')[1]} · ngôn ngữ {rec.ctx.dataLanguage}{rec.batches > 1 ? ` · ${rec.batches} lô` : ''}{rec.origin.skill ? ` · Skill ${rec.origin.skill.id} v${rec.origin.skill.version}` : ''}</div>
+          <div className="muted small">{rec.module ? <span className="tag">{MODULE_NAME[rec.module] || rec.module}</span> : <span className="pill pill-unavailable" title="Plan V0.4 nhiều module — vẫn xem và xử lý như trước">Plan V2 cũ</span>} {rec.processing ? `· ${PROCESSING_NAME[rec.processing] || ''} ` : ''}· {rec.status === 'draft' && rec.processing === 'direct' ? 'Sẵn sàng thực thi' : PLAN_STATUS[rec.status] || rec.status} · {counts.groups} nhóm · {counts.items} bản ghi · website {String(rec.ctx.site).split(':')[1]} · ngôn ngữ {rec.ctx.dataLanguage}{rec.batches > 1 ? ` · ${rec.batches} lô` : ''}{rec.origin.skill ? ` · Skill ${rec.origin.skill.id} v${rec.origin.skill.version}` : ''}</div>
           {rec.investigation && rec.investigation.plans && rec.investigation.plans.length > 1 && <div className="muted small">Cùng một lần điều tra với {rec.investigation.plans.length - 1} Plan khác.</div>}
         </div>
         <div className="row">{onAskAgent && <button disabled={busy} onClick={() => onAct('ask', null)} data-act="ask-plan">Hỏi Agent về Plan</button>}<button disabled={busy} onClick={() => load(true).catch((e) => setMsg(e.message))}>Làm mới dữ liệu hệ thống</button></div>

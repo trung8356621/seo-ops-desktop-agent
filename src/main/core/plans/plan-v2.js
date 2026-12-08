@@ -115,11 +115,73 @@ class PlanV2Service {
    * V0.5 WP10 — reassessment from the Plan dialogue: a scoped revision of the SAME Plan (identity, number and
    * history kept). Only groups still pending are replaced (matched by group key); new keys are added as pending;
    * approved / executed / handed-off / rejected groups are never overwritten (their new proposals are reported).
-   * Module Plans only take the groups of their own module.
+   * Module Plans take the groups of their own module; groups of another module are routed to the sibling Plan of
+   * that module in the same investigation (created there when missing).
    */
   revise(id, env, { conversationId = null, by = 'agent' } = {}) {
     const rec = this.get(id);
-    const incoming = (env.plan.groups || []).filter((g) => !rec.module || rec.module === 'legacy' || WC.moduleOfAction(g.action) === rec.module);
+    const all = env.plan.groups || [];
+    const sameModule = (g) => !rec.module || rec.module === 'legacy' || WC.moduleOfAction(g.action) === rec.module;
+    const own = this.reviseOne(rec, all.filter(sameModule), env, { conversationId, by });
+    // Groups of another Module Type go to the sibling Plan of that module in the same investigation (or a new one
+    // there): a valid proposal is never dropped just because it belongs to another module. Same guarantees apply —
+    // decided groups of the sibling are never overwritten.
+    const routed = [];
+    const byModule = new Map();
+    for (const g of all.filter((x) => !sameModule(x))) {
+      const m = WC.moduleOfAction(g.action);
+      if (!byModule.has(m)) byModule.set(m, []);
+      byModule.get(m).push(g);
+    }
+    for (const [module, groups] of byModule) {
+      const sib = this.siblingOf(rec, module);
+      if (sib) {
+        const r = this.reviseOne(sib, groups, { ...env, summary: null }, { conversationId, by });
+        routed.push({ planId: sib.id, module, created: false, changed: r.changed, added: r.added, kept: r.kept, unchanged: r.unchanged });
+      } else {
+        const created = this.createSibling(rec, module, groups, env, { conversationId, by });
+        routed.push({ planId: created.id, module, created: true, changed: [], added: groups.map((x, i) => created.plan.groups[i].id), kept: [], unchanged: false });
+      }
+    }
+    return { ...own, routed, ownUnchanged: own.unchanged, unchanged: own.unchanged && !routed.some((r) => !r.unchanged) };
+  }
+
+  /** Sibling Plan of the given module from the same investigation (null when none). */
+  siblingOf(rec, module) {
+    const plans = (rec.investigation && rec.investigation.plans) || [];
+    for (const p of plans) {
+      if (p.id === rec.id || p.module !== module) continue;
+      const sib = this.store.load(p.id);
+      if (sib && sib.module === module) return sib;
+    }
+    return null;
+  }
+
+  /** New module Plan inside the reassessed Plan's investigation (same scope, origin and Skill). */
+  createSibling(rec, module, groups, env, { conversationId }) {
+    const ids = new Set();
+    const numbered = groups.map((g, i) => { let n = i + 1; while (ids.has(`g${n}`)) n++; ids.add(`g${n}`); return { ...g, id: `g${n}` }; });
+    const baseTitle = (rec.investigation && rec.investigation.title) || rec.plan.title;
+    const plan = { ...rec.plan, title: `${WC.MODULES[module].label} · ${baseTitle}`, groups: numbered, open_questions: [] };
+    const created = this.create({ kind: 'decision', summary: env.summary || rec.summary, notes: [], blocks: [], plan }, {
+      ctx: this.ctxOf(rec), origin: { kind: 'agent', conversationId: conversationId || (rec.origin && rec.origin.conversationId) || null, provider: rec.origin && rec.origin.provider, skill: rec.origin && rec.origin.skill },
+      extra: { module, processing: WC.planProcessing(numbered), description: WC.describe(module, numbered), investigation: rec.investigation || null, resources: [] },
+    });
+    if (rec.investigation && rec.investigation.id) {
+      const entry = { id: created.id, module };
+      const plans = [...(rec.investigation.plans || []), entry];
+      for (const p of plans) {
+        const r = p.id === created.id ? created : this.store.load(p.id);
+        if (!r) continue;
+        r.investigation = { ...rec.investigation, plans };
+        this.store.save(r.id, r);
+      }
+    }
+    return this.get(created.id);
+  }
+
+  reviseOne(rec, incoming, env, { conversationId, by }) {
+    const id = rec.id;
     const changed = []; const added = []; const kept = [];
     const used = new Set(rec.plan.groups.map((g) => g.id));
     const nextId = () => { for (let n = 1; n < 100; n++) { const gid = `g${n}`; if (!used.has(gid)) { used.add(gid); return gid; } } throw err('invalid', 'Too many groups.'); };
