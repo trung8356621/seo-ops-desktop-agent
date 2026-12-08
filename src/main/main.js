@@ -161,6 +161,20 @@ app.whenReady().then(() => {
   // V0.5 WP1: UI selection (website, data language, provider, view) survives restarts. No secrets.
   const UI_KEYS = ['siteId', 'dataLanguage', 'provider', 'view'];
   handle('ui:get', () => (localDb ? localDb.getState('ui.selection', {}) : {}));
+  // V0.5 WP11: Content Plan defaults per website (manual fallback parameters + publish writers). No secrets.
+  const SCOPES = ['outside_projects', 'inside_projects', 'entire_site'];
+  handle('cp:defaults:get', (siteId) => (localDb ? (localDb.getState('content.defaults', {})[String(int(siteId))] || null) : null));
+  handle('cp:defaults:set', (siteId, d) => {
+    if (!localDb) return null;
+    const all = localDb.getState('content.defaults', {});
+    const count = Math.max(1, Math.min(200, Number(d && d.count) || 20));
+    const rewritePercent = Math.max(0, Math.min(100, Number(d && d.rewritePercent) || 0));
+    const scope = SCOPES.includes(d && d.scope) ? d.scope : 'outside_projects';
+    const writerIds = Array.isArray(d && d.writerIds) ? d.writerIds.slice(0, 50).map(int) : [];
+    all[String(int(siteId))] = { count, rewritePercent, scope, writerIds, savedAt: new Date().toISOString() };
+    localDb.setState('content.defaults', all);
+    return all[String(int(siteId))];
+  });
   handle('ui:set', (patch) => {
     if (!localDb) return {};
     const cur = localDb.getState('ui.selection', {});

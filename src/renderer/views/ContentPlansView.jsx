@@ -83,6 +83,18 @@ function StepCandidates({ siteId, dataLanguage, siteLabel, onCreated }) {
   const [busy, setBusy] = useState(false);
   const [shortage, setShortage] = useState(null);
   const [err, setErr] = useState(null);
+  const [savedNote, setSavedNote] = useState(null);
+  // V0.5 WP11: website defaults (settings) prefill the manual fallback; the 20 at 80% = 16/4 split is unchanged.
+  useEffect(() => {
+    let alive = true;
+    unwrap(api.contentPlans.defaults(siteId)).then((d) => { if (alive && d) { setCount(d.count); setPercent(d.rewritePercent); setScope(d.scope); } }).catch(() => {});
+    return () => { alive = false; };
+  }, [siteId]);
+  const saveDefaults = async () => {
+    const cur = await unwrap(api.contentPlans.defaults(siteId)).catch(() => null);
+    await unwrap(api.contentPlans.saveDefaults(siteId, { count, rewritePercent: percent, scope, writerIds: (cur && cur.writerIds) || [] }));
+    setSavedNote(`Đã lưu mặc định cho website: ${count} bài, viết lại ${percent}% (${splitCount(count, percent).rewrite}/${splitCount(count, percent).new}).`);
+  };
   useEffect(() => {
     let alive = true;
     const t = setTimeout(() => {
@@ -139,7 +151,8 @@ function StepCandidates({ siteId, dataLanguage, siteLabel, onCreated }) {
           <div className="row"><button onClick={() => create(true)} disabled={busy} data-act="accept-shortage">Tạo với số hiện có</button><button onClick={() => setShortage(null)}>Đổi lựa chọn</button></div>
         </div>
       )}
-      <div className="row"><button className="primary" onClick={() => create(false)} disabled={busy} data-act="create-plan">{busy ? 'Đang giữ chỗ…' : 'Tạo kế hoạch & giữ ứng viên'}</button></div>
+      <div className="row"><button className="primary" onClick={() => create(false)} disabled={busy} data-act="create-plan">{busy ? 'Đang giữ chỗ…' : 'Tạo kế hoạch & giữ ứng viên'}</button><button onClick={saveDefaults} disabled={busy} data-act="save-defaults">Lưu làm mặc định cho website</button></div>
+      {savedNote && <div className="banner info small">{savedNote}</div>}
     </div>
   );
 }
@@ -163,6 +176,12 @@ function PlanDetail({ planRef, siteId, dataLanguage, provider, onChanged }) {
   const [month, setMonth] = useState(nextMonth());
   const [writers, setWriters] = useState([]);
   const [writerIds, setWriterIds] = useState([]);
+  useEffect(() => { unwrap(api.contentPlans.defaults(siteId)).then((d) => { if (d && Array.isArray(d.writerIds) && d.writerIds.length) setWriterIds(d.writerIds); }).catch(() => {}); }, [siteId]);
+  const saveWriters = async () => {
+    const cur = (await unwrap(api.contentPlans.defaults(siteId)).catch(() => null)) || {};
+    await unwrap(api.contentPlans.saveDefaults(siteId, { count: cur.count || 20, rewritePercent: cur.rewritePercent ?? 50, scope: cur.scope || 'outside_projects', writerIds }));
+    setMsg('Đã lưu writer mặc định cho website này.');
+  };
   const load = useCallback(async () => { const r = await unwrap(api.contentPlans.get(planRef)); setPlan(r.plan); setHistory(r.history || {}); }, [planRef]);
   useEffect(() => { load().catch((e) => setMsg(e.message)); }, [load]);
   // V0.5 WP8: remediation content goes to the current month's Content Project (normal plans keep next month).
@@ -228,6 +247,7 @@ function PlanDetail({ planRef, siteId, dataLanguage, provider, onChanged }) {
               </select>
             </label>
             <button className="primary" disabled={!!busy || !writerIds.length} onClick={() => run('publish', () => unwrap(api.contentPlans.publish(planRef, month, writerIds)), (r) => `Publish: chuyển ${r.publish.moved}, chờ capacity ${r.publish.waiting_capacity}, còn ${r.publish.pending}.`)} data-act="publish">Publish</button>
+            <button disabled={!writerIds.length} onClick={saveWriters} data-act="save-writers">Lưu writer mặc định</button>
           </div>
         </div>
       )}

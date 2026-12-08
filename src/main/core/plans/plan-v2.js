@@ -85,9 +85,20 @@ class PlanV2Service {
 
   /** V0.5 WP10: stable short Plan numbers (§Plan:024) — creation order; Plans are never deleted. */
   numbers(all = null) {
-    const list = (all || this.store.ids().map((id) => this.store.load(id)).filter(Boolean))
-      .slice().sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
-    return new Map(list.map((p, i) => [p.id, String(i + 1).padStart(3, '0')]));
+    const list = all || this.store.ids().map((id) => this.store.load(id)).filter(Boolean);
+    // Records from before V0.5 get a persisted seq once, in creation order; new records get max+1 at creation.
+    const missing = list.filter((p) => !Number.isInteger(p.seq)).sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id)));
+    if (missing.length) {
+      let next = list.reduce((m, p) => (Number.isInteger(p.seq) ? Math.max(m, p.seq) : m), 0);
+      for (const p of missing) { p.seq = ++next; this.store.save(p.id, p); }
+    }
+    return new Map(list.map((p) => [p.id, String(p.seq).padStart(3, '0')]));
+  }
+
+  nextSeq() {
+    const all = this.store.ids().map((id) => this.store.load(id)).filter(Boolean);
+    this.numbers(all);
+    return all.reduce((m, p) => Math.max(m, p.seq || 0), 0) + 1;
   }
 
   /** Resolves "024", "24" or a full plan id to a record (null when unknown). */
@@ -208,7 +219,7 @@ class PlanV2Service {
     const groups = {};
     for (const g of env.plan.groups) groups[g.id] = { status: 'pending', selected: g.items.map((i) => i.ref), result: null, at: null };
     const record = {
-      id, format: 'v2', schema: C.OUTPUT_SCHEMA, status: 'draft', revision: 1,
+      id, seq: this.nextSeq(), format: 'v2', schema: C.OUTPUT_SCHEMA, status: 'draft', revision: 1,
       summary: env.summary, notes: env.notes || [], blocks: env.blocks || [],
       plan: env.plan, hash: hashOf(env.plan),
       ctx: { site: ctx.site, dataLanguage: ctx.dataLanguage, bindings: ctx.bindings || {}, ledger: ledgerToJson(ctx.ledger), next: ctx.next || {} },
