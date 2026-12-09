@@ -110,6 +110,8 @@ class Foundation {
   overview(siteId) { return this.call('overview', 'GET', { site_id: siteId, topic_limit: 300 }); }
   siteContext(siteId) { return this.call('site-context', 'GET', { site_id: siteId }); }
   synthesize(siteId, runRef) { return this.call('synthesize', 'POST', { site_id: siteId, run_ref: runRef }); }
+  orientationSave(siteId, draft) { return this.call('orientation-save', 'POST', { site_id: siteId, ...draft }); }
+  orientationConfirm(siteId, draft = null) { return this.call('orientation-confirm', 'POST', { site_id: siteId, ...(draft || {}) }); }
   topicProposals(siteId, runRef) { return this.call('topic-proposals', 'GET', { site_id: siteId, run_ref: runRef }); }
   review(siteId, runRef, filter = {}) { return this.call('review', 'GET', { site_id: siteId, run_ref: runRef, ...filter }); }
   scope(siteId, dataLanguage) { return this.call('scope', 'GET', { site_id: siteId, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) }); }
@@ -168,14 +170,18 @@ class Foundation {
     return { ...(cp || { status: 'idle' }), live: this.loops.has(this.key(siteId)) };
   }
 
-  /** Starts (or resumes) the survey loop in the background; returns immediately with the checkpoint. */
+  /** Starts (or resumes) Keyword Audit (Step 2). Backend rejects if Step 1 orientations are not confirmed. */
   async run({ siteId, dataLanguage, provider, restart = false }) {
     const key = this.key(siteId);
     if (this.loops.has(key)) return this.runnerState(siteId);
     if (!provider) throw tagged('unavailable', 'Chọn provider (Agent) trước khi khảo sát từ khóa.');
+    const gate = await this.status(siteId, { fresh: true });
+    if (!(gate.strategy_init && gate.strategy_init.can_start_keyword_audit) && !(gate.run_ref && !restart)) {
+      throw tagged('rejected', 'Cần hoàn tất Step 1 — xác nhận định hướng — trước khi chạy Keyword Audit.');
+    }
     const st = await this.call('start', 'POST', { site_id: siteId, restart: restart === true });
     this.forget(siteId);
-    this.saveCheckpoint(siteId, { status: 'running', runRef: st.run_ref, provider, dataLanguage, startedAt: (this.checkpoint(siteId) || {}).runRef === st.run_ref ? (this.checkpoint(siteId).startedAt || new Date().toISOString()) : new Date().toISOString(), error: null, phase: 'starting' });
+    this.saveCheckpoint(siteId, { status: 'running', runRef: st.run_ref, provider, dataLanguage, startedAt: (this.checkpoint(siteId) || {}).runRef === st.run_ref ? (this.checkpoint(siteId).startedAt || new Date().toISOString()) : new Date().toISOString(), error: null, phase: 'starting', auditStrategyVersion: st.strategy_init && st.strategy_init.confirmed_version });
     const ctl = { stop: false };
     ctl.promise = this.loop(siteId, dataLanguage, provider, st.run_ref, ctl)
       .catch((err) => this.saveCheckpoint(siteId, { status: 'error', error: err.message, phase: 'error' }))
@@ -261,8 +267,12 @@ class Foundation {
       methodology_version: overview.methodology_version ?? status.methodology_version ?? null,
     });
     const strat = await this.strategy(siteId);
-    const s = strat.draft || strat.active;
-    const directions = s ? s.body.directions.filter((d) => d.status === 'active').map((d) => ({ id: d.id, name: d.name, goal: d.goal })) : [];
+    const s = strat.active || strat.draft;
+    if (!s) throw tagged('rejected', 'Keyword Audit cần Master Strategy đã xác nhận ở Step 1.');
+    const directions = s.body.directions.filter((d) => d.status === 'active').map((d) => ({
+      id: d.id, name: d.name, goal: d.goal, objective: d.objective || null, audience: d.audience || null,
+      content_scope: d.content_scope || null, content_ideas: Array.isArray(d.content_ideas) ? d.content_ideas.slice(0, 5) : [],
+    }));
     const topicsFromCtx = siteContext && siteContext.topics && Array.isArray(siteContext.topics.items)
       ? siteContext.topics.items.map((t) => ({ ref: t.ref, name: t.name, keyword_count: t.keyword_count }))
       : null;
@@ -293,13 +303,36 @@ class Foundation {
     try { synthesis = await this.synthesize(siteId, runRef); } catch (err) {
       if (err.kind !== 'capability_required' && err.status !== 404) throw err;
     }
-    const stratAfter = await this.strategy(siteId);
-    if (!stratAfter.active) {
-      this.saveCheckpoint(siteId, { phase: 'strategy' });
-      await this.draftStrategy({ siteId, dataLanguage, provider, overview, siteContext, synthesis });
-    }
+    this.saveCheckpoint(siteId, { phase: 'strategy' });
+    await this.appendAuditFindings({ siteId, synthesis });
     const cov = (await this.status(siteId, { fresh: true })).coverage;
     this.saveCheckpoint(siteId, { status: 'done', phase: 'review', coverage: cov });
+  }
+
+  /**
+   * After Keyword Audit: draft-only append of foundation summary.
+   * Never auto-activate (would bump Strategy revision and trip audit_strategy_version mismatch).
+   * Directions from Step 1 stay untouched on the active revision; growth_opportunities live on foundation row.
+   */
+  async appendAuditFindings({ siteId, synthesis }) {
+    const strat = await this.strategy(siteId);
+    const active = strat.active;
+    if (!active) return null;
+    const summaryBits = [];
+    if (synthesis && synthesis.foundation_summary) summaryBits.push(String(synthesis.foundation_summary));
+    if (synthesis && synthesis.growth_opportunities && synthesis.growth_opportunities.length) {
+      summaryBits.push(`Growth opportunities: ${synthesis.growth_opportunities.length} nhóm Topic.`);
+    }
+    if (synthesis && synthesis.topic_proposal_groups) summaryBits.push(`Topic mới đề xuất: ${synthesis.topic_proposal_groups.length} nhóm.`);
+    const foundation_summary = summaryBits.join(' ') || (active.body.foundation_summary || '');
+    if (foundation_summary === (active.body.foundation_summary || '')) return null;
+    const body = { ...active.body, foundation_summary, directions: active.body.directions };
+    const saved = await this.strategySave(siteId, {
+      body,
+      changeNote: 'Step 2 — bản nháp bổ sung foundation summary (Directions giữ nguyên; Manager duyệt nếu muốn áp dụng)',
+      provenance: { source: 'agent_post_audit_twostage' },
+    });
+    return saved.draft || saved;
   }
 
   async withRetry(fn) {
@@ -369,24 +402,32 @@ class Foundation {
       data_language: dataLanguage,
       batch_no: batchNo,
       site_context: sc,
-      strategy: strategy ? { business_profile: strategy.body.business_profile, focus: strategy.body.focus, content_scope: strategy.body.content_scope, restrictions: strategy.body.restrictions, core_topics: strategy.body.core_topics } : null,
+      strategy: strategy ? {
+        version: strategy.version || null,
+        business_profile: strategy.body.business_profile,
+        focus: strategy.body.focus,
+        content_scope: strategy.body.content_scope,
+        restrictions: strategy.body.restrictions,
+        core_topics: strategy.body.core_topics,
+        foundation_summary: strategy.body.foundation_summary || null,
+      } : null,
+      strategy_revision: strategy && strategy.version ? strategy.version : null,
       directions,
       topics,
       quality_codes: QUALITY_CODES,
       keywords: items.map((k) => this.mapKeywordForClassify(k)),
-      output_template: '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1 (only when the keyword should move/join an EXISTING topic from `topics`)","new_topic":"(name, only if no existing topic fits AND not duplicating important page / existing topic / product_cat names)","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support|peripheral|off_strategy","confidence":0.0}]}',
+      output_template: '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1 (only when move/join EXISTING topic)","new_topic":"(only if no existing topic fits)","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","content_opportunities":[{"topic":"","idea":"","direction":""}],"confidence":0.0}]}',
     };
     const rules = [
       'Return exactly one item per keyword ref in `keywords`; never add, drop or swap refs. Judge EACH keyword on its own phrase and data; never generalise from a few samples to the rest of the batch.',
-      'When `site_context` is present, it wins over inferring industry or business from topic names alone. Do not judge industry from anchor density or anchor-only keywords.',
-      'important_pages are root landing pages only — NOT the full SEO structure. Use verified_product_cats (all levels) + domain_link_list.items (full) + topics for structure.',
-      'Keywords tied to important_pages, verified_product_cats, domain_link_list, or focus_targets are usually core or support — not peripheral merely because a Topic label is missing.',
-      'Do not propose new_topic names that duplicate important_pages, verified_product_cats names, domain_link_list keywords, or existing topics.',
-      'decision "quarantine" only for keywords that cannot be a growth target: junk/malformed text, CTA or generic anchors, sentences, encoding errors, or clearly outside the business (off_strategy). When in doubt, keep.',
-      'A keyword whose current topic is right keeps it: leave topic_ref empty. Use topic_ref only with a ref from `topics`; never invent topic refs.',
-      'quality_tags only from the codes in `quality_codes`; keep the codes the system already detected when they are right.',
-      'semantic_tags: 1–4 short intent/attribute labels (propose freely). Always leave directions as an empty array — do not assign growth directions per keyword.',
-      'reason: one short sentence in Vietnamese naming the evidence (phrase, topic, focus article, role). confidence 0..1.',
+      'Judge keywords against ALL confirmed Strategy Directions (goals, audiences, content_ideas) — not only the core manufacturing niche. Traffic/GEO/fashion/supporting content directions are legitimate.',
+      'relevance: core | support_expertise | support_traffic | peripheral_valuable | off_strategy | junk. Peripheral_valuable is KEEP (not quarantine) when it can serve a confirmed Direction (e.g. fashion traffic for a bag manufacturer).',
+      'decision "quarantine" ONLY for junk/malformed/CTA/generic anchors/encoding errors OR clearly off_strategy with no value for any confirmed Direction. Never quarantine solely because a keyword is not about production process.',
+      'Do not invent a quarantine/topic-move quota. Do not move Topic just because a finer Topic exists if the current Topic remains reasonable.',
+      'important_pages are roots only. Use verified_product_cats + domain_link_list + topics + Directions for structure.',
+      'Optional content_opportunities: short article/keyword ideas when a Topic gap is visible; do not require Manager approval for Foundation unlock.',
+      'Always leave directions as an empty array in the item output (Directions are strategy-level, already confirmed). quality_tags only from quality_codes.',
+      'reason: one short Vietnamese sentence citing Direction and evidence. confidence 0..1.',
     ];
     return this.withRetry(async () => {
       const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.survey', title: `Keyword Foundation · lô ${batchNo}`, prompt: taskPrompt('foundation.survey', payload, rules) });
@@ -449,6 +490,60 @@ class Foundation {
     if (synthesis && synthesis.foundation_summary && !body.foundation_summary) body.foundation_summary = String(synthesis.foundation_summary);
     const changeNote = synthesis ? 'Bản nháp sau khảo sát và tổng hợp bằng chứng từ khóa' : 'Bản nháp do Agent tạo sau khảo sát';
     return this.strategySave(siteId, { body, changeNote, provenance: { source: 'agent_post_survey_rc2', provider, note: `task foundation.strategy · conversation ${out.conversationId}` } });
+  }
+
+  /** Step 1 — Agent proposes Directions × Content Ideas (does not start Keyword Audit). */
+  async proposeOrientations({ siteId, dataLanguage, provider, replaceIndex = null, current = null, extra = false }) {
+    const overview = await this.overview(siteId);
+    const siteContext = await this.loadSiteContext(siteId, overview);
+    const want = (replaceIndex != null || extra) ? 1 : 5;
+    const payload = {
+      website: `site:${siteId}`,
+      data_language: dataLanguage,
+      site_context: this.siteContextForAgent(siteContext),
+      existing_directions: Array.isArray(current) ? current.map((d) => ({ name: d.name, goal: d.goal, objective: d.objective })) : null,
+      mode: replaceIndex != null ? 'replace_one' : (extra ? 'add_one' : 'initial_five'),
+      overview: {
+        inventory_total: overview.inventory_total,
+        inventory_roles: overview.inventory_roles,
+        topics_total: overview.topics_total,
+        topics: (overview.topics || []).slice(0, 80),
+      },
+      output_template: '{"directions":[{"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","reason":"","content_ideas":["","","","",""]}]}',
+    };
+    const rules = [
+      want === 5
+        ? 'Propose exactly 5 distinct growth Directions tailored to THIS website (not a generic template).'
+        : 'Propose exactly 1 new Direction that does not duplicate existing_directions names.',
+      'Each Direction MUST include exactly 5 concrete Content Ideas. Ideas must be specific and distinct.',
+      'Inherit Official Site Configuration; do NOT regenerate company/industry. Directions may include Traffic, GEO, B2B, fashion, product, usage knowledge — conversion is not required for every Direction.',
+      'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
+    ];
+    const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.orientations', title: want === 5 ? 'Step 1 · Định hướng phát triển' : 'Step 1 · Gen hướng', prompt: taskPrompt('foundation.orientations', payload, rules) }));
+    const parsed = parseTaskResult(out.text);
+    const directions = (Array.isArray(parsed.directions) ? parsed.directions : []).filter((d) => d && d.name).slice(0, want === 5 ? 8 : 1).map((d) => ({
+      name: String(d.name),
+      goal: String(d.goal || ''),
+      objective: String(d.objective || ''),
+      audience: String(d.audience || ''),
+      content_scope: String(d.content_scope || ''),
+      reason: String(d.reason || ''),
+      content_ideas: (Array.isArray(d.content_ideas) ? d.content_ideas : []).map(String).filter((x) => x.trim()).slice(0, 5),
+      selected: true,
+    }));
+    if (want === 5 && directions.length < 3) throw tagged('unsupported', 'Agent chưa đề xuất đủ Direction cho Step 1.');
+    if (want === 1 && !directions.length) throw tagged('unsupported', 'Agent chưa đề xuất Direction mới.');
+    for (const d of directions) {
+      while (d.content_ideas.length < 5) d.content_ideas.push(`Ý tưởng bổ sung cho hướng ${d.name}`.slice(0, 240));
+      d.content_ideas = d.content_ideas.slice(0, 5);
+    }
+    if (want === 5) {
+      const draft = { directions, provenance: { source: 'agent_orientation_v1', provider, conversationId: out.conversationId } };
+      await this.orientationSave(siteId, draft);
+      this.forget(siteId);
+      return { ...draft, conversationId: out.conversationId };
+    }
+    return { directions, conversationId: out.conversationId };
   }
 
   /**

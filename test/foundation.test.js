@@ -66,22 +66,44 @@ test('B-125: Keyword / Article / Topic suggestions come from the website (no loc
 });
 
 // ---- WP1: survey runner ---------------------------------------------------------------------------------
-function fakeBackend({ keywords = 120, withStrategy = true } = {}) {
-  const state = { ledger: new Map(), started: 0, strategy: withStrategy ? { version: 1, status: 'active', body: { business_profile: 'x', focus: '', content_scope: '', restrictions: '', core_topics: [], directions: [{ id: 'dir_aaaaaa', name: 'Mua sỉ', goal: 'g', status: 'active' }] } } : null, saved: [], proposals: [] };
+function fakeBackend({ keywords = 120, withStrategy = true, orientationConfirmed = true } = {}) {
+  const dirs = [{ id: 'dir_aaaaaa', name: 'Mua sỉ', goal: 'g', objective: 'Conversion', content_ideas: ['a', 'b', 'c', 'd', 'e'], status: 'active' }];
+  const state = {
+    ledger: new Map(), started: 0,
+    strategy: withStrategy ? { version: 1, status: 'active', body: { business_profile: 'x', focus: '', content_scope: '', restrictions: '', core_topics: [], directions: dirs } } : null,
+    saved: [], proposals: [], orientationDraft: null, orientationConfirmed,
+  };
   const all = Array.from({ length: keywords }, (_, i) => ({ ref: `keyword:${i + 1}`, phrase: `balo ${i + 1}`, topic: null }));
   const cov = () => {
     const done = [...state.ledger.values()].filter((v) => v === 'evaluated' || v === 'proposed').length;
     return { inventory_total: keywords, evaluated: done, pending: keywords - done, percent: Math.round((done * 1000) / keywords) / 10 };
   };
+  const strategyInit = () => ({
+    state: state.orientationConfirmed ? 'confirmed' : (state.orientationDraft ? 'awaiting_confirm' : 'not_started'),
+    confirmed_version: state.orientationConfirmed ? 1 : null,
+    can_start_keyword_audit: !!(state.orientationConfirmed && withStrategy),
+    draft: state.orientationDraft,
+  });
   const call = async (wf, action, method, data) => {
     assert.equal(wf, 'foundation');
     switch (action) {
-      case 'status': return { state: 'surveying', gate: true, unlocked: false, coverage: cov(), strategy: { active_version: state.strategy && state.strategy.status === 'active' ? 1 : null } };
-      case 'start': state.started++; return { run_ref: 'fnd_run000001' };
-      case 'overview': return { inventory_total: keywords, topics: [{ ref: 'topic:1', name: 'Balo' }], site_context: { company: 'Shop balo', website_type: 'ecommerce', short_description: 'Bán balo' }, methodology_version: 'v0.6-rc2' };
-      case 'synthesize': return { summary: 'Tổng hợp khảo sát', foundation_summary: 'Bằng chứng từ khóa' };
+      case 'status': return {
+        state: state.started ? 'surveying' : 'not_started', gate: true, unlocked: false, coverage: cov(),
+        strategy: { active_version: state.strategy && state.strategy.status === 'active' ? 1 : null },
+        strategy_init: strategyInit(),
+        methodology_version: 'foundation.v06.twostage',
+        run_ref: state.started ? 'fnd_run000001' : null,
+      };
+      case 'start':
+        if (!state.orientationConfirmed) throw Object.assign(new Error('STRATEGY_ORIENTATION_REQUIRED'), { kind: 'rejected', status: 423 });
+        state.started++;
+        return { run_ref: 'fnd_run000001', strategy_init: strategyInit() };
+      case 'overview': return { inventory_total: keywords, topics: [{ ref: 'topic:1', name: 'Balo' }], site_context: { company: 'Shop balo', website_type: 'ecommerce', short_description: 'Bán balo' }, methodology_version: 'foundation.v06.twostage' };
+      case 'synthesize': return { summary: 'Tổng hợp khảo sát', foundation_summary: 'Bằng chứng từ khóa', growth_opportunities: [{ topic: 'Balo', ideas: [{ idea: 'Hướng dẫn chọn balo' }] }], topic_proposal_groups: [] };
       case 'strategy': return { active: state.strategy && state.strategy.status === 'active' ? state.strategy : null, draft: state.strategy && state.strategy.status === 'draft' ? state.strategy : null, history: [] };
-      case 'strategy-save': state.saved.push(data); state.strategy = { version: 1, status: 'draft', body: { ...data.body, directions: data.body.directions.map((d, i) => ({ id: `dir_new00${i}`, ...d })) } }; return { draft: state.strategy };
+      case 'strategy-save': state.saved.push(data); state.strategy = { version: (state.strategy && state.strategy.version || 0) + 1, status: 'draft', body: { ...data.body, directions: (data.body.directions || []).map((d, i) => ({ id: `dir_new00${i}`, ...d })) } }; return { draft: state.strategy };
+      case 'orientation-save': state.orientationDraft = { directions: data.directions || [] }; state.orientationConfirmed = false; return { strategy_init: strategyInit() };
+      case 'orientation-confirm': state.orientationConfirmed = true; state.strategy = { version: 1, status: 'active', body: { business_profile: 'x', directions: (data.directions || dirs).map((d, i) => ({ id: `dir_${i}`, ...d, status: 'active' })) } }; return { strategy_init: strategyInit(), strategy: { active: state.strategy } };
       case 'batch': {
         const items = all.filter((k) => !state.ledger.has(k.ref) || state.ledger.get(k.ref) === 'retrieved').slice(0, data.size);
         for (const k of items) state.ledger.set(k.ref, 'retrieved');
@@ -134,25 +156,44 @@ test('WP1: runner surveys every keyword per batch, drops invented refs, checkpoi
   assert.ok(events.some((e) => e.type === 'foundation.progress'));
 });
 
-test('RC2: no active strategy → Agent drafts after survey + synthesize, not before', async () => {
-  const be = fakeBackend({ keywords: 10, withStrategy: false });
+test('V0.6 two-stage: Keyword Audit blocked until Step 1 orientations confirmed', async () => {
+  const be = fakeBackend({ keywords: 10, orientationConfirmed: false });
+  const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
+  const f = new Foundation({ call: be.call, runTask: async () => ({}), store: () => store });
+  await assert.rejects(f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' }), (e) => e.kind === 'rejected' && /Step 1/i.test(e.message));
+  assert.equal(be.state.started, 0);
+});
+
+test('V0.6 two-stage: after survey, appendAuditFindings drafts summary without auto-activate', async () => {
+  const be = fakeBackend({ keywords: 10 });
   const tasks = fakeTasks();
   const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
   const f = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => store });
   await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
   await wait(() => f.runnerState(5).status === 'done');
-  const surveyIdx = tasks.calls.findIndex((c) => c.kind === 'foundation.survey');
-  const stratIdx = tasks.calls.findIndex((c) => c.kind === 'foundation.strategy');
-  assert.ok(surveyIdx >= 0 && stratIdx > surveyIdx, 'survey runs before strategy draft');
+  assert.ok(tasks.calls.every((c) => c.kind !== 'foundation.strategy'));
   assert.equal(be.state.saved.length, 1);
-  assert.equal(be.state.saved[0].body.directions.length, 2, 'directions are not a fixed number');
-  assert.ok(be.state.saved[0].body.directions.every((d) => d.origin === 'initialization'));
-  assert.equal(be.state.saved[0].provenance.source, 'agent_post_survey_rc2');
-  assert.equal(be.state.strategy.status, 'draft');
+  assert.equal(be.state.saved[0].provenance.source, 'agent_post_audit_twostage');
+  assert.equal(be.state.strategy.status, 'draft', 'summary draft only — Directions revision not auto-activated');
   assert.equal(f.runnerState(5).phase, 'review');
 });
 
-test('RC2: classify prompt carries site_context and omits per-keyword directions', async () => {
+test('V0.6 two-stage: proposeOrientations requires 5×5 and saves draft', async () => {
+  const be = fakeBackend({ orientationConfirmed: false });
+  const dirs = Array.from({ length: 5 }, (_, i) => ({
+    name: `Hướng ${i + 1}`, goal: 'g', objective: 'Traffic', audience: 'a', content_scope: 's', reason: 'r',
+    content_ideas: Array.from({ length: 5 }, (_, j) => `Idea ${i + 1}.${j + 1}`),
+  }));
+  const runTask = async () => ({ conversationId: 'c-o', text: `\`\`\`manager-task\n${JSON.stringify({ directions: dirs })}\n\`\`\`` });
+  const f = new Foundation({ call: be.call, runTask, store: () => ({ load: () => null, save: () => {}, ids: () => [] }) });
+  const r = await f.proposeOrientations({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  assert.equal(r.directions.length, 5);
+  assert.ok(r.directions.every((d) => d.content_ideas.length === 5));
+  assert.equal(be.state.orientationDraft.directions.length, 5);
+  assert.equal(be.state.orientationConfirmed, false);
+});
+
+test('RC2/two-stage: classify prompt carries site_context, strategy revision, Directions with ideas', async () => {
   let captured = null;
   const runTask = async (req) => {
     captured = req.prompt;
@@ -161,12 +202,16 @@ test('RC2: classify prompt carries site_context and omits per-keyword directions
   const store = { load: () => null, save: () => {}, ids: () => [] };
   const f = new Foundation({ call: async () => ({}), runTask, store: () => store });
   await f.classify({
-    siteId: 1, dataLanguage: 'vi', provider: 'mock', batchNo: 1, directions: [], topics: [], strategy: null,
+    siteId: 1, dataLanguage: 'vi', provider: 'mock', batchNo: 1,
+    directions: [{ id: 'dir_1', name: 'Thời trang', goal: 'Traffic', content_ideas: ['phối đồ vintage'] }],
+    topics: [], strategy: { version: 3, body: { business_profile: 'ACME', focus: '', content_scope: '', restrictions: '', core_topics: [] } },
     siteContext: { company: 'ACME', website_type: 'corporate', short_description: 'd', important_pages: [{ title: 'Giới thiệu' }] },
     items: [{ ref: 'keyword:1', phrase: 'balo', roles: ['focus'], target_url: 'https://x.test/gioi-thieu' }],
   });
   assert.match(captured, /site_context/);
-  assert.match(captured, /"directions":\[\]/);
+  assert.match(captured, /strategy_revision/);
+  assert.match(captured, /phối đồ vintage/);
+  assert.match(captured, /peripheral_valuable/);
   assert.match(captured, /leave directions as an empty array/i);
 });
 

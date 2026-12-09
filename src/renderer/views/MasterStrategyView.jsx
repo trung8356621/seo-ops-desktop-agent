@@ -98,6 +98,11 @@ function StrategyPreview({ body, title }) {
 
 function deriveLifecycle({ loading, fndStatus, runner, active, draft }) {
   if (loading) return 'loading';
+  const life = fndStatus && fndStatus.lifecycle;
+  if (life === 'growth_ready' || (fndStatus && fndStatus.unlocked)) return 'active';
+  if (life === 'awaiting_orientation_confirm') return 'awaiting_orientation';
+  if (life === 'orientation_confirmed' && !fndStatus.run_ref) return 'orientation_confirmed';
+  if (active && life && ['keyword_audit', 'keyword_review', 'applying'].includes(life)) return 'active';
   if (active) return 'active';
   const runLive = runner && (runner.live || runner.status === 'running' || runner.status === 'paused' || runner.status === 'interrupted');
   const phase = runner && runner.phase;
@@ -182,9 +187,22 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
           {lifecycle === 'loading' && <StrategySkeleton />}
           {lifecycle === 'empty' && (
             <div className="card stack" data-ms="empty">
-              <b>Chưa khởi tạo Master Strategy</b>
-              <div className="muted">Agent sẽ soạn bản nháp sau khi Keyword Foundation hoàn tất khảo sát và tổng hợp. Không cần nhập thủ công trong lúc Initialization.</div>
-              <div className="small">Trạng thái Foundation: <b>{fndStatus ? fndStatus.state : '—'}</b></div>
+              <b>Chưa khởi tạo</b>
+              <div className="muted">Bước 1: mở Keyword Foundation → Generate 5 hướng phát triển → Manager xác nhận trước Keyword Audit.</div>
+              <div className="small">Lifecycle: <b>{(fndStatus && fndStatus.lifecycle) || (fndStatus && fndStatus.state) || '—'}</b></div>
+            </div>
+          )}
+          {lifecycle === 'awaiting_orientation' && (
+            <div className="card stack" data-ms="awaiting-orientation">
+              <b>Chờ Manager duyệt định hướng (Step 1)</b>
+              <div className="muted">Đã có bản nháp Direction — xác nhận tại Keyword Foundation trước khi chạy Keyword Audit.</div>
+            </div>
+          )}
+          {lifecycle === 'orientation_confirmed' && (
+            <div className="card stack" data-ms="orientation-confirmed">
+              <b>Đã xác nhận định hướng</b>
+              <div className="muted">Strategy Step 1 đang hiệu lực. Growth Agent vẫn khóa cho đến khi Step 2 (Keyword Audit) hoàn tất Verify.</div>
+              {active && <StrategyPreview body={active.body} title={`Directions đã xác nhận · v${active.version}`} />}
             </div>
           )}
           {lifecycle === 'surveying' && (
