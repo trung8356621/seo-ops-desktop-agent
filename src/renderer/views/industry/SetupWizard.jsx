@@ -663,15 +663,23 @@ export function ManageWorkspace({
         : discoveryBreakoutToMarkdown(tab, ctx, meta);
 
   const catalogNodes = workspace?.skill_catalog?.active?.nodes || [];
-  const alignmentSites = members.map((s) => ({
-    site_id: s.site_id,
-    domain: s.domain,
-    label: s.domain,
-    main: !!s.main,
-    available: false,
-    band: 'unsurveyed',
-    note: 'Chưa hoàn tất Keyword Foundation — chưa đặt lên bản đồ.',
-  }));
+  const summaryById = Object.fromEntries((overview?.items || overview?.site_summaries || []).map((s) => [s.site_id, s]));
+  const alignmentSites = members.map((s) => {
+    const sum = summaryById[s.site_id] || {};
+    const band = (sum.alignment && sum.alignment.band) || 'unsurveyed';
+    const available = !!(sum.alignment && sum.alignment.available);
+    return {
+      site_id: s.site_id,
+      domain: s.domain,
+      label: s.domain,
+      main: !!s.main,
+      available,
+      band,
+      note: available
+        ? `Phân bố zone: ${band}`
+        : 'Chưa hoàn tất Keyword Foundation — chưa đặt lên bản đồ.',
+    };
+  });
   const radarAxes = catalogNodes.map((n) => ({
     id: n.id,
     label: n.name,
