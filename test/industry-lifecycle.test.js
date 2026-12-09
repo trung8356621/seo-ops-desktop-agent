@@ -95,12 +95,19 @@ test('Auto Group path: prepares context, runs mock task with siteId null, saves 
       assert.equal(workflow, 'industry');
       if (action === 'site-summaries') {
         return { items: [
-          { site_id: 4, domain: 'a.test', website_type: 'e-commerce', step0: { ready: false, state: 'not_started' } },
-          { site_id: 5, domain: 'b.test', website_type: 'e-commerce', step0: { ready: false, state: 'not_started' } },
+          { site_id: 4, domain: 'a.test', website_type: 'e-commerce', binding_issue: null, step0: { ready: false, state: 'not_started' } },
+          { site_id: 5, domain: 'b.test', website_type: 'e-commerce', binding_issue: 'bound_missing_core', industry_context_key: 'b2b-backpack', step0: { ready: false, state: 'bound_missing_core' } },
         ] };
       }
       if (action === 'overview') {
-        return { industries: [], unbound_sites: [{ site_id: 4 }, { site_id: 5 }], unbound_count: 2, site_count: 2, bound_unconfirmed_sites: [] };
+        return {
+          industries: [],
+          unbound_sites: [{ site_id: 4 }],
+          unbound_count: 1,
+          site_count: 2,
+          bound_unconfirmed_sites: [],
+          bound_missing_core_sites: [{ site_id: 5, industry_context_key: 'b2b-backpack' }],
+        };
       }
       if (action === 'group-proposal-save') {
         saved = { proposal_id: 9, status: 'draft', proposal: data.proposal };
@@ -122,6 +129,8 @@ test('Auto Group path: prepares context, runs mock task with siteId null, saves 
   assert.equal(out.proposal_id, 9);
   assert.equal(runTaskArgs.siteId, null, 'Auto Group must not pin a Growth-gated website');
   assert.equal(runTaskArgs.kind, 'industry.auto_group');
+  assert.match(runTaskArgs.prompt, /bound_missing_core/);
+  assert.match(runTaskArgs.prompt, /Cover EVERY site_id/);
   assert.deepEqual(events.map((e) => e.phase), ['preparing', 'running', 'saving', 'done']);
   assert.equal(saved.proposal.groups.length, 1);
 });

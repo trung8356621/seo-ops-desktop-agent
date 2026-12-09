@@ -60,27 +60,38 @@ class Industry {
       const items = summaries.items || [];
       if (!items.length) throw tagged('unsupported', 'Không có website trong phạm vi được cấp quyền để phân nhóm.');
 
+      const invalidBindings = items.filter((i) => i && (i.binding_issue === 'bound_missing_core' || i.step0?.state === 'bound_missing_core'));
       const payload = {
         site_summaries: items,
+        coverage: {
+          effective_site_count: items.length,
+          effective_site_ids: items.map((i) => i.site_id),
+          unbound_count: (existing.unbound_sites || []).length,
+          bound_missing_core_count: (existing.bound_missing_core_sites || invalidBindings).length,
+        },
         existing_industries: (existing.industries || []).map((i) => ({
           key: i.key,
           name: i.name,
           site_ids: (i.sites || []).map((s) => s.site_id),
+          core_active: !!(i.types && i.types.core && i.types.core.has_active),
         })),
         unbound_sites: existing.unbound_sites || [],
-        bound_unconfirmed: (existing.bound_unconfirmed_sites || []),
+        bound_unconfirmed: existing.bound_unconfirmed_sites || [],
+        bound_missing_core: existing.bound_missing_core_sites || invalidBindings,
         output_template: '{"groups":[{"name":"","key":"","key_action":"reuse|create","scope_notes":"","site_ids":[1],"reasons":[""],"differences":[""]}],"ungrouped_site_ids":[],"notes":""}',
       };
       const rules = [
+        'Cover EVERY site_id in site_summaries (effective Manager scope). Do not group only unbound sites.',
+        'Sites with binding_issue=bound_missing_core (stale industry_context_key without active Core) MUST still be grouped; prefer key_action=create or reuse a valid existing industry — do not treat the stale key as ready.',
         'Group websites that can share one Industry Context (same industry/business world).',
-        'Prefer key_action=reuse when an existing industry key fits; otherwise key_action=create with a kebab-case key.',
+        'Prefer key_action=reuse when an existing industry key fits AND has/will have Core; otherwise key_action=create with a kebab-case key.',
         'Do not merge keyword inventories or topics across sites. Grouping is Industry Context only.',
         'Do not invent website facts. Use site_summaries only.',
         'Do not claim external research was performed.',
       ];
 
       this.progress('running', {
-        message: 'Agent đang phân nhóm…',
+        message: `Agent đang phân nhóm ${items.length} website (gồm binding lỗi nếu có)…`,
         provider,
         site_count: items.length,
       });

@@ -178,14 +178,18 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
       <div className="card stack" data-fnd="industry-overview">
         <b>Overview</b>
         <div className="row small">
-          <span className="pill">Sites {siteTotal}</span>
+          <span className="pill">Effective scope {siteTotal}</span>
           <span className="pill pill-partial">Unbound {unbound}</span>
           <span className="pill">Bound {bound}</span>
           <span className={`pill ${ready ? 'pill-ok' : 'pill-partial'}`}>Step 0 ready {ready}</span>
           {boundUnconfirmed > 0 && <span className="pill pill-partial">Bound chưa confirm {boundUnconfirmed}</span>}
           {missingCore > 0 && <span className="pill pill-error">Key thiếu Core {missingCore}</span>}
         </div>
-        <div className="muted small">Binding meta key ≠ Step 0 Ready. Chỉ Manager xác nhận + active Core revision mới mở Step 1.</div>
+        <div className="muted small">
+          Effective scope = website thuộc account owner ∩ connection rule (exclude rỗng vẫn chỉ gồm site của owner — không mở rộng sang account khác).
+          Auto Group xử lý cả {siteTotal} site trong scope, kể cả binding lỗi / thiếu Core — không chỉ Unbound.
+          Binding meta key ≠ Step 0 Ready.
+        </div>
         <div className="stack">
           {(overview?.industries || []).map((ind) => (
             <button key={ind.key} className="card small left" disabled={busy} onClick={() => setWorkspaceKey(ind.key)} data-industry={ind.key}>
@@ -212,7 +216,7 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
 
       <div className="card stack" data-fnd="auto-group">
         <b>Auto Group</b>
-        <div className="muted small">Agent đọc Official Site Configuration trong phạm vi Manager và đề xuất nhóm ngành. Không tự bind. Không phụ thuộc Growth Agent Ready.</div>
+        <div className="muted small">Agent đọc Official Site Configuration của toàn bộ {siteTotal || 'N'} website trong effective scope (kể cả site có binding cũ không hợp lệ). Không tự bind. Không phụ thuộc Growth Agent Ready hay website đang chọn.</div>
         <div className="row">
           <button className="primary" disabled={busy || phase === 'running' || phase === 'preparing' || phase === 'saving'} onClick={runAutoGroup} data-act="auto-group">
             {busy && (phase === 'preparing' || phase === 'running' || phase === 'saving') ? 'Đang chạy…' : 'Agent phân nhóm website'}
