@@ -61,13 +61,16 @@ class Industry {
       if (!items.length) throw tagged('unsupported', 'Không có website trong phạm vi được cấp quyền để phân nhóm.');
 
       const invalidBindings = items.filter((i) => i && (i.binding_issue === 'bound_missing_core' || i.step0?.state === 'bound_missing_core'));
+      const compositionErrors = items.filter((i) => i && (i.composition_status === 'error' || (Array.isArray(i.composition_errors) && i.composition_errors.length)));
       const payload = {
         site_summaries: items,
+        primary_domain: summaries.primary_domain || existing.primary_domain || null,
         coverage: {
           effective_site_count: items.length,
           effective_site_ids: items.map((i) => i.site_id),
           unbound_count: (existing.unbound_sites || []).length,
           bound_missing_core_count: (existing.bound_missing_core_sites || invalidBindings).length,
+          composition_error_count: compositionErrors.length,
         },
         existing_industries: (existing.industries || []).map((i) => ({
           key: i.key,
@@ -88,6 +91,8 @@ class Industry {
         'Do not merge keyword inventories or topics across sites. Grouping is Industry Context only.',
         'Do not invent website facts. Use site_summaries only.',
         'Do not claim external research was performed.',
+        'Primary Domain (is_primary_domain / primary_domain) comes from Domain List Main — strategic context only; do not invent a Main Domain or force supporting sites to funnel traffic.',
+        'If composition_status=error or a *_total field is null, that component failed or is unavailable — never treat it as literal zero.',
       ];
 
       this.progress('running', {

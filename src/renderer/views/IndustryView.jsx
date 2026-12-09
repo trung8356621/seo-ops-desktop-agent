@@ -190,6 +190,18 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
           Auto Group xử lý cả {siteTotal} site trong scope, kể cả binding lỗi / thiếu Core — không chỉ Unbound.
           Binding meta key ≠ Step 0 Ready.
         </div>
+        {overview?.primary_domain && (
+          <div className="muted small" data-fnd="primary-domain">
+            Main Domain:{' '}
+            {overview.primary_domain.status === 'configured' && overview.primary_domain.primary_domain
+              ? <><b>{overview.primary_domain.primary_domain}</b> · site:{overview.primary_domain.primary_site_id}</>
+              : overview.primary_domain.status === 'not_configured'
+                ? <span className="pill pill-partial">Chưa cấu hình trên Domain List</span>
+                : overview.primary_domain.status === 'out_of_scope'
+                  ? <span className="pill pill-partial">Ngoài phạm vi Agent hiện tại</span>
+                  : <span className="pill pill-partial">Không khả dụng</span>}
+          </div>
+        )}
         <div className="stack">
           {(overview?.industries || []).map((ind) => (
             <button key={ind.key} className="card small left" disabled={busy} onClick={() => setWorkspaceKey(ind.key)} data-industry={ind.key}>
@@ -197,19 +209,28 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
               <div className="muted">
                 {(ind.sites || []).length} website · Core {ind.types?.core?.has_active ? 'active' : 'missing'} · updated {ind.updated_at || '—'}
               </div>
-              <div className="muted small">
-                {(ind.sites || []).map((s) => `#${s.site_id}${s.step0?.ready ? '✓' : s.step0?.state === 'bound_unconfirmed' ? '?' : '·'}`).join(' ')}
+              <div className="stack small">
+                {(ind.sites || []).map((s) => (
+                  <div key={s.site_id} className="muted small">
+                    {s.domain || `site:${s.site_id}`}
+                    {s.is_primary_domain ? ' — Main Domain' : ' — Website hỗ trợ'}
+                    {' · '}
+                    {s.status || '—'}
+                    {' · Step0 '}
+                    {s.step0?.ready ? 'ready' : (s.step0?.state || '—')}
+                  </div>
+                ))}
               </div>
             </button>
           ))}
           {(overview?.unbound_sites || []).map((s) => (
-            <div key={`u-${s.site_id}`} className="muted small">Chưa bind: site:{s.site_id} {s.domain || ''}</div>
+            <div key={`u-${s.site_id}`} className="muted small">Chưa bind: {s.domain || `site:${s.site_id}`}{s.is_primary_domain ? ' — Main Domain' : ''} · site:{s.site_id}</div>
           ))}
           {(overview?.bound_unconfirmed_sites || []).map((s) => (
-            <div key={`b-${s.site_id}`} className="muted small">Đã bind, chưa Step 0: site:{s.site_id} {s.domain || ''} · <code>{s.industry_context_key}</code></div>
+            <div key={`b-${s.site_id}`} className="muted small">Đã bind, chưa Step 0: {s.domain || `site:${s.site_id}`}{s.is_primary_domain ? ' — Main Domain' : ''} · <code>{s.industry_context_key}</code></div>
           ))}
           {(overview?.bound_missing_core_sites || []).map((s) => (
-            <div key={`m-${s.site_id}`} className="banner warn small">Key cũ / thiếu Core active: site:{s.site_id} · <code>{s.industry_context_key}</code></div>
+            <div key={`m-${s.site_id}`} className="banner warn small">Key cũ / thiếu Core active: {s.domain || `site:${s.site_id}`} · <code>{s.industry_context_key}</code></div>
           ))}
         </div>
       </div>
@@ -238,7 +259,19 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
             {(proposal.proposal?.groups || []).map((g, i) => (
               <div key={i} className="card small">
                 <div><b>{g.name}</b> · key <code>{g.key}</code> · {g.key_action}</div>
-                <div>Sites: {(g.site_ids || []).join(', ')}</div>
+                <div className="stack small">
+                  {(g.site_ids || []).map((sid) => {
+                    const meta = (overview?.primary_domain?.sites || []).find((s) => s.site_id === sid)
+                      || (overview?.industries || []).flatMap((ind) => ind.sites || []).find((s) => s.site_id === sid)
+                      || (overview?.unbound_sites || []).find((s) => s.site_id === sid)
+                      || (overview?.bound_unconfirmed_sites || []).find((s) => s.site_id === sid)
+                      || (overview?.bound_missing_core_sites || []).find((s) => s.site_id === sid)
+                      || (overview?.step0_ready_sites || []).find((s) => s.site_id === sid);
+                    const domain = meta?.domain || `site:${sid}`;
+                    const main = !!(meta?.is_primary_domain || meta?.role === 'main');
+                    return <div key={sid} className="muted">{domain}{main ? ' — Main Domain' : ' — Website hỗ trợ'}</div>;
+                  })}
+                </div>
                 <div className="muted">{(g.reasons || []).join(' · ')}</div>
                 {(g.differences || []).length > 0 && <div className="muted">Khác biệt: {g.differences.join(' · ')}</div>}
               </div>
