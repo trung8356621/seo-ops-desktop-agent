@@ -14,6 +14,24 @@ class SeoOpsMcpClient {
     this.seq = 1;
   }
 
+  /** Heavy foundation reads can exceed default 20s when php-fpm is saturated — still below nginx 900s. */
+  resolveTimeoutMs(relPath, override = null) {
+    if (override != null) return override;
+    const path = String(relPath || '');
+    if (/workflows\/foundation\/(overview|site-context)\b/.test(path)) return Math.max(this.timeoutMs, 45000);
+    return this.timeoutMs;
+  }
+
+  transportError(err, { method, path, timeoutMs }) {
+    const aborted = err && (err.name === 'AbortError' || err.code === 'ABORT_ERR');
+    const kind = aborted ? 'timeout' : 'offline';
+    const cause = aborted ? `AbortError after ${timeoutMs}ms` : String((err && (err.message || err.code)) || 'network failure');
+    const message = aborted
+      ? `SEO-OPS timeout after ${timeoutMs}ms (${method} ${path}).`
+      : `SEO-OPS network error (${method} ${path}): ${cause}.`;
+    return new SeoOpsError(kind, message, { method, path, timeoutMs, cause });
+  }
+
   get mcpUrl() { return `${this.baseUrl}/api/v1/external-agent/mcp`; }
 
   get discoveryUrl() { return `${this.baseUrl}/api/v1/external-agent/context`; }
@@ -26,8 +44,9 @@ class SeoOpsMcpClient {
     };
     if (siteId) headers['X-Site-Id'] = String(siteId);
     if (dataLanguage) headers['X-SEO-OPS-Data-Language'] = String(dataLanguage);
+    const timeoutMs = this.timeoutMs;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
     try {
       res = await this.fetch(this.mcpUrl, {
@@ -37,7 +56,7 @@ class SeoOpsMcpClient {
         signal: controller.signal,
       });
     } catch (err) {
-      throw new SeoOpsError(err.name === 'AbortError' ? 'timeout' : 'offline', 'SEO-OPS server unreachable.');
+      throw this.transportError(err, { method: `MCP ${method}`, path: this.mcpUrl.replace(this.baseUrl, ''), timeoutMs });
     } finally {
       clearTimeout(timer);
     }
@@ -107,15 +126,17 @@ class SeoOpsMcpClient {
    * Native Manager API (same Bearer key; backend enforces Manager-or-above and the effective site scope on
    * every request). Returns {status, body}; 404 means the backend does not offer this capability yet.
    */
-  async manager(method, relPath, { query = null, body = null } = {}) {
-    const url = new URL(`${this.baseUrl}/api/v1/external-agent/manager/${relPath.replace(/^\/+/, '')}`);
+  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null } = {}) {
+    const path = relPath.replace(/^\/+/, '');
+    const url = new URL(`${this.baseUrl}/api/v1/external-agent/manager/${path}`);
     for (const [k, v] of Object.entries(query || {})) {
       if (v === undefined || v === null || v === '') continue;
       if (Array.isArray(v)) for (const x of v) url.searchParams.append(`${k}[]`, String(x)); // PHP array: refs[]=a&refs[]=b
       else url.searchParams.set(k, String(v));
     }
+    const timeoutMs = this.resolveTimeoutMs(path, timeoutOverride);
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
     try {
       res = await this.fetch(url.toString(), {
@@ -125,9 +146,14 @@ class SeoOpsMcpClient {
         signal: controller.signal,
       });
     } catch (err) {
-      throw new SeoOpsError(err.name === 'AbortError' ? 'timeout' : 'offline', 'SEO-OPS server unreachable.');
+      throw this.transportError(err, { method, path: `manager/${path}`, timeoutMs });
     } finally {
       clearTimeout(timer);
+    }
+    if (res.status === 502 || res.status === 503 || res.status === 504) {
+      throw new SeoOpsError('offline', `SEO-OPS HTTP ${res.status} (${method} manager/${path}).`, {
+        method, path: `manager/${path}`, status: res.status, timeoutMs,
+      });
     }
     const json = await res.json().catch(() => null);
     if (res.status === 401) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');
@@ -167,9 +193,10 @@ function normalizeBaseUrl(url) {
 }
 
 class SeoOpsError extends Error {
-  constructor(kind, message) {
+  constructor(kind, message, extra = {}) {
     super(message);
     this.kind = kind;
+    Object.assign(this, extra);
   }
 }
 

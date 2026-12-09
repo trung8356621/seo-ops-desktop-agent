@@ -14,6 +14,9 @@
 
 const BATCH_SIZE = 50;
 const MAX_TASK_RETRIES = 1;
+/** Transient SEO-OPS transport failures (timeout/offline/502–504) — limited backoff, reads + idempotent posts only. */
+const MAX_HTTP_RETRIES = 3;
+const HTTP_RETRY_KINDS = new Set(['timeout', 'offline']);
 /** ACP/Native truncates inline prompts ~192KB mid-JSON — keep large Orientation payloads on disk. */
 const ORIENTATION_INPUT_FILE = 'foundation-orientations-input.json';
 const SURVEY_INPUT_FILE = 'foundation-survey-input.json';
@@ -368,13 +371,20 @@ class Foundation {
     }
     if (!provider) throw tagged('unavailable', 'Chọn provider (Agent) trước khi khảo sát từ khóa.');
     const kind = this.providerKind(provider, providerKind);
-    const gate = await this.status(siteId, { fresh: true });
+    const gate = await this.withHttpRetry(
+      () => this.status(siteId, { fresh: true }),
+      { siteId, label: 'status (gate)', phase: 'starting' },
+    );
     if (!(gate.strategy_init && gate.strategy_init.can_start_keyword_audit) && !(gate.run_ref && !restart)) {
       throw tagged('rejected', 'Cần hoàn tất Step 1 — xác nhận định hướng — trước khi chạy Keyword Audit.');
     }
     const prev = this.checkpoint(siteId) || {};
-    const st = await this.call('start', 'POST', { site_id: siteId, restart: restart === true });
+    const st = await this.withHttpRetry(
+      () => this.call('start', 'POST', { site_id: siteId, restart: restart === true }),
+      { siteId, label: 'start (idempotent)', phase: 'starting' },
+    );
     this.forget(siteId);
+    const sameRun = !restart && prev.runRef === st.run_ref;
     this.saveCheckpoint(siteId, {
       status: 'running',
       runRef: st.run_ref,
@@ -382,17 +392,27 @@ class Foundation {
       providerKind: kind,
       dataLanguage,
       kind: 'foundation.survey',
-      startedAt: prev.runRef === st.run_ref ? (prev.startedAt || new Date().toISOString()) : new Date().toISOString(),
+      startedAt: sameRun ? (prev.startedAt || new Date().toISOString()) : new Date().toISOString(),
       error: null,
       phase: 'starting',
-      message: 'Preparing Keyword Audit…',
-      activity: [...(prev.activity || []), { at: new Date().toISOString(), phase: 'starting', message: 'Preparing Keyword Audit…' }].slice(-40),
+      message: sameRun ? 'Resume Keyword Audit — giữ ledger + context pin nếu còn hợp lệ…' : 'Preparing Keyword Audit…',
+      activity: [...(prev.activity || []), {
+        at: new Date().toISOString(), phase: 'starting',
+        message: sameRun ? 'Resume — không reset ledger / không Generate lại Provider cho batch đã có output.' : 'Preparing Keyword Audit…',
+      }].slice(-40),
       auditStrategyVersion: st.strategy_init && st.strategy_init.confirmed_version,
+      // Restart clears pinned survey context; resume keeps snapshot for the same run_ref.
+      ...(restart ? { surveyContext: null, pinned_catalog_revision: null } : {}),
+      ...(sameRun && prev.surveyContext ? { surveyContext: prev.surveyContext } : {}),
+      ...(sameRun && prev.batches != null ? { batches: prev.batches } : {}),
+      ...(sameRun && prev.lastBatch != null ? { lastBatch: prev.lastBatch } : {}),
+      ...(sameRun && prev.coverage ? { coverage: prev.coverage } : {}),
     });
     const ctl = { stop: false };
     ctl.promise = this.loop(siteId, dataLanguage, provider, st.run_ref, ctl, kind)
       .catch((err) => this.saveCheckpoint(siteId, {
-        status: 'error', error: err.message, phase: 'error', message: err.message,
+        status: 'error', error: err.message, phase: 'error',
+        message: err.message,
         live: false,
       }))
       .finally(() => { this.loops.delete(key); this.forget(siteId); this.saveCheckpoint(siteId, { live: false }); });
@@ -480,36 +500,29 @@ class Foundation {
   }
 
   async loop(siteId, dataLanguage, provider, runRef, ctl, providerKind = 'acp') {
-    const status = await this.status(siteId, { fresh: true });
-    // 1) Load overview + official site context (RC2: context phase before survey; no pre-survey strategy draft).
-    this.surveyProgress(siteId, 'context', 'Loading Context — Official Site + SEO Targets + Strategy…');
-    const overview = await this.overview(siteId);
-    const siteContext = await this.loadSiteContext(siteId, overview);
-    this.saveCheckpoint(siteId, {
-      analysis_orientation: 'Định hướng khảo sát theo Official Site Context + Focus/Anchor inventory',
-      methodology_version: overview.methodology_version ?? status.methodology_version ?? null,
-    });
-    const strat = await this.strategy(siteId);
-    const s = strat.active || strat.draft;
-    if (!s) throw tagged('rejected', 'Keyword Audit cần Master Strategy đã xác nhận ở Step 1.');
-    const directions = s.body.directions.filter((d) => d.status === 'active').map((d) => ({
-      id: d.id, name: d.name, goal: d.goal, objective: d.objective || null, audience: d.audience || null,
-      content_scope: d.content_scope || null, content_ideas: Array.isArray(d.content_ideas) ? d.content_ideas.slice(0, 5) : [],
-    }));
-    const topicsFromCtx = siteContext && siteContext.topics && Array.isArray(siteContext.topics.items)
-      ? siteContext.topics.items.map((t) => ({ ref: t.ref, name: t.name, keyword_count: t.keyword_count }))
-      : null;
-    const topics = topicsFromCtx && topicsFromCtx.length
-      ? topicsFromCtx
-      : (overview.topics || []).map((t) => ({ ref: t.ref, name: t.name, keyword_count: t.keywords }));
-    // 2) Survey every keyword in batches — retrieved alone is NOT complete.
-    this.surveyProgress(siteId, 'survey', 'Survey — đánh giá từng batch Keyword…', {
+    const status = await this.withHttpRetry(
+      () => this.status(siteId, { fresh: true }),
+      { siteId, label: 'GET foundation/status', phase: 'starting' },
+    );
+    // 1) Context once per run_ref (reuse pin on resume) — do not reload Overview between batches.
+    const ctx = await this.loadSurveyContext(siteId, runRef);
+    const { overview, siteContext, directions, topics } = ctx;
+    const s = ctx.strategy;
+    const skillCatalog = ctx.skillCatalog;
+    this._pinnedCatalogRevision = skillCatalog.catalog_revision || this._pinnedCatalogRevision || null;
+
+    // 2) Survey every keyword in batches — retrieved alone is NOT complete. Ledger is authoritative for resume.
+    this.surveyProgress(siteId, 'survey', 'Survey — đánh giá từng batch Keyword (resume theo ledger)…', {
       inventoryTotal: status.coverage ? status.coverage.inventory_total : overview.inventory_total,
+      contextReused: !!ctx.reused,
     });
     let batches = (this.checkpoint(siteId) || {}).batches || 0;
     for (;;) {
       if (ctl.stop) { this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', message: 'Paused — batch hiện tại sẽ không mất ledger.' }); return; }
-      const b = await this.call('batch', 'POST', { site_id: siteId, run_ref: runRef, size: BATCH_SIZE });
+      const b = await this.withHttpRetry(
+        () => this.call('batch', 'POST', { site_id: siteId, run_ref: runRef, size: BATCH_SIZE }),
+        { siteId, label: 'POST foundation/batch', phase: 'survey' },
+      );
       if (!b.items || b.items.length === 0) {
         if (!b.done) {
           this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', coverage: b.coverage, message: 'Paused — chưa hết inventory.' });
@@ -517,26 +530,12 @@ class Foundation {
         }
         break;
       }
-      this.surveyProgress(siteId, 'survey', `Survey — lô #${b.batch_no}: retrieved ${b.items.length} Keyword (chưa evaluate)…`, {
-        lastBatch: b.batch_no, coverage: b.coverage, lastConversationId: null,
+      const retrievedGap = b.coverage && typeof b.coverage.retrieved === 'number' && typeof b.coverage.evaluated === 'number'
+        ? Math.max(0, b.coverage.retrieved - b.coverage.evaluated)
+        : null;
+      this.surveyProgress(siteId, 'survey', `Survey — lô #${b.batch_no}: retrieved ${b.items.length} Keyword (chưa evaluate)${retrievedGap != null ? ` · gap ${retrievedGap}` : ''}…`, {
+        lastBatch: b.batch_no, coverage: b.coverage, lastConversationId: null, reconnecting: false,
       });
-      const skillCatalog = { catalog_revision: null, nodes: [], skill_node_ids: s.body.skill_node_ids || [] };
-      try {
-        const stFresh = await this.status(siteId, { fresh: true });
-        const cat = (stFresh.strategy_init && stFresh.strategy_init.skill_catalog)
-          || (stFresh.industry_init && stFresh.industry_init.skill_catalog);
-        if (cat && cat.active) {
-          skillCatalog.catalog_revision = cat.active.catalog_revision;
-          skillCatalog.nodes = cat.active.nodes || [];
-        }
-      } catch (_) { /* keep strategy-only pin */ }
-      const cpPin = this.checkpoint(siteId) || {};
-      const pinnedCat = cpPin.pinned_catalog_revision || this._pinnedCatalogRevision || skillCatalog.catalog_revision;
-      if (pinnedCat && skillCatalog.catalog_revision && pinnedCat !== skillCatalog.catalog_revision) {
-        throw tagged('rejected', 'Catalog revision changed mid-Audit — không trộn nhiều revision trong một lần khảo sát.');
-      }
-      this._pinnedCatalogRevision = pinnedCat || skillCatalog.catalog_revision;
-      skillCatalog.catalog_revision = this._pinnedCatalogRevision;
       let proposals;
       try {
         proposals = await this.classify({
@@ -558,35 +557,47 @@ class Foundation {
       this.surveyProgress(siteId, 'survey', `Persisting — đề xuất lô #${b.batch_no} (${proposals.items.length} evaluated)…`, {
         lastConversationId: proposals.conversationId || null,
       });
-      const res = await this.call('propose', 'POST', {
-        site_id: siteId,
-        run_ref: runRef,
-        items: proposals.items,
-        meta: {
-          provider,
-          skill: 'foundation.survey.v1',
-          catalog_revision: skillCatalog.catalog_revision,
-          strategy_version: s.version || null,
-        },
-      });
+      const res = await this.withHttpRetry(
+        () => this.call('propose', 'POST', {
+          site_id: siteId,
+          run_ref: runRef,
+          items: proposals.items,
+          meta: {
+            provider,
+            skill: 'foundation.survey.v1',
+            catalog_revision: skillCatalog.catalog_revision,
+            strategy_version: s.version || null,
+          },
+        }),
+        { siteId, label: `POST foundation/propose lô #${b.batch_no}`, phase: 'survey' },
+      );
       batches += 1;
       this.saveCheckpoint(siteId, {
         batches, lastBatch: b.batch_no, coverage: res.coverage, lastCounts: res.counts, error: null,
         pinned_catalog_revision: skillCatalog.catalog_revision,
         pinned_strategy_version: s.version || null,
         lastConversationId: proposals.conversationId || null,
+        reconnecting: false,
         message: `Survey — xong lô #${b.batch_no}: evaluated ${res.coverage && res.coverage.evaluated}/${res.coverage && res.coverage.inventory_total}`,
       });
     }
     // 3) Synthesize only after full inventory evaluated — then Manager Review.
     this.surveyProgress(siteId, 'synthesize', 'Synthesize — tổng hợp bằng chứng sau full survey…');
     let synthesis = null;
-    try { synthesis = await this.synthesize(siteId, runRef); } catch (err) {
+    try {
+      synthesis = await this.withHttpRetry(
+        () => this.synthesize(siteId, runRef),
+        { siteId, label: 'POST foundation/synthesize', phase: 'synthesize' },
+      );
+    } catch (err) {
       if (err.kind !== 'capability_required' && err.status !== 404) throw err;
     }
     this.surveyProgress(siteId, 'strategy', 'Persisting — bổ sung foundation summary (draft only)…');
     await this.appendAuditFindings({ siteId, synthesis });
-    const cov = (await this.status(siteId, { fresh: true })).coverage;
+    const cov = (await this.withHttpRetry(
+      () => this.status(siteId, { fresh: true }),
+      { siteId, label: 'GET foundation/status (post-survey)', phase: 'strategy' },
+    )).coverage;
     if (cov && cov.pending > 0) {
       throw tagged('unsupported', `Survey chưa đủ — còn ${cov.pending} Keyword pending (evaluated=${cov.evaluated}). Không vào Manager Review.`);
     }
@@ -628,6 +639,138 @@ class Foundation {
       try { return await fn(); } catch (err) { lastErr = err; if (['cancelled', 'unavailable'].includes(err.kind)) break; }
     }
     throw lastErr;
+  }
+
+  isTransientHttp(err) {
+    if (!err) return false;
+    if (HTTP_RETRY_KINDS.has(err.kind)) return true;
+    const status = Number(err.status);
+    return status === 502 || status === 503 || status === 504;
+  }
+
+  /** Limited backoff for SEO-OPS transport blips. Never wraps Provider classify. */
+  async withHttpRetry(fn, { siteId = null, label = 'request', phase = 'survey', attempts = MAX_HTTP_RETRIES } = {}) {
+    let lastErr = null;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        return await fn();
+      } catch (err) {
+        lastErr = err;
+        if (!this.isTransientHttp(err) || i >= attempts - 1) break;
+        const wait = 1000 * (i + 1);
+        if (siteId != null) {
+          this.surveyProgress(siteId, phase, `Reconnecting — ${label}: ${err.message || err} · thử ${i + 2}/${attempts} sau ${wait}ms…`, {
+            reconnecting: true,
+          });
+        }
+        await new Promise((r) => setTimeout(r, wait));
+      }
+    }
+    throw lastErr;
+  }
+
+  /**
+   * Pin Official Site + Strategy + Catalog for the current run_ref.
+   * Resume reuses the snapshot when revision pins still match — avoids reloading heavy overview between batches/retries.
+   */
+  async loadSurveyContext(siteId, runRef) {
+    const cp = this.checkpoint(siteId) || {};
+    const snap = cp.surveyContext;
+    const pinOk = !!(snap
+      && snap.runRef === runRef
+      && snap.siteId === siteId
+      && snap.strategy
+      && snap.overview
+      && (!cp.pinned_strategy_version || !snap.pinned_strategy_version || cp.pinned_strategy_version === snap.pinned_strategy_version)
+      && (!cp.pinned_catalog_revision || !snap.pinned_catalog_revision || cp.pinned_catalog_revision === snap.pinned_catalog_revision));
+    if (pinOk) {
+      this.surveyProgress(siteId, 'context', 'Reusing pinned Survey Context (cùng run_ref + revision) — không tải lại Overview đầy đủ.', {
+        contextReused: true,
+      });
+      return {
+        overview: snap.overview,
+        siteContext: snap.siteContext || null,
+        strategy: snap.strategy,
+        directions: snap.directions || [],
+        topics: snap.topics || [],
+        skillCatalog: snap.skillCatalog || { catalog_revision: snap.pinned_catalog_revision || null, nodes: [], skill_node_ids: [] },
+        reused: true,
+      };
+    }
+
+    this.surveyProgress(siteId, 'context', 'Loading Context — Official Site + SEO Targets + Strategy…', { contextReused: false });
+    const overview = await this.withHttpRetry(
+      () => this.overview(siteId),
+      { siteId, label: 'GET foundation/overview', phase: 'context' },
+    );
+    const siteContext = await this.withHttpRetry(
+      () => this.loadSiteContext(siteId, overview),
+      { siteId, label: 'GET foundation/site-context', phase: 'context' },
+    );
+    const strat = await this.withHttpRetry(
+      () => this.strategy(siteId),
+      { siteId, label: 'GET foundation/strategy', phase: 'context' },
+    );
+    const s = strat.active || strat.draft;
+    if (!s) throw tagged('rejected', 'Keyword Audit cần Master Strategy đã xác nhận ở Step 1.');
+    const directions = s.body.directions.filter((d) => d.status === 'active').map((d) => ({
+      id: d.id, name: d.name, goal: d.goal, objective: d.objective || null, audience: d.audience || null,
+      content_scope: d.content_scope || null, content_ideas: Array.isArray(d.content_ideas) ? d.content_ideas.slice(0, 5) : [],
+    }));
+    const topicsFromCtx = siteContext && siteContext.topics && Array.isArray(siteContext.topics.items)
+      ? siteContext.topics.items.map((t) => ({ ref: t.ref, name: t.name, keyword_count: t.keyword_count }))
+      : null;
+    const topics = topicsFromCtx && topicsFromCtx.length
+      ? topicsFromCtx
+      : (overview.topics || []).map((t) => ({ ref: t.ref, name: t.name, keyword_count: t.keywords }));
+
+    const skillCatalog = { catalog_revision: null, nodes: [], skill_node_ids: s.body.skill_node_ids || [] };
+    try {
+      const stFresh = await this.withHttpRetry(
+        () => this.status(siteId, { fresh: true }),
+        { siteId, label: 'GET foundation/status (catalog pin)', phase: 'context' },
+      );
+      const cat = (stFresh.strategy_init && stFresh.strategy_init.skill_catalog)
+        || (stFresh.industry_init && stFresh.industry_init.skill_catalog);
+      if (cat && cat.active) {
+        skillCatalog.catalog_revision = cat.active.catalog_revision;
+        skillCatalog.nodes = cat.active.nodes || [];
+      }
+    } catch (_) { /* keep strategy-only pin */ }
+
+    const pinnedCat = cp.pinned_catalog_revision || skillCatalog.catalog_revision;
+    if (cp.pinned_catalog_revision && skillCatalog.catalog_revision && cp.pinned_catalog_revision !== skillCatalog.catalog_revision) {
+      throw tagged('rejected', 'Catalog revision changed mid-Audit — không trộn nhiều revision trong một lần khảo sát.');
+    }
+    if (cp.pinned_strategy_version && s.version && cp.pinned_strategy_version !== s.version) {
+      throw tagged('rejected', 'Strategy revision changed mid-Audit — không trộn nhiều revision trong một lần khảo sát.');
+    }
+    skillCatalog.catalog_revision = pinnedCat || skillCatalog.catalog_revision;
+
+    const surveyContext = {
+      siteId,
+      runRef,
+      overview,
+      siteContext,
+      strategy: s,
+      directions,
+      topics,
+      skillCatalog,
+      pinned_strategy_version: s.version || null,
+      pinned_catalog_revision: skillCatalog.catalog_revision,
+      pinnedAt: new Date().toISOString(),
+    };
+    this.saveCheckpoint(siteId, {
+      surveyContext,
+      pinned_catalog_revision: skillCatalog.catalog_revision,
+      pinned_strategy_version: s.version || null,
+      analysis_orientation: 'Định hướng khảo sát theo Official Site Context + Focus/Anchor inventory',
+      methodology_version: overview.methodology_version ?? cp.methodology_version ?? null,
+      contextReused: false,
+    });
+    return {
+      overview, siteContext, strategy: s, directions, topics, skillCatalog, reused: false,
+    };
   }
 
   /** Full SEO structure for Agent (no preview truncation). Compact fields only. */
@@ -1267,6 +1410,8 @@ module.exports = {
   similarity,
   QUALITY_CODES,
   BATCH_SIZE,
+  MAX_HTTP_RETRIES,
+  HTTP_RETRY_KINDS,
   taskPrompt,
   ORIENTATION_INPUT_FILE,
   SURVEY_INPUT_FILE,

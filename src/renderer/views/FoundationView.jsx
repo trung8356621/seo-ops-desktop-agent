@@ -305,8 +305,11 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
     ? (LIFE.keyword_audit || 'Đang Keyword Audit')
     : (LIFE[status.lifecycle] || status.lifecycle || stLabel);
   const activeVer = status.strategy && status.strategy.active_version;
+  const pendingEval = Math.max(0, (cov.retrieved || 0) - (cov.evaluated || 0));
   const runBtnLabel = runner && (runner.status === 'error' || runner.status === 'interrupted')
-    ? (runner.lastBatch ? `Retry lô #${runner.lastBatch}` : 'Retry khảo sát')
+    ? (pendingEval > 0
+      ? `Retry ${pendingEval} Keyword chưa evaluate`
+      : (runner.lastBatch ? `Retry từ ledger (lô gần #${runner.lastBatch})` : 'Retry khảo sát'))
     : (runRef ? 'Tiếp tục khảo sát' : 'Bắt đầu Keyword Audit');
 
   return (
@@ -382,7 +385,9 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
               <span className="pill" data-fnd="run-status">{RUN[(runner && runner.status) || 'idle'] || runner.status}{runner && runner.phase ? ` · ${PHASE[runner.phase] || runner.phase}` : ''}</span>
             </div>
             <div className="muted small">Agent tự khảo sát toàn bộ inventory theo batch — không cần Manager duyệt từng lô. Retrieved ≠ Evaluated. Manager Review chỉ sau full survey + synthesis.</div>
+            {runner && runner.reconnecting ? <div className="banner warn small" data-fnd="reconnecting">Đang thử kết nối lại SEO-OPS…</div> : null}
             {runner && runner.message ? <div className="small" data-fnd="run-msg">{runner.message}</div> : null}
+            {runner && runner.contextReused ? <div className="muted small" data-fnd="ctx-reuse">Đang dùng Survey Context đã pin (cùng run/revision).</div> : null}
             {runner && (runner.batches || runner.lastBatch) ? (
               <div className="small">
                 Đã xử lý {runner.batches || 0} lô

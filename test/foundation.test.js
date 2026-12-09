@@ -580,6 +580,52 @@ test('KF Step2: retrieved-only batch (evaluated=0) never enters review phase; em
   assert.notEqual(cp.phase, 'review');
 });
 
+test('KF Step2: resume reuses pinned surveyContext — no second overview/site-context load', async () => {
+  const be = fakeBackend({ keywords: 50 });
+  const store = memStore();
+  const calls = [];
+  const wrap = async (wf, action, method, data) => {
+    calls.push(action);
+    return be.call(wf, action, method, data);
+  };
+  const tasks = fakeTasks();
+  const f = new Foundation({ call: wrap, runTask: tasks.runTask, store: () => store });
+  await f.run({ siteId: 21, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' });
+  await wait(() => f.runnerState(21).status === 'done');
+  const overviewCalls = calls.filter((a) => a === 'overview').length;
+  assert.equal(overviewCalls, 1);
+  assert.ok(store.load('site-21').surveyContext);
+  assert.equal(store.load('site-21').surveyContext.runRef, 'fnd_run000001');
+
+  // Simulate crash after context pin mid next run: inject snapshot and ensure reuse path.
+  const f2 = new Foundation({ call: wrap, runTask: tasks.runTask, store: () => store });
+  const snap = await f2.loadSurveyContext(21, 'fnd_run000001');
+  assert.equal(snap.reused, true);
+  assert.equal(calls.filter((a) => a === 'overview').length, overviewCalls, 'reuse must not call overview again');
+});
+
+test('KF Step2: transient offline on overview retries then succeeds; checkpoint preserved', async () => {
+  const be = fakeBackend({ keywords: 50 });
+  const store = memStore();
+  let overviewFails = 2;
+  const wrap = async (wf, action, method, data) => {
+    if (action === 'overview' && overviewFails > 0) {
+      overviewFails -= 1;
+      throw Object.assign(new Error('SEO-OPS timeout after 20000ms (GET manager/workflows/foundation/overview).'), {
+        kind: 'timeout', method: 'GET', path: 'manager/workflows/foundation/overview',
+      });
+    }
+    return be.call(wf, action, method, data);
+  };
+  const tasks = fakeTasks();
+  const f = new Foundation({ call: wrap, runTask: tasks.runTask, store: () => store });
+  await f.run({ siteId: 22, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' });
+  await wait(() => f.runnerState(22).status === 'done', 8000);
+  assert.equal(overviewFails, 0);
+  assert.equal(f.runnerState(22).status, 'done');
+  assert.equal(be.state.proposals.length, 50);
+});
+
 test('KF Step2: pending inventory after empty loop blocks Manager Review', async () => {
   const be = fakeBackend({ keywords: 10 });
   // Force batch to report done while ledger still has pending (simulate partial server state).
