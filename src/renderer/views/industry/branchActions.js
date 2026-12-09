@@ -128,6 +128,41 @@ function exportJsonFile(filename, value) {
   URL.revokeObjectURL(url);
 }
 
+/** Markdown review export for Industry Skill Catalog (draft or active). */
+function skillCatalogToMarkdown(catalog, meta = {}) {
+  const nodes = Array.isArray(catalog?.nodes) ? catalog.nodes : [];
+  const lines = [
+    `# Skill Map ngành${meta.name ? ` — ${meta.name}` : ''}`,
+    '',
+    `- key: ${meta.key || catalog?.industry_context_key || '—'}`,
+    `- revision: ${catalog?.catalog_revision ?? meta.revisionId ?? '—'}`,
+    `- status: ${catalog?.status || '—'}`,
+    `- synthesis_mode: ${catalog?.synthesis_mode || '—'}`,
+    `- nodes: ${nodes.length}`,
+    '',
+  ];
+  nodes.forEach((n, i) => {
+    lines.push(`## ${i + 1}. ${n.name || n.id}`);
+    if (n.description) lines.push(String(n.description));
+    lines.push(`- id: ${n.id || '—'}`);
+    lines.push(`- status: ${n.status || '—'}`);
+    const topics = Array.isArray(n.topics) ? n.topics : [];
+    topics.forEach((t) => {
+      lines.push(`### ${t.name || t.id}`);
+      if (t.description) lines.push(String(t.description));
+      const ideas = Array.isArray(t.ideas) ? t.ideas : [];
+      ideas.forEach((idea) => {
+        lines.push(`- ${idea.name || idea.id}${idea.description ? `: ${idea.description}` : ''}`);
+      });
+    });
+    lines.push('');
+  });
+  lines.push('```json');
+  lines.push(fullJson(catalog));
+  lines.push('```');
+  return lines.join('\n');
+}
+
 function selectedRevision(branch) {
   const revs = (branch && branch.revisions) || [];
   const activeId = branch && branch.active_id;
@@ -142,4 +177,5 @@ export const selectedRevisionHelpers = {
   coreToMarkdown,
   discoveryBreakoutToMarkdown,
   matchToMarkdown,
+  skillCatalogToMarkdown,
 };

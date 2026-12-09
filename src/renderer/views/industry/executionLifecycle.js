@@ -2,6 +2,7 @@ export {
   isExecutionActive,
   isAwaitingManager,
   elapsedStartedAt,
+  elapsedEndedAt,
   isReviewPhase,
   isActivePhase,
   shouldOpportunisticCoreRecover,

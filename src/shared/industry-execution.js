@@ -100,8 +100,11 @@ function normalizeCheckpoint(cp, { processLive = false, initBusy = false, autoGr
       status: isTerminalPhase(cur.phase) && cur.phase !== 'done'
         ? statusForPhase(cur.phase)
         : (cur.status === 'running' ? 'idle' : (cur.status || 'idle')),
-      startedAt: isActivePhase(cur.phase) ? cur.startedAt : null,
-      endedAt: cur.endedAt || (isReviewPhase(cur.phase) || isTerminalPhase(cur.phase) ? (cur.updatedAt || null) : null),
+      // Preserve startedAt for post-run elapsed review; do not wipe on menu remount.
+      startedAt: cur.startedAt || null,
+      endedAt: cur.endedAt || (isReviewPhase(cur.phase) || isTerminalPhase(cur.phase)
+        ? (cur.updatedAt || cur.endedAt || null)
+        : null),
     };
   }
   if (cur.status === 'running' && !active) {
@@ -111,7 +114,8 @@ function normalizeCheckpoint(cp, { processLive = false, initBusy = false, autoGr
       phase: 'interrupted',
       live: false,
       message: cur.message || 'Task bị gián đoạn (app/menu). Có thể Resume/Retry — không tự Generate lại.',
-      startedAt: null,
+      startedAt: cur.startedAt || null,
+      endedAt: cur.endedAt || cur.updatedAt || new Date().toISOString(),
     };
   }
   return { ...cur, live: false };
@@ -148,10 +152,24 @@ function reconcileWithWorkspace(cp, workspace) {
   return cur;
 }
 
-/** Elapsed only while execution is active; review/terminal → null (timer stopped). */
+/**
+ * Anchor for elapsed display.
+ * Live: tick from startedAt → now.
+ * Review/terminal: keep startedAt so UI can show final duration with endedAt.
+ */
 function elapsedStartedAt(runner) {
-  if (!isExecutionActive(runner)) return null;
-  return (runner && runner.startedAt) || null;
+  if (!runner || !runner.startedAt) return null;
+  if (isExecutionActive(runner)) return runner.startedAt;
+  if (isReviewPhase(runner.phase) || isTerminalPhase(runner.phase) || runner.endedAt) {
+    return runner.startedAt;
+  }
+  return null;
+}
+
+/** End timestamp for completed runs; null while live (UI uses Date.now()). */
+function elapsedEndedAt(runner) {
+  if (!runner || isExecutionActive(runner)) return null;
+  return runner.endedAt || null;
 }
 
 /** Opportunistic Gen-Core recover is unsafe during review of a finished aux pipeline. */
@@ -186,5 +204,6 @@ module.exports = {
   normalizeCheckpoint,
   reconcileWithWorkspace,
   elapsedStartedAt,
+  elapsedEndedAt,
   shouldOpportunisticCoreRecover,
 };

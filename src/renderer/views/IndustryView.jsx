@@ -16,9 +16,36 @@ import {
 import {
   isExecutionActive,
   elapsedStartedAt,
+  elapsedEndedAt,
 } from './industry/executionLifecycle';
 
-  const PHASE_LABEL = {
+function mergeSkillCatalogIntoWorkspace(workspace, skillCatalog) {
+  if (!skillCatalog || typeof skillCatalog !== 'object') return workspace || null;
+  if (!workspace) {
+    return { skill_catalog: skillCatalog };
+  }
+  return { ...workspace, skill_catalog: skillCatalog };
+}
+
+function skillCatalogFromSaveResult(saved) {
+  const draft = saved && saved.draft ? saved.draft : null;
+  if (!draft) return null;
+  return {
+    available: true,
+    active: null,
+    draft,
+    can_generate: true,
+    can_generate_semantic: true,
+    can_activate: draft.synthesis_mode === 'semantic' || saved.can_activate === true,
+    confirmed: false,
+    semantic_ready: false,
+    status: 'semantic_draft',
+    synthesis_mode_draft: draft.synthesis_mode || 'semantic',
+    synthesis_mode_active: null,
+  };
+}
+
+const PHASE_LABEL = {
   preparing: 'Đang chuẩn bị…',
   compiling_prompt: 'Đang biên dịch prompt…',
   connecting_provider: 'Đang kết nối Provider…',
@@ -46,9 +73,10 @@ import {
   error: 'Thất bại',
 };
 
-function elapsedLabel(startedAt) {
+function elapsedLabel(startedAt, endedAt = null) {
   if (!startedAt) return null;
-  const ms = Date.now() - new Date(startedAt).getTime();
+  const endMs = endedAt ? new Date(endedAt).getTime() : Date.now();
+  const ms = endMs - new Date(startedAt).getTime();
   if (!Number.isFinite(ms) || ms < 0) return null;
   const s = Math.floor(ms / 1000);
   const m = Math.floor(s / 60);
@@ -182,6 +210,19 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     }
   }, []);
 
+  /** Prefer dedicated skill-catalog read-model when workspace soft-refresh misses draft. */
+  const refreshSkillCatalog = useCallback(async (key) => {
+    if (!key || !api.industry.skillCatalog) return null;
+    try {
+      const cat = await unwrap(api.industry.skillCatalog(key));
+      if (!cat || cat.available === false) return null;
+      setWorkspace((prev) => mergeSkillCatalogIntoWorkspace(prev, cat));
+      return cat;
+    } catch (_) {
+      return null;
+    }
+  }, []);
+
   const softReloadMeta = useCallback(async () => {
     const gen = nextRefreshGeneration(refreshGen.current);
     refreshGen.current = gen;
@@ -299,6 +340,13 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         const reconciled = await unwrap(api.industry.reconcileRunner(keyForHydrate)).catch(() => null);
         if (reconciled) applyRunner(reconciled);
       }
+      // Always re-read Skill Catalog summary — draft may exist even when soft workspace was stale.
+      if (keyForHydrate) {
+        const cat = await refreshSkillCatalog(keyForHydrate);
+        if (cat) {
+          ws = mergeSkillCatalogIntoWorkspace(ws || workspaceRef.current, cat);
+        }
+      }
       // recoverError stays on runner.parseError for Done/Skill Catalog — never global banner / other steps.
 
       const derived = deriveWizardStep({
@@ -308,9 +356,15 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         workspaceKey: keyForHydrate,
       });
       // Initial open: PostgreSQL/workspace SSOT resumes the unfinished business step.
-      // Later reloads keep user back-navigation.
-      if (initial) setWizardStep(derived);
-      else setWizardStep((prev) => prev || derived);
+      // Later reloads keep user back-navigation. Prefer Done when semantic draft awaits review.
+      const catalogDraftReady = !!(ws?.skill_catalog?.draft && (
+        ws.skill_catalog.synthesis_mode_draft === 'semantic'
+        || ws.skill_catalog.can_activate
+        || ws.skill_catalog.status === 'semantic_draft'
+      ));
+      const resumeStep = (catalogDraftReady && derived === 'done') ? 'done' : derived;
+      if (initial) setWizardStep(resumeStep);
+      else setWizardStep((prev) => prev || resumeStep);
     } catch (e) {
       if (token === hydrateGen.current) {
         const msg = e.message || String(e);
@@ -321,15 +375,20 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       if (token === hydrateGen.current) setHydrating(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: reload on site/provider/lang
-  }, [siteId, provider, dataLanguage, applyRunner, refreshWorkspace]);
+  }, [siteId, provider, dataLanguage, applyRunner, refreshWorkspace, refreshSkillCatalog]);
 
   useEffect(() => { load({ initial: true }); }, [load]);
 
   useEffect(() => {
-    if (!runnerLive) return undefined;
+    // Tick while live; also once when completed so remount can show final elapsed without interval.
+    if (!runnerLive && !elapsedStartedAt(runner)) return undefined;
+    if (!runnerLive) {
+      setTick((n) => n + 1);
+      return undefined;
+    }
     const t = setInterval(() => setTick((n) => n + 1), 1000);
     return () => clearInterval(t);
-  }, [runnerLive]);
+  }, [runnerLive, runner]);
 
   useEffect(() => api.onEvent((ev) => {
     if (ev.type === 'task.started' && String(ev.kind || '').startsWith('industry.')) {
@@ -662,7 +721,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         if (api.industry.reconcileRunner) {
           await unwrap(api.industry.reconcileRunner(key)).catch(() => null);
         }
-        await unwrap(api.industry.generateSemanticCatalog({
+        const saved = await unwrap(api.industry.generateSemanticCatalog({
           key,
           provider,
           providerKind,
@@ -670,8 +729,15 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           notes: managerNotes.trim() || undefined,
           language: (workspace?.generation_seed || {}).language || 'vi',
         }));
+        const fromSave = skillCatalogFromSaveResult(saved);
+        if (fromSave) {
+          setWorkspace((prev) => mergeSkillCatalogIntoWorkspace(prev, fromSave));
+        }
         await refreshWorkspace(key, { soft: true });
+        await refreshSkillCatalog(key);
         await softReloadMeta();
+        setWizardStep('done');
+        setModeManage(false);
       });
       setPhase((p) => (p === 'error' ? p : 'catalog_draft_ready'));
       setPhaseMsg((m) => m || 'Đã lưu bản nháp Skill Map — chờ xác nhận.');
@@ -761,7 +827,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
 
   const completeness = workspace?.completeness || siteStep0?.completeness;
   const coreActive = !!(workspace?.branches?.core?.active_id);
-  const elapsed = elapsedLabel(elapsedStartedAt(runner));
+  const elapsed = elapsedLabel(elapsedStartedAt(runner), elapsedEndedAt(runner));
   void tick;
   void resourceCount;
 

@@ -169,6 +169,9 @@ class Industry {
     const prev = this.checkpoint() || {};
     const active = isActivePhase(phase);
     const review = isReviewPhase(phase);
+    const terminal = phase === 'done' || phase === 'error' || phase === 'cancelled'
+      || phase === 'interrupted' || phase === 'parse_error';
+    const now = new Date().toISOString();
     const patch = {
       ...extra,
       phase,
@@ -181,15 +184,18 @@ class Industry {
       // Hard lifecycle fields win over ...extra — review/terminal never stay "live".
       status: statusForPhase(phase, extra.status),
       live: active ? !!this._live : false,
+      // Keep startedAt across menu switches and after completion so elapsed can be reviewed.
       startedAt: active
-        ? (prev.startedAt || new Date().toISOString())
-        : null,
-      endedAt: active ? null : (extra.endedAt || new Date().toISOString()),
+        ? (prev.startedAt || now)
+        : (extra.startedAt || prev.startedAt || null),
+      endedAt: active
+        ? null
+        : (extra.endedAt || ((review || terminal) ? now : (prev.endedAt || null))),
     };
     if (review || phase === 'done') {
       patch.status = 'idle';
       patch.live = false;
-      patch.startedAt = null;
+      if (!patch.endedAt) patch.endedAt = now;
     }
     const cp = this.saveCheckpoint(patch);
     this.emit({ type: 'industry.progress', phase, ...extra, checkpoint: cp, activity: this._activity.slice(-12) });
@@ -398,19 +404,24 @@ class Industry {
           source_revisions: compiled.source_revisions || null,
         },
       });
+      const catalogRevision = (saved && saved.draft && saved.draft.catalog_revision) || null;
       this.saveCheckpoint({
         status: 'idle',
         phase: 'catalog_draft_ready',
         pendingPersist: false,
+        recoverExhausted: false,
+        parseError: null,
+        parseErrorCode: null,
         conversationId: out.conversationId,
         lastConversationId: out.conversationId,
-        catalogRevision: (saved && saved.draft && saved.draft.catalog_revision) || null,
+        catalogRevision,
         live: false,
       });
       this.progress('catalog_draft_ready', {
-        message: 'Đã lưu bản nháp Skill Map — chờ Manager xác nhận.',
+        message: `Đã lưu bản nháp Skill Map rev #${catalogRevision || '?'} — chờ Manager xác nhận.`,
         conversationId: out.conversationId,
         key,
+        catalogRevision,
       });
       return { ...(saved || {}), conversationId: out.conversationId, catalog };
     } catch (err) {

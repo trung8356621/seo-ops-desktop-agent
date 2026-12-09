@@ -19,7 +19,10 @@ import { AlignmentMap } from './charts/AlignmentMap';
 import { RadarChart } from './charts/RadarChart';
 import { SkillTree } from './charts/SkillTree';
 
-const { selectedRevision, fullJson, copyText, exportJsonFile, coreToMarkdown, discoveryBreakoutToMarkdown, matchToMarkdown } = selectedRevisionHelpers;
+const {
+  selectedRevision, fullJson, copyText, exportJsonFile,
+  coreToMarkdown, discoveryBreakoutToMarkdown, matchToMarkdown, skillCatalogToMarkdown,
+} = selectedRevisionHelpers;
 
 function WizardStepper({ stepId, onSelect, lockedAfter }) {
   const current = stepIndex(stepId);
@@ -377,7 +380,7 @@ function DoneStep({
   workspace, overview, pendingInit, displayName, siteId, siteLabel, siteStep0,
   busy, pendingAction, actionError, actionErrorScope, runnerLive, completeness, provider,
   phase, phaseMsg, activity, elapsed, onCancel,
-  onConfirmSite, onConfirmIndustrySetup, onGo, onManage,
+  onConfirmSite, onConfirmIndustrySetup, onGo, onManage, onCopyFeedback,
   onGenerateSemanticCatalog, onActivateCatalog, onRecoverPersist,
   runner = null,
   industries = [], workspaceKey = '', onSelectIndustry,
@@ -397,11 +400,27 @@ function DoneStep({
   const catalogReady = !!(catalog?.semantic_ready || catalog?.confirmed || siteStep0?.catalog_ready);
   const status = catalog?.status || (catalogReady ? 'semantic_active' : 'missing');
   const catalogDraft = catalog?.draft || null;
-  const draftSemantic = catalog?.synthesis_mode_draft === 'semantic'
-    || (catalogDraft && (catalogDraft.synthesis_mode === 'semantic' || catalog?.can_activate));
+  const draftSemantic = catalog?.status === 'semantic_draft'
+    || catalog?.synthesis_mode_draft === 'semantic'
+    || !!(catalogDraft && (catalogDraft.synthesis_mode === 'semantic' || catalog?.can_activate));
   const draftScaffold = !!catalogDraft && !draftSemantic;
-  const reviewNodes = (draftSemantic && catalogDraft?.nodes) || (catalogReady && catalog?.active?.nodes) || [];
+  const reviewCatalog = (draftSemantic && catalogDraft)
+    || (catalogReady && catalog?.active)
+    || null;
+  const reviewNodes = Array.isArray(reviewCatalog?.nodes) ? reviewCatalog.nodes : [];
   const [selectedNode, setSelectedNode] = React.useState(null);
+  const radarAxes = reviewNodes.map((n) => ({
+    id: n.id,
+    label: n.name || n.id,
+    value: null,
+    scopeValue: 1,
+    note: 'Cấu trúc kiến thức ngành — chưa phải Coverage website',
+  }));
+  const catalogMeta = {
+    key: workspace?.key || workspaceKey || catalogDraft?.industry_context_key,
+    name: displayName,
+    revisionId: reviewCatalog?.catalog_revision,
+  };
   const siteConfirmed = !!(siteStep0?.site_confirmed)
     || (!!siteStep0?.confirmed_at && !!(siteStep0?.completeness?.complete || siteStep0?.knowledge_complete || knowledgeComplete));
   // 2) Catalog can generate — knowledge only (+ provider / auth / no duplicate task). Not Step 0 Ready.
@@ -414,6 +433,7 @@ function DoneStep({
   if (!onGenerateSemanticCatalog) generateBlockers.push('Desktop chưa gắn Generate Skill Map.');
   if (catalogBusy) generateBlockers.push('Đang có Industry task — chờ xong hoặc Hủy trước.');
   const canGenerate = generateBlockers.length === 0 && !catalogReady && !draftSemantic;
+  const canRegenerateCatalog = generateBlockers.length === 0 && !catalogReady;
   // Confirm website after Catalog ready — does not require step0_ready (confirm is part of Step 0).
   const confirmBlockers = [];
   if (!siteId) confirmBlockers.push('Chọn website trong phạm vi Manager.');
@@ -462,7 +482,9 @@ function DoneStep({
     catalogCta = (
       <div className="stack small">
         <div className="banner warn small">
-          Bản nháp Skill Map chờ xác nhận · {catalogDraft?.node_count ?? reviewNodes.length ?? '—'} lãnh địa · rev #{catalogDraft?.catalog_revision}
+          Bản nháp Skill Map chờ xác nhận · {catalogDraft?.node_count ?? reviewNodes.length ?? '—'} lãnh địa
+          {catalogDraft?.catalog_revision != null ? ` · rev #${catalogDraft.catalog_revision}` : ''}
+          {catalogDraft?.synthesis_mode ? ` · ${catalogDraft.synthesis_mode}` : ''}
         </div>
         <button
           className="primary"
@@ -470,6 +492,13 @@ function DoneStep({
           onClick={() => onActivateCatalog && onActivateCatalog(catalogDraft.catalog_revision)}
         >
           {buttonBusyLabel(pendingAction, 'activate-catalog', 'Xác nhận Skill Map ngành', 'Đang xác nhận…')}
+        </button>
+        <button
+          type="button"
+          disabled={!canRegenerateCatalog || busy || runnerLive}
+          onClick={onGenerateSemanticCatalog}
+        >
+          {buttonBusyLabel(pendingAction, 'semantic-catalog', 'Generate lại (secondary)', 'Đang tổng hợp…')}
         </button>
         {activateDisabled && (
           <div className="muted small">
@@ -564,8 +593,8 @@ function DoneStep({
       )}
       <ExecutionStrip
         runnerLive={runnerLive || pendingAction === 'semantic-catalog' || pendingAction === 'recover-catalog'}
-        phase={phase || (pendingAction === 'semantic-catalog' ? 'preparing' : null)}
-        phaseMsg={phaseMsg}
+        phase={phase || (pendingAction === 'semantic-catalog' ? 'preparing' : (draftSemantic ? 'catalog_draft_ready' : null))}
+        phaseMsg={phaseMsg || (draftSemantic ? 'Đã lưu bản nháp Skill Map — chờ Manager xác nhận.' : null)}
         activity={activity}
         elapsed={elapsed}
         onCancel={onCancel}
@@ -576,7 +605,11 @@ function DoneStep({
       )}
       <div className={`banner ${knowledgeComplete ? 'ok' : 'warn'} small`}>
         {knowledgeComplete
-          ? 'Đã có đủ Core, Discovery, Breakout và Match.'
+          ? (catalogReady
+            ? 'Đã có đủ 4 nhánh và Skill Map đã xác nhận.'
+            : draftSemantic
+              ? 'Đã có đủ 4 nhánh — đang chờ xác nhận Skill Map (chưa coi là hoàn tất Setup).'
+              : 'Đã có đủ Core, Discovery, Breakout và Match.')
           : 'Chưa đủ 4 phần kiến thức — quay lại các bước còn thiếu.'}
       </div>
       <div className="card stack" data-wiz-catalog="1">
@@ -588,7 +621,14 @@ function DoneStep({
         {catalogCta}
         {reviewNodes.length > 0 && (
           <div className="stack small" data-wiz-catalog-review="1">
-            <b>Xem lãnh địa nội dung</b>
+            <b>Review Skill Map{draftSemantic ? ' (bản nháp)' : ''}</b>
+            <div className="muted small">
+              {reviewNodes.length} lãnh địa · Radar chỉ thể hiện cấu trúc kiến thức — không hiển thị Coverage giả.
+            </div>
+            <RadarChart
+              axes={radarAxes}
+              onSelect={(a) => setSelectedNode(reviewNodes.find((n) => n.id === a.id) || null)}
+            />
             <div className="row wrap gap">
               {reviewNodes.slice(0, 24).map((n) => (
                 <button
@@ -602,13 +642,54 @@ function DoneStep({
               ))}
             </div>
             <SkillTree node={selectedNode || reviewNodes[0]} />
+            <div className="row wrap gap">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => copyText(
+                  skillCatalogToMarkdown(reviewCatalog, catalogMeta),
+                  () => onCopyFeedback && onCopyFeedback('ok', 'Đã copy Markdown Skill Map'),
+                  (m) => onCopyFeedback && onCopyFeedback('error', m),
+                )}
+              >
+                Copy Markdown
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => copyText(
+                  fullJson(reviewCatalog),
+                  () => onCopyFeedback && onCopyFeedback('ok', 'Đã copy JSON Skill Map'),
+                  (m) => onCopyFeedback && onCopyFeedback('error', m),
+                )}
+              >
+                Copy JSON
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  exportJsonFile(
+                    `skill-catalog-${catalogMeta.key || 'industry'}-rev${catalogMeta.revisionId || 'draft'}.json`,
+                    reviewCatalog,
+                  );
+                  if (onCopyFeedback) onCopyFeedback('ok', 'Đã export JSON Skill Map đầy đủ');
+                }}
+              >
+                Export JSON
+              </button>
+            </div>
             <details>
               <summary className="muted small">Chi tiết kỹ thuật (tuỳ chọn)</summary>
               <div className="muted small">
                 status={status}
                 {catalog?.synthesis_mode_draft ? ` · draft=${catalog.synthesis_mode_draft}` : ''}
                 {catalog?.synthesis_mode_active ? ` · active=${catalog.synthesis_mode_active}` : ''}
+                {reviewCatalog?.catalog_revision != null ? ` · rev=#${reviewCatalog.catalog_revision}` : ''}
               </div>
+              <pre className="small" style={{ whiteSpace: 'pre-wrap', maxHeight: 280, overflow: 'auto' }}>
+                {fullJson(reviewCatalog)}
+              </pre>
             </details>
           </div>
         )}
@@ -651,7 +732,7 @@ function DoneStep({
           {onGo && (
             <button
               className="primary"
-              disabled={!canGoStrategy && !catalogReady}
+              disabled={!canGoStrategy}
               onClick={() => onGo('master-strategy')}
             >
               Sang Master Strategy →
@@ -660,8 +741,9 @@ function DoneStep({
           <button type="button" onClick={onManage}>Quản lý kiến thức ngành</button>
         </div>
         <div className="muted small">
-          Master Strategy là module theo website — chọn website tại Domain Selector sau khi rời Industry.
-          Mỗi website Generate/xác nhận 5×5 riêng; không bắt buộc làm hết cùng lúc.
+          {draftSemantic
+            ? 'Chưa coi là hoàn tất Industry Setup khi Skill Map còn bản nháp — Export JSON để GPT đánh giá trước khi Xác nhận.'
+            : 'Master Strategy là module theo website — chọn website tại Domain Selector sau khi rời Industry. Mỗi website Generate/xác nhận 5×5 riêng; không bắt buộc làm hết cùng lúc.'}
         </div>
         {strategyBlockers.map((r) => (
           <div key={r} className="muted small">Gợi ý trước khi sang Strategy: {r}</div>
@@ -802,6 +884,7 @@ export function SetupWizard({
           onConfirmIndustrySetup={onConfirmIndustrySetup}
           onGo={onGo}
           onManage={() => setModeManage(true)}
+          onCopyFeedback={onCopyFeedback}
           onGenerateSemanticCatalog={onGenerateSemanticCatalog}
           onActivateCatalog={onActivateCatalog}
           onRecoverPersist={onRecoverPersist}
@@ -823,6 +906,10 @@ export function ManageWorkspace({
   const members = memberSitesFromWorkspace(workspace, overview, pendingInit);
   const knowledgeComplete = !!(siteStep0?.knowledge_complete || siteStep0?.completeness?.complete || workspace?.completeness?.complete);
   const catalogReady = !!(workspace?.skill_catalog?.semantic_ready || workspace?.skill_catalog?.confirmed || siteStep0?.catalog_ready);
+  const catalogDraft = workspace?.skill_catalog?.draft || null;
+  const draftSemantic = workspace?.skill_catalog?.status === 'semantic_draft'
+    || workspace?.skill_catalog?.synthesis_mode_draft === 'semantic'
+    || !!(catalogDraft && (catalogDraft.synthesis_mode === 'semantic' || workspace?.skill_catalog?.can_activate));
   const siteConfirmed = !!(siteStep0?.site_confirmed) || !!siteStep0?.confirmed_at;
   const step0Ready = !!(siteStep0?.step0_ready) || (knowledgeComplete && catalogReady && siteConfirmed);
   const confirmBlockers = [];
@@ -834,7 +921,9 @@ export function ManageWorkspace({
   const canConfirmSite = confirmBlockers.length === 0;
   const strategyBlockers = [];
   if (!knowledgeComplete) strategyBlockers.push('Thiếu 4 nhánh Industry Active.');
-  if (!catalogReady) strategyBlockers.push('Thiếu Skill Map ngành đã xác nhận.');
+  if (!catalogReady) strategyBlockers.push(draftSemantic
+    ? 'Skill Map còn bản nháp — cần xác nhận trước khi sang Master Strategy.'
+    : 'Thiếu Skill Map ngành đã xác nhận.');
   if (siteId && !siteConfirmed) strategyBlockers.push('Chưa xác nhận Industry cho website đang chọn.');
   const canGoStrategy = strategyBlockers.length === 0;
   const branch = workspace?.branches?.[tab];
@@ -851,7 +940,9 @@ export function ManageWorkspace({
       : tab === 'match' ? matchToMarkdown(ctx, workspace.match_research, meta)
         : discoveryBreakoutToMarkdown(tab, ctx, meta);
 
-  const catalogNodes = workspace?.skill_catalog?.active?.nodes || [];
+  const catalogNodes = (catalogReady && workspace?.skill_catalog?.active?.nodes)
+    || (draftSemantic && catalogDraft?.nodes)
+    || [];
   const overviewSites = [
     ...((overview?.industries || []).flatMap((ind) => ind.sites || [])),
     ...(overview?.step0_ready_sites || []),
@@ -887,7 +978,13 @@ export function ManageWorkspace({
     <div className="stack" data-fnd="industry-manage">
       <div className="row">
         <h2>{displayName || workspace.name}</h2>
-        <span className="pill pill-ok">Industry Context đã thiết lập</span>
+        <span className={`pill ${catalogReady ? 'pill-ok' : draftSemantic ? 'pill-partial' : 'pill-warn'}`}>
+          {catalogReady
+            ? 'Industry Context đã thiết lập'
+            : draftSemantic
+              ? 'Skill Map bản nháp — chờ xác nhận'
+              : 'Industry Context — chưa đủ Catalog'}
+        </span>
         {onGo && (
           <button className="primary" disabled={!canGoStrategy} onClick={() => onGo('foundation')}>
             Sang Master Strategy →
@@ -904,13 +1001,16 @@ export function ManageWorkspace({
       </div>
       {catalogNodes.length > 0 && (
         <div className="card stack">
-          <b>SEO Skill Map (phạm vi Catalog)</b>
+          <b>SEO Skill Map ({draftSemantic && !catalogReady ? 'bản nháp' : 'phạm vi Catalog'})</b>
           <div className="muted small">Trước Step 2 chỉ hiện phạm vi chiến lược/Catalog — không bịa Coverage 0%.</div>
           <RadarChart
             axes={radarAxes}
             onSelect={(a) => setSelectedNode(catalogNodes.find((n) => n.id === a.id) || null)}
           />
           <SkillTree node={selectedNode || catalogNodes[0]} />
+          {draftSemantic && !catalogReady && (
+            <div className="muted small">Quay lại bước Hoàn tất để Export JSON / Xác nhận Skill Map.</div>
+          )}
         </div>
       )}
       <div className="card stack small">

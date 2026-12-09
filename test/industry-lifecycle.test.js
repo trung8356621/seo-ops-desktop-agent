@@ -397,7 +397,8 @@ test('awaiting_aux_review does not block generateSemanticCatalog; elapsed starts
   });
   const before = industry.runnerState();
   assert.equal(isExecutionActive(before), false);
-  assert.equal(elapsedStartedAt(before), null);
+  // Review phases keep startedAt for duration display — must not look "live".
+  assert.equal(elapsedStartedAt(before), '2026-12-09T04:12:30.869Z');
   assert.equal(shouldOpportunisticCoreRecover(before), false);
   const reconciled = industry.reconcileRunnerWithWorkspace({
     branches: {
@@ -405,7 +406,9 @@ test('awaiting_aux_review does not block generateSemanticCatalog; elapsed starts
     },
   });
   assert.equal(reconciled.phase, 'branches_ready');
+  // Reconcile clears prior aux timer so Skill Catalog starts a fresh elapsed window.
   assert.equal(reconciled.startedAt, null);
+  assert.equal(elapsedStartedAt(reconciled), null);
   const out = await industry.generateSemanticCatalog({
     key: 'bags', provider: 'mock-acp', providerKind: 'acp', dataLanguage: 'all',
   });
@@ -460,6 +463,54 @@ test('generateSemanticCatalog: siteId null, phases emit, compile+runTask+save �
     () => industry.generateSemanticCatalog({ key: '', provider: 'mock-acp', providerKind: 'acp' }),
     /Thiếu industry key/i,
   );
+});
+
+test('elapsed keeps startedAt after catalog_draft_ready for review duration', () => {
+  const {
+    elapsedStartedAt,
+    elapsedEndedAt,
+    isExecutionActive,
+    normalizeCheckpoint,
+  } = require('../src/shared/industry-execution');
+  const cp = normalizeCheckpoint({
+    phase: 'catalog_draft_ready',
+    status: 'idle',
+    live: false,
+    startedAt: '2026-12-09T07:10:30.000Z',
+    endedAt: '2026-12-09T07:15:49.000Z',
+    kind: 'industry.skill_catalog.semantic',
+  });
+  assert.equal(isExecutionActive(cp), false);
+  assert.equal(elapsedStartedAt(cp), '2026-12-09T07:10:30.000Z');
+  assert.equal(elapsedEndedAt(cp), '2026-12-09T07:15:49.000Z');
+});
+
+test('progress catalog_draft_ready preserves startedAt and sets endedAt', () => {
+  const storeData = new Map();
+  const industry = new Industry({
+    call: async () => ({}),
+    runTask: async () => ({ conversationId: 'c', text: '{}' }),
+    emit: () => {},
+    store: () => ({ load: (k) => storeData.get(k) || null, save: (k, v) => storeData.set(k, v) }),
+  });
+  industry.saveCheckpoint({
+    status: 'running',
+    phase: 'agent_running',
+    live: true,
+    startedAt: '2026-12-09T07:10:30.000Z',
+    key: 'bags',
+    kind: 'industry.skill_catalog.semantic',
+  });
+  industry.progress('catalog_draft_ready', {
+    message: 'Đã lưu bản nháp',
+    key: 'bags',
+    status: 'idle',
+  });
+  const cp = industry.checkpoint();
+  assert.equal(cp.phase, 'catalog_draft_ready');
+  assert.equal(cp.startedAt, '2026-12-09T07:10:30.000Z');
+  assert.ok(cp.endedAt);
+  assert.equal(cp.live, false);
 });
 
 test('reconcileWithWorkspace: 4 active + skill_catalog parse_error → branches_ready idle', () => {
