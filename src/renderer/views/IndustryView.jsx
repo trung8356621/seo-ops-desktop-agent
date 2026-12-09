@@ -1,10 +1,29 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
+import {
+  CoreKnowledgeExplorer,
+  DiscoveryBreakoutExplorer,
+  MatchExplorer,
+  CORE_GROUP_LABELS,
+} from './industry/KnowledgeExplorer';
+import {
+  branchRevisionSummary,
+  discoveryBreakoutCount,
+  matchCount,
+  coreGroupCount,
+} from './industry/counts';
 
 const CORE_GROUPS = [
   'identity', 'industry_taxonomy', 'business', 'audiences', 'offerings', 'customer_needs',
   'demand_drivers', 'purchase_behavior', 'seasonality', 'market_context', 'trend_sensitivity',
   'content_universe', 'search_behavior', 'content_boundaries',
+];
+
+const BRANCH_TABS = [
+  { id: 'core', label: 'Core' },
+  { id: 'discovery', label: 'Discovery' },
+  { id: 'breakout', label: 'Breakout' },
+  { id: 'match', label: 'Match' },
 ];
 
 const BRANCH_STATUS_LABEL = {
@@ -15,6 +34,128 @@ const BRANCH_STATUS_LABEL = {
   needs_update: 'Cần cập nhật',
   error: 'Lỗi',
 };
+
+function fullJson(value) {
+  return JSON.stringify(value ?? null, null, 2);
+}
+
+function valueToMarkdown(v, indent = 0) {
+  const pad = '  '.repeat(indent);
+  if (v == null || v === '') return `${pad}-`;
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return `${pad}${String(v)}`;
+  if (Array.isArray(v)) {
+    if (v.length === 0) return `${pad}(trống)`;
+    return v.map((item) => {
+      if (item != null && typeof item === 'object') {
+        return `${pad}- \n${valueToMarkdown(item, indent + 1)}`;
+      }
+      return `${pad}- ${String(item)}`;
+    }).join('\n');
+  }
+  if (typeof v === 'object') {
+    const entries = Object.entries(v);
+    if (entries.length === 0) return `${pad}(trống)`;
+    return entries.map(([k, val]) => {
+      if (val != null && typeof val === 'object') {
+        return `${pad}- **${k}**:\n${valueToMarkdown(val, indent + 1)}`;
+      }
+      return `${pad}- **${k}**: ${val == null || val === '' ? '—' : String(val)}`;
+    }).join('\n');
+  }
+  return `${pad}${String(v)}`;
+}
+
+function coreToMarkdown(ctx, meta = {}) {
+  const lines = [
+    `# Industry Context · Core`,
+    ``,
+    `- Key: \`${meta.key || '—'}\``,
+    `- Name: ${meta.name || '—'}`,
+    `- Revision: #${meta.revisionId || '—'} (${meta.isActive ? 'active' : 'draft'})`,
+    `- Schema: ${ctx?.schema_version || '—'}`,
+    ``,
+  ];
+  for (const g of CORE_GROUPS) {
+    lines.push(`## ${CORE_GROUP_LABELS[g] || g}`);
+    lines.push(`\`(${g})\``);
+    lines.push(valueToMarkdown(ctx?.[g]));
+    lines.push('');
+  }
+  return lines.join('\n');
+}
+
+function discoveryBreakoutToMarkdown(type, ctx, meta = {}) {
+  const title = type === 'discovery' ? 'Discovery' : 'Breakout';
+  const items = Array.isArray(ctx?.items) ? ctx.items : [];
+  const lines = [
+    `# Industry Context · ${title}`,
+    ``,
+    `- Key: \`${meta.key || '—'}\``,
+    `- Revision: #${meta.revisionId || '—'} (${meta.isActive ? 'active' : 'draft'})`,
+    `- Source Core: #${meta.sourceCoreId || '—'}`,
+    ``,
+  ];
+  items.forEach((item, i) => {
+    lines.push(`## ${i + 1}. ${item.topic || item.id || 'Item'}`);
+    lines.push(valueToMarkdown(item));
+    lines.push('');
+  });
+  return lines.join('\n');
+}
+
+function matchToMarkdown(ctx, matchResearch, meta = {}) {
+  const lines = [
+    `# Industry Context · Match & Research`,
+    ``,
+    `- Key: \`${meta.key || '—'}\``,
+    `- Revision: #${meta.revisionId || '—'} (${meta.isActive ? 'active' : 'draft'})`,
+    `- Source Core: #${meta.sourceCoreId || '—'}`,
+    ``,
+  ];
+  const groups = (matchResearch && matchResearch.groups) || {};
+  const secondary = (matchResearch && matchResearch.secondary) || {};
+  for (const [g, rows] of Object.entries({ ...groups, ...secondary })) {
+    lines.push(`## ${g}`);
+    lines.push(`\`(${g})\``);
+    (rows || []).forEach((row) => {
+      lines.push(`- **${row.canonical || '—'}**`);
+      if ((row.aliases || []).length) lines.push(`  - Alias: ${(row.aliases || []).join(', ')}`);
+      if (row.match_mode) lines.push(`  - Match mode: ${row.match_mode}`);
+      if ((row.do_not_confuse_with || []).length) lines.push(`  - Không nhầm với: ${(row.do_not_confuse_with || []).join(', ')}`);
+    });
+    lines.push('');
+  }
+  lines.push('## Raw context');
+  lines.push('```json');
+  lines.push(fullJson(ctx));
+  lines.push('```');
+  return lines.join('\n');
+}
+
+async function copyText(text, onOk, onErr) {
+  try {
+    await navigator.clipboard.writeText(String(text ?? ''));
+    if (onOk) onOk();
+  } catch (e) {
+    if (onErr) onErr(e.message || String(e));
+  }
+}
+
+function exportJsonFile(filename, value) {
+  const blob = new Blob([fullJson(value)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+function selectedRevision(branch) {
+  const revs = (branch && branch.revisions) || [];
+  const activeId = branch && branch.active_id;
+  return revs.find((r) => r.id === activeId) || revs[0] || null;
+}
 
 const PHASE_LABEL = {
   preparing: 'Preparing context',
@@ -52,39 +193,6 @@ function elapsedLabel(startedAt) {
   return m > 0 ? `${m}m ${rem}s` : `${rem}s`;
 }
 
-function renderValue(v, depth = 0) {
-  if (v == null || v === '') return <span className="muted">—</span>;
-  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return <span>{String(v)}</span>;
-  if (Array.isArray(v)) {
-    if (v.length === 0) return <span className="muted">[]</span>;
-    if (v.every((x) => typeof x !== 'object' || x == null)) {
-      return <ul className="small">{v.map((x, i) => <li key={i}>{String(x)}</li>)}</ul>;
-    }
-    return (
-      <div className="stack small">
-        {v.map((item, i) => (
-          <div key={i} className="card small">{renderValue(item, depth + 1)}</div>
-        ))}
-      </div>
-    );
-  }
-  if (typeof v === 'object') {
-    const entries = Object.entries(v);
-    if (entries.length === 0) return <span className="muted">{'{}'}</span>;
-    return (
-      <div className="stack small">
-        {entries.map(([k, val]) => (
-          <div key={k}>
-            <b className="small">{k}</b>
-            <div className="muted" style={{ marginLeft: depth > 0 ? 8 : 0 }}>{renderValue(val, depth + 1)}</div>
-          </div>
-        ))}
-      </div>
-    );
-  }
-  return <span>{String(v)}</span>;
-}
-
 function StatusPill({ status }) {
   const s = status || 'not_generated';
   const cls = s === 'active' ? 'pill-ok'
@@ -94,131 +202,211 @@ function StatusPill({ status }) {
   return <span className={`pill ${cls}`}>{BRANCH_STATUS_LABEL[s] || s}</span>;
 }
 
-function CoreBranchView({ branch }) {
-  const activeId = branch && branch.active_id;
-  const revs = (branch && branch.revisions) || [];
-  const active = revs.find((r) => r.id === activeId) || revs[0];
-  if (!active) return <div className="banner small">Chưa Generate Core.</div>;
-  const ctx = active.context || {};
-  const groups = (branch && branch.core_groups) || CORE_GROUPS;
+function branchItemCount(type, branch, matchResearch) {
+  const rev = selectedRevision(branch);
+  const ctx = rev?.context;
+  if (!ctx) return 0;
+  if (type === 'core') return CORE_GROUPS.reduce((n, g) => n + coreGroupCount(g, ctx), 0);
+  if (type === 'discovery' || type === 'breakout') return discoveryBreakoutCount(ctx);
+  if (type === 'match') return matchCount(ctx, matchResearch);
+  return 0;
+}
+
+function WorkspaceDashboard({
+  workspace, workspaceTab, setWorkspaceTab, completeness, coreActive,
+  busy, runnerLive, provider, onGenerateAux, onActivate, onGo,
+}) {
+  const missingAux = ['discovery', 'breakout', 'match'].filter((t) => !workspace?.branches?.[t]?.active_id);
+  const showAuxCta = coreActive && missingAux.length > 0;
+  const ready = !!(completeness?.complete || workspace?.ready_for_step0_confirm);
+  const c = completeness || {};
+
   return (
-    <div className="card stack" data-branch="core">
+    <div className="card stack ke-dashboard" data-fnd="industry-dashboard">
       <div className="row">
-        <b>Core</b>
-        <StatusPill status={branch.status} />
-        <span className="muted">rev #{active.id}{active.is_active ? '' : ' (draft)'}</span>
-        {active.expiry_status && <span className="muted">{active.expiry_status}</span>}
+        <h3>Industry Workspace · {workspace.name}</h3>
+        <code>{workspace.key}</code>
+        <span className={`pill ${ready ? 'pill-ok' : 'pill-partial'}`}>
+          {ready ? 'Đủ điều kiện Step 0 confirm' : 'Chưa đủ Step 0'}
+        </span>
+      </div>
+      <div className="banner warn small" data-step="0">
+        <b>Step 0 — Industry Context</b> (Core · Discovery · Breakout · Match).
+        Đây <b>không</b> phải Step 1 — Master Strategy (5 Directions × 5 Ideas).
+      </div>
+      <div className="ke-branch-grid">
+        {BRANCH_TABS.map((tab) => {
+          const br = workspace.branches?.[tab.id];
+          const sum = branchRevisionSummary(br);
+          const count = branchItemCount(tab.id, br, workspace.match_research);
+          const selected = workspaceTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              className={`ke-branch-card ${selected ? 'active' : ''}`}
+              onClick={() => setWorkspaceTab(tab.id)}
+              data-dash-branch={tab.id}
+            >
+              <div className="row"><b>{tab.label}</b><StatusPill status={sum.status} /></div>
+              <div className="ke-branch-count">{count}</div>
+              <div className="muted small">
+                {sum.hasActive ? `Active #${sum.activeId}` : 'Chưa active'}
+                {sum.hasDraft ? ` · draft #${sum.draftId}` : ''}
+                {sum.revisionCount ? ` · ${sum.revisionCount} rev` : ''}
+              </div>
+              {sum.hasDraft && (
+                <div className="row" style={{ marginTop: 6 }}>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={busy || (tab.id !== 'core' && !coreActive)}
+                    onClick={(e) => { e.stopPropagation(); onActivate(tab.id); }}
+                  >
+                    Activate {tab.label}
+                  </button>
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="muted small">
+        Completeness: Core {c.core ? '✓' : '·'} · Discovery {c.discovery ? '✓' : '·'} · Breakout {c.breakout ? '✓' : '·'} · Match {c.match ? '✓' : '·'}.
+        Mở khóa Step 1 (Master Strategy) khi: 4 nhánh active + Manager xác nhận Industry cho website (Step 0 ready).
+      </div>
+
+      {showAuxCta && (
+        <div className="banner ke-cta stack small">
+          <b>Hành động tiếp theo</b>
+          <div>Core đã active. Còn thiếu: {missingAux.join(', ')}. Generate auxiliary branches để hoàn tất Step 0.</div>
+          <div className="row">
+            <button
+              className="primary"
+              disabled={busy || runnerLive || !provider}
+              onClick={onGenerateAux}
+              data-act="generate-aux-cta"
+            >
+              Generate Discovery + Breakout + Match
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!coreActive && (
+        <div className="banner warn small">
+          Core chưa active — Activate Core draft trong tab Core trước khi Generate Discovery / Breakout / Match.
+        </div>
+      )}
+
+      {ready && onGo && (
+        <div className="row">
+          <button type="button" onClick={() => onGo('foundation')}>Sang Step 1 — Master Strategy →</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BranchTabPanel({
+  type, branch, matchResearch, workspaceMeta, busy, runnerLive, provider, coreActive,
+  onActivate, onRegenerate, onCopyFeedback,
+}) {
+  const rev = selectedRevision(branch);
+  const revs = (branch && branch.revisions) || [];
+  const ctx = (rev && rev.context) || null;
+  const hasDraft = revs.some((r) => !r.is_active);
+  const canActivate = !!rev && !rev.is_active;
+  const canRegen = !!provider && (type === 'core' || coreActive);
+  const meta = {
+    key: workspaceMeta?.key,
+    name: workspaceMeta?.name,
+    revisionId: rev?.id,
+    isActive: !!rev?.is_active,
+    sourceCoreId: branch?.source_core_id || rev?.source_core_id,
+  };
+
+  const markdown = !ctx ? ''
+    : type === 'core' ? coreToMarkdown(ctx, meta)
+      : type === 'match' ? matchToMarkdown(ctx, matchResearch, meta)
+        : discoveryBreakoutToMarkdown(type, ctx, meta);
+
+  const copyMd = () => {
+    if (!ctx) return onCopyFeedback('error', 'Chưa có nội dung để copy.');
+    copyText(markdown, () => onCopyFeedback('ok', `Đã copy Markdown đầy đủ · ${type} rev #${rev.id}`), (m) => onCopyFeedback('error', m));
+  };
+  const copyJson = () => {
+    if (!ctx) return onCopyFeedback('error', 'Chưa có JSON để copy.');
+    copyText(fullJson(ctx), () => onCopyFeedback('ok', `Đã copy JSON đầy đủ · ${type} rev #${rev.id}`), (m) => onCopyFeedback('error', m));
+  };
+  const exportJson = () => {
+    if (!ctx) return onCopyFeedback('error', 'Chưa có JSON để export.');
+    const file = `industry-${workspaceMeta?.key || 'context'}-${type}-rev${rev.id}.json`;
+    exportJsonFile(file, ctx);
+    onCopyFeedback('ok', `Đã export ${file}`);
+  };
+
+  return (
+    <div className="card stack" data-branch-tab={type}>
+      <div className="row">
+        <b>{type === 'match' ? 'Match & Research' : type.charAt(0).toUpperCase() + type.slice(1)} · Knowledge Explorer</b>
+        <StatusPill status={branch?.status} />
+        {rev ? (
+          <>
+            <span className="muted">rev #{rev.id}{rev.is_active ? ' · Active' : ' · Draft'}</span>
+            {rev.expiry_status && <span className="muted">{rev.expiry_status}</span>}
+          </>
+        ) : <span className="muted">Chưa Generate</span>}
+        {meta.sourceCoreId && type !== 'core' && <span className="muted">source Core #{meta.sourceCoreId}</span>}
+        {rev?.stale && <span className="pill pill-error">Core đã đổi — cần xem xét</span>}
         <span className="muted">{revs.length} revision(s)</span>
       </div>
-      {groups.filter((g) => g !== 'schema_version').map((g) => (
-        <details key={g} open>
-          <summary><b>{g}</b></summary>
-          <div className="stack small" style={{ marginTop: 6 }}>{renderValue(ctx[g])}</div>
-        </details>
-      ))}
-      <details>
-        <summary className="muted small">Revision list</summary>
-        <ul className="small">
-          {revs.map((r) => (
-            <li key={r.id}>#{r.id} {r.is_active ? '(active)' : '(draft)'} · {r.updated_at || '—'} · {r.expiry_status || ''}</li>
-          ))}
-        </ul>
-      </details>
-    </div>
-  );
-}
 
-function DiscoveryBreakoutView({ title, type, branch }) {
-  const activeId = branch && branch.active_id;
-  const revs = (branch && branch.revisions) || [];
-  const active = revs.find((r) => r.id === activeId) || revs[0];
-  if (!active) return <div className="banner small">Chưa Generate {title}.</div>;
-  const items = Array.isArray(active.context?.items) ? active.context.items : [];
-  return (
-    <div className="card stack" data-branch={type}>
       <div className="row">
-        <b>{title}</b>
-        <StatusPill status={branch.status} />
-        <span className="muted">rev #{active.id}{active.is_active ? '' : ' (draft)'}</span>
-        {branch.source_core_id && <span className="muted">source Core #{branch.source_core_id}</span>}
-        {active.stale && <span className="pill pill-error">Core đã đổi — cần xem xét</span>}
+        <button disabled={!ctx || busy} onClick={copyMd}>Copy Markdown</button>
+        <button disabled={!ctx || busy} onClick={copyJson}>Copy JSON</button>
+        <button disabled={!ctx || busy} onClick={exportJson}>Export JSON</button>
+        <button
+          disabled={busy || runnerLive || !canRegen}
+          onClick={() => onRegenerate(type)}
+        >
+          Agent Generate lại {type}
+        </button>
+        <button
+          className="primary"
+          disabled={busy || !canActivate || (type !== 'core' && !coreActive)}
+          onClick={() => onActivate(type)}
+        >
+          {rev?.is_active ? 'Đã Active' : (hasDraft ? `Activate ${type} draft` : `Activate ${type}`)}
+        </button>
       </div>
-      {items.length === 0 ? <div className="muted">Không có item.</div> : items.map((item, i) => (
-        <div key={item.id || i} className="card small stack">
-          <div><b>{item.topic || '—'}</b> <span className="muted">{item.id || ''}</span></div>
-          {type === 'discovery' ? (
-            <>
-              <div className="small"><b>Attention</b>: {item.attention_reason || '—'}</div>
-              <div className="small"><b>Keywords</b>: {(item.keywords || []).join(' · ') || '—'}</div>
-              <div className="small"><b>Query examples</b>: {renderValue(item.query_examples || item.example_queries || [])}</div>
-              <div className="small"><b>Bridge → Core</b>: {renderValue(item.bridge)}</div>
-            </>
-          ) : (
-            <>
-              <div className="small"><b>Attention angle</b>: {item.attention_angle || '—'}</div>
-              <div className="small"><b>Keywords</b>: {(item.keywords || []).join(' · ') || '—'}</div>
-              <div className="small"><b>Possible bridges</b>: {renderValue(item.possible_bridges)}</div>
-              <div className="muted small">Breakout = góc mở rộng có cầu nối về Core — không phải danh sách bài ngoài ngành cần loại.</div>
-            </>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
 
-function MatchBranchView({ branch, matchResearch }) {
-  const activeId = branch && branch.active_id;
-  const revs = (branch && branch.revisions) || [];
-  const active = revs.find((r) => r.id === activeId) || revs[0];
-  if (!active) return <div className="banner small">Chưa Generate Match.</div>;
-  const groups = (matchResearch && matchResearch.groups) || {};
-  const secondary = (matchResearch && matchResearch.secondary) || {};
-  const groupKeys = Object.keys(groups);
-  const secondaryKeys = Object.keys(secondary);
-  return (
-    <div className="card stack" data-branch="match">
-      <div className="row">
-        <b>Match & Research</b>
-        <StatusPill status={branch.status} />
-        <span className="muted">rev #{active.id}{active.is_active ? '' : ' (draft)'}</span>
-        {branch.source_core_id && <span className="muted">source Core #{branch.source_core_id}</span>}
-        {active.stale && <span className="pill pill-error">Core đã đổi — cần xem xét</span>}
-      </div>
-      {groupKeys.length === 0 && secondaryKeys.length === 0 ? (
-        <div className="muted">Chưa có presentation Match Research.</div>
+      {!rev ? (
+        <div className="banner small">Chưa có revision {type}. Dùng Generate tại dashboard / tab này khi sẵn sàng.</div>
       ) : (
         <>
-          {groupKeys.map((g) => (
-            <details key={g} open>
-              <summary><b>{g}</b> · {(groups[g] || []).length}</summary>
-              <ul className="small">
-                {(groups[g] || []).map((row, i) => (
-                  <li key={i}>
-                    <b>{row.canonical}</b>
-                    {(row.aliases || []).length > 0 && <span className="muted"> · alias: {row.aliases.join(', ')}</span>}
-                    {row.match_mode && <span className="muted"> · {row.match_mode}</span>}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ))}
-          {secondaryKeys.map((g) => (
-            <details key={g} open={g === 'ambiguities'}>
-              <summary><b>{g}</b> · {(secondary[g] || []).length}</summary>
-              <ul className="small">
-                {(secondary[g] || []).map((row, i) => (
-                  <li key={i}>
-                    <b>{row.canonical}</b>
-                    {(row.aliases || []).length > 0 && <span className="muted"> · alias: {row.aliases.join(', ')}</span>}
-                    {(row.do_not_confuse_with || []).length > 0 && (
-                      <span className="muted"> · không nhầm với: {row.do_not_confuse_with.join(', ')}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ))}
+          {type === 'core' && <CoreKnowledgeExplorer ctx={ctx} />}
+          {(type === 'discovery' || type === 'breakout') && (
+            <DiscoveryBreakoutExplorer type={type} ctx={ctx} />
+          )}
+          {type === 'match' && (
+            <MatchExplorer ctx={ctx} matchResearch={matchResearch} />
+          )}
+
+          <details>
+            <summary className="muted small">Raw JSON (chế độ kỹ thuật · không truncate)</summary>
+            <pre className="small" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', maxHeight: 480, overflow: 'auto' }}>{fullJson(ctx)}</pre>
+          </details>
+
+          <details>
+            <summary className="muted small">Revision history</summary>
+            <ul className="small">
+              {revs.map((r) => (
+                <li key={r.id}>#{r.id} {r.is_active ? '(active)' : '(draft)'} · {r.updated_at || '—'} · {r.expiry_status || ''}{r.source_core_id ? ` · source Core #${r.source_core_id}` : ''}</li>
+              ))}
+            </ul>
+          </details>
         </>
       )}
     </div>
@@ -232,12 +420,13 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   const [proposal, setProposal] = useState(null);
   const [workspaceKey, setWorkspaceKey] = useState('');
   const [workspace, setWorkspace] = useState(null);
+  const [workspaceTab, setWorkspaceTab] = useState('core');
   const [siteStep0, setSiteStep0] = useState(null);
   const [pendingInit, setPendingInit] = useState(null);
-  const [genType, setGenType] = useState('core');
   const [managerNotes, setManagerNotes] = useState('');
   const [phase, setPhase] = useState(null);
   const [phaseMsg, setPhaseMsg] = useState('');
+  const [copyMsg, setCopyMsg] = useState(null);
   const [taskConvId, setTaskConvId] = useState(null);
   const [activeBranch, setActiveBranch] = useState(null);
   const [runner, setRunner] = useState(null);
@@ -591,9 +780,10 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     <div className="stack" data-view="industry" data-global="1">
       <div className="row">
         <h2>Industry Context</h2>
-        <span className="muted">Bước 0 · Global · {siteTotal} website trong phạm vi</span>
+        <span className="pill pill-partial">Step 0 — Industry Context</span>
+        <span className="muted">Global · {siteTotal} website · không phải Step 1 Master Strategy</span>
         <button disabled={busy} onClick={load}>Làm mới</button>
-        {onGo && <button onClick={() => onGo('foundation')} disabled={!siteStep0?.ready}>Keyword Foundation →</button>}
+        {onGo && <button onClick={() => onGo('foundation')} disabled={!siteStep0?.ready}>Sang Step 1 (Master Strategy) →</button>}
       </div>
       {err && <div className="banner error">{err}</div>}
 
@@ -799,38 +989,61 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
 
       {workspace && (
         <div className="stack" data-fnd="industry-workspace">
-          <div className="row">
-            <h3>{workspace.name} · <code>{workspace.key}</code></h3>
-            <span className={`pill ${workspace.ready_for_step0_confirm ? 'pill-ok' : 'pill-partial'}`}>
-              {workspace.ready_for_step0_confirm ? 'Đủ 4 nhánh active' : 'Chưa đủ nhánh'}
-            </span>
-          </div>
-
-          <div className="card stack small">
-            <b>Manager Review / Activate</b>
-            <div className="row">
-              <button disabled={busy || !(workspace.branches?.core?.revisions || []).some((r) => !r.is_active)} onClick={() => activateLatestDraft('core')}>Activate Core draft</button>
-              <button disabled={busy || !coreActive || !(workspace.branches?.discovery?.revisions || []).some((r) => !r.is_active)} onClick={() => activateLatestDraft('discovery')}>Activate Discovery</button>
-              <button disabled={busy || !coreActive || !(workspace.branches?.breakout?.revisions || []).some((r) => !r.is_active)} onClick={() => activateLatestDraft('breakout')}>Activate Breakout</button>
-              <button disabled={busy || !coreActive || !(workspace.branches?.match?.revisions || []).some((r) => !r.is_active)} onClick={() => activateLatestDraft('match')}>Activate Match</button>
+          <WorkspaceDashboard
+            workspace={workspace}
+            workspaceTab={workspaceTab}
+            setWorkspaceTab={(id) => { setWorkspaceTab(id); setCopyMsg(null); }}
+            completeness={completeness}
+            coreActive={coreActive}
+            busy={busy}
+            runnerLive={runnerLive}
+            provider={provider}
+            onGenerateAux={() => runAuxiliaries()}
+            onActivate={activateLatestDraft}
+            onGo={onGo}
+          />
+          {copyMsg && (
+            <div className={`banner ${copyMsg.kind === 'error' ? 'error' : 'ok'} small`} data-copy-feedback="1">
+              {copyMsg.text}
             </div>
-            <div className="row">
-              <select value={genType} onChange={(e) => setGenType(e.target.value)} disabled={busy}>
-                <option value="core">Core</option>
-                <option value="discovery">Discovery</option>
-                <option value="breakout">Breakout</option>
-                <option value="match">Match</option>
-              </select>
-              <button disabled={busy || !provider || (genType !== 'core' && !coreActive)} onClick={() => regenerateBranch(genType)}>
-                Agent Generate lại {genType}
-              </button>
-            </div>
+          )}
+          <div className="row" role="tablist" aria-label="Industry branches" data-workspace-tabs="1">
+            {BRANCH_TABS.map((tab) => {
+              const br = workspace.branches?.[tab.id];
+              const selected = workspaceTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  role="tab"
+                  aria-selected={selected}
+                  className={selected ? 'primary' : ''}
+                  disabled={busy}
+                  onClick={() => { setWorkspaceTab(tab.id); setCopyMsg(null); }}
+                  data-tab={tab.id}
+                >
+                  {tab.label}
+                  {' '}
+                  <StatusPill status={br?.status} />
+                </button>
+              );
+            })}
           </div>
-
-          <CoreBranchView branch={{ ...workspace.branches?.core, core_groups: workspace.core_groups || CORE_GROUPS }} />
-          <DiscoveryBreakoutView title="Discovery" type="discovery" branch={workspace.branches?.discovery} />
-          <DiscoveryBreakoutView title="Breakout" type="breakout" branch={workspace.branches?.breakout} />
-          <MatchBranchView branch={workspace.branches?.match} matchResearch={workspace.match_research} />
+          <BranchTabPanel
+            type={workspaceTab}
+            branch={workspace.branches?.[workspaceTab]}
+            matchResearch={workspace.match_research}
+            workspaceMeta={{ key: workspace.key, name: workspace.name }}
+            busy={busy}
+            runnerLive={runnerLive}
+            provider={provider}
+            coreActive={coreActive}
+            onActivate={activateLatestDraft}
+            onRegenerate={regenerateBranch}
+            onCopyFeedback={(kind, text) => {
+              setCopyMsg({ kind, text });
+              if (kind === 'error') setErr(text);
+            }}
+          />
         </div>
       )}
     </div>

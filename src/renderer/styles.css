@@ -387,3 +387,38 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .direction-form textarea, .direction-form input, .direction-row textarea, .direction-row input { width: 100%; }
 .quick-fix { padding: 8px; background: #fafbfc; border-radius: 6px; }
 .proposal { border-left: 3px solid var(--brand-soft, #dfe7ff); }
+
+/* Industry Knowledge Explorer */
+.ke-dashboard .ke-branch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.ke-branch-card { border: 1px solid var(--line2); border-radius: 8px; padding: 10px; background: #fbfcfe; cursor: pointer; text-align: left; }
+.ke-branch-card.active { border-color: var(--brand); background: var(--brand-soft); }
+.ke-branch-card .ke-branch-count { font-size: 18px; font-weight: 650; }
+.ke-cta { border: 1px solid #f0c36d; background: #fff8e8; }
+.ke-zone-nav, .ke-bucket-counts { flex-wrap: wrap; gap: 6px; }
+.ke-group { margin-top: 4px; }
+.ke-split { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(220px, .9fr); gap: 10px; align-items: start; }
+@media (max-width: 900px) { .ke-split { grid-template-columns: 1fr; } }
+.ke-table-wrap { max-height: 420px; overflow: auto; }
+.ke-detail { min-height: 120px; position: sticky; top: 8px; }
+.ke-search { min-width: 180px; flex: 1; }
+.ke-toolbar { width: 100%; }
+.ke-pager { gap: 8px; }
+.ke-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.ke-chip { display: inline-block; padding: 2px 7px; border-radius: 999px; background: #eef1f6; font-size: 11.5px; }
+.ke-kv { display: grid; gap: 6px; }
+.ke-kv-row { display: grid; grid-template-columns: minmax(120px, 180px) 1fr; gap: 8px; align-items: start; }
+.ke-kv-k { font-size: 12px; color: var(--muted); }
+.ke-kv-v { font-size: 12.5px; }
+.ke-tree { list-style: none; margin: 0; padding: 0; }
+.ke-tree li { padding: 3px 0; font-size: 12.5px; }
+.ke-months { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.ke-month { text-align: center; padding: 8px 4px; border-radius: 6px; border: 1px solid var(--line2); font-size: 12px; font-weight: 600; background: #f7f8fb; }
+.ke-month.peak { background: #ffe8cc; border-color: #f0c36d; }
+.ke-month.strong { background: #fff3d6; }
+.ke-month.normal { background: #eef6ff; }
+.ke-month.low { background: #f0f1f4; color: var(--muted); }
+.ke-leg { padding: 2px 8px; border-radius: 999px; font-size: 11px; }
+.ke-leg.peak { background: #ffe8cc; }
+.ke-leg.strong { background: #fff3d6; }
+.ke-leg.normal { background: #eef6ff; }
+.ke-leg.low { background: #f0f1f4; }
