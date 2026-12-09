@@ -358,8 +358,11 @@ function GroupStep({
 
 function DoneStep({
   workspace, overview, pendingInit, displayName, siteId, siteLabel, siteStep0,
-  busy, pendingAction, runnerLive, completeness, provider, onConfirmSite, onGo, onManage,
+  busy, pendingAction, actionError, runnerLive, completeness, provider,
+  phase, phaseMsg, activity, elapsed, onCancel,
+  onConfirmSite, onConfirmIndustrySetup, onGo, onManage,
   onGenerateSemanticCatalog, onActivateCatalog,
+  industries = [], workspaceKey = '', onSelectIndustry,
 }) {
   const step = WIZARD_STEPS[5];
   const members = memberSitesFromWorkspace(workspace, overview, pendingInit);
@@ -410,6 +413,14 @@ function DoneStep({
   if (!catalogReady) strategyBlockers.push('Thiếu Skill Map ngành đã xác nhận.');
   if (siteId && !siteConfirmed) strategyBlockers.push('Chưa xác nhận Industry cho website đang chọn.');
   const canGoStrategy = strategyBlockers.length === 0;
+  // Group complete: catalog ready + membership sites can be confirmed in one action (global).
+  const setupBlockers = [];
+  if (!knowledgeComplete) setupBlockers.push('Cần đủ 4 nhánh Active.');
+  if (!catalogReady) setupBlockers.push('Cần Generate và xác nhận Skill Map ngành trước.');
+  if (!onConfirmIndustrySetup) setupBlockers.push('Desktop chưa gắn hoàn tất Industry Setup nhóm.');
+  if (busy && pendingAction === 'confirm-setup') setupBlockers.push('Đang xác nhận nhóm…');
+  const canCompleteSetup = setupBlockers.length === 0;
+  const industryOptions = Array.isArray(industries) ? industries : [];
 
   let catalogCta = null;
   if (catalogReady) {
@@ -475,6 +486,37 @@ function DoneStep({
         <h3>{step.title}</h3>
         <p className="muted">{step.blurb}</p>
       </div>
+      {industryOptions.length > 1 && (
+        <div className="card stack small" data-wiz-industry-pick="1">
+          <b>Nhóm ngành (Industry Workspace)</b>
+          <div className="muted small">Chọn Industry trong phạm vi tài khoản — không dùng Domain Selector.</div>
+          <div className="row wrap gap">
+            {industryOptions.map((ind) => (
+              <button
+                key={ind.key}
+                type="button"
+                className={(workspaceKey || workspace?.key) === ind.key ? 'primary' : ''}
+                disabled={busy}
+                onClick={() => onSelectIndustry && onSelectIndustry(ind.key)}
+              >
+                {ind.name || ind.key}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <ExecutionStrip
+        runnerLive={runnerLive || pendingAction === 'semantic-catalog'}
+        phase={phase || (pendingAction === 'semantic-catalog' ? 'preparing' : null)}
+        phaseMsg={phaseMsg}
+        activity={activity}
+        elapsed={elapsed}
+        onCancel={onCancel}
+        busy={busy}
+      />
+      {actionError && (
+        <div className="banner error small" data-wiz-action-error="done">{actionError}</div>
+      )}
       <div className={`banner ${knowledgeComplete ? 'ok' : 'warn'} small`}>
         {knowledgeComplete
           ? 'Đã có đủ Core, Discovery, Breakout và Match.'
@@ -484,7 +526,7 @@ function DoneStep({
         <b>Skill Map ngành (chuẩn chung)</b>
         <div className="muted small">
           Agent tổng hợp lãnh địa nội dung từ Industry Context — dùng chung cho mọi website cùng ngành.
-          Xác nhận trước khi sang Master Strategy. Không Generate lại 4 nhánh kiến thức.
+          Generate không phụ thuộc website đang chọn. Không Generate lại 4 nhánh kiến thức.
         </div>
         {catalogCta}
         {reviewNodes.length > 0 && (
@@ -521,39 +563,51 @@ function DoneStep({
             <div key={s.site_id} className="muted">{s.domain}{s.main ? ' — domain chính' : ''}</div>
           ))}
         </div>
-        {siteId && (
-          <div className="stack small">
-            <div>
-              Website đang chọn: <b>{siteLabel || `site:${siteId}`}</b>
-              {' '}
-              {step0Ready
-                ? <span className="pill pill-ok">Step 0 sẵn sàng — Master Strategy</span>
-                : siteConfirmed
-                  ? <span className="pill pill-partial">Đã xác nhận website — còn Skill Map ngành</span>
-                  : <span className="pill pill-partial">Chưa xác nhận cho website này</span>}
-            </div>
-            <button className="primary" disabled={!canConfirmSite} onClick={onConfirmSite}>
-              {buttonBusyLabel(pendingAction, 'confirm-site', 'Xác nhận Industry cho website này', 'Đang xác nhận…')}
-            </button>
-            {confirmBlockers.map((r) => (
-              <div key={r} className="muted small">Chưa xác nhận website: {r}</div>
-            ))}
+        <div className="stack small">
+          <div className="muted small">
+            Membership: {members.length} website trong nhóm
+            {siteId ? <> · đang xem <b>{siteLabel || `site:${siteId}`}</b></> : ' · chế độ Global'}
+            {' '}
+            {step0Ready
+              ? <span className="pill pill-ok">Step 0 sẵn sàng</span>
+              : <span className="pill pill-partial">Chưa hoàn tất Setup nhóm</span>}
           </div>
-        )}
+          <button className="primary" disabled={!canCompleteSetup} onClick={onConfirmIndustrySetup}>
+            {buttonBusyLabel(pendingAction, 'confirm-setup', 'Hoàn tất Industry Setup cho nhóm', 'Đang xác nhận nhóm…')}
+          </button>
+          {setupBlockers.map((r) => (
+            <div key={r} className="muted small">Chưa hoàn tất Setup: {r}</div>
+          ))}
+          {siteId && (
+            <details>
+              <summary className="muted small">Tuỳ chọn: xác nhận từng website</summary>
+              <button disabled={!canConfirmSite || busy} onClick={onConfirmSite}>
+                {buttonBusyLabel(pendingAction, 'confirm-site', 'Xác nhận Industry cho website này', 'Đang xác nhận…')}
+              </button>
+              {confirmBlockers.map((r) => (
+                <div key={r} className="muted small">Chưa xác nhận website: {r}</div>
+              ))}
+            </details>
+          )}
+        </div>
         <div className="row">
           {onGo && (
             <button
               className="primary"
-              disabled={!canGoStrategy}
-              onClick={() => onGo('foundation')}
+              disabled={!canGoStrategy && !catalogReady}
+              onClick={() => onGo('master-strategy')}
             >
               Sang Master Strategy →
             </button>
           )}
           <button type="button" onClick={onManage}>Quản lý kiến thức ngành</button>
         </div>
+        <div className="muted small">
+          Master Strategy là module theo website — chọn website tại Domain Selector sau khi rời Industry.
+          Mỗi website Generate/xác nhận 5×5 riêng; không bắt buộc làm hết cùng lúc.
+        </div>
         {strategyBlockers.map((r) => (
-          <div key={r} className="muted small">Chưa sang Master Strategy: {r}</div>
+          <div key={r} className="muted small">Gợi ý trước khi sang Strategy: {r}</div>
         ))}
         <div className="muted small">
           Industry Context dùng chung cho cả nhóm — không lặp lại quy trình cho từng website đã thuộc nhóm.
@@ -570,8 +624,9 @@ export function SetupWizard({
   displayName, siteId, siteLabel, siteStep0, completeness,
   busy, hydrating, pendingAction, actionError, runnerLive, provider, coreActive, activeBranch,
   phase, phaseMsg, activity, elapsed, managerNotes, setManagerNotes, copyMsg,
+  industries = [], workspaceKey = '', onSelectIndustry,
   onAutoGroup, onConfirmProposal, onGenerate, onActivateNext, onRegenerate,
-  onCancel, onConfirmSite, onGo, onCopyFeedback, onRefresh,
+  onCancel, onConfirmSite, onConfirmIndustrySetup, onGo, onCopyFeedback, onRefresh,
   onGenerateSemanticCatalog, onActivateCatalog,
 }) {
   const progressId = workspace?.branches?.match?.active_id ? 'done'
@@ -670,14 +725,24 @@ export function SetupWizard({
           siteStep0={siteStep0}
           busy={busy}
           pendingAction={pendingAction}
+          actionError={actionError}
           runnerLive={runnerLive}
           completeness={completeness}
           provider={provider}
+          phase={phase}
+          phaseMsg={phaseMsg}
+          activity={activity}
+          elapsed={elapsed}
+          onCancel={onCancel}
           onConfirmSite={onConfirmSite}
+          onConfirmIndustrySetup={onConfirmIndustrySetup}
           onGo={onGo}
           onManage={() => setModeManage(true)}
           onGenerateSemanticCatalog={onGenerateSemanticCatalog}
           onActivateCatalog={onActivateCatalog}
+          industries={industries}
+          workspaceKey={workspaceKey}
+          onSelectIndustry={onSelectIndustry}
         />
       )}
     </div>

@@ -14,7 +14,7 @@ import {
   resolveStepAfterAction,
 } from './industry/wizardLifecycle';
 
-const PHASE_LABEL = {
+  const PHASE_LABEL = {
   preparing: 'Đang chuẩn bị…',
   compiling_prompt: 'Đang biên dịch prompt…',
   connecting_provider: 'Đang kết nối Provider…',
@@ -22,6 +22,7 @@ const PHASE_LABEL = {
   receiving_output: 'Đang nhận kết quả…',
   validating_schema: 'Đang kiểm tra…',
   persisting: 'Đang lưu nháp…',
+  catalog_draft_ready: 'Đã lưu bản nháp Skill Map',
   init_preparing: 'Đang chuẩn bị nhóm…',
   init_seed: 'Đang chuẩn bị ngữ cảnh…',
   init_core: 'Đang tạo Core…',
@@ -202,6 +203,12 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
 
       let keyForHydrate = (run && run.key) || (firstPending && firstPending.key) || workspaceKey || null;
       let nameForHydrate = (run && run.name) || (firstPending && firstPending.name) || null;
+      // Global Industry: prefer runner/pending, else first industry in overview (tenant-scoped).
+      if (!keyForHydrate && Array.isArray(ov?.industries) && ov.industries[0]?.key) {
+        keyForHydrate = ov.industries[0].key;
+        nameForHydrate = nameForHydrate || ov.industries[0].name || null;
+        setWorkspaceKey(keyForHydrate);
+      }
       if (siteId) {
         const st = await unwrap(api.industry.siteStatus(siteId));
         if (isStaleGeneration(gen, refreshGen.current)) return;
@@ -211,7 +218,30 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           keyForHydrate = keyForHydrate || st.industry_context_key;
         }
       } else {
-        setSiteStep0(null);
+        // Aggregate Step 0 from overview for global Done UX (no Domain Selector).
+        const members = [
+          ...(ov?.step0_ready_sites || []),
+          ...(ov?.bound_unconfirmed_sites || []),
+          ...(ov?.bound_missing_core_sites || []),
+        ];
+        const forKey = keyForHydrate
+          ? members.filter((s) => (s.industry_context_key || s.key) === keyForHydrate)
+          : members;
+        const anyReady = forKey.find((s) => s.step0?.step0_ready || s.step0_ready);
+        const sample = anyReady || forKey[0] || null;
+        const step0 = sample?.step0 || sample || null;
+        setSiteStep0(step0 ? {
+          ...step0,
+          knowledge_complete: !!(step0.knowledge_complete || step0.completeness?.complete),
+          catalog_ready: !!step0.catalog_ready,
+          site_confirmed: !!step0.site_confirmed,
+          step0_ready: !!step0.step0_ready,
+          industry_context_key: keyForHydrate || step0.industry_context_key || null,
+          can_confirm_site: !!step0.can_confirm_site,
+          can_generate_catalog: !!step0.can_generate_catalog,
+          skill_catalog: step0.skill_catalog || null,
+          completeness: step0.completeness || null,
+        } : null);
       }
 
       const hydrated = await unwrap(api.industry.hydrate({
@@ -273,11 +303,12 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     if (ev.checkpoint) applyRunner(ev.checkpoint);
     if (Array.isArray(ev.activity)) setActivity(ev.activity);
     if (ev.conversationId) setTaskConvId(ev.conversationId);
-    if (ev.phase === 'awaiting_core_review' || ev.phase === 'awaiting_aux_review' || ev.phase === 'aux_partial' || ev.phase === 'done') {
+    if (ev.phase === 'awaiting_core_review' || ev.phase === 'awaiting_aux_review' || ev.phase === 'aux_partial'
+      || ev.phase === 'done' || ev.phase === 'catalog_draft_ready' || ev.phase === 'branch_done' || ev.phase === 'error') {
       if (ev.key) setWorkspaceKey(ev.key);
       // Soft refresh only — keep Wizard mounted and retain viewed branch data.
       const key = ev.key || workspaceKey;
-      if (key) refreshWorkspace(key, { soft: true });
+      if (key && ev.phase !== 'error') refreshWorkspace(key, { soft: true });
       softReloadMeta().then(() => {
         if (onLifecycleChanged) onLifecycleChanged();
       });
@@ -504,19 +535,78 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     }).catch((e) => setErr(e.message || String(e)));
   };
 
-  const confirmSite = () => runAction('confirm-site', () => unwrap(api.industry.confirmSite(siteId))).then((r) => {
-    if (!r) return;
-    softReloadMeta();
-    if (onLifecycleChanged) onLifecycleChanged();
-  });
+  const confirmSite = () => {
+    if (!siteId) {
+      setActionError('Xác nhận từng website chỉ dùng khi đã chọn website — dùng “Hoàn tất Industry Setup cho nhóm” ở chế độ Global.');
+      setErr('Thiếu website để confirm-site đơn lẻ.');
+      return;
+    }
+    return runAction('confirm-site', () => unwrap(api.industry.confirmSite(siteId))).then((r) => {
+      if (!r) return;
+      softReloadMeta();
+      if (onLifecycleChanged) onLifecycleChanged();
+    });
+  };
+
+  const confirmIndustrySetup = async () => {
+    const key = workspaceKey || workspace?.key;
+    if (!key) {
+      setActionError('Thiếu Industry key — chọn nhóm ngành trong workspace.');
+      setErr('Thiếu Industry key để hoàn tất Setup.');
+      setPhase('error');
+      setPhaseMsg('Thiếu Industry key.');
+      return;
+    }
+    if (runnerLive || actionLocked) {
+      setErr('Đang có tác vụ chạy — không hoàn tất Setup trùng.');
+      return;
+    }
+    setPhase('persisting');
+    setPhaseMsg('Đang xác nhận Industry Setup cho nhóm website…');
+    try {
+      const result = await runAction('confirm-setup', () => unwrap(api.industry.confirmIndustrySetup(key)));
+      if (!result) return;
+      const failed = Number(result.failed_count || 0);
+      setPhase(failed > 0 ? 'error' : 'done');
+      setPhaseMsg(failed > 0
+        ? `Hoàn tất một phần — ${result.confirmed_count || 0} xác nhận, ${failed} lỗi.`
+        : `Đã hoàn tất Industry Setup · ${result.step0_ready_count || 0} website sẵn sàng Master Strategy.`);
+      await softReloadMeta();
+      await refreshWorkspace(key, { soft: true });
+      if (onLifecycleChanged) onLifecycleChanged();
+    } catch (e) {
+      setPhase('error');
+      setPhaseMsg(e.message || String(e));
+    }
+  };
 
   const generateSemanticCatalog = async () => {
-    const key = workspaceKey || workspace?.key;
-    if (!key || !provider) return;
+    const key = workspaceKey || workspace?.key
+      || (overview?.industries && overview.industries[0] && overview.industries[0].key)
+      || null;
+    if (!key) {
+      setActionError('Thiếu Industry key — mở lại workspace hoặc chọn nhóm ngành.');
+      setErr('Thiếu Industry key — không gọi Generate Skill Map.');
+      setPhase('error');
+      setPhaseMsg('Thiếu Industry key.');
+      return;
+    }
+    if (!provider) {
+      setActionError('Chưa chọn AI Provider trên thanh công cụ.');
+      setErr('Chưa chọn AI Provider.');
+      setPhase('error');
+      setPhaseMsg('Chưa chọn AI Provider.');
+      return;
+    }
     if (runnerLive || actionLocked) {
+      setActionError('Đang có tác vụ chạy — không tạo trùng Skill Map.');
       setErr('Đang có tác vụ chạy — không tạo trùng Skill Map.');
       return;
     }
+    setWorkspaceKey(key);
+    setPhase('preparing');
+    setPhaseMsg(PHASE_LABEL.preparing);
+    setActivity((prev) => [...prev.slice(-39), { at: new Date().toISOString(), message: 'Preparing Skill Map…', phase: 'preparing' }]);
     try {
       await runAction('semantic-catalog', async () => {
         await unwrap(api.industry.generateSemanticCatalog({
@@ -528,20 +618,46 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           language: (workspace?.generation_seed || {}).language || 'vi',
         }));
         await refreshWorkspace(key, { soft: true });
+        await softReloadMeta();
       });
-    } catch (_) { /* actionError set — stay on done */ }
+      setPhase((p) => (p === 'error' ? p : 'catalog_draft_ready'));
+      setPhaseMsg((m) => m || 'Đã lưu bản nháp Skill Map — chờ xác nhận.');
+    } catch (e) {
+      setPhase('error');
+      setPhaseMsg(e.message || String(e));
+    }
   };
 
   const activateCatalog = async (revision) => {
     const key = workspaceKey || workspace?.key;
-    if (!key || !revision) return;
+    if (!key || !revision) {
+      setActionError('Thiếu Industry key hoặc catalog revision để xác nhận Skill Map.');
+      setErr('Thiếu key/revision — không Activate Catalog.');
+      return;
+    }
+    setPhase('persisting');
+    setPhaseMsg('Đang xác nhận Skill Map ngành…');
     try {
       await runAction('activate-catalog', async () => {
         await unwrap(api.industry.skillCatalogActivate(key, revision));
         await refreshWorkspace(key, { soft: true });
         softReloadMeta();
       });
-    } catch (_) { /* stay on done */ }
+      setPhase('done');
+      setPhaseMsg('Đã xác nhận Skill Map ngành.');
+    } catch (e) {
+      setPhase('error');
+      setPhaseMsg(e.message || String(e));
+    }
+  };
+
+  const selectIndustryKey = async (key) => {
+    if (!key || key === workspaceKey) return;
+    setWorkspaceKey(key);
+    setModeManage(false);
+    setWizardStep('done');
+    await refreshWorkspace(key, { soft: false });
+    await softReloadMeta();
   };
 
   const completeness = workspace?.completeness || siteStep0?.completeness;
@@ -623,6 +739,9 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           managerNotes={managerNotes}
           setManagerNotes={setManagerNotes}
           copyMsg={copyMsg}
+          industries={overview?.industries || []}
+          workspaceKey={workspaceKey || workspace?.key || ''}
+          onSelectIndustry={selectIndustryKey}
           onAutoGroup={runAutoGroup}
           onConfirmProposal={confirmProposal}
           onGenerate={onGenerateStep}
@@ -630,6 +749,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           onRegenerate={regenerateBranch}
           onCancel={cancelRunning}
           onConfirmSite={confirmSite}
+          onConfirmIndustrySetup={confirmIndustrySetup}
           onGo={onGo}
           onCopyFeedback={onCopyFeedback}
           onRefresh={() => load()}

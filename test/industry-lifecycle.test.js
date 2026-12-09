@@ -12,7 +12,11 @@ function deriveLifecycle(status) {
   if (!status || status.state === 'unavailable') {
     return { phase: 'unknown', access: { industry: true, 'master-strategy': true, foundation: true, quarantine: true, agent: true } };
   }
-  const industryReady = !!(status.industry_init && status.industry_init.ready);
+  const industryReady = !!(status.industry_init && (
+    status.industry_init.step0_ready
+    || status.industry_init.can_start_strategy
+    || (status.industry_init.ready && status.industry_init.catalog_ready)
+  ));
   const strategyReady = !!(status.strategy_init && (status.strategy_init.state === 'confirmed' || status.strategy_init.can_start_keyword_audit));
   const growthReady = status.gate === false || !!status.unlocked;
   let phase = 'industry';
@@ -53,7 +57,7 @@ test('lifecycle: Step 0 ready unlocks Master Strategy only', () => {
     state: 'not_started',
     gate: true,
     unlocked: false,
-    industry_init: { ready: true },
+    industry_init: { ready: true, catalog_ready: true, step0_ready: true, can_start_strategy: true },
     strategy_init: { state: 'awaiting_orientation_confirm' },
   });
   assert.equal(life.phase, 'strategy');
@@ -62,12 +66,24 @@ test('lifecycle: Step 0 ready unlocks Master Strategy only', () => {
   assert.equal(life.access.agent, false);
 });
 
+test('lifecycle: ready without catalog keeps Master Strategy locked', () => {
+  const life = deriveLifecycle({
+    state: 'not_started',
+    gate: true,
+    unlocked: false,
+    industry_init: { ready: true, catalog_ready: false, step0_ready: false },
+    strategy_init: { state: 'not_started' },
+  });
+  assert.equal(life.phase, 'industry');
+  assert.equal(life.access['master-strategy'], false);
+});
+
 test('lifecycle: Step 1 confirmed unlocks Keyword Foundation; growth still locked', () => {
   const life = deriveLifecycle({
     state: 'review',
     gate: true,
     unlocked: false,
-    industry_init: { ready: true },
+    industry_init: { ready: true, catalog_ready: true, step0_ready: true, can_start_strategy: true },
     strategy_init: { state: 'confirmed', can_start_keyword_audit: true },
   });
   assert.equal(life.phase, 'foundation');
@@ -334,4 +350,53 @@ test('recoverPersistFromConversation persists without calling Provider', async (
   const out = await industry.recoverPersistFromConversation({ provider: 'mock-acp' });
   assert.equal(out.revision_id, 77);
   assert.equal(out.recovered, true);
+});
+
+test('generateSemanticCatalog: siteId null, phases emit, compile+runTask+save — no silent skip', async () => {
+  const phases = [];
+  let runTaskArgs = null;
+  const industry = new Industry({
+    call: async (wf, action, method, data) => {
+      assert.equal(wf, 'industry');
+      if (action === 'skill-catalog-compile-prompt') {
+        assert.equal(method, 'POST');
+        assert.equal(data.key, 'b2b-bag-backpack-manufacturing');
+        return { prompt: 'SKILL PROMPT', schema_version: 'skill_catalog.v1', synthesis_mode: 'semantic', source_revisions: { core: 1 } };
+      }
+      if (action === 'skill-catalog-save') {
+        assert.equal(data.catalog.synthesis_mode, 'semantic');
+        assert.ok(Array.isArray(data.catalog.nodes));
+        return { draft: { catalog_revision: 3, status: 'draft', synthesis_mode: 'semantic', nodes: data.catalog.nodes } };
+      }
+      throw new Error(`unexpected ${action}`);
+    },
+    runTask: async (req) => {
+      runTaskArgs = req;
+      return {
+        conversationId: 'c-skill',
+        text: '```json\n{"schema_version":"skill_catalog.v1","synthesis_mode":"semantic","nodes":[{"id":"node_a","name":"A","description":"d","topics":[],"provenance":{"sources":["core"],"classification":["core"]}}]}\n```',
+      };
+    },
+    emit: (ev) => { if (ev.type === 'industry.progress') phases.push(ev.phase); },
+    store: () => ({ load: () => null, save: () => {} }),
+  });
+  const out = await industry.generateSemanticCatalog({
+    key: 'b2b-bag-backpack-manufacturing',
+    provider: 'mock-acp',
+    providerKind: 'acp',
+    dataLanguage: 'all',
+  });
+  assert.equal(runTaskArgs.siteId, null);
+  assert.equal(runTaskArgs.kind, 'industry.skill_catalog.semantic');
+  assert.equal(out.draft.catalog_revision, 3);
+  assert.ok(phases.includes('preparing'));
+  assert.ok(phases.includes('compiling_prompt'));
+  assert.ok(phases.includes('connecting_provider'));
+  assert.ok(phases.includes('agent_running'));
+  assert.ok(phases.includes('persisting'));
+  assert.ok(phases.includes('catalog_draft_ready'));
+  await assert.rejects(
+    () => industry.generateSemanticCatalog({ key: '', provider: 'mock-acp', providerKind: 'acp' }),
+    /Thiếu industry key/i,
+  );
 });

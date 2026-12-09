@@ -129,6 +129,7 @@ contextBridge.exposeInMainWorld('agent', {
     skillCatalogSave: (body) => call('ind:skillCatalogSave', body),
     skillCatalogActivate: (key, catalogRevision) => call('ind:skillCatalogActivate', key, catalogRevision),
     generateSemanticCatalog: (req) => call('ind:generateSemanticCatalog', req),
+    confirmIndustrySetup: (key) => call('ind:confirmIndustrySetup', key),
   },
   foundation: {
     status: (siteId) => call('fnd:status', siteId),

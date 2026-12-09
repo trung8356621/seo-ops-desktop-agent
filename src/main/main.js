@@ -326,6 +326,15 @@ app.whenReady().then(() => {
   handle('ind:confirmGroupProposal', (proposalId) => I().confirmGroupProposal(int(proposalId)));
   handle('ind:bindSite', (siteId, key) => I().bindSite(int(siteId), str(key, 120)));
   handle('ind:confirmSite', (siteId) => I().confirmSite(int(siteId)).then((r) => { manager.forgetFoundation(int(siteId)); return r; }));
+  handle('ind:confirmIndustrySetup', (key) => I().confirmIndustrySetup(str(key, 120)).then((r) => {
+    const ids = []
+      .concat((r && r.confirmed) || [])
+      .concat((r && r.already_ready) || [])
+      .map((row) => row && row.site_id)
+      .filter((id) => Number(id) > 0);
+    ids.forEach((siteId) => { try { manager.forgetFoundation(Number(siteId)); } catch (_) { /* ignore */ } });
+    return r;
+  }));
   handle('ind:persist', (body) => I().persist(obj(body, 500000)));
   handle('ind:activate', (revisionId) => I().activate(int(revisionId)));
   handle('ind:compilePrompt', (body) => I().compilePrompt(obj(body, 20000)));

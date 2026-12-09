@@ -20,7 +20,12 @@ export function deriveLifecycle(status) {
     };
   }
 
-  const industryReady = !!(status.industry_init && status.industry_init.ready);
+  // Step 0 Ready = knowledge + semantic Catalog + site confirm (not legacy ready without Catalog).
+  const industryReady = !!(status.industry_init && (
+    status.industry_init.step0_ready
+    || status.industry_init.can_start_strategy
+    || (status.industry_init.ready && status.industry_init.catalog_ready)
+  ));
   const strategyReady = !!(status.strategy_init && (
     status.strategy_init.state === 'confirmed'
     || status.strategy_init.can_start_keyword_audit

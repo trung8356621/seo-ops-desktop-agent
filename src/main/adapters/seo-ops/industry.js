@@ -98,7 +98,7 @@ class Industry {
       key: extra.key || (this.checkpoint() || {}).key || null,
       name: extra.name || (this.checkpoint() || {}).name || null,
       live: this._live,
-      startedAt: (this.checkpoint() || {}).startedAt || (phase === 'init_preparing' || phase === 'preparing' || phase === 'generating' ? new Date().toISOString() : (this.checkpoint() || {}).startedAt),
+      startedAt: (this.checkpoint() || {}).startedAt || (['init_preparing', 'preparing', 'generating', 'compiling_prompt'].includes(phase) ? new Date().toISOString() : (this.checkpoint() || {}).startedAt),
       ...extra,
     });
     this.emit({ type: 'industry.progress', phase, ...extra, checkpoint: cp, activity: this._activity.slice(-12) });
@@ -128,6 +128,7 @@ class Industry {
   confirmGroupProposal(proposalId) { return this.call('group-proposal-confirm', 'POST', { proposal_id: proposalId }); }
   bindSite(siteId, key) { return this.call('bind-site', 'POST', { site_id: siteId, key }); }
   confirmSite(siteId) { return this.call('confirm-site', 'POST', { site_id: siteId }); }
+  confirmIndustrySetup(key) { return this.call('confirm-setup', 'POST', { key }); }
   persist(body) { return this.call('persist', 'POST', body); }
   activate(revisionId) { return this.call('activate', 'POST', { revision_id: revisionId }); }
   compilePrompt(body) { return this.call('compile-prompt', 'POST', body); }
@@ -161,7 +162,7 @@ class Industry {
     this._activity = [];
     this.saveCheckpoint({
       status: 'running',
-      phase: 'compiling_prompt',
+      phase: 'preparing',
       kind: 'industry.skill_catalog.semantic',
       provider,
       providerKind: kind,
@@ -170,11 +171,14 @@ class Industry {
       error: null,
       conversationId: null,
       pendingPersist: false,
+      live: true,
     });
     try {
+      this.progress('preparing', { message: 'Đang chuẩn bị Generate Skill Map ngành…', provider, key });
       this.progress('compiling_prompt', { message: 'Đang biên dịch Prompt Skill Map ngành…', provider, key });
       const compiled = await this.skillCatalogCompilePrompt({ key, notes, language });
       if (this._cancelled) throw tagged('cancelled', 'Đã hủy Generate Skill Map ngành.');
+      this.progress('connecting_provider', { message: `Đang kết nối Provider ${provider}…`, provider, key });
       this.progress('agent_running', {
         message: `Agent đang tổng hợp lãnh địa nội dung (${kind})…`,
         provider, key,
@@ -191,6 +195,7 @@ class Industry {
       this.progress('receiving_output', { message: 'Đang nhận output Skill Catalog…', conversationId: out.conversationId, key });
       let catalog;
       try {
+        this.progress('validating_schema', { message: 'Đang kiểm tra schema Skill Catalog…', conversationId: out.conversationId, key });
         catalog = parseIndustryResult(out.text);
       } catch (err) {
         this.saveCheckpoint({
@@ -201,9 +206,22 @@ class Industry {
           status: 'interrupted',
           phase: 'parse_error',
         });
+        this.progress('error', {
+          message: 'Agent chưa trả Skill Catalog JSON hợp lệ (output đã lưu để recover).',
+          conversationId: out.conversationId,
+          key,
+        });
         throw tagged('unsupported', 'Agent chưa trả Skill Catalog JSON hợp lệ (output đã lưu để recover).', { conversationId: out.conversationId });
       }
       if (!catalog || typeof catalog !== 'object' || !Array.isArray(catalog.nodes)) {
+        this.saveCheckpoint({
+          lastConversationId: out.conversationId,
+          pendingPersist: true,
+          pendingPersistType: 'skill_catalog',
+          status: 'interrupted',
+          phase: 'parse_error',
+        });
+        this.progress('error', { message: 'Skill Catalog thiếu nodes[] — không persist.', conversationId: out.conversationId, key });
         throw tagged('unsupported', 'Skill Catalog thiếu nodes[] — không persist.', { conversationId: out.conversationId });
       }
       catalog.schema_version = catalog.schema_version || compiled.schema_version || 'skill_catalog.v1';
@@ -231,7 +249,7 @@ class Industry {
         catalogRevision: (saved && saved.draft && saved.draft.catalog_revision) || null,
         live: false,
       });
-      this.progress('branch_done', {
+      this.progress('catalog_draft_ready', {
         message: 'Đã lưu bản nháp Skill Map — chờ Manager xác nhận.',
         conversationId: out.conversationId,
         key,
@@ -244,6 +262,9 @@ class Industry {
         error: err.message || String(err),
         live: false,
       });
+      try {
+        this.progress('error', { message: err.message || String(err), key, provider });
+      } catch (_) { /* emit best-effort */ }
       throw err;
     } finally {
       this._live = false;

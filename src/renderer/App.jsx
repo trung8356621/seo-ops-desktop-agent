@@ -51,6 +51,7 @@ export default function App() {
   const [provider, setProvider] = useState('');
   const [siteId, setSiteId] = useState(null); // null = all websites in scope
   const [dataLanguage, setDataLanguage] = useState('');
+  const sitePrefRef = useRef({ siteId: null, dataLanguage: '' }); // preserved across Industry global
   const [templates, setTemplates] = useState([]);
   const [report, setReport] = useState('article-report');
   const [editTemplate, setEditTemplate] = useState(null);
@@ -131,14 +132,29 @@ export default function App() {
     pendingLanguage.current = lang || null;
     setSiteId(id);
   }, [resources, siteId, dataLanguage]);
-  // Site-scoped areas need one website. Industry Context stays global (no auto-select).
+  // Site-scoped areas need one website. Industry Context is a Global Workspace (hide domain/lang selectors).
+  const isIndustryGlobal = view === 'industry';
   const needsSite = ['reports', 'agent', 'content-projects', 'link-pool', 'foundation', 'master-strategy', 'quarantine'].includes(view);
-  useEffect(() => { if (needsSite && !siteId && resources[0]) setSiteId(resources[0].id); }, [needsSite, resources]); // eslint-disable-line
+  useEffect(() => {
+    if (isIndustryGlobal) {
+      sitePrefRef.current = { siteId, dataLanguage };
+      return;
+    }
+    if (needsSite && !siteId) {
+      const pref = sitePrefRef.current.siteId;
+      const restored = pref && resources.some((r) => r.id === pref) ? pref : (resources[0] && resources[0].id);
+      if (restored) {
+        setSiteId(restored);
+        if (sitePrefRef.current.dataLanguage) setDataLanguage(sitePrefRef.current.dataLanguage);
+      }
+    }
+  }, [needsSite, isIndustryGlobal, resources, siteId, dataLanguage]);
   const scope = useMemo(() => ({ siteId, dataLanguage: dataLanguage || (site && site.primaryLanguage) || 'all' }), [siteId, dataLanguage, site]);
   const siteLabel = site ? `${site.label} · ${dataLanguage === 'all' ? 'tất cả ngôn ngữ' : dataLanguage}` : 'Toàn bộ website';
 
   // Per-website Initialization lifecycle (Step 0 → 1 → 2 → Growth). Failed reads never invent a lock.
-  const lifeSiteId = siteId || null;
+  // Industry menu itself is global — lifecycle banners use preferred/restored site when available.
+  const lifeSiteId = isIndustryGlobal ? (sitePrefRef.current.siteId || siteId || null) : (siteId || null);
   const [lifeStatus, setLifeStatus] = useState(null);
   const loadLife = useCallback(async () => {
     if (!session.connected || !lifeSiteId || !api.foundation) { setLifeStatus(null); return; }
@@ -153,9 +169,14 @@ export default function App() {
   }), [lifeSiteId, loadLife]);
   const life = useMemo(() => deriveLifecycle(lifeStatus), [lifeStatus]);
   const goLifecycle = useCallback((target) => {
-    if (target && target !== 'industry' && !siteId && resources[0]) setSiteId(resources[0].id);
+    if (target && target !== 'industry') {
+      const pref = sitePrefRef.current.siteId;
+      const next = siteId || (pref && resources.some((r) => r.id === pref) ? pref : null) || (resources[0] && resources[0].id) || null;
+      if (next && next !== siteId) setSiteId(next);
+      if (!dataLanguage && sitePrefRef.current.dataLanguage) setDataLanguage(sitePrefRef.current.dataLanguage);
+    }
     setView(target || 'industry');
-  }, [siteId, resources]);
+  }, [siteId, dataLanguage, resources]);
   // Deep-link / restore must not bypass lifecycle gates.
   useEffect(() => {
     if (!session.connected || !lifeSiteId || !lifeStatus) return;
@@ -211,19 +232,27 @@ export default function App() {
       <div className="workspace">
         <header className="topbar">
           <div className="scope">
-            <label>Website
-              <select value={siteId ?? ''} onChange={(e) => setSiteId(e.target.value ? Number(e.target.value) : null)} disabled={!session.connected} data-scope="site">
-                {!needsSite && <option value="">Toàn bộ website ({resources.length})</option>}
-                {resources.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-              </select>
-            </label>
-            <label>Ngôn ngữ dữ liệu
-              <select value={site ? dataLanguage : ''} onChange={(e) => setDataLanguage(e.target.value)} disabled={!site} data-scope="language">
-                {!site && <option value="">ngôn ngữ chính mỗi site</option>}
-                {site && site.languages.map((l) => <option key={l.code} value={l.code}>{l.label}{l.code === site.primaryLanguage ? ' · chính' : ''}</option>)}
-                {site && <option value="all">Tất cả ngôn ngữ</option>}
-              </select>
-            </label>
+            {isIndustryGlobal ? (
+              <div className="muted small" data-scope="industry-global">
+                Industry Context · Global Workspace · {resources.length} website trong phạm vi Manager (không phụ thuộc Domain Selector)
+              </div>
+            ) : (
+              <>
+                <label>Website
+                  <select value={siteId ?? ''} onChange={(e) => setSiteId(e.target.value ? Number(e.target.value) : null)} disabled={!session.connected} data-scope="site">
+                    {!needsSite && <option value="">Toàn bộ website ({resources.length})</option>}
+                    {resources.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                  </select>
+                </label>
+                <label>Ngôn ngữ dữ liệu
+                  <select value={site ? dataLanguage : ''} onChange={(e) => setDataLanguage(e.target.value)} disabled={!site} data-scope="language">
+                    {!site && <option value="">ngôn ngữ chính mỗi site</option>}
+                    {site && site.languages.map((l) => <option key={l.code} value={l.code}>{l.label}{l.code === site.primaryLanguage ? ' · chính' : ''}</option>)}
+                    {site && <option value="all">Tất cả ngôn ngữ</option>}
+                  </select>
+                </label>
+              </>
+            )}
           </div>
           <div className="who">
             {session.connected ? (
@@ -248,8 +277,8 @@ export default function App() {
             )}
           </div>
         )}
-        {session.connected && view === 'industry' && !lifeSiteId && (
-          <div className="banner small" data-lock="industry-global">Industry Context là workspace global — Auto Group áp dụng mọi website trong phạm vi Manager. Chọn một website ở thanh trên chỉ khi cần xác nhận Step 0 cho từng site.</div>
+        {session.connected && view === 'industry' && (
+          <div className="banner small" data-lock="industry-global">Industry Context là Global Workspace — Generate / Catalog / hoàn tất nhóm không phụ thuộc website đang chọn ở module khác. Sang Master Strategy sẽ khôi phục Domain Selector để chọn website cần chiến lược.</div>
         )}
         <main className="content">
           {session.connected && lifeSiteId && !viewAllowed(life, view) ? (
@@ -281,7 +310,7 @@ export default function App() {
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
           {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
-          {view === 'industry' && session.connected && <IndustryView siteId={siteId} dataLanguage={scope.dataLanguage || 'all'} provider={provider} providers={providers} siteLabel={siteLabel} resourceCount={resources.length} onGo={(v) => goLifecycle(v)} onLifecycleChanged={loadLife} />}
+          {view === 'industry' && session.connected && <IndustryView siteId={null} dataLanguage="all" provider={provider} providers={providers} siteLabel="Phạm vi Manager (global)" resourceCount={resources.length} onGo={(v) => goLifecycle(v)} onLifecycleChanged={loadLife} />}
           {view === 'foundation' && session.connected && siteId && <FoundationView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => goLifecycle(v)} onUnlocked={loadLife} />}
           {view === 'master-strategy' && session.connected && siteId && <MasterStrategyView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} />}
           {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
