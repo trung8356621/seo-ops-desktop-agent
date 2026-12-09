@@ -539,16 +539,22 @@ class Foundation {
 
   async assertIndustryReady(siteId) {
     const st = await this.status(siteId, { fresh: true });
+    // Strategy requires Step 0 Ready = knowledge + semantic Catalog + site confirm — never Catalog generate.
     if (st.strategy_init && st.strategy_init.can_start_orientations) return st;
-    if (st.industry_init && st.industry_init.ready && st.industry_init.can_start_strategy) return st;
+    if (st.industry_init && (st.industry_init.step0_ready || st.industry_init.can_start_strategy)) return st;
     const reasons = (st.industry_init && st.industry_init.reasons) || (st.strategy_init && st.strategy_init.reasons) || [];
     const needCatalog = reasons.includes('skill_catalog_semantic_required')
-      || (st.strategy_init && st.strategy_init.skill_catalog && !st.strategy_init.skill_catalog.semantic_ready);
+      || (st.industry_init && st.industry_init.catalog_ready === false)
+      || (st.strategy_init && st.strategy_init.skill_catalog && st.strategy_init.skill_catalog.semantic_ready === false);
+    const needConfirm = reasons.includes('industry_manager_confirm_required')
+      || (st.industry_init && st.industry_init.catalog_ready === true && st.industry_init.site_confirmed === false);
     throw tagged(
       'rejected',
       needCatalog
         ? 'Cần Skill Map ngành (semantic Catalog) đã xác nhận trước khi Generate Master Strategy Directions. Scaffold chưa đủ.'
-        : 'Cần hoàn tất Step 0 — Industry Context đầy đủ (Core + Discovery + Breakout + Match + Skill Map ngành) trước khi Generate định hướng.',
+        : needConfirm
+          ? 'Cần xác nhận Industry cho website sau khi Skill Map ngành Active trước khi Generate định hướng.'
+          : 'Cần hoàn tất Step 0 — Industry Context đầy đủ (Core + Discovery + Breakout + Match + Skill Map ngành + xác nhận website) trước khi Generate định hướng.',
     );
   }
 

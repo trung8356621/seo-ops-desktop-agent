@@ -358,49 +358,88 @@ function GroupStep({
 
 function DoneStep({
   workspace, overview, pendingInit, displayName, siteId, siteLabel, siteStep0,
-  busy, pendingAction, completeness, provider, onConfirmSite, onGo, onManage,
+  busy, pendingAction, runnerLive, completeness, provider, onConfirmSite, onGo, onManage,
   onGenerateSemanticCatalog, onActivateCatalog,
 }) {
   const step = WIZARD_STEPS[5];
   const members = memberSitesFromWorkspace(workspace, overview, pendingInit);
   const fourOk = BRANCH_STEP_IDS.every((t) => workspace?.branches?.[t]?.active_id);
-  const catalog = workspace?.skill_catalog || null;
-  const semanticReady = !!catalog?.semantic_ready || !!catalog?.confirmed;
-  const status = catalog?.status || (semanticReady ? 'semantic_active' : 'missing');
+  const catalog = workspace?.skill_catalog || siteStep0?.skill_catalog || null;
+  // 1) Industry knowledge complete — NEVER requires Catalog or site confirm.
+  const knowledgeComplete = fourOk
+    || !!(completeness?.complete)
+    || !!(siteStep0?.knowledge_complete)
+    || !!(siteStep0?.completeness?.complete)
+    || !!(catalog?.can_generate)
+    || !!(catalog?.can_generate_semantic);
+  // 3) Catalog ready = semantic active (Manager confirmed).
+  const catalogReady = !!(catalog?.semantic_ready || catalog?.confirmed || siteStep0?.catalog_ready);
+  const status = catalog?.status || (catalogReady ? 'semantic_active' : 'missing');
   const catalogDraft = catalog?.draft || null;
   const draftSemantic = catalog?.synthesis_mode_draft === 'semantic'
     || (catalogDraft && (catalogDraft.synthesis_mode === 'semantic' || catalog?.can_activate));
   const draftScaffold = !!catalogDraft && !draftSemantic;
-  const reviewNodes = (draftSemantic && catalogDraft?.nodes) || (semanticReady && catalog?.active?.nodes) || [];
+  const reviewNodes = (draftSemantic && catalogDraft?.nodes) || (catalogReady && catalog?.active?.nodes) || [];
   const [selectedNode, setSelectedNode] = React.useState(null);
-  const siteReady = !!siteStep0?.ready;
-  const canConfirmSite = !!(siteId && siteStep0 && !siteStep0.ready && siteStep0.industry_context_key && siteStep0.completeness?.complete);
-  const canGoStrategy = fourOk && semanticReady && (siteId ? siteReady : true);
-  const canGenerate = fourOk && !!provider && !!onGenerateSemanticCatalog && !busy;
+  const siteConfirmed = !!(siteStep0?.site_confirmed)
+    || (!!siteStep0?.confirmed_at && !!(siteStep0?.completeness?.complete || siteStep0?.knowledge_complete || knowledgeComplete));
+  // 2) Catalog can generate — knowledge only (+ provider / auth / no duplicate task). Not Step 0 Ready.
+  const catalogServiceOk = catalog?.available !== false;
+  const catalogBusy = runnerLive || pendingAction === 'semantic-catalog';
+  const generateBlockers = [];
+  if (!knowledgeComplete) generateBlockers.push('Cần đủ Core, Discovery, Breakout và Match đang Active.');
+  if (!provider) generateBlockers.push('Chọn AI Provider trước khi Generate.');
+  if (!catalogServiceOk) generateBlockers.push('Server chưa sẵn sàng bảng/API Skill Catalog (migration/runtime).');
+  if (!onGenerateSemanticCatalog) generateBlockers.push('Desktop chưa gắn Generate Skill Map.');
+  if (catalogBusy) generateBlockers.push('Đang có Industry task — chờ xong hoặc Hủy trước.');
+  const canGenerate = generateBlockers.length === 0 && !catalogReady && !draftSemantic;
+  // Confirm website after Catalog ready — does not require step0_ready (confirm is part of Step 0).
+  const confirmBlockers = [];
+  if (!siteId) confirmBlockers.push('Chọn website trong phạm vi Manager.');
+  if (!knowledgeComplete) confirmBlockers.push('Cần đủ 4 nhánh Active.');
+  if (!catalogReady) confirmBlockers.push('Cần Generate và xác nhận Skill Map ngành trước.');
+  if (siteConfirmed) confirmBlockers.push('Website này đã xác nhận Industry.');
+  if (!siteStep0?.industry_context_key) confirmBlockers.push('Website chưa bind vào Industry Context.');
+  if (busy && pendingAction === 'confirm-site') confirmBlockers.push('Đang xác nhận…');
+  const canConfirmSite = confirmBlockers.length === 0;
+  // 4–5) Step 0 Ready → Strategy
+  const step0Ready = !!(siteStep0?.step0_ready)
+    || (knowledgeComplete && catalogReady && siteConfirmed);
+  const strategyBlockers = [];
+  if (!knowledgeComplete) strategyBlockers.push('Thiếu 4 nhánh Industry Active.');
+  if (!catalogReady) strategyBlockers.push('Thiếu Skill Map ngành đã xác nhận.');
+  if (siteId && !siteConfirmed) strategyBlockers.push('Chưa xác nhận Industry cho website đang chọn.');
+  const canGoStrategy = strategyBlockers.length === 0;
 
   let catalogCta = null;
-  if (!fourOk) {
-    catalogCta = <div className="muted small">Hoàn tất 4 nhánh trước khi tạo Skill Map ngành.</div>;
-  } else if (semanticReady) {
+  if (catalogReady) {
     catalogCta = (
       <div className="banner ok small">
-        Đã xác nhận Skill Map ngành · {catalog.active?.node_count ?? reviewNodes.length ?? '—'} lãnh địa
-        {catalog.active?.catalog_revision != null ? ` · rev #${catalog.active.catalog_revision}` : ''}
+        Đã xác nhận Skill Map ngành · {catalog?.active?.node_count ?? reviewNodes.length ?? '—'} lãnh địa
+        {catalog?.active?.catalog_revision != null ? ` · rev #${catalog.active.catalog_revision}` : ''}
       </div>
     );
   } else if (draftSemantic) {
+    const activateDisabled = busy || runnerLive || !catalog?.can_activate;
     catalogCta = (
       <div className="stack small">
         <div className="banner warn small">
-          Bản nháp Skill Map chờ xác nhận · {catalogDraft.node_count ?? reviewNodes.length ?? '—'} lãnh địa · rev #{catalogDraft.catalog_revision}
+          Bản nháp Skill Map chờ xác nhận · {catalogDraft?.node_count ?? reviewNodes.length ?? '—'} lãnh địa · rev #{catalogDraft?.catalog_revision}
         </div>
         <button
           className="primary"
-          disabled={busy || !catalog?.can_activate}
+          disabled={activateDisabled}
           onClick={() => onActivateCatalog && onActivateCatalog(catalogDraft.catalog_revision)}
         >
           {buttonBusyLabel(pendingAction, 'activate-catalog', 'Xác nhận Skill Map ngành', 'Đang xác nhận…')}
         </button>
+        {activateDisabled && (
+          <div className="muted small">
+            {!catalog?.can_activate
+              ? 'Bản nháp chưa phải semantic hoàn chỉnh (scaffold không kích hoạt được).'
+              : 'Đang có tác vụ khác — chờ xong rồi xác nhận.'}
+          </div>
+        )}
       </div>
     );
   } else {
@@ -409,7 +448,7 @@ function DoneStep({
         <div className="banner warn small">
           {draftScaffold
             ? 'Đã có khung dữ liệu tạm — cần Agent tổng hợp ngữ nghĩa trước khi xác nhận.'
-            : 'Skill Map ngành giúp Agent định hướng nội dung và đánh giá website. Generate một lần cho cả ngành.'}
+            : 'Skill Map ngành giúp Agent định hướng nội dung và đánh giá website. Generate một lần cho cả ngành — không cần xác nhận website trước.'}
         </div>
         <button
           className="primary"
@@ -423,7 +462,9 @@ function DoneStep({
             'Đang tổng hợp…',
           )}
         </button>
-        {!provider && <div className="muted small">Chọn AI Provider trước khi Generate.</div>}
+        {generateBlockers.map((r) => (
+          <div key={r} className="muted small">Không Generate được: {r}</div>
+        ))}
       </div>
     );
   }
@@ -434,8 +475,8 @@ function DoneStep({
         <h3>{step.title}</h3>
         <p className="muted">{step.blurb}</p>
       </div>
-      <div className={`banner ${fourOk ? 'ok' : 'warn'} small`}>
-        {fourOk
+      <div className={`banner ${knowledgeComplete ? 'ok' : 'warn'} small`}>
+        {knowledgeComplete
           ? 'Đã có đủ Core, Discovery, Breakout và Match.'
           : 'Chưa đủ 4 phần kiến thức — quay lại các bước còn thiếu.'}
       </div>
@@ -485,18 +526,18 @@ function DoneStep({
             <div>
               Website đang chọn: <b>{siteLabel || `site:${siteId}`}</b>
               {' '}
-              {siteReady
-                ? <span className="pill pill-ok">Sẵn sàng Master Strategy</span>
-                : <span className="pill pill-partial">Chưa xác nhận cho website này</span>}
+              {step0Ready
+                ? <span className="pill pill-ok">Step 0 sẵn sàng — Master Strategy</span>
+                : siteConfirmed
+                  ? <span className="pill pill-partial">Đã xác nhận website — còn Skill Map ngành</span>
+                  : <span className="pill pill-partial">Chưa xác nhận cho website này</span>}
             </div>
-            {canConfirmSite && (
-              <button className="primary" disabled={busy} onClick={onConfirmSite}>
-                Xác nhận Industry cho website này
-              </button>
-            )}
-            {!fourOk && (
-              <div className="muted small">Cần đủ 4 phần active trước khi xác nhận website.</div>
-            )}
+            <button className="primary" disabled={!canConfirmSite} onClick={onConfirmSite}>
+              {buttonBusyLabel(pendingAction, 'confirm-site', 'Xác nhận Industry cho website này', 'Đang xác nhận…')}
+            </button>
+            {confirmBlockers.map((r) => (
+              <div key={r} className="muted small">Chưa xác nhận website: {r}</div>
+            ))}
           </div>
         )}
         <div className="row">
@@ -511,6 +552,9 @@ function DoneStep({
           )}
           <button type="button" onClick={onManage}>Quản lý kiến thức ngành</button>
         </div>
+        {strategyBlockers.map((r) => (
+          <div key={r} className="muted small">Chưa sang Master Strategy: {r}</div>
+        ))}
         <div className="muted small">
           Industry Context dùng chung cho cả nhóm — không lặp lại quy trình cho từng website đã thuộc nhóm.
           {completeness ? ` · Trạng thái: C${completeness.core ? '✓' : '·'} D${completeness.discovery ? '✓' : '·'} B${completeness.breakout ? '✓' : '·'} M${completeness.match ? '✓' : '·'}` : ''}
@@ -626,6 +670,7 @@ export function SetupWizard({
           siteStep0={siteStep0}
           busy={busy}
           pendingAction={pendingAction}
+          runnerLive={runnerLive}
           completeness={completeness}
           provider={provider}
           onConfirmSite={onConfirmSite}
@@ -645,9 +690,22 @@ export function ManageWorkspace({
   onActivate, onRegenerate, onConfirmSite, onGo, onCopyFeedback, onBackWizard, copyMsg,
 }) {
   const members = memberSitesFromWorkspace(workspace, overview, pendingInit);
-  const siteReady = !!siteStep0?.ready;
-  const canConfirmSite = !!(siteId && siteStep0 && !siteStep0.ready && siteStep0.industry_context_key && siteStep0.completeness?.complete);
-  const catalogReady = !!(workspace?.skill_catalog?.semantic_ready || workspace?.skill_catalog?.confirmed);
+  const knowledgeComplete = !!(siteStep0?.knowledge_complete || siteStep0?.completeness?.complete || workspace?.completeness?.complete);
+  const catalogReady = !!(workspace?.skill_catalog?.semantic_ready || workspace?.skill_catalog?.confirmed || siteStep0?.catalog_ready);
+  const siteConfirmed = !!(siteStep0?.site_confirmed) || !!siteStep0?.confirmed_at;
+  const step0Ready = !!(siteStep0?.step0_ready) || (knowledgeComplete && catalogReady && siteConfirmed);
+  const confirmBlockers = [];
+  if (!siteId) confirmBlockers.push('Chọn website trong phạm vi Manager.');
+  if (!knowledgeComplete) confirmBlockers.push('Cần đủ 4 nhánh Active.');
+  if (!catalogReady) confirmBlockers.push('Cần Generate và xác nhận Skill Map ngành trước.');
+  if (siteConfirmed) confirmBlockers.push('Website này đã xác nhận Industry.');
+  if (!siteStep0?.industry_context_key) confirmBlockers.push('Website chưa bind vào Industry Context.');
+  const canConfirmSite = confirmBlockers.length === 0;
+  const strategyBlockers = [];
+  if (!knowledgeComplete) strategyBlockers.push('Thiếu 4 nhánh Industry Active.');
+  if (!catalogReady) strategyBlockers.push('Thiếu Skill Map ngành đã xác nhận.');
+  if (siteId && !siteConfirmed) strategyBlockers.push('Chưa xác nhận Industry cho website đang chọn.');
+  const canGoStrategy = strategyBlockers.length === 0;
   const branch = workspace?.branches?.[tab];
   const rev = selectedRevision(branch);
   const ctx = rev?.context || null;
@@ -700,15 +758,15 @@ export function ManageWorkspace({
         <h2>{displayName || workspace.name}</h2>
         <span className="pill pill-ok">Industry Context đã thiết lập</span>
         {onGo && (
-          <button className="primary" disabled={(siteId ? !siteReady : false) || !catalogReady} onClick={() => onGo('foundation')}>
+          <button className="primary" disabled={!canGoStrategy} onClick={() => onGo('foundation')}>
             Sang Master Strategy →
           </button>
         )}
         <button type="button" onClick={onBackWizard}>Xem lại wizard</button>
       </div>
-      {!catalogReady && (
-        <div className="banner warn small">Cần xác nhận Skill Map ngành (semantic) trước khi sang Master Strategy. Scaffold chưa đủ.</div>
-      )}
+      {strategyBlockers.map((r) => (
+        <div key={r} className="banner warn small">Chưa sang Master Strategy: {r}</div>
+      ))}
       <div className="card stack small">
         <b>Industry Alignment Map</b>
         <AlignmentMap sites={alignmentSites} />
@@ -729,10 +787,15 @@ export function ManageWorkspace({
         {members.map((s) => (
           <div key={s.site_id} className="muted">{s.domain}{s.main ? ' — domain chính' : ''}</div>
         ))}
-        {siteId && canConfirmSite && (
-          <button className="primary" disabled={busy} onClick={onConfirmSite}>
-            Xác nhận Industry cho {siteLabel || 'website đang chọn'}
-          </button>
+        {siteId && (
+          <div className="stack small">
+            <button className="primary" disabled={!canConfirmSite || busy} onClick={onConfirmSite}>
+              {buttonBusyLabel(pendingAction, 'confirm-site', `Xác nhận Industry cho ${siteLabel || 'website đang chọn'}`, 'Đang xác nhận…')}
+            </button>
+            {confirmBlockers.map((r) => (
+              <div key={r} className="muted small">Chưa xác nhận website: {r}</div>
+            ))}
+          </div>
         )}
       </div>
       {copyMsg && (

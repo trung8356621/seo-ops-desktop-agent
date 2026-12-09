@@ -81,7 +81,9 @@ function fakeBackend({ keywords = 120, withStrategy = true, orientationConfirmed
   const strategyInit = () => ({
     state: state.orientationConfirmed ? 'confirmed' : (state.orientationDraft ? 'awaiting_confirm' : 'not_started'),
     confirmed_version: state.orientationConfirmed ? 1 : null,
+    can_start_orientations: true,
     can_start_keyword_audit: !!(state.orientationConfirmed && withStrategy),
+    skill_catalog: { semantic_ready: true, confirmed: true, available: true },
     draft: state.orientationDraft,
   });
   const call = async (wf, action, method, data) => {
@@ -90,6 +92,16 @@ function fakeBackend({ keywords = 120, withStrategy = true, orientationConfirmed
       case 'status': return {
         state: state.started ? 'surveying' : 'not_started', gate: true, unlocked: false, coverage: cov(),
         strategy: { active_version: state.strategy && state.strategy.status === 'active' ? 1 : null },
+        industry_init: {
+          ready: true,
+          knowledge_complete: true,
+          catalog_ready: true,
+          site_confirmed: true,
+          step0_ready: true,
+          can_start_strategy: true,
+          can_generate_catalog: true,
+          can_confirm_site: false,
+        },
         strategy_init: strategyInit(),
         methodology_version: 'foundation.v06.twostage',
         run_ref: state.started ? 'fnd_run000001' : null,
