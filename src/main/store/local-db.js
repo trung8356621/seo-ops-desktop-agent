@@ -342,7 +342,8 @@ function listConversationFiles(root) {
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(profileId)) continue;
     for (const site of dirs(path.join(root, profileId))) {
       const sm = /^site-(\d+)$/.exec(site);
-      if (!sm) continue;
+      // site-global = Global Manager Task (sentinel siteId 0); site-N = website-scoped.
+      if (!sm && site !== 'site-global') continue;
       for (const second of dirs(path.join(root, profileId, site))) {
         const lm = /^language-([A-Za-z0-9_-]+)$/.exec(second);
         if (lm) {
@@ -396,7 +397,8 @@ function assertNs(ns) {
 }
 function checkScope(profileId, siteId, dataLanguage, provider) {
   assertSlug(profileId); assertSlug(dataLanguage); assertSlug(provider);
-  if (!Number.isInteger(siteId) || siteId <= 0) throw new Error('invalid site id');
+  // siteId 0 = Global Manager Task (Industry Auto Group / generate); site-specific requires > 0.
+  if (!Number.isInteger(siteId) || siteId < 0) throw new Error('invalid site id');
 }
 
 module.exports = { LocalDb, SqliteConversationStore, SCHEMA_VERSION };

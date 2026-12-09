@@ -254,11 +254,13 @@ class SessionService {
     return path.join(this.workspaceRoot, this.seo.profileId, siteSeg, `language-${dataLanguage}`, provider);
   }
 
-  /** Anchor site for MCP headers when the task itself is global (Industry Context). */
+  /**
+   * MCP X-Site-Id for a turn. Site-specific tasks pin the real website.
+   * Global Manager tasks (siteId 0/null) stay at sentinel 0 — never fall back to another Owner's/site's id.
+   */
   mcpSiteId(siteId) {
     if (Number.isInteger(siteId) && siteId > 0) return siteId;
-    const first = this.seo && this.seo.sites && this.seo.sites[0];
-    return first ? first.site_id : 0;
+    return 0;
   }
 
   /** Sends one user-typed prompt. Each turn starts here; nothing runs in the background. */
@@ -655,7 +657,7 @@ class SessionService {
     await syncSkills({ discoveryUrl: this.seo.client.discoveryUrl, workspaceDir: cwd, fetchImpl: this.fetch })
       .catch((err) => this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không đồng bộ được skill package: ${err.message}` }));
     // V0.4: every MCP read of this conversation is recorded in the server ledger under this key (D-85).
-    // Global Industry tasks pin MCP to an authorized anchor site; the task prompt remains global.
+    // Global Industry tasks use X-Site-Id 0 (prompt already carries authorized site summaries — no website fallback).
     const mcpSite = turn.mcpSiteId || this.mcpSiteId(turn.siteId);
     const mcpServers = [this.seo.client.mcpServerEntry(mcpSite, turn.dataLanguage, ledgerKeyOf(conv.id))];
     turn.prepared = plan.context && plan.context.prepared ? plan.context.prepared : null;
