@@ -7,19 +7,47 @@ function tagged(kind, message, extra = {}) {
 }
 
 const AUX_TYPES = ['discovery', 'breakout', 'match'];
+const RUNNER_KEY = 'runner';
+
+/** Parse Industry Agent output: prefer fenced blocks, accept raw JSON object (legacy Prompt often returns bare JSON). */
+function parseIndustryResult(text) {
+  try {
+    return parseTaskResult(text);
+  } catch (fenceErr) {
+    const raw = String(text || '').trim();
+    if (!raw) throw fenceErr;
+    // Strip optional markdown fences without language / prose wrappers.
+    const fenced = raw.match(/```(?:json|manager-task)?\s*\n?([\s\S]*?)```/i);
+    const body = fenced ? fenced[1].trim() : raw;
+    const start = body.indexOf('{');
+    const end = body.lastIndexOf('}');
+    if (start < 0 || end <= start) throw fenceErr;
+    try {
+      const parsed = JSON.parse(body.slice(start, end + 1));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw fenceErr;
+      return parsed;
+    } catch {
+      throw fenceErr;
+    }
+  }
+}
 
 class Industry {
   /**
-   * @param {{ call: Function, runTask: Function, emit?: Function, resolveProvider?: Function }} deps
+   * @param {{ call: Function, runTask: Function, emit?: Function, store?: Function, getConversation?: Function, listConversations?: Function }} deps
    */
-  constructor({ call, runTask, emit = () => {}, resolveProvider = null }) {
+  constructor({ call, runTask, emit = () => {}, store = null, getConversation = null, listConversations = null }) {
     this.callWf = call;
     this.runTask = runTask;
     this.emit = typeof emit === 'function' ? emit : () => {};
-    this.resolveProvider = typeof resolveProvider === 'function' ? resolveProvider : null;
+    this.storeFn = typeof store === 'function' ? store : null;
+    this.getConversation = typeof getConversation === 'function' ? getConversation : null;
+    this.listConversations = typeof listConversations === 'function' ? listConversations : null;
     this._autoGroupBusy = false;
     this._initBusy = false;
     this._cancelled = false;
+    this._live = false;
+    this._activity = [];
   }
 
   setEmitter(fn) { this.emit = typeof fn === 'function' ? fn : () => {}; }
@@ -28,8 +56,62 @@ class Industry {
     return this.callWf('industry', action, method, data);
   }
 
+  store() {
+    if (!this.storeFn) throw tagged('unsupported', 'Industry runner store chưa sẵn sàng.');
+    return this.storeFn();
+  }
+
+  checkpoint() {
+    try { return this.store().load(RUNNER_KEY) || null; } catch { return null; }
+  }
+
+  saveCheckpoint(patch) {
+    const cur = this.checkpoint() || {};
+    const next = {
+      ...cur,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+      activity: Array.isArray(patch.activity) ? patch.activity : (this._activity.slice(-40)),
+    };
+    try { this.store().save(RUNNER_KEY, next); } catch { /* store may be unavailable before connect */ }
+    return next;
+  }
+
+  pushActivity(message, extra = {}) {
+    const row = { at: new Date().toISOString(), message, ...extra };
+    this._activity = [...(this._activity || []), row].slice(-40);
+    return row;
+  }
+
   progress(phase, extra = {}) {
-    this.emit({ type: 'industry.progress', phase, ...extra });
+    const message = extra.message || phase;
+    this.pushActivity(message, { phase, branch: extra.branch || null });
+    const cp = this.saveCheckpoint({
+      phase,
+      status: ['error', 'awaiting_core_review', 'awaiting_aux_review', 'aux_partial', 'done', 'interrupted', 'cancelled'].includes(phase)
+        ? (phase === 'error' ? 'error' : (phase === 'cancelled' ? 'cancelled' : (phase === 'interrupted' ? 'interrupted' : 'idle')))
+        : 'running',
+      message,
+      branch: extra.branch || null,
+      provider: extra.provider || (this.checkpoint() || {}).provider || null,
+      conversationId: extra.conversationId || (this.checkpoint() || {}).conversationId || null,
+      key: extra.key || (this.checkpoint() || {}).key || null,
+      name: extra.name || (this.checkpoint() || {}).name || null,
+      live: this._live,
+      startedAt: (this.checkpoint() || {}).startedAt || (phase === 'init_preparing' || phase === 'preparing' || phase === 'generating' ? new Date().toISOString() : (this.checkpoint() || {}).startedAt),
+      ...extra,
+    });
+    this.emit({ type: 'industry.progress', phase, ...extra, checkpoint: cp, activity: this._activity.slice(-12) });
+  }
+
+  runnerState() {
+    const cp = this.checkpoint() || { status: 'idle', phase: null };
+    // Restart recovery: running checkpoint without live loop → interrupted (do not auto-generate).
+    if (cp.status === 'running' && !this._live && !this._initBusy && !this._autoGroupBusy) {
+      const next = this.saveCheckpoint({ status: 'interrupted', phase: 'interrupted', message: 'Task bị gián đoạn (app/menu). Có thể Resume/Retry — không tự Generate lại.', live: false });
+      return { ...next, live: false };
+    }
+    return { ...cp, live: this._live || this._initBusy || this._autoGroupBusy };
   }
 
   overview() { return this.call('overview', 'GET', {}); }
@@ -53,37 +135,31 @@ class Industry {
 
   cancelInit() {
     this._cancelled = true;
+    const cp = this.checkpoint() || {};
+    return { ok: true, conversationId: cp.conversationId || null };
   }
 
   providerKind(providerId, explicitKind = null) {
     if (explicitKind) return String(explicitKind);
-    if (this.resolveProvider && providerId) {
-      try {
-        const p = this.resolveProvider(providerId);
-        if (p && p.kind) return String(p.kind);
-      } catch (_) { /* ignore */ }
-    }
     return 'acp';
   }
 
-  isNativeProvider(kind) {
-    return kind === 'acp';
-  }
+  isNativeProvider(kind) { return kind === 'acp'; }
+  isApiProvider(kind) { return kind === 'api' || kind === 'seo-ops-api' || kind === 'cloud_api'; }
 
-  isApiProvider(kind) {
-    return kind === 'api' || kind === 'seo-ops-api' || kind === 'cloud_api';
-  }
-
-  /**
-   * Agent Auto Group — global Industry task. Does NOT require Growth unlock or Foundation ready.
-   * Uses runTask(siteId: null) → session site-global path (no Growth gate).
-   */
   async proposeAutoGroup({ dataLanguage, provider }) {
-    if (this._autoGroupBusy) throw tagged('busy', 'Auto Group đang chạy — không tạo run trùng.');
+    if (this._autoGroupBusy || this._live) throw tagged('busy', 'Auto Group đang chạy — không tạo run trùng.');
     if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
     this._autoGroupBusy = true;
+    this._live = true;
+    this._cancelled = false;
+    this._activity = [];
+    this.saveCheckpoint({
+      status: 'running', phase: 'preparing', kind: 'industry.auto_group', provider,
+      startedAt: new Date().toISOString(), error: null, key: null, name: null, notes: null, conversationId: null,
+    });
     try {
-      this.progress('preparing', { message: 'Đang chuẩn bị ngữ cảnh website trong phạm vi Manager…' });
+      this.progress('preparing', { message: 'Đang chuẩn bị ngữ cảnh website trong phạm vi Manager…', provider });
       const summaries = await this.siteSummaries();
       const existing = await this.overview();
       const items = summaries.items || [];
@@ -124,12 +200,12 @@ class Industry {
         'If composition_status=error or a *_total field is null, that component failed or is unavailable — never treat it as literal zero.',
       ];
 
-      this.progress('running', {
-        message: `Agent đang phân nhóm ${items.length} website (gồm binding lỗi nếu có)…`,
+      this.progress('connecting_provider', { message: `Đang kết nối Provider ${provider}…`, provider, site_count: items.length });
+      this.progress('agent_running', {
+        message: `Agent đang phân nhóm ${items.length} website…`,
         provider,
         site_count: items.length,
       });
-      // siteId null on purpose — global Industry task; must not hit Growth/Foundation site gates.
       const out = await this.runTask({
         siteId: null,
         dataLanguage: dataLanguage || 'all',
@@ -139,8 +215,8 @@ class Industry {
         prompt: taskPrompt('industry.auto_group', payload, rules),
       });
 
-      this.progress('saving', { message: 'Đang lưu đề xuất nhóm…', conversationId: out.conversationId });
-      let parsed = parseTaskResult(out.text) || {};
+      this.progress('receiving_output', { message: 'Đang nhận kết quả Auto Group…', conversationId: out.conversationId });
+      let parsed = parseIndustryResult(out.text) || {};
       const proposal = {
         groups: Array.isArray(parsed.groups) ? parsed.groups : [],
         ungrouped_site_ids: Array.isArray(parsed.ungrouped_site_ids) ? parsed.ungrouped_site_ids : [],
@@ -148,40 +224,34 @@ class Industry {
         provenance: { source: 'agent_auto_group_v1', provider, conversationId: out.conversationId },
       };
       if (!proposal.groups.length) throw tagged('unsupported', 'Agent chưa đề xuất nhóm Industry Context.');
+      this.progress('persisting', { message: 'Đang lưu đề xuất nhóm…', conversationId: out.conversationId });
       const saved = await this.saveGroupProposal(proposal);
-      this.progress('done', { message: 'Đã lưu đề xuất nhóm.', proposal_id: saved.proposal_id });
+      this.progress('done', { message: 'Đã lưu đề xuất nhóm.', proposal_id: saved.proposal_id, conversationId: out.conversationId, status: 'idle' });
       return { ...saved, conversationId: out.conversationId };
     } catch (err) {
-      this.progress('error', { message: err.message || String(err), kind: err.kind || 'provider_error' });
+      this.progress('error', { message: err.message || String(err), kind: err.kind || 'provider_error', error: err.message });
       throw err;
     } finally {
       this._autoGroupBusy = false;
+      this._live = false;
+      this.saveCheckpoint({ live: false });
     }
   }
 
-  /**
-   * Provider-independent branch generate.
-   * Native (acp): compile Prompt System → Global Task → server persist (schema validate).
-   * API: industry.generate path only.
-   * Never API-then-Native fallback. Never auto-activate.
-   */
   async generateBranch({
     type = 'core', name, key = null, language = 'vi', market = null, notes = null,
     provider, providerKind = null, dataLanguage, persist = true, activate = false,
   }) {
-    if (activate) {
-      // Desktop init path must not auto-activate; Manager activates explicitly.
-      activate = false;
-    }
+    if (activate) activate = false;
     if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
     const kind = this.providerKind(provider, providerKind);
 
     if (this.isApiProvider(kind)) {
-      this.progress('generating', { branch: type, message: `API Provider đang Generate ${type}…`, provider });
+      this.progress('generating', { branch: type, message: `API Provider đang Generate ${type}…`, provider, key, name });
       const out = await this.generate({
         type, name, key, language, market, notes, persist, activate: false,
       });
-      this.progress('branch_done', { branch: type, revision_id: out.revision_id || null });
+      this.progress('branch_done', { branch: type, revision_id: out.revision_id || null, key: out.key || key, name });
       return out;
     }
 
@@ -189,8 +259,10 @@ class Industry {
       throw tagged('unsupported', `Provider kind [${kind}] không hỗ trợ Industry Generate. Chọn Native (ACP) hoặc API Provider.`);
     }
 
-    this.progress('generating', { branch: type, message: `Native Provider đang Generate ${type}…`, provider });
+    this.progress('compiling_prompt', { branch: type, message: `Đang biên dịch legacy Prompt System (${type})…`, provider, key, name });
     const compiled = await this.compilePrompt({ type, name, key, language, market, notes });
+    this.progress('connecting_provider', { branch: type, message: `Đang kết nối Provider ${provider}…`, provider, key, name });
+    this.progress('agent_running', { branch: type, message: `Agent đang Generate ${type} (có thể mất nhiều phút)…`, provider, key, name });
     const out = await this.runTask({
       siteId: null,
       dataLanguage: dataLanguage || 'all',
@@ -199,43 +271,76 @@ class Industry {
       title: `Industry · Gen ${type}`,
       prompt: compiled.prompt,
     });
-    let context = parseTaskResult(out.text);
-    if (!context || typeof context !== 'object' || Array.isArray(context)) {
-      throw tagged('unsupported', 'Agent chưa trả Industry Context JSON hợp lệ.');
+    this.saveCheckpoint({ conversationId: out.conversationId });
+    this.progress('receiving_output', { branch: type, message: 'Đang nhận output từ Agent…', conversationId: out.conversationId, key, name });
+    let context;
+    try {
+      context = parseIndustryResult(out.text);
+    } catch (err) {
+      this.saveCheckpoint({
+        lastConversationId: out.conversationId,
+        pendingPersist: true,
+        pendingPersistType: type,
+        parseError: err.message,
+      });
+      throw tagged('unsupported', 'Agent chưa trả Industry Context JSON hợp lệ (có thể thiếu fence — output đã lưu trong conversation để recover).', { conversationId: out.conversationId });
     }
     if (!persist) return { type, context, persisted: false, conversationId: out.conversationId };
-    // Server validate + persist; Desktop JSON parse alone is never enough.
+    this.progress('validating_schema', { branch: type, message: 'Đang validate schema trên server…', conversationId: out.conversationId, key, name });
+    this.progress('persisting', { branch: type, message: 'Đang persist draft revision…', conversationId: out.conversationId, key, name });
     const saved = await this.persist({ type, key: key || undefined, name, context, activate: false });
-    this.progress('branch_done', { branch: type, revision_id: saved.revision_id || null, conversationId: out.conversationId });
+    this.saveCheckpoint({
+      pendingPersist: false,
+      revisionId: saved.revision_id || null,
+      key: saved.key || key,
+      lastConversationId: out.conversationId,
+    });
+    this.progress('branch_done', { branch: type, revision_id: saved.revision_id || null, conversationId: out.conversationId, key: saved.key || key, name });
     return { ...saved, context, persisted: true, conversationId: out.conversationId };
   }
 
-  /**
-   * Agent-driven Industry Initialization after Auto Group confirm.
-   * Binds pending sites, prepares seed, generates Core draft only (Manager reviews Core first).
-   * Does not activate. Does not re-run Auto Group.
-   */
   async initializeIndustry({
     key, name, siteIds = [], provider, providerKind = null, dataLanguage,
     language = null, market = null, notes = null, scopeNotes = null,
   }) {
-    if (this._initBusy) throw tagged('busy', 'Khởi tạo Industry Context đang chạy.');
+    if (this._initBusy || this._live) throw tagged('busy', 'Khởi tạo Industry Context đang chạy.');
     if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
     if (!key && !name) throw tagged('unsupported', 'Thiếu industry key/name để khởi tạo.');
     this._initBusy = true;
+    this._live = true;
     this._cancelled = false;
+    this._activity = [];
+    const industryKey = (key || '').trim() || String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    const industryName = (name || '').trim() || industryKey;
+    const sites = Array.isArray(siteIds) ? siteIds.map((id) => Number(id)).filter((id) => id > 0) : [];
+    this.saveCheckpoint({
+      status: 'running',
+      phase: 'init_preparing',
+      kind: 'industry.initialize',
+      provider,
+      providerKind: providerKind || 'acp',
+      key: industryKey,
+      name: industryName,
+      siteIds: sites,
+      notes: notes || null,
+      scopeNotes: scopeNotes || null,
+      language: language || null,
+      market: market || null,
+      dataLanguage: dataLanguage || 'all',
+      startedAt: new Date().toISOString(),
+      error: null,
+      conversationId: null,
+      revisionId: null,
+      pendingPersist: false,
+    });
     try {
-      const industryKey = (key || '').trim() || String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-      const industryName = (name || '').trim() || industryKey;
-      const sites = Array.isArray(siteIds) ? siteIds.map((id) => Number(id)).filter((id) => id > 0) : [];
-
-      this.progress('init_preparing', { message: 'Đang bind website vào Industry Workspace…', key: industryKey });
+      this.progress('init_preparing', { message: 'Đang bind website vào Industry Workspace…', key: industryKey, name: industryName, provider });
       for (const siteId of sites) {
         if (this._cancelled) throw tagged('cancelled', 'Đã hủy khởi tạo Industry Context.');
         await this.bindSite(siteId, industryKey);
       }
 
-      this.progress('init_seed', { message: 'Đang chuẩn bị language / market / notes từ Official Site Context…', key: industryKey });
+      this.progress('init_seed', { message: 'Đang chuẩn bị language / market / notes từ Official Site Context…', key: industryKey, name: industryName, provider });
       const seed = await this.prepareSeed({
         key: industryKey,
         name: industryName,
@@ -247,9 +352,15 @@ class Industry {
       if (scopeNotes) {
         genNotes = [genNotes, `Scope notes: ${scopeNotes}`].filter(Boolean).join('\n');
       }
+      this.saveCheckpoint({
+        language: genLanguage,
+        market: genMarket,
+        notes: genNotes,
+        seed,
+      });
 
       if (this._cancelled) throw tagged('cancelled', 'Đã hủy khởi tạo Industry Context.');
-      this.progress('init_core', { message: 'Đang Generate Core (14 nhóm) — draft, chưa activate…', key: industryKey, branch: 'core' });
+      this.progress('init_core', { message: 'Đang Generate Core (14 nhóm) — draft, chưa activate…', key: industryKey, name: industryName, branch: 'core', provider });
       const core = await this.generateBranch({
         type: 'core',
         name: industryName,
@@ -267,7 +378,10 @@ class Industry {
       this.progress('awaiting_core_review', {
         message: 'Core draft đã lưu. Manager review và Activate Core trước khi Generate Discovery / Breakout / Match.',
         key: industryKey,
+        name: industryName,
         revision_id: core.revision_id || null,
+        conversationId: core.conversationId || null,
+        status: 'idle',
       });
       return {
         key: industryKey,
@@ -278,27 +392,43 @@ class Industry {
         next: ['activate_core', 'generate_auxiliaries'],
       };
     } catch (err) {
-      this.progress('error', { message: err.message || String(err), kind: err.kind || 'provider_error', branch: 'core' });
+      this.progress('error', {
+        message: err.message || String(err),
+        kind: err.kind || 'provider_error',
+        branch: 'core',
+        conversationId: err.conversationId || (this.checkpoint() || {}).conversationId || null,
+        error: err.message,
+      });
       throw err;
     } finally {
       this._initBusy = false;
+      this._live = false;
+      this.saveCheckpoint({ live: false });
     }
   }
 
-  /**
-   * After Core is active — generate Discovery / Breakout / Match drafts (resume-safe).
-   * Skips branches that already have an active revision. Does not activate.
-   */
   async generateAuxiliaries({
     key, name, provider, providerKind = null, dataLanguage,
     language = null, market = null, notes = null, types = null,
   }) {
-    if (this._initBusy) throw tagged('busy', 'Industry pipeline đang chạy.');
+    if (this._initBusy || this._live) throw tagged('busy', 'Industry pipeline đang chạy.');
     if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
     if (!key) throw tagged('unsupported', 'Thiếu industry key.');
     this._initBusy = true;
+    this._live = true;
     this._cancelled = false;
+    this._activity = [];
     const results = {};
+    this.saveCheckpoint({
+      status: 'running',
+      phase: 'generating',
+      kind: 'industry.generate_aux',
+      provider,
+      key,
+      name: name || key,
+      startedAt: new Date().toISOString(),
+      error: null,
+    });
     try {
       const ws = await this.workspace(key);
       const industryName = name || ws.name || key;
@@ -312,10 +442,10 @@ class Industry {
         const branch = ws.branches && ws.branches[type];
         if (branch && branch.active_id) {
           results[type] = { skipped: true, reason: 'already_active', active_id: branch.active_id };
-          this.progress('branch_skipped', { branch: type, message: `${type} đã active — giữ nguyên.`, active_id: branch.active_id });
+          this.progress('branch_skipped', { branch: type, message: `${type} đã active — giữ nguyên.`, active_id: branch.active_id, key });
           continue;
         }
-        this.progress('generating', { branch: type, message: `Đang Generate ${type} dựa trên Core active…`, key });
+        this.progress('generating', { branch: type, message: `Đang Generate ${type} dựa trên Core active…`, key, name: industryName, provider });
         try {
           results[type] = await this.generateBranch({
             type,
@@ -331,9 +461,8 @@ class Industry {
             activate: false,
           });
         } catch (err) {
-          results[type] = { error: err.message || String(err), kind: err.kind || 'provider_error' };
-          this.progress('branch_error', { branch: type, message: err.message || String(err) });
-          // Resume: continue other branches; do not regenerate completed ones.
+          results[type] = { error: err.message || String(err), kind: err.kind || 'provider_error', conversationId: err.conversationId || null };
+          this.progress('branch_error', { branch: type, message: err.message || String(err), key });
         }
       }
 
@@ -343,16 +472,126 @@ class Industry {
           ? `Một số nhánh lỗi: ${failed.join(', ')}. Nhánh thành công giữ nguyên — retry từng nhánh.`
           : 'Discovery / Breakout / Match draft đã lưu. Manager review và Activate từng nhánh.',
         key,
+        name: industryName,
         results,
+        status: 'idle',
       });
       return { key, results, phase: failed.length ? 'aux_partial' : 'awaiting_aux_review' };
     } catch (err) {
-      this.progress('error', { message: err.message || String(err), kind: err.kind || 'provider_error' });
+      this.progress('error', { message: err.message || String(err), kind: err.kind || 'provider_error', error: err.message });
       throw err;
     } finally {
       this._initBusy = false;
+      this._live = false;
+      this.saveCheckpoint({ live: false });
     }
+  }
+
+  /**
+   * Persist Core/aux from an already-completed Global Task conversation — no Provider call.
+   * Used after parse failures / menu switch / app restart when Agent already returned JSON.
+   */
+  async recoverPersistFromConversation({
+    conversationId = null, type = 'core', key = null, name = null, provider = null, dataLanguage = 'all',
+  } = {}) {
+    if (this._initBusy || this._live) throw tagged('busy', 'Industry pipeline đang chạy — không recover trùng.');
+    const cp = this.checkpoint() || {};
+    const convId = conversationId || cp.lastConversationId || cp.conversationId;
+    if (!convId) throw tagged('unsupported', 'Không có conversation để recover.');
+    if (!this.getConversation) throw tagged('unsupported', 'Conversation reader chưa sẵn sàng.');
+    const industryKey = key || cp.key;
+    const industryName = name || cp.name || industryKey;
+    if (!industryKey) throw tagged('unsupported', 'Thiếu industry key để persist recovery.');
+    this.progress('receiving_output', {
+      message: 'Đang recover output từ conversation đã hoàn thành (không gọi lại Provider)…',
+      conversationId: convId,
+      key: industryKey,
+      name: industryName,
+      branch: type,
+    });
+    const conv = this.getConversation({
+      conversationId: convId,
+      siteId: 0,
+      dataLanguage: dataLanguage || cp.dataLanguage || 'all',
+      provider: provider || cp.provider,
+    });
+    if (!conv) throw tagged('unsupported', `Không tìm thấy conversation ${convId}.`);
+    const assistant = [...(conv.messages || [])].reverse().find((m) => m && m.role === 'assistant' && m.text);
+    if (!assistant) throw tagged('unsupported', 'Conversation chưa có assistant output.');
+    const context = parseIndustryResult(assistant.text);
+    this.progress('validating_schema', { message: 'Validate + persist draft từ conversation…', conversationId: convId, key: industryKey, branch: type });
+    const saved = await this.persist({ type, key: industryKey, name: industryName, context, activate: false });
+    this.progress(type === 'core' ? 'awaiting_core_review' : 'branch_done', {
+      message: `Đã persist ${type} draft từ conversation (không gọi Provider).`,
+      revision_id: saved.revision_id,
+      conversationId: convId,
+      key: saved.key || industryKey,
+      name: industryName,
+      status: 'idle',
+      pendingPersist: false,
+    });
+    return { ...saved, context, recovered: true, conversationId: convId };
+  }
+
+  /** On Industry menu open: hydrate runner + attempt persist recovery when Provider already finished. */
+  async hydrateOnOpen({ provider = null, dataLanguage = 'all', key = null, name = null } = {}) {
+    const state = this.runnerState();
+    const cp = this.checkpoint() || {};
+    const industryKey = key || cp.key || null;
+    const industryName = name || cp.name || industryKey;
+    const prov = provider || cp.provider || null;
+
+    const tryRecover = async (conversationId, type = 'core') => {
+      const recovered = await this.recoverPersistFromConversation({
+        conversationId,
+        type,
+        key: industryKey,
+        name: industryName,
+        provider: prov,
+        dataLanguage: dataLanguage || cp.dataLanguage || 'all',
+      });
+      return { runner: this.runnerState(), recovered };
+    };
+
+    if (this._live || this._initBusy || !industryKey || !prov) {
+      return { runner: state };
+    }
+
+    // Checkpoint says persist still pending / failed after Provider completed.
+    if ((cp.pendingPersist || cp.phase === 'error') && !cp.revisionId && (cp.lastConversationId || cp.conversationId)) {
+      try {
+        return await tryRecover(cp.lastConversationId || cp.conversationId, cp.pendingPersistType || 'core');
+      } catch (err) {
+        return { runner: this.runnerState(), recoverError: err.message };
+      }
+    }
+
+    // Owner already finished Gen Core in SQLite but draft never persisted (fence parse / UI lost).
+    if (!cp.revisionId && typeof this.listConversations === 'function') {
+      const langs = [...new Set([dataLanguage || 'all', cp.dataLanguage || null, 'vi', 'all'].filter(Boolean))];
+      for (const lang of langs) {
+        const list = this.listConversations({ siteId: 0, dataLanguage: lang, provider: prov }) || [];
+        const hit = list.find((c) => /Industry\s*·\s*Gen\s*core/i.test(String(c.title || '')));
+        if (!hit) continue;
+        try {
+          this.saveCheckpoint({
+            key: industryKey,
+            name: industryName,
+            provider: prov,
+            dataLanguage: lang,
+            lastConversationId: hit.id,
+            pendingPersist: true,
+            pendingPersistType: 'core',
+          });
+          return await tryRecover(hit.id, 'core');
+        } catch (err) {
+          return { runner: this.runnerState(), recoverError: err.message, conversationId: hit.id };
+        }
+      }
+    }
+
+    return { runner: this.runnerState() };
   }
 }
 
-module.exports = { Industry };
+module.exports = { Industry, parseIndustryResult };

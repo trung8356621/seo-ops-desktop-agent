@@ -131,7 +131,11 @@ test('Auto Group path: prepares context, runs mock task with siteId null, saves 
   assert.equal(runTaskArgs.kind, 'industry.auto_group');
   assert.match(runTaskArgs.prompt, /bound_missing_core/);
   assert.match(runTaskArgs.prompt, /Cover EVERY site_id/);
-  assert.deepEqual(events.map((e) => e.phase), ['preparing', 'running', 'saving', 'done']);
+  const phases = events.map((e) => e.phase);
+  assert.ok(phases.includes('preparing'));
+  assert.ok(phases.includes('agent_running') || phases.includes('running'));
+  assert.ok(phases.includes('persisting') || phases.includes('saving'));
+  assert.ok(phases.includes('done'));
   assert.equal(saved.proposal.groups.length, 1);
 });
 
@@ -252,4 +256,82 @@ test('generateAuxiliaries skips already-active branches and continues after one 
   assert.equal(out.results.discovery.skipped, true);
   assert.equal(out.results.breakout.revision_id, 20);
   assert.ok(out.results.match.error);
+});
+
+test('parseIndustryResult accepts raw JSON without fence', () => {
+  const { parseIndustryResult } = require('../src/main/adapters/seo-ops/industry');
+  const raw = '{ "schema_version": "1.0", "identity": { "context_name": "Bags" }, "audiences": [] }';
+  const parsed = parseIndustryResult(raw);
+  assert.equal(parsed.schema_version, '1.0');
+  assert.equal(parsed.identity.context_name, 'Bags');
+});
+
+test('runner checkpoint survives menu-equivalent rehydrate and suppresses duplicate init', async () => {
+  const storeData = new Map();
+  const store = () => ({
+    load: (k) => storeData.get(k) || null,
+    save: (k, v) => { storeData.set(k, v); },
+  });
+  let generates = 0;
+  const industry = new Industry({
+    call: async (wf, action, method, data) => {
+      if (action === 'bind-site') return { ok: true };
+      if (action === 'prepare-seed') return { key: 'bags', name: 'Bags', language: 'vi', market: null, notes: 'n', invented: false };
+      if (action === 'compile-prompt') return { prompt: 'P', type: 'core' };
+      if (action === 'persist') return { key: 'bags', type: 'core', revision_id: 99, is_active: false };
+      throw new Error(action);
+    },
+    runTask: async () => {
+      generates += 1;
+      await new Promise((r) => setTimeout(r, 30));
+      return { conversationId: 'c-run', text: '{"schema_version":"1.0","identity":{}}' };
+    },
+    emit: () => {},
+    store,
+  });
+  const p = industry.initializeIndustry({ key: 'bags', name: 'Bags', siteIds: [1], provider: 'mock-acp', providerKind: 'acp' });
+  await new Promise((r) => setTimeout(r, 5));
+  const mid = industry.runnerState();
+  assert.equal(mid.status, 'running');
+  assert.equal(mid.key, 'bags');
+  assert.equal(mid.name, 'Bags');
+  await assert.rejects(
+    () => industry.initializeIndustry({ key: 'bags', name: 'Bags', siteIds: [1], provider: 'mock-acp', providerKind: 'acp' }),
+    (err) => /đang chạy|busy/i.test(String(err && err.message || err)),
+  );
+  const out = await p;
+  assert.equal(out.core.revision_id, 99);
+  assert.equal(generates, 1);
+  const after = industry.runnerState();
+  assert.equal(after.phase, 'awaiting_core_review');
+  assert.equal(after.key, 'bags');
+});
+
+test('recoverPersistFromConversation persists without calling Provider', async () => {
+  const storeData = new Map();
+  const industry = new Industry({
+    call: async (wf, action, method, data) => {
+      if (action === 'persist') {
+        assert.equal(data.type, 'core');
+        assert.equal(data.key, 'b2b-bag-backpack-manufacturing');
+        assert.equal(data.context.schema_version, '1.0');
+        return { key: data.key, type: 'core', revision_id: 77, is_active: false };
+      }
+      throw new Error(action);
+    },
+    runTask: async () => { throw new Error('Provider must not run'); },
+    emit: () => {},
+    store: () => ({ load: (k) => storeData.get(k) || null, save: (k, v) => storeData.set(k, v) }),
+    getConversation: () => ({
+      id: '5a54de56-60b2-4825-9857-829c7a1655f5',
+      messages: [
+        { role: 'user', text: 'prompt' },
+        { role: 'assistant', text: '{"schema_version":"1.0","identity":{"context_name":"Bags"},"audiences":[]}', outcome: 'completed' },
+      ],
+    }),
+  });
+  industry.saveCheckpoint({ key: 'b2b-bag-backpack-manufacturing', name: 'Bags', provider: 'mock-acp', pendingPersist: true, lastConversationId: '5a54de56-60b2-4825-9857-829c7a1655f5' });
+  const out = await industry.recoverPersistFromConversation({ provider: 'mock-acp' });
+  assert.equal(out.revision_id, 77);
+  assert.equal(out.recovered, true);
 });

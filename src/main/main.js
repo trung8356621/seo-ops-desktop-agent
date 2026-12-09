@@ -250,7 +250,21 @@ app.whenReady().then(() => {
   handle('content:cancel', () => manager.contentCancel());
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
+  manager.setConversationReader(({ conversationId, siteId = 0, dataLanguage = 'all', provider }) => {
+    if (!service || !service.seo || !conversationId || !provider) return null;
+    return service.conversations.get(service.seo.profileId, siteId == null ? 0 : Number(siteId) || 0, dataLanguage || 'all', provider, conversationId);
+  });
+  manager.setConversationLister(({ siteId = 0, dataLanguage = 'all', provider }) => {
+    if (!service || !service.seo || !provider) return [];
+    try {
+      return service.conversations.list(service.seo.profileId, siteId == null ? 0 : Number(siteId) || 0, dataLanguage || 'all', provider) || [];
+    } catch {
+      return [];
+    }
+  });
   manager.setEmitter((event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); });
+  // Cancel Industry Global Task through SessionService when Industry runner requests it.
+  manager.cancel = (conversationId) => (service && typeof service.cancel === 'function' ? service.cancel(conversationId) : false);
   const P = () => { if (!manager.planning) throw Object.assign(new Error('Sản phẩm này không có Content Planning.'), { kind: 'unsupported' }); return manager.planning; };
   const S = () => { const s = manager.ctx().skills; if (!s) throw Object.assign(new Error('Sản phẩm này không có Skills.'), { kind: 'unsupported' }); return s; };
   const ref = (v) => str(v, 80);
@@ -305,6 +319,21 @@ app.whenReady().then(() => {
   handle('ind:activate', (revisionId) => I().activate(int(revisionId)));
   handle('ind:compilePrompt', (body) => I().compilePrompt(obj(body, 20000)));
   handle('ind:prepareSeed', (body) => I().prepareSeed(obj(body || {}, 20000)));
+  handle('ind:runner', () => I().runnerState());
+  handle('ind:hydrate', (r) => I().hydrateOnOpen({
+    provider: r && r.provider ? str(r.provider, 64) : null,
+    dataLanguage: lang(r && r.dataLanguage),
+    key: r && r.key ? str(r.key, 120) : null,
+    name: r && r.name ? str(r.name, 255) : null,
+  }));
+  handle('ind:recoverPersist', (r) => I().recoverPersistFromConversation({
+    conversationId: r && r.conversationId ? str(r.conversationId, 80) : null,
+    type: str((r && r.type) || 'core', 32),
+    key: r && r.key ? str(r.key, 120) : null,
+    name: r && r.name ? str(r.name, 255) : null,
+    provider: r && r.provider ? str(r.provider, 64) : null,
+    dataLanguage: lang(r && r.dataLanguage),
+  }));
   handle('ind:proposeAutoGroup', (r) => I().proposeAutoGroup({ dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
   handle('ind:generateBranch', (r) => I().generateBranch({
     type: str((r && r.type) || 'core', 32),
@@ -342,7 +371,13 @@ app.whenReady().then(() => {
     notes: r && r.notes ? str(r.notes, 5000) : null,
     types: Array.isArray(r && r.types) ? r.types.map((t) => str(t, 32)) : null,
   }));
-  handle('ind:cancelInit', () => { I().cancelInit(); return { ok: true }; });
+  handle('ind:cancelInit', () => {
+    const info = I().cancelInit();
+    if (info && info.conversationId) {
+      try { manager.cancel(info.conversationId); } catch (_) { /* ignore */ }
+    }
+    return info;
+  });
   const runRefArg = (v) => { const r = str(v, 40); if (!/^fnd_[a-z0-9]{6,32}$/.test(r)) throw new Error('invalid run'); return r; };
   const after = (siteId) => (r) => { manager.forgetFoundation(siteId); return r; };
   handle('fnd:status', (siteId) => F().status(int(siteId), { fresh: true }));

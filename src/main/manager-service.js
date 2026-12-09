@@ -43,8 +43,13 @@ class ManagerService {
         call: (...a) => this.planning.call(...a),
         runTask: (req) => this.runTask(req),
         emit: (ev) => this.emit && this.emit(ev),
+        store: () => this.ctx().industryStore,
+        getConversation: (req) => (typeof this.conversationReader === 'function' ? this.conversationReader(req) : null),
+        listConversations: (req) => (typeof this.conversationLister === 'function' ? this.conversationLister(req) : []),
       })
       : null;
+    this.conversationReader = null;
+    this.conversationLister = null;
     this.foundationCtxCache = new Map();
   }
 
@@ -95,6 +100,10 @@ class ManagerService {
 
   setTaskRunner(fn) { this.taskRunner = fn; }
 
+  setConversationReader(fn) { this.conversationReader = typeof fn === 'function' ? fn : null; }
+
+  setConversationLister(fn) { this.conversationLister = typeof fn === 'function' ? fn : null; }
+
   // ---- V0.5 WP9: Native Agent content execution into Content Project (no WordPress publish) ----
   contentExec() {
     const c = this.ctx().contentExec;
@@ -128,7 +137,8 @@ class ManagerService {
       // V0.5 WP9: native content execution (one job per profile; last job kept locally so it survives navigation).
       const contentExec = this.planning ? new ContentExecution({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: store('content-exec') }) : null;
       const foundationStore = store('foundation');
-      this.cache.set(key, { templates, plans, skills, plansV2, contentExec, foundationStore });
+      const industryStore = store('industry');
+      this.cache.set(key, { templates, plans, skills, plansV2, contentExec, foundationStore, industryStore });
     }
     return this.cache.get(key);
   }

@@ -17,22 +17,40 @@ const BRANCH_STATUS_LABEL = {
 };
 
 const PHASE_LABEL = {
-  preparing: 'Đang chuẩn bị ngữ cảnh website…',
-  running: 'Agent đang phân nhóm…',
-  saving: 'Đang lưu đề xuất nhóm…',
-  init_preparing: 'Đang bind website…',
-  init_seed: 'Đang chuẩn bị seed…',
-  init_core: 'Đang Generate Core…',
-  generating: 'Đang Generate…',
-  awaiting_core_review: 'Chờ Manager review Core',
-  awaiting_aux_review: 'Chờ Manager review các nhánh phụ',
-  aux_partial: 'Một số nhánh phụ lỗi — có thể retry',
-  branch_done: 'Nhánh đã lưu draft',
-  branch_skipped: 'Nhánh đã active — bỏ qua',
-  branch_error: 'Nhánh lỗi',
-  done: 'Hoàn tất',
-  error: 'Lỗi',
+  preparing: 'Preparing context',
+  compiling_prompt: 'Compiling legacy prompt',
+  connecting_provider: 'Connecting Provider',
+  agent_running: 'Agent running',
+  receiving_output: 'Receiving output',
+  validating_schema: 'Validating schema',
+  persisting: 'Persisting draft',
+  init_preparing: 'Preparing / binding sites',
+  init_seed: 'Preparing seed (language/market/notes)',
+  init_core: 'Generating Core',
+  generating: 'Generating branch',
+  running: 'Agent running',
+  saving: 'Saving',
+  awaiting_core_review: 'Completed — awaiting Core review',
+  awaiting_aux_review: 'Completed — awaiting branch review',
+  aux_partial: 'Partial failure — retry remaining branches',
+  branch_done: 'Branch draft saved',
+  branch_skipped: 'Branch already active — skipped',
+  branch_error: 'Branch error',
+  interrupted: 'Interrupted — resume/retry (no auto regenerate)',
+  cancelled: 'Cancelled',
+  done: 'Completed',
+  error: 'Failed',
 };
+
+function elapsedLabel(startedAt) {
+  if (!startedAt) return null;
+  const ms = Date.now() - new Date(startedAt).getTime();
+  if (!Number.isFinite(ms) || ms < 0) return null;
+  const s = Math.floor(ms / 1000);
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return m > 0 ? `${m}m ${rem}s` : `${rem}s`;
+}
 
 function renderValue(v, depth = 0) {
   if (v == null || v === '') return <span className="muted">—</span>;
@@ -222,11 +240,16 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   const [phaseMsg, setPhaseMsg] = useState('');
   const [taskConvId, setTaskConvId] = useState(null);
   const [activeBranch, setActiveBranch] = useState(null);
+  const [runner, setRunner] = useState(null);
+  const [activity, setActivity] = useState([]);
+  const [tick, setTick] = useState(0);
 
   const providerKind = useMemo(() => {
     const p = (providers || []).find((x) => x.id === provider);
     return (p && p.kind) || 'acp';
   }, [providers, provider]);
+
+  const runnerLive = !!(runner && (runner.live || runner.status === 'running'));
 
   const act = useCallback(async (fn) => {
     setBusy(true); setErr(null);
@@ -240,74 +263,120 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     }
   }, []);
 
+  const applyRunner = useCallback((r) => {
+    if (!r) return;
+    setRunner(r);
+    setPhase(r.phase || null);
+    setPhaseMsg(r.message || PHASE_LABEL[r.phase] || '');
+    if (r.branch) setActiveBranch(r.branch);
+    if (r.conversationId) setTaskConvId(r.conversationId);
+    if (Array.isArray(r.activity)) setActivity(r.activity);
+    if (r.key) setWorkspaceKey(r.key);
+    if (r.notes && !managerNotes) setManagerNotes(r.notes);
+  }, [managerNotes]);
+
   const refreshWorkspace = useCallback(async (key) => {
     if (!key) { setWorkspace(null); return; }
     const ws = await unwrap(api.industry.workspace(key));
     setWorkspace(ws);
+    if (ws && ws.name) {
+      setPendingInit((prev) => (prev && prev.key === key ? { ...prev, name: ws.name, site_ids: ws.membership_site_ids || prev.site_ids } : prev));
+    }
     return ws;
   }, []);
 
   const load = useCallback(async () => {
     setBusy(true); setErr(null);
     try {
-      const [ov, gp] = await Promise.all([
+      const [ov, gp, run] = await Promise.all([
         unwrap(api.industry.overview()),
         unwrap(api.industry.groupProposal()).catch(() => ({ latest: null })),
+        unwrap(api.industry.runner()).catch(() => null),
       ]);
       setOverview(ov);
       const latest = gp && gp.latest ? gp.latest : null;
       setProposal(latest);
+      if (run) applyRunner(run);
+
+      // Hydrate pending create from confirmed Auto Group (name/key/sites) — survives menu switch.
+      const pendingList = (latest && latest.status === 'confirmed' && latest.proposal && latest.proposal.apply && latest.proposal.apply.pending_create)
+        || [];
+      const firstPending = Array.isArray(pendingList) && pendingList[0] ? pendingList[0] : null;
+      if (firstPending && firstPending.key) {
+        setPendingInit(firstPending);
+        if (!(run && run.key)) setWorkspaceKey(firstPending.key);
+      }
+
+      let keyForHydrate = (run && run.key) || (firstPending && firstPending.key) || workspaceKey || null;
+      let nameForHydrate = (run && run.name) || (firstPending && firstPending.name) || null;
       if (siteId) {
         const st = await unwrap(api.industry.siteStatus(siteId));
         setSiteStep0(st);
-        if (st.industry_context_key) setWorkspaceKey(st.industry_context_key);
+        if (st.industry_context_key) {
+          setWorkspaceKey(st.industry_context_key);
+          keyForHydrate = keyForHydrate || st.industry_context_key;
+        }
       } else {
         setSiteStep0(null);
       }
+
+      const hydrated = await unwrap(api.industry.hydrate({
+        provider,
+        dataLanguage: dataLanguage || 'all',
+        key: keyForHydrate || undefined,
+        name: nameForHydrate || undefined,
+      })).catch(() => null);
+      if (hydrated && hydrated.runner) applyRunner(hydrated.runner);
+      if (hydrated && hydrated.recovered && hydrated.recovered.key) {
+        setWorkspaceKey(hydrated.recovered.key);
+        await refreshWorkspace(hydrated.recovered.key);
+      } else if (keyForHydrate) {
+        await refreshWorkspace(keyForHydrate).catch(() => null);
+      }
+      if (hydrated && hydrated.recoverError) setErr(`Recover: ${hydrated.recoverError}`);
     } catch (e) {
       setErr(e.message || String(e));
     } finally {
       setBusy(false);
     }
-  }, [siteId]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: reload on site/provider/lang, not workspaceKey
+  }, [siteId, provider, dataLanguage, applyRunner, refreshWorkspace]);
 
   useEffect(() => { load(); }, [load]);
 
+  // Keep elapsed clock updating while runner is live (no fake %).
   useEffect(() => {
-    if (!workspaceKey) { setWorkspace(null); return; }
-    let cancelled = false;
-    (async () => {
-      try {
-        const ws = await unwrap(api.industry.workspace(workspaceKey));
-        if (!cancelled) setWorkspace(ws);
-      } catch (e) {
-        if (!cancelled) setErr(e.message || String(e));
-      }
-    })();
-    return () => { cancelled = true; };
-  }, [workspaceKey]);
+    if (!runnerLive) return undefined;
+    const t = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(t);
+  }, [runnerLive]);
 
   useEffect(() => api.onEvent((ev) => {
     if (ev.type === 'task.started' && String(ev.kind || '').startsWith('industry.')) {
       setTaskConvId(ev.conversationId || null);
     }
     if (ev.type === 'task.finished' && String(ev.kind || '').startsWith('industry.')) {
-      setTaskConvId(null);
+      // Keep conversation id for log/recover; clear only when progress says terminal.
+    }
+    if (ev.type === 'turn.phase' || ev.type === 'message.delta' || ev.type === 'turn.notice') {
+      const msg = ev.phase || (ev.notice && ev.notice.text) || (ev.text ? `Agent output +${String(ev.text).length} chars` : null);
+      if (msg) setActivity((prev) => [...prev.slice(-39), { at: new Date().toISOString(), message: String(msg).slice(0, 200), phase: ev.phase || ev.type }]);
     }
     if (ev.type !== 'industry.progress') return;
     setPhase(ev.phase || null);
     setPhaseMsg(ev.message || PHASE_LABEL[ev.phase] || '');
     if (ev.branch) setActiveBranch(ev.branch);
+    if (ev.checkpoint) applyRunner(ev.checkpoint);
+    if (Array.isArray(ev.activity)) setActivity(ev.activity);
+    if (ev.conversationId) setTaskConvId(ev.conversationId);
     if (ev.phase === 'awaiting_core_review' || ev.phase === 'awaiting_aux_review' || ev.phase === 'aux_partial' || ev.phase === 'done') {
-      setTaskConvId(null);
       if (ev.key) setWorkspaceKey(ev.key);
       load().then(() => {
         if (ev.key) refreshWorkspace(ev.key);
         if (onLifecycleChanged) onLifecycleChanged();
       });
     }
-    if (ev.phase === 'error') setTaskConvId(null);
-  }), [load, onLifecycleChanged, refreshWorkspace]);
+  }), [load, onLifecycleChanged, refreshWorkspace, applyRunner]);
 
   const runAutoGroup = async () => {
     if (busy) return;
@@ -352,13 +421,17 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   };
 
   const runInitialize = async (target = pendingInit) => {
+    if (runnerLive || busy) {
+      setErr('Industry task đang chạy — không tạo duplicate.');
+      return;
+    }
     if (!provider) {
       setErr('Chưa chọn AI Provider khả dụng.');
       return;
     }
-    const key = (target && target.key) || workspaceKey;
-    const name = (target && target.name) || workspace?.name || key;
-    const siteIds = (target && target.site_ids) || [];
+    const key = (target && target.key) || workspaceKey || (runner && runner.key);
+    const name = (target && target.name) || workspace?.name || (runner && runner.name) || key;
+    const siteIds = (target && target.site_ids) || workspace?.membership_site_ids || (runner && runner.siteIds) || [];
     if (!key) {
       setErr('Thiếu industry key để khởi tạo.');
       return;
@@ -377,7 +450,6 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         scopeNotes: target && target.scope_notes ? target.scope_notes : undefined,
       })));
       if (out && out.key) setWorkspaceKey(out.key);
-      setPendingInit(null);
       setPhase('awaiting_core_review');
       setPhaseMsg(PHASE_LABEL.awaiting_core_review);
       await load();
@@ -385,17 +457,23 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     } catch (e) {
       setPhase('error');
       setPhaseMsg(e.message || String(e));
+      const run = await unwrap(api.industry.runner()).catch(() => null);
+      if (run) applyRunner(run);
     }
   };
 
   const runAuxiliaries = async (types = null) => {
+    if (runnerLive || busy) {
+      setErr('Industry task đang chạy — không tạo duplicate.');
+      return;
+    }
     if (!provider || !workspaceKey) return;
     setPhase('generating');
     setPhaseMsg('Đang Generate Discovery / Breakout / Match…');
     try {
       await act(() => unwrap(api.industry.generateAuxiliaries({
         key: workspaceKey,
-        name: workspace?.name || workspaceKey,
+        name: workspace?.name || pendingInit?.name || workspaceKey,
         provider,
         providerKind,
         dataLanguage: dataLanguage || 'all',
@@ -408,6 +486,22 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       setPhase('error');
       setPhaseMsg(e.message || String(e));
     }
+  };
+
+  const recoverDraft = async () => {
+    const key = workspaceKey || pendingInit?.key || runner?.key;
+    const name = workspace?.name || pendingInit?.name || runner?.name || key;
+    if (!key || !provider) return;
+    await act(() => unwrap(api.industry.recoverPersist({
+      key,
+      name,
+      provider,
+      dataLanguage: dataLanguage || 'all',
+      type: 'core',
+      conversationId: taskConvId || runner?.lastConversationId || runner?.conversationId || undefined,
+    })));
+    await load();
+    await refreshWorkspace(key);
   };
 
   const activateLatestDraft = async (type) => {
@@ -453,6 +547,14 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   const missingCore = overview?.bound_missing_core_count ?? 0;
   const completeness = workspace?.completeness || siteStep0?.completeness;
   const coreActive = !!(workspace?.branches?.core?.active_id);
+  const displayName = (pendingInit && pendingInit.name)
+    || (workspace && workspace.name)
+    || (runner && runner.name)
+    || (workspace && workspace.generation_seed && workspace.generation_seed.name)
+    || '—';
+  const displayKey = workspaceKey || (pendingInit && pendingInit.key) || (runner && runner.key) || '—';
+  const elapsed = elapsedLabel((runner && runner.startedAt) || null);
+  void tick;
 
   return (
     <div className="stack" data-view="industry" data-global="1">
@@ -569,44 +671,79 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         )}
       </div>
 
-      {(pendingInit || workspaceKey) && (
+      {(pendingInit || workspaceKey || runner) && (
         <div className="card stack" data-fnd="industry-init">
           <b>Khởi tạo Industry Context</b>
           <div className="muted small">
             Agent chuẩn bị seed từ Official Site Context → Generate Core (Prompt System cũ) → Manager review/activate →
             Generate Discovery / Breakout / Match. Không tự activate. Không nhập lại key/name nếu đã có từ Auto Group.
+            Chuyển menu không làm mất task — trạng thái lấy từ runner/SQLite.
           </div>
           <div className="row small">
-            <span>Key: <code>{(pendingInit && pendingInit.key) || workspaceKey || '—'}</code></span>
-            <span>Name: <b>{(pendingInit && pendingInit.name) || workspace?.name || '—'}</b></span>
+            <span>Key: <code>{displayKey}</code></span>
+            <span>Name: <b>{displayName}</b></span>
             {completeness && (
               <span className="muted">
                 Completeness: C{completeness.core ? '✓' : '·'} D{completeness.discovery ? '✓' : '·'} B{completeness.breakout ? '✓' : '·'} M{completeness.match ? '✓' : '·'}
               </span>
             )}
           </div>
-          {workspace?.generation_seed && (
+          {(workspace?.generation_seed || runner?.seed) && (
             <div className="muted small">
-              Seed · language: {workspace.generation_seed.language || '—'} · market: {workspace.generation_seed.market || 'chưa có (không bịa)'} ·
-              notes: {(workspace.generation_seed.notes || '').slice(0, 180)}…
+              Seed · language: {(workspace?.generation_seed || runner?.seed)?.language || '—'} · market: {(workspace?.generation_seed || runner?.seed)?.market || 'chưa có (không bịa)'} ·
+              notes: {String((workspace?.generation_seed || runner?.seed)?.notes || runner?.notes || '').slice(0, 180)}…
             </div>
           )}
+
+          <div className={`banner ${phase === 'error' ? 'error' : runnerLive ? 'warn' : phase === 'awaiting_core_review' || phase === 'done' ? 'ok' : 'warn'} small`} data-fnd="industry-exec">
+            <div className="row">
+              <b>{PHASE_LABEL[phase] || phase || (runnerLive ? 'Running' : 'Idle')}</b>
+              {phaseMsg && <span>{phaseMsg}</span>}
+            </div>
+            <div className="muted small">
+              Provider: {(runner && runner.provider) || provider || '—'} ({providerKind})
+              {elapsed ? ` · elapsed ${elapsed}` : ''}
+              {activeBranch ? ` · branch ${activeBranch}` : ''}
+              {(taskConvId || (runner && runner.conversationId)) ? ` · conv ${(taskConvId || runner.conversationId).slice(0, 8)}…` : ''}
+              {runner && runner.status ? ` · status ${runner.status}` : ''}
+            </div>
+            {activity.length > 0 && (
+              <details open={runnerLive}>
+                <summary className="small">Execution activity ({activity.length})</summary>
+                <ul className="small">
+                  {activity.slice(-12).map((a, i) => (
+                    <li key={i}>{a.at ? new Date(a.at).toLocaleTimeString() : '—'} · {a.phase || ''} · {a.message}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+
           <textarea
             value={managerNotes}
             onChange={(e) => setManagerNotes(e.target.value)}
             placeholder="Góp ý / notes cho Agent (ngôn ngữ tự nhiên) — cập nhật seed khi Generate lại"
-            disabled={busy}
+            disabled={busy || runnerLive}
             rows={2}
             style={{ width: '100%' }}
           />
           <div className="row">
-            <button className="primary" disabled={busy || !provider || !(pendingInit || workspaceKey)} onClick={() => runInitialize(pendingInit || { key: workspaceKey, name: workspace?.name, site_ids: [] })}>
-              Khởi tạo Industry Context (Core draft)
+            <button className="primary" disabled={busy || runnerLive || !provider || !(pendingInit || workspaceKey)} onClick={() => runInitialize(pendingInit || { key: workspaceKey, name: displayName !== '—' ? displayName : workspace?.name, site_ids: workspace?.membership_site_ids || [] })}>
+              {runnerLive ? 'Đang chạy…' : 'Khởi tạo Industry Context (Core draft)'}
             </button>
-            <button disabled={busy || !provider || !coreActive} onClick={() => runAuxiliaries()}>
+            <button disabled={busy || runnerLive || !provider || !coreActive} onClick={() => runAuxiliaries()}>
               Generate Discovery + Breakout + Match
             </button>
-            <button disabled={busy || !taskConvId} onClick={() => { unwrap(api.industry.cancelInit()).catch(() => {}); if (taskConvId) unwrap(api.cancel(taskConvId)).catch((e) => setErr(e.message || String(e))); }}>Hủy</button>
+            <button disabled={busy || !(runnerLive || taskConvId || (runner && runner.conversationId))} onClick={() => {
+              unwrap(api.industry.cancelInit()).then((info) => {
+                const id = (info && info.conversationId) || taskConvId || (runner && runner.conversationId);
+                if (id) return unwrap(api.cancel(id));
+                return null;
+              }).catch((e) => setErr(e.message || String(e)));
+            }}>Hủy task đang chạy</button>
+            <button disabled={busy || runnerLive || !provider || !(workspaceKey || pendingInit?.key)} onClick={recoverDraft}>
+              Recover persist từ conversation
+            </button>
           </div>
         </div>
       )}
