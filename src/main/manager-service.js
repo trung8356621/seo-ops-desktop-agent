@@ -36,7 +36,14 @@ class ManagerService {
     this.planning = typeof adapter.createPlanning === 'function' ? adapter.createPlanning({ skills: () => this.ctx().skills, runTask: (req) => this.runTask(req) }) : null;
     // V0.6: Keyword Foundation / Master Strategy (product workflow; checkpoint store is per profile).
     this.foundation = this.planning && typeof adapter.createFoundation === 'function'
-      ? adapter.createFoundation({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: () => this.ctx().foundationStore })
+      ? adapter.createFoundation({
+        call: (...a) => this.planning.call(...a),
+        runTask: (req) => this.runTask(req),
+        store: () => this.ctx().foundationStore,
+        emit: (ev) => this.emit && this.emit(ev),
+        getConversation: (req) => (typeof this.conversationReader === 'function' ? this.conversationReader(req) : null),
+        listConversations: (req) => (typeof this.conversationLister === 'function' ? this.conversationLister(req) : []),
+      })
       : null;
     this.industry = this.planning && typeof adapter.createIndustry === 'function'
       ? adapter.createIndustry({

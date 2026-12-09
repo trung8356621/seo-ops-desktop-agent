@@ -458,9 +458,17 @@ app.whenReady().then(() => {
   handle('fnd:proposeDirections', (r) => F().proposeDirections({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), goal: r && r.goal ? str(r.goal, 1000) : '' }));
   handle('fnd:proposeOrientations', (r) => F().proposeOrientations({
     siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64),
+    providerKind: r && r.providerKind ? str(r.providerKind, 32) : null,
     replaceIndex: r && Number.isFinite(r.replaceIndex) ? r.replaceIndex : null,
     current: Array.isArray(r && r.current) ? r.current : null,
     extra: !!(r && r.extra),
+  }).then(after(int(r && r.siteId))));
+  handle('fnd:hydrateOrientations', (r) => F().hydrateOrientations({
+    siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64),
+  }).then((res) => { manager.forgetFoundation(int(r && r.siteId)); return res; }));
+  handle('fnd:recoverOrientations', (r) => F().recoverOrientationFromConversation({
+    siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64),
+    conversationId: r && r.conversationId ? str(r.conversationId, 64) : null,
   }).then(after(int(r && r.siteId))));
   handle('fnd:orientationSave', (siteId, draft) => F().orientationSave(int(siteId), obj(draft, 200000)).then(after(int(siteId))));
   handle('fnd:orientationConfirm', (siteId, draft) => F().orientationConfirm(int(siteId), draft ? obj(draft, 200000) : null).then(after(int(siteId))));

@@ -155,6 +155,8 @@ contextBridge.exposeInMainWorld('agent', {
     ratio: (siteId, value) => call('fnd:ratio', siteId, value),
     proposeDirections: (req) => call('fnd:proposeDirections', req),
     proposeOrientations: (req) => call('fnd:proposeOrientations', req),
+    hydrateOrientations: (req) => call('fnd:hydrateOrientations', req),
+    recoverOrientations: (req) => call('fnd:recoverOrientations', req),
     orientationSave: (siteId, draft) => call('fnd:orientationSave', siteId, draft),
     orientationConfirm: (siteId, draft) => call('fnd:orientationConfirm', siteId, draft),
     addDirection: (siteId, proposal, meta) => call('fnd:addDirection', siteId, proposal, meta),

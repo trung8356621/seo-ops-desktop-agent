@@ -6,6 +6,18 @@ function emptyOrientation() {
   return { name: '', goal: '', objective: 'Traffic', audience: '', content_scope: '', reason: '', content_ideas: ['', '', '', '', ''], selected: true };
 }
 
+const PHASE_LABEL = {
+  preparing: 'Preparing',
+  loading_context: 'Loading Context',
+  connecting_provider: 'Connecting Provider',
+  agent_running: 'Agent running',
+  validating: 'Validating',
+  persisting: 'Persisting',
+  review: 'Review',
+  error: 'Error',
+  parse_error: 'Parse error',
+};
+
 /**
  * Step 1 — Generate / review / confirm 5 Directions × 5 Ideas + Skill Nodes.
  * Owned by Master Strategy. Reuses foundation.proposeOrientations / orientationSave / orientationConfirm.
@@ -14,13 +26,17 @@ export function OrientationStep({
   siteId,
   dataLanguage,
   provider,
+  providerKind = null,
   status,
   busy,
   act,
+  runner = null,
   onRefresh,
   onGo,
   onConfirmed,
   confirmLabel = 'Xác nhận Master Strategy',
+  localError = null,
+  onLocalError = null,
 }) {
   const draft = (status.strategy_init && status.strategy_init.draft) || { directions: [] };
   const [dirs, setDirs] = useState(() => (draft.directions && draft.directions.length ? draft.directions : []));
@@ -71,13 +87,48 @@ export function OrientationStep({
     }));
   }, [catalogNodes, scopeIds, dirs]);
   const canStart = !!(status.strategy_init && status.strategy_init.can_start_orientations);
-  const phase = confirmed ? 'confirmed' : (dirs.length ? 'review' : (busy ? 'generating' : 'idle'));
+  const orientRunner = runner && runner.kind === 'foundation.orientations' ? runner : null;
+  const orientLive = !!(orientRunner && (orientRunner.live || orientRunner.status === 'running'));
+  const phase = confirmed ? 'confirmed' : (dirs.length ? 'review' : (busy || orientLive ? 'generating' : 'idle'));
+  const phaseKey = orientRunner && orientRunner.phase ? orientRunner.phase : (busy || orientLive ? 'agent_running' : null);
+  const phaseMsg = (orientRunner && orientRunner.message)
+    || (phaseKey ? PHASE_LABEL[phaseKey] : null);
+  const errText = localError
+    || (orientRunner && (orientRunner.error || orientRunner.parseError))
+    || null;
+  const activity = (orientRunner && Array.isArray(orientRunner.activity) ? orientRunner.activity : []).slice(-8);
+
+  const runGenerate = (req, okMsg) => act(
+    () => unwrap(api.foundation.proposeOrientations({
+      siteId, dataLanguage, provider, providerKind, ...req,
+    })),
+    okMsg,
+  ).then((r) => {
+    if (!r && onLocalError) {
+      /* act already set parent msg; keep local mirror if parent cleared */
+    }
+    if (r && onRefresh) return onRefresh({ keepMsg: true });
+    return r;
+  }).catch((e) => {
+    if (onLocalError) onLocalError(e.message || String(e));
+    throw e;
+  });
+
+  const runRecover = () => act(
+    () => unwrap(api.foundation.recoverOrientations({
+      siteId,
+      dataLanguage,
+      provider,
+      conversationId: (orientRunner && (orientRunner.lastConversationId || orientRunner.conversationId)) || null,
+    })),
+    'Đã recover bản nháp Directions từ conversation (chưa xác nhận).',
+  ).then((r) => (r && onRefresh ? onRefresh({ keepMsg: true }) : r));
 
   return (
     <div className="card stack" data-ms="orientation-step" data-fnd="step1" data-orient-phase={phase}>
       <div className="row between">
         <b>Bước 1 · Master Strategy — 5 Directions × 5 Ideas</b>
-        <span className="pill">{confirmed ? `Đã xác nhận · v${status.strategy_init.confirmed_version}` : (busy ? 'Đang Generate…' : (dirs.length ? 'Chờ xác nhận' : 'Chưa Generate'))}</span>
+        <span className="pill">{confirmed ? `Đã xác nhận · v${status.strategy_init.confirmed_version}` : (busy || orientLive ? 'Đang Generate…' : (dirs.length ? 'Chờ xác nhận' : 'Chưa Generate'))}</span>
       </div>
       <div className="muted small">
         Agent đề xuất 5 hướng × 5 Content Ideas + Skill Nodes từ Official Site Context, Industry Context và Skill Catalog.
@@ -89,27 +140,62 @@ export function OrientationStep({
           {onGo && <button className="primary" style={{ marginLeft: 8 }} onClick={() => onGo('industry')}>Mở Industry Context</button>}
         </div>
       )}
-      {busy && (
-        <div className="banner small" data-orient="progress">Đang chạy Step 1 — giữ menu / website; có thể chuyển sang website khác rồi quay lại để xem kết quả đã lưu.</div>
+      {(busy || orientLive || phaseMsg) && (
+        <div className="banner small" data-orient="progress">
+          <div><b>{PHASE_LABEL[phaseKey] || phaseMsg || 'Đang chạy Step 1'}</b>{phaseMsg && phaseMsg !== PHASE_LABEL[phaseKey] ? ` — ${phaseMsg}` : ''}</div>
+          <div className="muted small">Giữ website này; chuyển menu rồi quay lại vẫn giữ tiến trình / lỗi đã lưu.</div>
+          {activity.length > 0 && (
+            <details className="small">
+              <summary>Tiến trình ({activity.length})</summary>
+              <ul>{activity.map((a, i) => <li key={`${a.at}-${i}`}>{a.message || a.phase}</li>)}</ul>
+            </details>
+          )}
+        </div>
+      )}
+      {errText && (
+        <div className="banner warn small stack" data-orient="error">
+          <div><b>Generate thất bại</b> — {errText}</div>
+          <div className="row wrap">
+            <button
+              className="primary"
+              disabled={busy || orientLive || !provider || confirmed || !canStart}
+              onClick={() => { if (onLocalError) onLocalError(null); return runGenerate({}, 'Đã Generate 5 Direction.'); }}
+              data-act="retry-orientations"
+            >
+              Retry Generate
+            </button>
+            {(orientRunner && (orientRunner.pendingPersist || orientRunner.lastConversationId || orientRunner.conversationId)) && (
+              <button disabled={busy || orientLive || !provider} onClick={() => { if (onLocalError) onLocalError(null); return runRecover(); }} data-act="recover-orientations">
+                Recover từ conversation
+              </button>
+            )}
+          </div>
+        </div>
       )}
       <div className="row wrap">
         <button
           className="primary"
-          disabled={busy || !provider || confirmed || !canStart}
-          onClick={() => act(() => unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage, provider })), 'Đã Generate 5 Direction.').then(onRefresh)}
+          disabled={busy || orientLive || !provider || confirmed || !canStart}
+          onClick={() => { if (onLocalError) onLocalError(null); return runGenerate({}, 'Đã Generate 5 Direction.'); }}
           data-act="gen-orientations"
         >
           {dirs.length ? 'Generate lại 5 hướng' : 'Generate 5 hướng ban đầu'}
         </button>
-        <button disabled={busy || confirmed || !dirs.length} onClick={() => act(() => unwrap(api.foundation.orientationSave(siteId, draftPayload())), 'Đã lưu bản nháp định hướng.').then(onRefresh)} data-act="save-orientations">Lưu chỉnh sửa</button>
+        <button
+          disabled={busy || orientLive || confirmed || !dirs.length}
+          onClick={() => act(() => unwrap(api.foundation.orientationSave(siteId, draftPayload())), 'Đã lưu bản nháp định hướng.').then((r) => r && onRefresh && onRefresh({ keepMsg: true }))}
+          data-act="save-orientations"
+        >
+          Lưu chỉnh sửa
+        </button>
         <button
           className="primary"
-          disabled={busy || confirmed || !dirs.some((d) => d.selected !== false && d.name.trim())}
+          disabled={busy || orientLive || confirmed || !dirs.some((d) => d.selected !== false && d.name.trim())}
           onClick={() => act(
             () => unwrap(api.foundation.orientationConfirm(siteId, draftPayload())),
             'Đã xác nhận Master Strategy — Keyword Foundation (Step 2) đã mở khóa.',
           ).then(async (r) => {
-            if (onRefresh) await onRefresh();
+            if (r && onRefresh) await onRefresh({ keepMsg: true });
             if (r && onConfirmed) onConfirmed(r);
             return r;
           })}
@@ -117,13 +203,20 @@ export function OrientationStep({
         >
           {confirmLabel}
         </button>
-        <button disabled={busy || confirmed} onClick={() => setDirs((list) => [...list, emptyOrientation()])}>+ Thêm hướng thủ công</button>
-        <button disabled={busy || confirmed || !provider} onClick={() => act(async () => {
-          const r = await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage, provider, extra: true }));
-          const more = (r.directions || []).slice(0, 1).map((x) => ({ ...x, selected: true }));
-          setDirs((list) => [...list, ...more]);
-          return r;
-        }, 'Đã thêm hướng mới.').then(onRefresh)} data-act="gen-extra-orientation">Gen hướng mới</button>
+        <button disabled={busy || orientLive || confirmed} onClick={() => setDirs((list) => [...list, emptyOrientation()])}>+ Thêm hướng thủ công</button>
+        <button
+          disabled={busy || orientLive || confirmed || !provider}
+          onClick={() => runGenerate({ extra: true }, 'Đã thêm hướng mới.').then(async (r) => {
+            if (r && r.directions) {
+              const more = (r.directions || []).slice(0, 1).map((x) => ({ ...x, selected: true }));
+              setDirs((list) => [...list, ...more]);
+            }
+            return r;
+          })}
+          data-act="gen-extra-orientation"
+        >
+          Gen hướng mới
+        </button>
       </div>
       {confirmed && (
         <div className="banner ok small stack">
@@ -142,11 +235,16 @@ export function OrientationStep({
             <div className="row between">
               <label className="row small"><input type="checkbox" checked={d.selected !== false} disabled={confirmed} onChange={(e) => setDir(i, { selected: e.target.checked })} /> Chọn hướng</label>
               <div className="row">
-                <button disabled={confirmed || busy || !provider} onClick={() => act(async () => {
-                  const r = await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage, provider, replaceIndex: i, current: dirs }));
-                  if (r.directions && r.directions[0]) setDir(i, { ...r.directions[0], selected: d.selected !== false });
-                  return r;
-                }, 'Đã Gen lại hướng.').then(onRefresh)} data-act={`regen-orientation-${i}`}>Gen lại hướng</button>
+                <button
+                  disabled={confirmed || busy || orientLive || !provider}
+                  onClick={() => runGenerate({ replaceIndex: i, current: dirs }, 'Đã Gen lại hướng.').then((r) => {
+                    if (r && r.directions && r.directions[0]) setDir(i, { ...r.directions[0], selected: d.selected !== false });
+                    return r;
+                  })}
+                  data-act={`regen-orientation-${i}`}
+                >
+                  Gen lại hướng
+                </button>
                 <button disabled={confirmed} onClick={() => setOpen((o) => ({ ...o, [i]: !o[i] }))}>{open[i] ? 'Thu gọn Ideas' : 'Xem 5 Ideas'}</button>
               </div>
             </div>
@@ -173,7 +271,7 @@ export function OrientationStep({
             )}
           </div>
         ))}
-        {!dirs.length && <div className="muted">Chưa có Direction — bấm Generate 5 hướng ban đầu.</div>}
+        {!dirs.length && !errText && <div className="muted">Chưa có Direction — bấm Generate 5 hướng ban đầu.</div>}
       </div>
       {radarAxes.length >= 3 && (
         <div className="card stack small" data-ms="strategy-scope-radar">

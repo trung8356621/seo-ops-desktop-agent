@@ -212,7 +212,7 @@ function deriveLifecycle({ loading, fndStatus, runner, active, draft }) {
   return 'empty';
 }
 
-export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel, onGo, onLifecycleChanged }) {
+export function MasterStrategyView({ siteId, dataLanguage, provider, providers = [], siteLabel, onGo, onLifecycleChanged }) {
   const [data, setData] = useState(null);
   const [siteContext, setSiteContext] = useState(null);
   const [fndStatus, setFndStatus] = useState(null);
@@ -223,13 +223,18 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel, 
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const [editDraft, setEditDraft] = useState(false);
+  const [orientError, setOrientError] = useState(null);
   const loadGen = useRef(0);
   const reloadTimer = useRef(null);
+  const providerKind = (() => {
+    const p = (providers || []).find((x) => x.id === provider);
+    return (p && (p.kind || p.providerKind)) || 'acp';
+  })();
 
-  const load = useCallback(async ({ soft = false } = {}) => {
+  const load = useCallback(async ({ soft = false, keepMsg = false } = {}) => {
     const gen = ++loadGen.current;
     if (!soft) setLoading(true);
-    setMsg(null);
+    if (!soft && !keepMsg) setMsg(null);
     const [d, ov, st, rn, mx] = await Promise.all([
       unwrap(api.foundation.strategy(siteId)),
       unwrap(api.foundation.overview(siteId)).catch(() => null),
@@ -249,22 +254,48 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel, 
 
   useEffect(() => {
     loadGen.current += 1;
-    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false); setBusy(false); setMsg(null);
-    load().catch((e) => { setMsg(e.message); setLoading(false); });
+    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null);
+    load().then(() => unwrap(api.foundation.hydrateOrientations({ siteId, dataLanguage, provider })).catch(() => null))
+      .then((hyd) => {
+        if (hyd && hyd.runner) setRunner(hyd.runner);
+        if (hyd && hyd.recoverError) {
+          setOrientError(hyd.recoverError);
+          setMsg(hyd.recoverError);
+        }
+        if (hyd && hyd.recovered) return load({ soft: true, keepMsg: true });
+        return null;
+      })
+      .catch((e) => { setMsg(e.message); setLoading(false); });
     return () => clearTimeout(reloadTimer.current);
-  }, [siteId, load]);
+  }, [siteId, load, dataLanguage, provider]);
 
   useEffect(() => api.onEvent((ev) => {
     if (ev.type === 'foundation.progress' && ev.siteId === siteId) {
-      setRunner((cur) => ({ ...(cur || {}), ...ev.checkpoint, live: ev.checkpoint.status === 'running' }));
+      setRunner((cur) => ({ ...(cur || {}), ...ev.checkpoint, live: ev.checkpoint.status === 'running' || !!ev.checkpoint.live }));
+      if (ev.checkpoint && (ev.checkpoint.error || ev.checkpoint.parseError)) {
+        setOrientError(ev.checkpoint.error || ev.checkpoint.parseError);
+        setMsg(ev.checkpoint.error || ev.checkpoint.parseError);
+      }
       clearTimeout(reloadTimer.current);
-      reloadTimer.current = setTimeout(() => load({ soft: true }).catch(() => {}), 800);
+      reloadTimer.current = setTimeout(() => load({ soft: true, keepMsg: true }).catch(() => {}), 800);
     }
   }), [siteId, load]);
 
   const act = async (fn, ok) => {
     setBusy(true); setMsg(null);
-    try { const r = await fn(); await load({ soft: true }); if (ok) setMsg(typeof ok === 'function' ? ok(r) : ok); return r; } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
+    try {
+      const r = await fn();
+      await load({ soft: true, keepMsg: true });
+      if (ok) setMsg(typeof ok === 'function' ? ok(r) : ok);
+      setOrientError(null);
+      return r;
+    } catch (e) {
+      setMsg(e.message);
+      setOrientError(e.message);
+      return null;
+    } finally {
+      setBusy(false);
+    }
   };
 
   const { active, draft, history } = data || {};
@@ -309,10 +340,14 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel, 
               siteId={siteId}
               dataLanguage={dataLanguage}
               provider={provider}
+              providerKind={providerKind}
               status={fndStatus}
               busy={busy}
               act={act}
-              onRefresh={() => load({ soft: true })}
+              runner={runner}
+              localError={orientError}
+              onLocalError={setOrientError}
+              onRefresh={(opts) => load({ soft: true, keepMsg: !!(opts && opts.keepMsg) })}
               onGo={onGo}
               onConfirmed={() => { if (onLifecycleChanged) onLifecycleChanged(); }}
               confirmLabel="Xác nhận Master Strategy"

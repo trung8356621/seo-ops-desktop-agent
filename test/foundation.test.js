@@ -5,10 +5,22 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const REF = require('../src/main/core/plans/references');
-const { Foundation, similarity } = require('../src/main/adapters/seo-ops/foundation');
+const {
+  Foundation, similarity, parseOrientationResult, diagnoseOrientationOutput,
+  ORIENTATION_INPUT_FILE, ACP_INLINE_PROMPT_SOFT_LIMIT,
+} = require('../src/main/adapters/seo-ops/foundation');
 const { JsonStore } = require('../src/main/core/store/json-store');
 const { SessionService } = require('../src/main/session-service');
 const { ConversationStore } = require('../src/main/store/conversation-store');
+
+function memStore() {
+  const m = new Map();
+  return {
+    load: (k) => (m.has(k) ? m.get(k) : null),
+    save: (k, v) => { m.set(k, v); },
+    ids: () => [...m.keys()],
+  };
+}
 
 // ---- WP9: $ reference tags ------------------------------------------------------------------------------
 test('WP9: $ tags resolve, legacy § stays compatible, prices never trigger', () => {
@@ -196,13 +208,139 @@ test('V0.6 two-stage: proposeOrientations requires 5×5 and saves draft', async 
     name: `Hướng ${i + 1}`, goal: 'g', objective: 'Traffic', audience: 'a', content_scope: 's', reason: 'r',
     content_ideas: Array.from({ length: 5 }, (_, j) => `Idea ${i + 1}.${j + 1}`),
   }));
+  const store = memStore();
   const runTask = async () => ({ conversationId: 'c-o', text: `\`\`\`manager-task\n${JSON.stringify({ directions: dirs })}\n\`\`\`` });
-  const f = new Foundation({ call: be.call, runTask, store: () => ({ load: () => null, save: () => {}, ids: () => [] }) });
-  const r = await f.proposeOrientations({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  const f = new Foundation({ call: be.call, runTask, store: () => store });
+  const r = await f.proposeOrientations({ siteId: 5, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' });
   assert.equal(r.directions.length, 5);
   assert.ok(r.directions.every((d) => d.content_ideas.length === 5));
   assert.equal(be.state.orientationDraft.directions.length, 5);
   assert.equal(be.state.orientationConfirmed, false);
+  assert.equal(f.orientationRunnerState(5).phase, 'review');
+  assert.equal(be.state.orientationConfirmed, false, 'never auto-confirm');
+});
+
+test('Orientation: raw JSON + empty diagnose + file-backed ACP prompt', async () => {
+  assert.deepEqual(parseOrientationResult('{"directions":[{"name":"A"}]}').directions[0].name, 'A');
+  assert.equal(diagnoseOrientationOutput('').code, 'empty_assistant_text');
+  assert.equal(diagnoseOrientationOutput('<truncated 200000 bytes>').code, 'prompt_truncated');
+
+  const be = fakeBackend({ orientationConfirmed: false });
+  // Inflate Industry Context so inline prompt exceeds ACP soft limit.
+  const bigCore = { groups: Array.from({ length: 400 }, (_, i) => ({ id: `g${i}`, name: `Nhóm ${i}`, body: 'x'.repeat(400) })) };
+  const origCall = be.call;
+  be.call = async (wf, action, method, data) => {
+    if (action === 'overview') {
+      const ov = await origCall(wf, action, method, data);
+      ov.site_context = {
+        ...(ov.site_context || {}),
+        industry_context: { core: bigCore, discovery: { items: [] }, breakout: { items: [] }, match: { items: [] } },
+        skill_catalog: {
+          active: {
+            catalog_revision: 1,
+            nodes: Array.from({ length: 20 }, (_, i) => ({ id: `n${i}`, name: `Node ${i}`, topics: [] })),
+          },
+        },
+      };
+      return ov;
+    }
+    return origCall(wf, action, method, data);
+  };
+  const dirs = Array.from({ length: 5 }, (_, i) => ({
+    name: `Hướng ${i + 1}`, goal: 'g', objective: 'Traffic', audience: 'a', content_scope: 's', reason: 'r',
+    content_ideas: Array.from({ length: 5 }, (_, j) => `Idea ${i + 1}.${j + 1}`),
+  }));
+  let captured = null;
+  const store = memStore();
+  const f = new Foundation({
+    call: be.call,
+    runTask: async (req) => {
+      captured = req;
+      return { conversationId: 'c-fb', text: JSON.stringify({ directions: dirs }) };
+    },
+    store: () => store,
+  });
+  const r = await f.proposeOrientations({ siteId: 5, dataLanguage: 'vi', provider: 'google-antigravity', providerKind: 'acp' });
+  assert.equal(r.directions.length, 5);
+  assert.equal(r.fileBacked, true);
+  assert.ok(captured.workspaceFiles && captured.workspaceFiles[0].path === ORIENTATION_INPUT_FILE);
+  assert.ok(Buffer.byteLength(captured.prompt, 'utf8') < ACP_INLINE_PROMPT_SOFT_LIMIT);
+  assert.match(captured.prompt, /orientation_payload_file/);
+  assert.ok(Buffer.byteLength(captured.workspaceFiles[0].content, 'utf8') > ACP_INLINE_PROMPT_SOFT_LIMIT);
+});
+
+test('Orientation: empty assistant persists error + recover valid conversation to draft (no confirm)', async () => {
+  const be = fakeBackend({ orientationConfirmed: false });
+  const store = memStore();
+  const fEmpty = new Foundation({
+    call: be.call,
+    runTask: async () => ({ conversationId: 'c-empty', text: '' }),
+    store: () => store,
+  });
+  await assert.rejects(
+    fEmpty.proposeOrientations({ siteId: 2, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' }),
+    (e) => e.kind === 'unsupported' && /rỗng|empty|truncate/i.test(e.message),
+  );
+  const cp = fEmpty.orientationRunnerState(2);
+  assert.equal(cp.phase, 'parse_error');
+  assert.equal(cp.parseErrorCode, 'empty_assistant_text');
+  assert.equal(cp.pendingPersist, true);
+  assert.equal(be.state.orientationDraft, null);
+
+  const dirs = Array.from({ length: 5 }, (_, i) => ({
+    name: `Recover ${i + 1}`, goal: 'g', objective: 'Traffic', audience: 'a', content_scope: 's', reason: 'r',
+    content_ideas: Array.from({ length: 5 }, (_, j) => `R${i + 1}.${j + 1}`),
+  }));
+  const conv = {
+    id: 'c-ok',
+    provider: 'mock',
+    task: { kind: 'foundation.orientations' },
+    messages: [
+      { role: 'user', text: '…' },
+      { role: 'assistant', text: `\`\`\`manager-task\n${JSON.stringify({ directions: dirs })}\n\`\`\`` },
+    ],
+  };
+  const fRec = new Foundation({
+    call: be.call,
+    runTask: async () => ({ conversationId: 'x', text: '' }),
+    store: () => store,
+    getConversation: ({ conversationId }) => (conversationId === 'c-ok' ? conv : null),
+    listConversations: () => [conv],
+  });
+  store.save('orient-site-2', { ...cp, lastConversationId: 'c-ok', conversationId: 'c-ok' });
+  const recovered = await fRec.recoverOrientationFromConversation({
+    siteId: 2, dataLanguage: 'vi', provider: 'mock', conversationId: 'c-ok', want: 5,
+  });
+  assert.equal(recovered.recovered, true);
+  assert.equal(recovered.directions.length, 5);
+  assert.equal(be.state.orientationDraft.directions.length, 5);
+  assert.equal(be.state.orientationConfirmed, false, 'recover must not auto-confirm');
+  assert.equal(fRec.orientationRunnerState(2).phase, 'review');
+});
+
+test('Orientation: duplicate Generate suppressed while busy', async () => {
+  const be = fakeBackend({ orientationConfirmed: false });
+  const store = memStore();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const dirs = Array.from({ length: 5 }, (_, i) => ({
+    name: `H${i}`, goal: 'g', objective: 'Traffic', audience: 'a', content_scope: 's', reason: 'r',
+    content_ideas: ['1', '2', '3', '4', '5'],
+  }));
+  const f = new Foundation({
+    call: be.call,
+    runTask: async () => { await gate; return { conversationId: 'c', text: JSON.stringify({ directions: dirs }) }; },
+    store: () => store,
+  });
+  const p1 = f.proposeOrientations({ siteId: 7, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' });
+  await new Promise((r) => setTimeout(r, 10));
+  await assert.rejects(
+    f.proposeOrientations({ siteId: 7, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' }),
+    (e) => e.kind === 'busy',
+  );
+  release();
+  const r = await p1;
+  assert.equal(r.directions.length, 5);
 });
 
 test('RC2/two-stage: classify prompt carries site_context, strategy revision, Directions with ideas', async () => {

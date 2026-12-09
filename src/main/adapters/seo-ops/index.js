@@ -99,9 +99,11 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
     createPlanning({ skills, runTask }) { return new ContentPlanning({ adapter, skills, runTask }); },
 
     /** V0.6 Keyword Foundation + Master Strategy (workflow foundation): survey runner, strategy, growth gate. */
-    createFoundation({ call, runTask, store }) { return new Foundation({ call, runTask, store }); },
-    createIndustry({ call, runTask, emit, store, getConversation }) {
-      return new Industry({ call, runTask, emit, store, getConversation });
+    createFoundation({ call, runTask, store, emit, getConversation, listConversations }) {
+      return new Foundation({ call, runTask, store, emit, getConversation, listConversations });
+    },
+    createIndustry({ call, runTask, emit, store, getConversation, listConversations }) {
+      return new Industry({ call, runTask, emit, store, getConversation, listConversations });
     },
 
     /**
