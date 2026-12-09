@@ -89,7 +89,7 @@ function BranchExplorer({ type, ctx, matchResearch }) {
 }
 
 function BranchStepBody({
-  type, workspace, matchResearch, workspaceMeta, busy, hydrating, pendingAction, actionError,
+  type, workspace, matchResearch, workspaceMeta, busy, hydrating, pendingAction, actionError, actionErrorScope,
   runnerLive, provider, coreActive,
   activeBranch, phase, phaseMsg, activity, elapsed,
   managerNotes, setManagerNotes,
@@ -103,13 +103,17 @@ function BranchStepBody({
   const stepMeta = WIZARD_STEPS.find((s) => s.id === type);
   const skeleton = showStepSkeleton({
     mode,
-    hydrating,
+    hydrating: hydrating && !workspace,
     pendingAction,
-    runnerLive,
+    runnerLive: runnerLive && (mode === 'running' || activeBranch === type),
     hasWorkspace: !!workspace,
   });
   const activateKey = `activate-${type}`;
   const generateKey = type === 'core' ? 'generate-core' : 'generate-aux';
+  const branchExec = runnerLive && (mode === 'running' || activeBranch === type);
+  const showBranchError = actionError && isScopedActionError(actionErrorScope || pendingAction, [
+    activateKey, generateKey, `regen-${type}`, `generate-${type}`,
+  ]);
 
   const meta = {
     key: workspaceMeta?.key,
@@ -147,22 +151,22 @@ function BranchStepBody({
       </div>
 
       <ExecutionStrip
-        runnerLive={runnerLive && (mode === 'running' || activeBranch === type)}
-        phase={phase}
-        phaseMsg={phaseMsg}
-        activity={activity}
-        elapsed={elapsed}
+        runnerLive={branchExec}
+        phase={branchExec ? phase : null}
+        phaseMsg={branchExec ? phaseMsg : null}
+        activity={branchExec ? activity : []}
+        elapsed={branchExec ? elapsed : null}
         onCancel={onCancel}
         busy={busy}
       />
 
-      {actionError && (pendingAction == null || String(pendingAction).includes(type) || mode === 'review' || mode === 'active') && (
+      {showBranchError && (
         <div className="banner error small" data-wiz-action-error={type}>{actionError}</div>
       )}
 
       {skeleton && mode !== 'review' && mode !== 'active' && (
         <div className="card skeleton" data-wiz-skeleton={type}>
-          Đang tải kết quả bước này… Giữ nguyên giao diện — không mất tiến trình.
+          Đang tải Industry Context… Giữ dữ liệu đã có — không khóa các bước khác.
         </div>
       )}
 
@@ -261,15 +265,23 @@ function BranchStepBody({
   );
 }
 
+function isScopedActionError(scope, prefixes) {
+  if (!scope) return false;
+  const s = String(scope);
+  return prefixes.some((p) => s === p || s.startsWith(p));
+}
+
 function GroupStep({
   overview, proposal, pendingInit, workspace, displayName,
-  busy, pendingAction, actionError, runnerLive, provider, phase, phaseMsg, activity, elapsed,
-  onAutoGroup, onConfirmProposal, onContinue, onCancel,
+  busy, pendingAction, actionError, actionErrorScope, runnerLive, provider, phase, phaseMsg, activity, elapsed,
+  onAutoGroup, onConfirmProposal, onContinue, onCancel, runner = null,
 }) {
   const step = WIZARD_STEPS[0];
   const confirmed = proposal?.status === 'confirmed' || !!workspace?.key || !!pendingInit?.key;
   const draft = proposal?.status === 'draft';
   const members = memberSitesFromWorkspace(workspace, overview, pendingInit);
+  const groupExec = runnerLive && /auto_group|auto-group/i.test(String(runner?.kind || pendingAction || ''));
+  const showGroupError = actionError && isScopedActionError(actionErrorScope || pendingAction, ['auto-group', 'confirm-group']);
 
   return (
     <div className="stack" data-wiz-branch="group">
@@ -279,16 +291,16 @@ function GroupStep({
       </div>
 
       <ExecutionStrip
-        runnerLive={runnerLive && (phase === 'preparing' || phase === 'running' || phase === 'saving')}
-        phase={phase}
-        phaseMsg={phaseMsg}
-        activity={activity}
-        elapsed={elapsed}
+        runnerLive={groupExec}
+        phase={groupExec ? phase : null}
+        phaseMsg={groupExec ? phaseMsg : null}
+        activity={groupExec ? activity : []}
+        elapsed={groupExec ? elapsed : null}
         onCancel={onCancel}
         busy={busy}
       />
 
-      {actionError && <div className="banner error small" data-wiz-action-error="group">{actionError}</div>}
+      {showGroupError && <div className="banner error small" data-wiz-action-error="group">{actionError}</div>}
 
       {!confirmed && !draft && (
         <div className="card stack">
@@ -363,7 +375,7 @@ function GroupStep({
 
 function DoneStep({
   workspace, overview, pendingInit, displayName, siteId, siteLabel, siteStep0,
-  busy, pendingAction, actionError, runnerLive, completeness, provider,
+  busy, pendingAction, actionError, actionErrorScope, runnerLive, completeness, provider,
   phase, phaseMsg, activity, elapsed, onCancel,
   onConfirmSite, onConfirmIndustrySetup, onGo, onManage,
   onGenerateSemanticCatalog, onActivateCatalog, onRecoverPersist,
@@ -427,6 +439,15 @@ function DoneStep({
   if (busy && pendingAction === 'confirm-setup') setupBlockers.push('Đang xác nhận nhóm…');
   const canCompleteSetup = setupBlockers.length === 0;
   const industryOptions = Array.isArray(industries) ? industries : [];
+  const showDoneActionError = actionError && isScopedActionError(actionErrorScope || pendingAction, [
+    'semantic-catalog', 'activate-catalog', 'recover-catalog', 'confirm-site', 'confirm-setup',
+  ]);
+  const pendingCatalogPersist = !!(runner?.pendingPersist && (
+    runner?.pendingPersistType === 'skill_catalog'
+    || runner?.parseErrorCode
+    || phase === 'parse_error'
+  ));
+  const parseDetail = runner?.parseError || (phase === 'parse_error' ? phaseMsg : null);
 
   let catalogCta = null;
   if (catalogReady) {
@@ -460,8 +481,6 @@ function DoneStep({
       </div>
     );
   } else {
-    const pendingCatalogPersist = !!(runner?.pendingPersist && (runner?.pendingPersistType === 'skill_catalog' || phase === 'parse_error'));
-    const parseDetail = runner?.parseError || (phase === 'parse_error' ? phaseMsg : null);
     catalogCta = (
       <div className="stack small">
         <div className="banner warn small">
@@ -544,7 +563,7 @@ function DoneStep({
         </div>
       )}
       <ExecutionStrip
-        runnerLive={runnerLive || pendingAction === 'semantic-catalog'}
+        runnerLive={runnerLive || pendingAction === 'semantic-catalog' || pendingAction === 'recover-catalog'}
         phase={phase || (pendingAction === 'semantic-catalog' ? 'preparing' : null)}
         phaseMsg={phaseMsg}
         activity={activity}
@@ -552,7 +571,7 @@ function DoneStep({
         onCancel={onCancel}
         busy={busy}
       />
-      {actionError && (
+      {showDoneActionError && (
         <div className="banner error small" data-wiz-action-error="done">{actionError}</div>
       )}
       <div className={`banner ${knowledgeComplete ? 'ok' : 'warn'} small`}>
@@ -660,7 +679,7 @@ export function SetupWizard({
   stepId, setStepId, setModeManage,
   overview, proposal, pendingInit, workspace, workspaceMeta,
   displayName, siteId, siteLabel, siteStep0, completeness,
-  busy, hydrating, pendingAction, actionError, runnerLive, provider, coreActive, activeBranch,
+  busy, hydrating, pendingAction, actionError, actionErrorScope, runnerLive, provider, coreActive, activeBranch,
   phase, phaseMsg, activity, elapsed, managerNotes, setManagerNotes, copyMsg,
   industries = [], workspaceKey = '', onSelectIndustry,
   onAutoGroup, onConfirmProposal, onGenerate, onActivateNext, onRegenerate,
@@ -682,7 +701,9 @@ export function SetupWizard({
       <div className="row">
         <h2>Thiết lập Industry Context</h2>
         <span className="muted">Bước khởi tạo ngành — trước Master Strategy</span>
-        <button disabled={busy} onClick={onRefresh}>Làm mới</button>
+        <button type="button" disabled={!!pendingAction} onClick={onRefresh}>
+          {hydrating ? 'Đang tải…' : 'Làm mới'}
+        </button>
       </div>
 
       <WizardStepper
@@ -709,7 +730,9 @@ export function SetupWizard({
           busy={busy}
           pendingAction={pendingAction}
           actionError={actionError}
+          actionErrorScope={actionErrorScope}
           runnerLive={runnerLive}
+          runner={runner}
           provider={provider}
           phase={phase}
           phaseMsg={phaseMsg}
@@ -732,6 +755,7 @@ export function SetupWizard({
           hydrating={hydrating}
           pendingAction={pendingAction}
           actionError={actionError}
+          actionErrorScope={actionErrorScope}
           runnerLive={runnerLive}
           provider={provider}
           coreActive={coreActive}
@@ -765,6 +789,7 @@ export function SetupWizard({
           busy={busy}
           pendingAction={pendingAction}
           actionError={actionError}
+          actionErrorScope={actionErrorScope}
           runnerLive={runnerLive}
           completeness={completeness}
           provider={provider}

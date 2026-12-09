@@ -301,6 +301,9 @@ class Industry {
       error: null,
       conversationId: null,
       pendingPersist: false,
+      recoverExhausted: false,
+      parseError: null,
+      parseErrorCode: null,
       live: true,
     });
     try {
@@ -826,6 +829,7 @@ class Industry {
 
   async recoverPersistFromConversation({
     conversationId = null, type = 'core', key = null, name = null, provider = null, dataLanguage = 'all',
+    silent = false,
   } = {}) {
     if (this._initBusy || this._live) throw tagged('busy', 'Industry pipeline đang chạy — không recover trùng.');
     if (!this.getConversation) throw tagged('unsupported', 'Conversation reader chưa sẵn sàng.');
@@ -848,18 +852,21 @@ class Industry {
       startedAt: new Date().toISOString(),
       error: null,
       revisionId: null,
+      recoverExhausted: false,
     });
     try {
       const lookingFor = (type === 'skill_catalog' || cp.pendingPersistType === 'skill_catalog')
         ? 'Skill Map'
         : 'Gen Core';
-      this.progress('receiving_output', {
-        message: `Đang tìm conversation ${lookingFor} (siteId=0) — không gọi lại Provider…`,
-        key: industryKey,
-        name: industryName,
-        branch: type,
-        provider: prov,
-      });
+      if (!silent) {
+        this.progress('receiving_output', {
+          message: `Đang tìm conversation ${lookingFor} (siteId=0) — không gọi lại Provider…`,
+          key: industryKey,
+          name: industryName,
+          branch: type,
+          provider: prov,
+        });
+      }
       const found = this.findRecoverConversation({ conversationId, provider: prov, dataLanguage });
       if (!found || !found.conv) {
         throw tagged('unsupported', `Không tìm thấy conversation ${lookingFor} (id=${conversationId || cp.lastConversationId || 'auto'}, langs tried).`);
@@ -867,13 +874,15 @@ class Industry {
       const convId = found.conversationId;
       const conv = found.conv;
       this.saveCheckpoint({ conversationId: convId, lastConversationId: convId, dataLanguage: found.dataLanguage });
-      this.progress('receiving_output', {
-        message: `Đã đọc conversation ${String(convId).slice(0, 8)}… (${found.dataLanguage})`,
-        conversationId: convId,
-        key: industryKey,
-        name: industryName,
-        branch: type,
-      });
+      if (!silent) {
+        this.progress('receiving_output', {
+          message: `Đã đọc conversation ${String(convId).slice(0, 8)}… (${found.dataLanguage})`,
+          conversationId: convId,
+          key: industryKey,
+          name: industryName,
+          branch: type,
+        });
+      }
       const assistant = [...(conv.messages || [])].reverse().find((m) => m && m.role === 'assistant');
       if (!assistant) throw tagged('unsupported', 'Conversation chưa có assistant message.');
       const assistantText = String(assistant.text || '');
@@ -953,13 +962,29 @@ class Industry {
       });
       return { ...saved, recovered: true, conversationId: convId, output_chars: assistantText.length };
     } catch (err) {
-      this.progress('error', {
-        message: err.message || String(err),
-        kind: err.kind || 'provider_error',
-        error: err.message,
-        key: industryKey,
-        name: industryName,
-      });
+      if (!silent) {
+        this.progress('error', {
+          message: err.message || String(err),
+          kind: err.kind || 'provider_error',
+          error: err.message,
+          key: industryKey,
+          name: industryName,
+        });
+      } else {
+        this.saveCheckpoint({
+          status: 'interrupted',
+          phase: 'parse_error',
+          live: false,
+          startedAt: null,
+          parseError: err.message || String(err),
+          parseErrorCode: err.parseErrorCode || null,
+          recoverExhausted: true,
+          pendingPersist: true,
+          pendingPersistType: type === 'skill_catalog' || cp.pendingPersistType === 'skill_catalog'
+            ? 'skill_catalog'
+            : (cp.pendingPersistType || type || 'core'),
+        });
+      }
       throw err;
     } finally {
       this._live = false;
@@ -974,6 +999,7 @@ class Industry {
     const industryKey = key || cp.key || null;
     const industryName = name || cp.name || industryKey;
     const prov = provider || cp.provider || null;
+    let workspaceSnapshot = null;
 
     const tryRecover = async (conversationId, type = 'core') => {
       const recovered = await this.recoverPersistFromConversation({
@@ -983,15 +1009,28 @@ class Industry {
         name: industryName,
         provider: prov,
         dataLanguage: dataLanguage || cp.dataLanguage || 'all',
+        silent: true,
       });
       return { runner: this.runnerState(), recovered };
+    };
+
+    const finishRecoverFail = (err, conversationId = null) => {
+      if (workspaceSnapshot) {
+        try { this.reconcileRunnerWithWorkspace(workspaceSnapshot); } catch (_) { /* keep */ }
+      }
+      return {
+        runner: this.runnerState(),
+        recoverError: err && err.message ? err.message : String(err || 'recover failed'),
+        recoverExhausted: true,
+        conversationId,
+      };
     };
 
     // Soft-reconcile with workspace when 4 branches already Active (no wipe).
     if (industryKey && !this._live && !this._initBusy) {
       try {
-        const ws = await this.workspace(industryKey);
-        state = this.reconcileRunnerWithWorkspace(ws);
+        workspaceSnapshot = await this.workspace(industryKey);
+        state = this.reconcileRunnerWithWorkspace(workspaceSnapshot);
       } catch (_) {
         /* keep normalized runner */
       }
@@ -1003,6 +1042,14 @@ class Industry {
 
     const latest = this.checkpoint() || cp;
 
+    // Empty Skill Catalog output already diagnosed — do not auto-recover every menu open.
+    if (latest.recoverExhausted
+      || latest.parseErrorCode === 'empty_assistant_text'
+      || (latest.pendingPersistType === 'skill_catalog' && latest.parseErrorCode === 'prompt_truncated')) {
+      if (workspaceSnapshot) state = this.reconcileRunnerWithWorkspace(workspaceSnapshot);
+      return { runner: this.runnerState(), recoverSkipped: true };
+    }
+
     // Explicit pending persist only — skill_catalog recover OK; opportunistic Gen-core blocked during aux review.
     if (latest.pendingPersist && (latest.lastConversationId || latest.conversationId)) {
       const persistType = latest.pendingPersistType || 'core';
@@ -1010,7 +1057,7 @@ class Industry {
         try {
           return await tryRecover(latest.lastConversationId || latest.conversationId, persistType);
         } catch (err) {
-          return { runner: this.runnerState(), recoverError: err.message };
+          return finishRecoverFail(err, latest.lastConversationId || latest.conversationId);
         }
       }
     }
@@ -1020,7 +1067,7 @@ class Industry {
       try {
         return await tryRecover(latest.lastConversationId || latest.conversationId, latest.pendingPersistType || 'core');
       } catch (err) {
-        return { runner: this.runnerState(), recoverError: err.message };
+        return finishRecoverFail(err, latest.lastConversationId || latest.conversationId);
       }
     }
 
@@ -1043,7 +1090,7 @@ class Industry {
           });
           return await tryRecover(hit.id, 'core');
         } catch (err) {
-          return { runner: this.runnerState(), recoverError: err.message, conversationId: hit.id };
+          return finishRecoverFail(err, hit.id);
         }
       }
     }

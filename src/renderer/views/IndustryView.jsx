@@ -56,11 +56,24 @@ function elapsedLabel(startedAt) {
   return m > 0 ? `${m}m ${rem}s` : `${rem}s`;
 }
 
+const READ_TIMEOUT_MS = 45000;
+
+function withReadTimeout(promise, label, ms = READ_TIMEOUT_MS) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`${label} quá ${Math.round(ms / 1000)}s — bấm Làm mới / Thử lại.`)), ms);
+    }),
+  ]).finally(() => clearTimeout(timer));
+}
+
 export function IndustryView({ siteId, dataLanguage, provider, providers = [], siteLabel, resourceCount = 0, onGo, onLifecycleChanged }) {
-  const [busy, setBusy] = useState(false);
   const [hydrating, setHydrating] = useState(true);
   const [pendingAction, setPendingAction] = useState(null);
   const [actionError, setActionError] = useState(null);
+  const [actionErrorScope, setActionErrorScope] = useState(null);
+  const [workspaceLoadError, setWorkspaceLoadError] = useState(null);
   const [err, setErr] = useState(null);
   const [overview, setOverview] = useState(null);
   const [proposal, setProposal] = useState(null);
@@ -82,6 +95,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   const [tick, setTick] = useState(0);
   const [auxKickKey, setAuxKickKey] = useState(null);
   const refreshGen = useRef(0);
+  const hydrateGen = useRef(0);
   const workspaceRef = useRef(null);
   const pendingRef = useRef(null);
   workspaceRef.current = workspace;
@@ -92,8 +106,9 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   }, [providers, provider]);
 
   // Review/awaiting Manager ≠ live execution — do not lock Skill Catalog generate.
+  // Hydration/read must never share the mutation lock (Refresh stays usable).
   const runnerLive = isExecutionActive(runner);
-  const actionLocked = !!pendingAction || busy;
+  const actionLocked = !!pendingAction;
 
   const displayName = (pendingInit && pendingInit.name)
     || (workspace && workspace.name)
@@ -105,18 +120,27 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     const gate = beginAction(pendingRef.current, key);
     if (!gate.ok) {
       setActionError('Đang xử lý thao tác trước — không bấm trùng.');
+      setActionErrorScope(String(key || 'action'));
       return null;
     }
     pendingRef.current = gate.key;
     setPendingAction(gate.key);
     setActionError(null);
+    setActionErrorScope(null);
     setErr(null);
     try {
-      return await fn();
+      const out = await fn();
+      setActionError(null);
+      setActionErrorScope(null);
+      return out;
     } catch (e) {
       const msg = e.message || String(e);
       setActionError(msg);
-      setErr(msg);
+      setActionErrorScope(String(key || 'action'));
+      // Keep mutation errors scoped — Skill Catalog stays on Done; do not mirror into global banner.
+      if (!/skill\s*catalog|skill\s*map|recover/i.test(String(key || ''))) {
+        setErr(msg);
+      }
       throw e;
     } finally {
       pendingRef.current = null;
@@ -182,18 +206,17 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   }, [applyRunner, siteId]);
 
   const load = useCallback(async ({ initial = false } = {}) => {
+    const token = nextRefreshGeneration(hydrateGen.current);
+    hydrateGen.current = token;
     if (initial || !workspaceRef.current) setHydrating(true);
-    if (!workspaceRef.current) setBusy(true);
-    setErr(null);
-    const gen = nextRefreshGeneration(refreshGen.current);
-    refreshGen.current = gen;
+    setWorkspaceLoadError(null);
     try {
-      const [ov, gp, run] = await Promise.all([
+      const [ov, gp, run] = await withReadTimeout(Promise.all([
         unwrap(api.industry.overview()),
         unwrap(api.industry.groupProposal()).catch(() => ({ latest: null })),
         unwrap(api.industry.runner()).catch(() => null),
-      ]);
-      if (isStaleGeneration(gen, refreshGen.current)) return;
+      ]), 'Tải Industry overview');
+      if (token !== hydrateGen.current) return;
       setOverview(ov);
       const latest = gp && gp.latest ? gp.latest : null;
       setProposal(latest);
@@ -216,8 +239,8 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         setWorkspaceKey(keyForHydrate);
       }
       if (siteId) {
-        const st = await unwrap(api.industry.siteStatus(siteId));
-        if (isStaleGeneration(gen, refreshGen.current)) return;
+        const st = await withReadTimeout(unwrap(api.industry.siteStatus(siteId)), 'Tải site status');
+        if (token !== hydrateGen.current) return;
         setSiteStep0(st);
         if (st.industry_context_key) {
           setWorkspaceKey(st.industry_context_key);
@@ -250,26 +273,33 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         } : null);
       }
 
-      const hydrated = await unwrap(api.industry.hydrate({
-        provider,
-        dataLanguage: dataLanguage || 'all',
-        key: keyForHydrate || undefined,
-        name: nameForHydrate || undefined,
-      })).catch(() => null);
-      if (isStaleGeneration(gen, refreshGen.current)) return;
+      const hydrated = await withReadTimeout(
+        unwrap(api.industry.hydrate({
+          provider,
+          dataLanguage: dataLanguage || 'all',
+          key: keyForHydrate || undefined,
+          name: nameForHydrate || undefined,
+        })).catch(() => null),
+        'Hydrate Industry runner',
+      );
+      if (token !== hydrateGen.current) return;
       if (hydrated && hydrated.runner) applyRunner(hydrated.runner);
       let ws = workspaceRef.current;
       if (hydrated && hydrated.recovered && hydrated.recovered.key) {
         setWorkspaceKey(hydrated.recovered.key);
         ws = await refreshWorkspace(hydrated.recovered.key, { soft: true });
       } else if (keyForHydrate) {
-        ws = await refreshWorkspace(keyForHydrate, { soft: true }).catch(() => workspaceRef.current);
+        ws = await withReadTimeout(
+          refreshWorkspace(keyForHydrate, { soft: true }).catch(() => workspaceRef.current),
+          'Tải Industry workspace',
+        );
       }
+      if (token !== hydrateGen.current) return;
       if (keyForHydrate && api.industry.reconcileRunner) {
         const reconciled = await unwrap(api.industry.reconcileRunner(keyForHydrate)).catch(() => null);
         if (reconciled) applyRunner(reconciled);
       }
-      if (hydrated && hydrated.recoverError) setErr(`Recover: ${hydrated.recoverError}`);
+      // recoverError stays on runner.parseError for Done/Skill Catalog — never global banner / other steps.
 
       const derived = deriveWizardStep({
         proposal: latest,
@@ -277,15 +307,18 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         workspace: ws,
         workspaceKey: keyForHydrate,
       });
-      // Never override user back-navigation / in-wizard step with a full remount.
-      setWizardStep((prev) => prev || derived);
+      // Initial open: PostgreSQL/workspace SSOT resumes the unfinished business step.
+      // Later reloads keep user back-navigation.
+      if (initial) setWizardStep(derived);
+      else setWizardStep((prev) => prev || derived);
     } catch (e) {
-      if (!isStaleGeneration(gen, refreshGen.current)) setErr(e.message || String(e));
-    } finally {
-      if (!isStaleGeneration(gen, refreshGen.current)) {
-        setBusy(false);
-        setHydrating(false);
+      if (token === hydrateGen.current) {
+        const msg = e.message || String(e);
+        setWorkspaceLoadError(msg);
+        setErr(msg);
       }
+    } finally {
+      if (token === hydrateGen.current) setHydrating(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: reload on site/provider/lang
   }, [siteId, provider, dataLanguage, applyRunner, refreshWorkspace]);
@@ -749,7 +782,17 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
 
   return (
     <div className="stack" data-view="industry" data-global="1">
-      {err && <div className="banner error">{err}</div>}
+      {workspaceLoadError && (
+        <div className="banner error" data-industry-load-error="1">
+          <div>{workspaceLoadError}</div>
+          <button type="button" disabled={!!pendingAction} onClick={() => load({ initial: false })}>
+            Thử lại
+          </button>
+        </div>
+      )}
+      {err && !workspaceLoadError && !/Skill Catalog|Skill Map|assistant text rỗng|Recover/i.test(String(err)) && (
+        <div className="banner error">{err}</div>
+      )}
 
       {showManage ? (
         <ManageWorkspace
@@ -794,6 +837,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           hydrating={hydrating}
           pendingAction={pendingAction}
           actionError={actionError}
+          actionErrorScope={actionErrorScope}
           runnerLive={runnerLive}
           provider={provider}
           coreActive={coreActive}
@@ -818,7 +862,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           onConfirmIndustrySetup={confirmIndustrySetup}
           onGo={onGo}
           onCopyFeedback={onCopyFeedback}
-          onRefresh={() => load()}
+          onRefresh={() => load({ initial: false })}
           onGenerateSemanticCatalog={generateSemanticCatalog}
           onActivateCatalog={activateCatalog}
           onRecoverPersist={recoverPersistCatalog}

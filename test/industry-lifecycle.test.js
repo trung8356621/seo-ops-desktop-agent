@@ -462,6 +462,142 @@ test('generateSemanticCatalog: siteId null, phases emit, compile+runTask+save �
   );
 });
 
+test('reconcileWithWorkspace: 4 active + skill_catalog parse_error → branches_ready idle', () => {
+  const { reconcileWithWorkspace, isExecutionActive } = require('../src/shared/industry-execution');
+  const next = reconcileWithWorkspace({
+    phase: 'parse_error',
+    status: 'interrupted',
+    live: false,
+    pendingPersist: true,
+    pendingPersistType: 'skill_catalog',
+    parseErrorCode: 'empty_assistant_text',
+    parseError: 'Provider trả assistant text rỗng',
+    kind: 'industry.skill_catalog.semantic',
+    key: 'bags',
+  }, {
+    branches: {
+      core: { active_id: 1 },
+      discovery: { active_id: 2 },
+      breakout: { active_id: 3 },
+      match: { active_id: 4 },
+    },
+  });
+  assert.equal(next.phase, 'branches_ready');
+  assert.equal(next.status, 'idle');
+  assert.equal(next.live, false);
+  assert.equal(next.pendingPersist, true);
+  assert.equal(next.pendingPersistType, 'skill_catalog');
+  assert.equal(isExecutionActive(next), false);
+});
+
+test('hydrateOnOpen skips auto-recover for empty Skill Catalog (no Provider, no loop)', async () => {
+  const { isExecutionActive } = require('../src/shared/industry-execution');
+  const storeData = new Map();
+  let conversationReads = 0;
+  const industry = new Industry({
+    call: async (wf, action) => {
+      if (action === 'workspace') {
+        return {
+          key: 'bags',
+          branches: {
+            core: { active_id: 1 }, discovery: { active_id: 2 }, breakout: { active_id: 3 }, match: { active_id: 4 },
+          },
+        };
+      }
+      throw new Error(action);
+    },
+    runTask: async () => { throw new Error('Provider must not run'); },
+    emit: () => {},
+    store: () => ({ load: (k) => storeData.get(k) || null, save: (k, v) => storeData.set(k, v) }),
+    getConversation: () => {
+      conversationReads += 1;
+      throw new Error('getConversation must not run when recover skipped');
+    },
+  });
+  industry.saveCheckpoint({
+    key: 'bags',
+    name: 'Bags',
+    provider: 'google-antigravity',
+    pendingPersist: true,
+    pendingPersistType: 'skill_catalog',
+    lastConversationId: '6d47ada8-6e69-4985-8a79-b0031ff772a2',
+    phase: 'parse_error',
+    parseErrorCode: 'empty_assistant_text',
+    parseError: 'empty',
+    kind: 'industry.skill_catalog.semantic',
+  });
+  const out = await industry.hydrateOnOpen({ provider: 'google-antigravity', key: 'bags', name: 'Bags' });
+  assert.equal(out.recoverSkipped, true);
+  assert.equal(out.runner.phase, 'branches_ready');
+  assert.equal(out.runner.pendingPersist, true);
+  assert.equal(isExecutionActive(out.runner), false);
+  assert.equal(conversationReads, 0);
+});
+
+test('hydrateOnOpen silent empty recover marks recoverExhausted once — no error progress lock', async () => {
+  const { isExecutionActive } = require('../src/shared/industry-execution');
+  const storeData = new Map();
+  const empty = fs.readFileSync(path.join(__dirname, 'fixtures', 'skill-map-fail', 'assistant-empty.txt'), 'utf8');
+  const phases = [];
+  const industry = new Industry({
+    call: async (wf, action) => {
+      if (action === 'workspace') {
+        return {
+          key: 'bags',
+          branches: {
+            core: { active_id: 1 }, discovery: { active_id: 2 }, breakout: { active_id: 3 }, match: { active_id: 4 },
+          },
+        };
+      }
+      throw new Error(action);
+    },
+    runTask: async () => { throw new Error('Provider must not run'); },
+    emit: (ev) => { if (ev.type === 'industry.progress') phases.push(ev.phase); },
+    store: () => ({ load: (k) => storeData.get(k) || null, save: (k, v) => storeData.set(k, v) }),
+    getConversation: () => ({
+      id: '6d47ada8-6e69-4985-8a79-b0031ff772a2',
+      messages: [
+        { role: 'user', text: 'prompt' },
+        { role: 'assistant', text: empty, outcome: 'completed' },
+      ],
+    }),
+  });
+  industry.saveCheckpoint({
+    key: 'bags',
+    provider: 'google-antigravity',
+    pendingPersist: true,
+    pendingPersistType: 'skill_catalog',
+    lastConversationId: '6d47ada8-6e69-4985-8a79-b0031ff772a2',
+    phase: 'parse_error',
+    kind: 'industry.skill_catalog.semantic',
+  });
+  const out = await industry.hydrateOnOpen({ provider: 'google-antigravity', key: 'bags' });
+  assert.equal(out.recoverExhausted, true);
+  assert.match(String(out.recoverError || ''), /rỗng/i);
+  assert.equal(out.runner.recoverExhausted, true);
+  assert.equal(out.runner.phase, 'branches_ready');
+  assert.equal(isExecutionActive(out.runner), false);
+  assert.ok(!phases.includes('error'), `silent hydrate must not emit error progress, got ${phases.join(',')}`);
+
+  const second = await industry.hydrateOnOpen({ provider: 'google-antigravity', key: 'bags' });
+  assert.equal(second.recoverSkipped, true);
+});
+
+test('deriveWizardStep resumes Done when 4 branches active', () => {
+  const { deriveWizardStep } = require('../src/renderer/views/industry/wizardSteps');
+  assert.equal(deriveWizardStep({
+    proposal: { status: 'confirmed' },
+    pendingInit: null,
+    workspace: {
+      key: 'bags',
+      branches: {
+        core: { active_id: 1 }, discovery: { active_id: 2 }, breakout: { active_id: 3 }, match: { active_id: 4 },
+      },
+    },
+    workspaceKey: 'bags',
+  }), 'done');
+});
+
 test('diagnoseSkillCatalogOutput: real empty assistant from Skill Map failure', () => {
   const {
     diagnoseSkillCatalogOutput,

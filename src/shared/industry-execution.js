@@ -117,14 +117,21 @@ function normalizeCheckpoint(cp, { processLive = false, initBusy = false, autoGr
   return { ...cur, live: false };
 }
 
-/** After 4 branches are active, review aux checkpoint → branches_ready (still idle). */
+/** After 4 branches are active, review/terminal catalog failure → branches_ready (still idle). */
 function reconcileWithWorkspace(cp, workspace) {
   const cur = normalizeCheckpoint(cp);
   if (!workspace || !workspace.branches) return cur;
   const fourOk = ['core', 'discovery', 'breakout', 'match']
     .every((t) => !!(workspace.branches[t] && workspace.branches[t].active_id));
   if (!fourOk) return cur;
-  if (cur.phase === 'awaiting_aux_review' || cur.phase === 'aux_partial' || cur.phase === 'awaiting_core_review') {
+  const catalogFail = cur.pendingPersistType === 'skill_catalog'
+    || cur.kind === 'industry.skill_catalog.semantic'
+    || cur.kind === 'industry.recover';
+  const reviewOrCatalogIdle = cur.phase === 'awaiting_aux_review'
+    || cur.phase === 'aux_partial'
+    || cur.phase === 'awaiting_core_review'
+    || ((cur.phase === 'parse_error' || cur.phase === 'error' || cur.phase === 'interrupted') && catalogFail);
+  if (reviewOrCatalogIdle) {
     return {
       ...cur,
       phase: 'branches_ready',
@@ -132,7 +139,9 @@ function reconcileWithWorkspace(cp, workspace) {
       live: false,
       startedAt: null,
       endedAt: cur.endedAt || cur.updatedAt || new Date().toISOString(),
-      message: 'Đủ 4 nhánh Active — có thể Generate Skill Map ngành.',
+      message: catalogFail && cur.pendingPersist
+        ? (cur.parseError || 'Skill Map chưa persist — có thể Recover hoặc Generate lại.')
+        : 'Đủ 4 nhánh Active — có thể Generate Skill Map ngành.',
       kind: cur.kind || 'industry.generate_aux',
     };
   }
