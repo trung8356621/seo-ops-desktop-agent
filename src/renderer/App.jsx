@@ -312,7 +312,7 @@ export default function App() {
           {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
           {view === 'industry' && session.connected && <IndustryView siteId={null} dataLanguage="all" provider={provider} providers={providers} siteLabel="Phạm vi Manager (global)" resourceCount={resources.length} onGo={(v) => goLifecycle(v)} onLifecycleChanged={loadLife} />}
           {view === 'foundation' && session.connected && siteId && <FoundationView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => goLifecycle(v)} onUnlocked={loadLife} />}
-          {view === 'master-strategy' && session.connected && siteId && <MasterStrategyView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} />}
+          {view === 'master-strategy' && session.connected && siteId && <MasterStrategyView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => goLifecycle(v)} onLifecycleChanged={loadLife} />}
           {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'link-pool' && session.connected && siteId && <LinkPoolView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'quarantine' && session.connected && <QuarantineView siteId={siteId} dataLanguage={scope.dataLanguage} />}

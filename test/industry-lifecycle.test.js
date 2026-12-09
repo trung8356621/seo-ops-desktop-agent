@@ -97,6 +97,36 @@ test('groupStep0Summary: Catalog alone does not mark group complete', () => {
   assert.equal(full.readyCount, 2);
 });
 
+test('Step 1 owns Master Strategy: Foundation stays locked until orientation confirmed', () => {
+  const { deriveLifecycle: life } = require('../src/renderer/lifecycle');
+  const before = life({
+    state: 'not_started',
+    gate: true,
+    unlocked: false,
+    industry_init: { ready: true, catalog_ready: true, step0_ready: true, can_start_strategy: true },
+    strategy_init: { state: 'not_started', can_start_orientations: true, can_start_keyword_audit: false },
+  });
+  assert.equal(before.phase, 'strategy');
+  assert.equal(before.access['master-strategy'], true);
+  assert.equal(before.access.foundation, false);
+  assert.equal(before.cta.view, 'master-strategy');
+
+  const after = life({
+    state: 'not_started',
+    gate: true,
+    unlocked: false,
+    industry_init: { ready: true, catalog_ready: true, step0_ready: true, can_start_strategy: true },
+    strategy_init: { state: 'confirmed', can_start_keyword_audit: true },
+  });
+  assert.equal(after.phase, 'foundation');
+  assert.equal(after.access.foundation, true);
+  assert.equal(after.cta.view, 'foundation');
+});
+
+test('OrientationStep module file exists for Master Strategy Step 1', () => {
+  assert.ok(fs.existsSync(path.join(__dirname, '../src/renderer/views/OrientationStep.jsx')));
+});
+
 test('lifecycle: Step 1 confirmed unlocks Keyword Foundation; growth still locked', () => {
   const life = deriveLifecycle({
     state: 'review',

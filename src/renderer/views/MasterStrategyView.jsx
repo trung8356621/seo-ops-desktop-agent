@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
+import { OrientationStep } from './OrientationStep';
 
 /**
- * Master Strategy lifecycle UI (RC2 UX):
- * chưa khởi tạo → đang khảo sát → đang tổng hợp → bản nháp chờ duyệt → đang hiệu lực.
- * No empty strategy form while survey/synthesize is in progress. Agent drafts; Manager reviews/edits when ready.
+ * Master Strategy = Step 1 (5 Directions × 5 Ideas) then active strategy lifecycle.
+ * Keyword Foundation is Step 2 only — do not send the Manager to a locked Foundation menu.
  */
 const TEXT = [
   ['audiences', 'Đối tượng nội dung ưu tiên', 3],
@@ -212,7 +212,7 @@ function deriveLifecycle({ loading, fndStatus, runner, active, draft }) {
   return 'empty';
 }
 
-export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }) {
+export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel, onGo, onLifecycleChanged }) {
   const [data, setData] = useState(null);
   const [siteContext, setSiteContext] = useState(null);
   const [fndStatus, setFndStatus] = useState(null);
@@ -224,10 +224,12 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
   const [busy, setBusy] = useState(false);
   const [editDraft, setEditDraft] = useState(false);
   const loadGen = useRef(0);
+  const reloadTimer = useRef(null);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ soft = false } = {}) => {
     const gen = ++loadGen.current;
-    setLoading(true); setMsg(null);
+    if (!soft) setLoading(true);
+    setMsg(null);
     const [d, ov, st, rn, mx] = await Promise.all([
       unwrap(api.foundation.strategy(siteId)),
       unwrap(api.foundation.overview(siteId)).catch(() => null),
@@ -247,19 +249,22 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
 
   useEffect(() => {
     loadGen.current += 1;
-    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false);
+    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false); setBusy(false); setMsg(null);
     load().catch((e) => { setMsg(e.message); setLoading(false); });
+    return () => clearTimeout(reloadTimer.current);
   }, [siteId, load]);
 
   useEffect(() => api.onEvent((ev) => {
     if (ev.type === 'foundation.progress' && ev.siteId === siteId) {
       setRunner((cur) => ({ ...(cur || {}), ...ev.checkpoint, live: ev.checkpoint.status === 'running' }));
+      clearTimeout(reloadTimer.current);
+      reloadTimer.current = setTimeout(() => load({ soft: true }).catch(() => {}), 800);
     }
-  }), [siteId]);
+  }), [siteId, load]);
 
   const act = async (fn, ok) => {
     setBusy(true); setMsg(null);
-    try { const r = await fn(); await load(); if (ok) setMsg(typeof ok === 'function' ? ok(r) : ok); return r; } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
+    try { const r = await fn(); await load({ soft: true }); if (ok) setMsg(typeof ok === 'function' ? ok(r) : ok); return r; } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
   };
 
   const { active, draft, history } = data || {};
@@ -268,6 +273,13 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
   const currentActive = active && !isLegacyDraft(active) ? active : null;
   const currentDraft = legacyDraft ? null : draft;
   const lifecycle = deriveLifecycle({ loading, fndStatus, runner, active: currentActive, draft: currentDraft });
+  const orientationPending = !!(fndStatus && fndStatus.strategy_init && fndStatus.strategy_init.state !== 'confirmed'
+    && (fndStatus.strategy_init.can_start_orientations
+      || fndStatus.industry_init?.step0_ready
+      || fndStatus.industry_init?.can_start_strategy
+      || fndStatus.lifecycle === 'industry_confirmed'
+      || fndStatus.lifecycle === 'awaiting_orientation_confirm'));
+  const showOrientation = !loading && orientationPending && (lifecycle === 'empty' || lifecycle === 'awaiting_orientation');
   const cov = (!legacyExec && ((fndStatus && fndStatus.coverage) || (runner && !runner.legacy && runner.coverage))) || {};
   const legacyNote = legacyExec || legacyDraft
     ? `Checkpoint phương pháp cũ được giữ trong lịch sử${fndStatus?.legacy_run?.run_ref ? ` · run ${fndStatus.legacy_run.run_ref}` : ''}${legacyDraft && draft ? ` · draft v${draft.version}` : ''} — không phải execution hiện tại.`
@@ -291,25 +303,37 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
       {tab === 'lifecycle' && (
         <div className="stack" data-ms="lifecycle">
           {lifecycle === 'loading' && <StrategySkeleton />}
-          {lifecycle === 'empty' && (
-            <div className="card stack" data-ms="empty">
-              <b>Chưa khởi tạo theo phương pháp hiện tại</b>
-              <div className="muted">Bước 1: mở Keyword Foundation → Generate 5 hướng phát triển → Manager xác nhận trước Keyword Audit. Không resume khảo sát/draft cũ.</div>
-              <div className="small">Lifecycle: <b>{(fndStatus && fndStatus.lifecycle) || (fndStatus && fndStatus.state) || '—'}</b></div>
-              {legacyDraft && draft && <StrategyPreview body={draft.body} title={`Lịch sử draft v${draft.version} (phương pháp cũ) — không dùng để duyệt`} />}
-            </div>
+          {showOrientation && fndStatus && (
+            <OrientationStep
+              key={`orient-${siteId}`}
+              siteId={siteId}
+              dataLanguage={dataLanguage}
+              provider={provider}
+              status={fndStatus}
+              busy={busy}
+              act={act}
+              onRefresh={() => load({ soft: true })}
+              onGo={onGo}
+              onConfirmed={() => { if (onLifecycleChanged) onLifecycleChanged(); }}
+              confirmLabel="Xác nhận Master Strategy"
+            />
           )}
-          {lifecycle === 'awaiting_orientation' && (
-            <div className="card stack" data-ms="awaiting-orientation">
-              <b>Chờ Manager duyệt định hướng (Step 1)</b>
-              <div className="muted">Đã có bản nháp Direction — xác nhận tại Keyword Foundation trước khi chạy Keyword Audit.</div>
+          {lifecycle === 'empty' && !showOrientation && (
+            <div className="card stack" data-ms="empty">
+              <b>Chưa sẵn sàng Step 1</b>
+              <div className="muted">Hoàn tất Industry Context (Step 0) trước khi Generate 5 Directions tại Master Strategy.</div>
+              <div className="small">Lifecycle: <b>{(fndStatus && fndStatus.lifecycle) || (fndStatus && fndStatus.state) || '—'}</b></div>
+              {onGo && <button className="primary" onClick={() => onGo('industry')}>Mở Industry Context</button>}
+              {legacyDraft && draft && <StrategyPreview body={draft.body} title={`Lịch sử draft v${draft.version} (phương pháp cũ) — không dùng để duyệt`} />}
             </div>
           )}
           {lifecycle === 'orientation_confirmed' && (
             <div className="card stack" data-ms="orientation-confirmed">
-              <b>Đã xác nhận định hướng</b>
-              <div className="muted">Strategy Step 1 đang hiệu lực. Growth Agent vẫn khóa cho đến khi Step 2 (Keyword Audit) hoàn tất Verify.</div>
+              <b>Đã xác nhận Master Strategy (Step 1)</b>
+              <div className="muted">Growth Agent vẫn khóa cho đến khi Step 2 (Keyword Foundation) hoàn tất Verify.</div>
               {currentActive && <StrategyPreview body={currentActive.body} title={`Directions đã xác nhận · v${currentActive.version}`} />}
+              <StrategyScopeRadar body={(currentActive && currentActive.body) || (fndStatus?.strategy_init?.draft) || {}} metrics={skillMetrics} />
+              {onGo && <button className="primary" onClick={() => onGo('foundation')} data-act="next-foundation">Tiếp theo · Keyword Foundation →</button>}
             </div>
           )}
           {lifecycle === 'surveying' && (
@@ -356,7 +380,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
 
       {tab === 'active' && !loading && (currentActive
         ? <div className="stack"><StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} /><ActiveStrategy s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
-        : <div className="card">Chưa có revision hiệu lực. {currentDraft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Xác nhận 5 Directions ở Keyword Foundation (Step 1).'}</div>)}
+        : <div className="card">Chưa có revision hiệu lực. {currentDraft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Generate và xác nhận 5 Directions ở tab Vòng đời (Step 1).'}</div>)}
 
       {tab === 'draft' && !loading && (
         lifecycle === 'surveying' || lifecycle === 'synthesizing'
@@ -367,7 +391,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
               : <div className="stack"><StrategyPreview body={currentDraft.body} /><button onClick={() => setEditDraft(true)}>Chỉnh sửa bản nháp</button></div>)
             : currentActive
               ? <DraftEditor key={`${siteId}-from-active`} base={currentActive} isDraft={false} hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />
-              : <div className="card">{legacyDraft ? 'Draft hiện có thuộc phương pháp cũ — Generate Step 1 mới tại Keyword Foundation.' : 'Chưa có bản nháp Step 1. Mở Keyword Foundation để Generate 5 hướng.'}</div>
+              : <div className="card">{legacyDraft ? 'Draft hiện có thuộc phương pháp cũ — Generate Step 1 mới tại tab Vòng đời.' : 'Chưa có bản nháp Step 1. Dùng tab Vòng đời để Generate 5 hướng.'}</div>
       )}
 
       {tab === 'history' && !loading && <History siteId={siteId} history={history || []} />}
