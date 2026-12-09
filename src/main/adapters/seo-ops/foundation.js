@@ -171,6 +171,28 @@ class Foundation {
     return { ...(cp || { status: 'idle' }), live: this.loops.has(this.key(siteId)) };
   }
 
+  /** Isolate legacy local checkpoints — never present RC1/RC2 survey as current execution. */
+  async runner(siteId) {
+    const state = this.runnerState(siteId);
+    try {
+      const st = await this.status(siteId, { fresh: true });
+      const legacy = !!(st && (st.legacy_execution || st.requires_reinit || (st.reasons || []).includes('methodology_outdated')));
+      if (!legacy) return state;
+      return {
+        status: 'idle',
+        live: false,
+        legacy: true,
+        legacy_checkpoint: state.status && state.status !== 'idle' ? state : null,
+        legacy_run: st.legacy_run || null,
+        phase: null,
+        coverage: null,
+        message: 'Checkpoint khảo sát cũ — không resume tự động.',
+      };
+    } catch {
+      return state;
+    }
+  }
+
   /** Starts (or resumes) Keyword Audit (Step 2). Backend rejects if Step 1 orientations are not confirmed. */
   async run({ siteId, dataLanguage, provider, restart = false }) {
     const key = this.key(siteId);

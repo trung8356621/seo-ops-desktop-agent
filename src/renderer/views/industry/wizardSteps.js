@@ -128,3 +128,33 @@ export function memberSitesFromWorkspace(workspace, overview, pendingInit) {
     main: !!s.is_primary_domain,
   }));
 }
+
+/** Group Step 0 readiness from overview membership — do not infer success from Catalog alone. */
+export function groupStep0Summary(members, overview, workspaceKey, siteStep0, siteId) {
+  const readyIds = new Set();
+  const key = workspaceKey || null;
+  const consider = (s) => {
+    if (!s || s.site_id == null) return;
+    const sKey = s.industry_context_key || s.step0?.industry_context_key || s.key || null;
+    if (key && sKey && sKey !== key) return;
+    if (s.step0?.step0_ready || s.step0_ready) readyIds.add(Number(s.site_id));
+  };
+  for (const s of overview?.step0_ready_sites || []) consider(s);
+  for (const ind of overview?.industries || []) {
+    if (key && ind.key !== key) continue;
+    for (const s of ind.sites || []) consider(s);
+  }
+  const memberIds = (members || []).map((m) => Number(m.site_id)).filter((id) => id > 0);
+  const readyCount = memberIds.filter((id) => readyIds.has(id)).length;
+  const groupComplete = memberIds.length > 0 && readyCount === memberIds.length;
+  const selectedReady = siteId
+    ? !!(siteStep0?.step0_ready) || readyIds.has(Number(siteId))
+    : groupComplete;
+  return {
+    groupComplete,
+    readyCount,
+    memberCount: memberIds.length,
+    selectedReady,
+    readyIds: [...readyIds],
+  };
+}

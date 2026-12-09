@@ -9,6 +9,7 @@ import {
   BRANCH_STEP_IDS,
   branchActionMode,
   branchHasAny,
+  groupStep0Summary,
   memberSitesFromWorkspace,
   resolveSiteLabel,
   stepIndex,
@@ -442,13 +443,24 @@ function DoneStep({
   if (!siteStep0?.industry_context_key) confirmBlockers.push('Website chưa bind vào Industry Context.');
   if (busy && pendingAction === 'confirm-site') confirmBlockers.push('Đang xác nhận…');
   const canConfirmSite = confirmBlockers.length === 0;
-  // 4–5) Step 0 Ready → Strategy
-  const step0Ready = !!(siteStep0?.step0_ready)
-    || (knowledgeComplete && catalogReady && siteConfirmed);
+  const groupSummary = groupStep0Summary(
+    members,
+    overview,
+    workspace?.key || workspaceKey || siteStep0?.industry_context_key,
+    siteStep0,
+    siteId,
+  );
+  // Step 0 Ready = backend membership confirm (not Catalog-only inference).
+  const step0Ready = !!(siteStep0?.step0_ready) || groupSummary.selectedReady || groupSummary.groupComplete;
   const strategyBlockers = [];
   if (!knowledgeComplete) strategyBlockers.push('Thiếu 4 nhánh Industry Active.');
   if (!catalogReady) strategyBlockers.push('Thiếu Skill Map ngành đã xác nhận.');
-  if (siteId && !siteConfirmed) strategyBlockers.push('Chưa xác nhận Industry cho website đang chọn.');
+  if (siteId) {
+    if (!siteConfirmed && !groupSummary.selectedReady) strategyBlockers.push('Chưa xác nhận Industry cho website đang chọn.');
+    if (!step0Ready) strategyBlockers.push('Website chưa Step 0 Ready — hoàn tất Industry Setup trước.');
+  } else if (!groupSummary.groupComplete) {
+    strategyBlockers.push(`Chưa hoàn tất Setup nhóm (${groupSummary.readyCount}/${groupSummary.memberCount || members.length} website sẵn sàng).`);
+  }
   const canGoStrategy = strategyBlockers.length === 0;
   // Group complete: catalog ready + membership sites can be confirmed in one action (global).
   const setupBlockers = [];
@@ -456,6 +468,7 @@ function DoneStep({
   if (!catalogReady) setupBlockers.push('Cần Generate và xác nhận Skill Map ngành trước.');
   if (!onConfirmIndustrySetup) setupBlockers.push('Desktop chưa gắn hoàn tất Industry Setup nhóm.');
   if (busy && pendingAction === 'confirm-setup') setupBlockers.push('Đang xác nhận nhóm…');
+  if (groupSummary.groupComplete) setupBlockers.push('Nhóm đã Step 0 Ready — không cần xác nhận lại.');
   const canCompleteSetup = setupBlockers.length === 0;
   const industryOptions = Array.isArray(industries) ? industries : [];
   const showDoneActionError = actionError && isScopedActionError(actionErrorScope || pendingAction, [
@@ -699,15 +712,23 @@ function DoneStep({
           <div className="muted small">
             Membership: {members.length} website trong nhóm
             {siteId ? <> · đang xem <b>{siteLabel || `site:${siteId}`}</b></> : ' · chế độ Global'}
+            {' · '}
+            {groupSummary.readyCount}/{groupSummary.memberCount || members.length} Step 0 Ready
             {' '}
-            {step0Ready
+            {groupSummary.groupComplete || step0Ready
               ? <span className="pill pill-ok">Step 0 sẵn sàng</span>
               : <span className="pill pill-partial">Chưa hoàn tất Setup nhóm</span>}
           </div>
-          <button className="primary" disabled={!canCompleteSetup} onClick={onConfirmIndustrySetup}>
-            {buttonBusyLabel(pendingAction, 'confirm-setup', 'Hoàn tất Industry Setup cho nhóm', 'Đang xác nhận nhóm…')}
-          </button>
-          {setupBlockers.map((r) => (
+          {groupSummary.groupComplete ? (
+            <div className="banner ok small">
+              Đã hoàn tất Industry Setup cho cả nhóm · {groupSummary.readyCount} website sẵn sàng Master Strategy.
+            </div>
+          ) : (
+            <button className="primary" disabled={!canCompleteSetup} onClick={onConfirmIndustrySetup}>
+              {buttonBusyLabel(pendingAction, 'confirm-setup', 'Hoàn tất Industry Setup cho nhóm', 'Đang xác nhận nhóm…')}
+            </button>
+          )}
+          {!groupSummary.groupComplete && setupBlockers.map((r) => (
             <div key={r} className="muted small">Chưa hoàn tất Setup: {r}</div>
           ))}
           {siteId && (
@@ -905,7 +926,8 @@ export function ManageWorkspace({
     || workspace?.skill_catalog?.synthesis_mode_draft === 'semantic'
     || !!(catalogDraft && (catalogDraft.synthesis_mode === 'semantic' || workspace?.skill_catalog?.can_activate));
   const siteConfirmed = !!(siteStep0?.site_confirmed) || !!siteStep0?.confirmed_at;
-  const step0Ready = !!(siteStep0?.step0_ready) || (knowledgeComplete && catalogReady && siteConfirmed);
+  const groupSummary = groupStep0Summary(members, overview, workspace?.key, siteStep0, siteId);
+  const step0Ready = !!(siteStep0?.step0_ready) || groupSummary.selectedReady || groupSummary.groupComplete;
   const confirmBlockers = [];
   if (!siteId) confirmBlockers.push('Chọn website trong phạm vi Manager.');
   if (!knowledgeComplete) confirmBlockers.push('Cần đủ 4 nhánh Active.');
@@ -918,7 +940,8 @@ export function ManageWorkspace({
   if (!catalogReady) strategyBlockers.push(draftSemantic
     ? 'Skill Map còn bản nháp — cần xác nhận trước khi sang Master Strategy.'
     : 'Thiếu Skill Map ngành đã xác nhận.');
-  if (siteId && !siteConfirmed) strategyBlockers.push('Chưa xác nhận Industry cho website đang chọn.');
+  if (siteId && !siteConfirmed && !groupSummary.selectedReady) strategyBlockers.push('Chưa xác nhận Industry cho website đang chọn.');
+  if (!step0Ready) strategyBlockers.push('Chưa hoàn tất Industry Setup (Step 0) — không mở Master Strategy.');
   const canGoStrategy = strategyBlockers.length === 0;
   const branch = workspace?.branches?.[tab];
   const rev = selectedRevision(branch);

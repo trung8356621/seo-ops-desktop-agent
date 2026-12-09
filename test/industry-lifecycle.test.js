@@ -78,6 +78,25 @@ test('lifecycle: ready without catalog keeps Master Strategy locked', () => {
   assert.equal(life.access['master-strategy'], false);
 });
 
+test('groupStep0Summary: Catalog alone does not mark group complete', () => {
+  const { groupStep0Summary } = require('../src/renderer/views/industry/wizardSteps');
+  const members = [{ site_id: 1 }, { site_id: 2 }];
+  const overview = {
+    step0_ready_sites: [{ site_id: 1, industry_context_key: 'bags', step0: { step0_ready: true } }],
+  };
+  const partial = groupStep0Summary(members, overview, 'bags', { catalog_ready: true, step0_ready: false }, null);
+  assert.equal(partial.groupComplete, false);
+  assert.equal(partial.readyCount, 1);
+  const full = groupStep0Summary(members, {
+    step0_ready_sites: [
+      { site_id: 1, industry_context_key: 'bags', step0: { step0_ready: true } },
+      { site_id: 2, industry_context_key: 'bags', step0: { step0_ready: true } },
+    ],
+  }, 'bags', { step0_ready: true }, null);
+  assert.equal(full.groupComplete, true);
+  assert.equal(full.readyCount, 2);
+});
+
 test('lifecycle: Step 1 confirmed unlocks Keyword Foundation; growth still locked', () => {
   const life = deriveLifecycle({
     state: 'review',

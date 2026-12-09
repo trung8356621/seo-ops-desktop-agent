@@ -119,14 +119,25 @@ function StrategyScopeRadar({ body, metrics }) {
   ];
   const scope = new Set(scopeIds);
   const nodeCov = (metrics && metrics.node_coverage && metrics.node_coverage.nodes) || [];
+  const applicable = nodeCov.filter((n) => n.applicable !== false);
+  const usableCov = applicable.filter((n) => n.coverage != null && n.status !== 'unavailable');
   let axes = [];
-  if (nodeCov.length >= 3) {
-    axes = nodeCov.filter((n) => n.applicable !== false).slice(0, 12).map((n) => ({
+  if (usableCov.length >= 3) {
+    axes = usableCov.slice(0, 12).map((n) => ({
       id: n.node_id,
       label: n.name || n.node_id,
       fullName: n.name || n.node_id,
-      value: n.coverage == null ? null : Number(n.coverage),
-      note: n.status === 'unavailable' ? 'Chưa đủ idea units' : (n.status || ''),
+      value: Number(n.coverage),
+      note: n.status || '',
+    }));
+  } else if (applicable.length >= 3) {
+    // Unsurveyed catalog nodes → knowledge/scope-only (null), never fake 0%.
+    axes = applicable.slice(0, 12).map((n) => ({
+      id: n.node_id,
+      label: n.name || n.node_id,
+      fullName: n.name || n.node_id,
+      value: null,
+      note: 'Chưa khảo sát — unavailable',
     }));
   } else if (scopeIds.length >= 3) {
     axes = [...scope].slice(0, 12).map((id) => ({
@@ -147,22 +158,55 @@ function StrategyScopeRadar({ body, metrics }) {
   );
 }
 
+function isLegacyDraft(draft) {
+  if (!draft) return false;
+  if (draft.legacy === true || draft.methodology_current === false) return true;
+  const src = draft.provenance && draft.provenance.source;
+  return ['agent_initialization', 'agent_post_survey_rc2', 'reopen_review'].includes(src);
+}
+
+function isLegacyExecution(fndStatus, runner) {
+  if (runner && runner.legacy) return true;
+  if (!fndStatus) return false;
+  if (fndStatus.legacy_execution) return true;
+  if (fndStatus.requires_reinit) return true;
+  if ((fndStatus.reasons || []).includes('methodology_outdated')) return true;
+  const current = fndStatus.current_methodology;
+  const method = fndStatus.methodology_version;
+  if (fndStatus.legacy_run && fndStatus.legacy_run.run_ref) return true;
+  if (current && method && method !== current) return true;
+  return false;
+}
+
 function deriveLifecycle({ loading, fndStatus, runner, active, draft }) {
   if (loading) return 'loading';
   const life = fndStatus && fndStatus.lifecycle;
+  const legacyExec = isLegacyExecution(fndStatus, runner);
+  const legacyDraft = isLegacyDraft(draft);
+  const currentActive = active && !isLegacyDraft(active) ? active : (active && active.methodology_current !== false && !isLegacyDraft(active) ? active : null);
+  const currentDraft = legacyDraft ? null : draft;
+
   if (life === 'growth_ready' || (fndStatus && fndStatus.unlocked)) return 'active';
   if (life === 'awaiting_orientation_confirm') return 'awaiting_orientation';
-  if (life === 'orientation_confirmed' && !fndStatus.run_ref) return 'orientation_confirmed';
-  if (active && life && ['keyword_audit', 'keyword_review', 'applying'].includes(life)) return 'active';
-  if (active) return 'active';
-  const runLive = runner && (runner.live || runner.status === 'running' || runner.status === 'paused' || runner.status === 'interrupted');
+  if (life === 'orientation_confirmed') return 'orientation_confirmed';
+  if (life === 'industry_confirmed' || life === 'awaiting_industry') return 'empty';
+  if (currentActive && life && ['keyword_audit', 'keyword_review', 'applying'].includes(life)) return 'active';
+  if (currentActive) return 'active';
+
+  // Legacy Foundation/Strategy checkpoints are history only — never resume as current surveying/draft.
+  if (legacyExec || legacyDraft) {
+    if (life === 'awaiting_orientation_confirm') return 'awaiting_orientation';
+    return 'empty';
+  }
+
+  const runLive = runner && !runner.legacy && (runner.live || runner.status === 'running' || runner.status === 'paused' || runner.status === 'interrupted');
   const phase = runner && runner.phase;
-  if (runLive || (fndStatus && fndStatus.state === 'surveying')) {
+  if (runLive || (fndStatus && fndStatus.state === 'surveying' && fndStatus.run_ref)) {
     if (phase === 'synthesize' || phase === 'strategy') return 'synthesizing';
     return 'surveying';
   }
-  if (draft && draft.body && ((draft.body.directions || []).length > 0 || draft.body.goals || draft.body.foundation_summary)) return 'draft';
-  if (draft) return 'draft';
+  if (currentDraft && currentDraft.body && ((currentDraft.body.directions || []).length > 0 || currentDraft.body.goals || currentDraft.body.foundation_summary)) return 'draft';
+  if (currentDraft) return 'draft';
   if (fndStatus && (fndStatus.state === 'not_started' || !fndStatus.run_ref)) return 'empty';
   if (phase === 'synthesize' || phase === 'strategy') return 'synthesizing';
   return 'empty';
@@ -219,8 +263,15 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
   };
 
   const { active, draft, history } = data || {};
-  const lifecycle = deriveLifecycle({ loading, fndStatus, runner, active, draft });
-  const cov = (fndStatus && fndStatus.coverage) || (runner && runner.coverage) || {};
+  const legacyExec = isLegacyExecution(fndStatus, runner);
+  const legacyDraft = isLegacyDraft(draft);
+  const currentActive = active && !isLegacyDraft(active) ? active : null;
+  const currentDraft = legacyDraft ? null : draft;
+  const lifecycle = deriveLifecycle({ loading, fndStatus, runner, active: currentActive, draft: currentDraft });
+  const cov = (!legacyExec && ((fndStatus && fndStatus.coverage) || (runner && !runner.legacy && runner.coverage))) || {};
+  const legacyNote = legacyExec || legacyDraft
+    ? `Checkpoint phương pháp cũ được giữ trong lịch sử${fndStatus?.legacy_run?.run_ref ? ` · run ${fndStatus.legacy_run.run_ref}` : ''}${legacyDraft && draft ? ` · draft v${draft.version}` : ''} — không phải execution hiện tại.`
+    : null;
 
   return (
     <div className="stack" data-view="master-strategy" data-ms-phase={lifecycle}>
@@ -228,12 +279,13 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
         <h3>Master Strategy · {siteLabel}</h3>
         <div className="tabs">
           <button className={tab === 'lifecycle' ? 'on' : ''} onClick={() => setTab('lifecycle')} data-tab="lifecycle">Vòng đời</button>
-          <button className={tab === 'active' ? 'on' : ''} onClick={() => setTab('active')} data-tab="active">Hiệu lực{active ? ` · v${active.version}` : ''}</button>
-          <button className={tab === 'draft' ? 'on' : ''} onClick={() => { setTab('draft'); setEditDraft(false); }} data-tab="draft">Bản nháp{draft ? ` · v${draft.version}` : ''}</button>
+          <button className={tab === 'active' ? 'on' : ''} onClick={() => setTab('active')} data-tab="active">Hiệu lực{currentActive ? ` · v${currentActive.version}` : ''}</button>
+          <button className={tab === 'draft' ? 'on' : ''} onClick={() => { setTab('draft'); setEditDraft(false); }} data-tab="draft">Bản nháp{currentDraft ? ` · v${currentDraft.version}` : ''}</button>
           <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')} data-tab="history">Lịch sử ({(history || []).length})</button>
         </div>
       </div>
       {msg && <div className="banner small" data-ms="msg">{msg}</div>}
+      {legacyNote && <div className="banner warn small" data-ms="legacy">{legacyNote}</div>}
       <OfficialProfilePanel siteContext={siteContext} />
 
       {tab === 'lifecycle' && (
@@ -241,9 +293,10 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
           {lifecycle === 'loading' && <StrategySkeleton />}
           {lifecycle === 'empty' && (
             <div className="card stack" data-ms="empty">
-              <b>Chưa khởi tạo</b>
-              <div className="muted">Bước 1: mở Keyword Foundation → Generate 5 hướng phát triển → Manager xác nhận trước Keyword Audit.</div>
+              <b>Chưa khởi tạo theo phương pháp hiện tại</b>
+              <div className="muted">Bước 1: mở Keyword Foundation → Generate 5 hướng phát triển → Manager xác nhận trước Keyword Audit. Không resume khảo sát/draft cũ.</div>
               <div className="small">Lifecycle: <b>{(fndStatus && fndStatus.lifecycle) || (fndStatus && fndStatus.state) || '—'}</b></div>
+              {legacyDraft && draft && <StrategyPreview body={draft.body} title={`Lịch sử draft v${draft.version} (phương pháp cũ) — không dùng để duyệt`} />}
             </div>
           )}
           {lifecycle === 'awaiting_orientation' && (
@@ -256,7 +309,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
             <div className="card stack" data-ms="orientation-confirmed">
               <b>Đã xác nhận định hướng</b>
               <div className="muted">Strategy Step 1 đang hiệu lực. Growth Agent vẫn khóa cho đến khi Step 2 (Keyword Audit) hoàn tất Verify.</div>
-              {active && <StrategyPreview body={active.body} title={`Directions đã xác nhận · v${active.version}`} />}
+              {currentActive && <StrategyPreview body={currentActive.body} title={`Directions đã xác nhận · v${currentActive.version}`} />}
             </div>
           )}
           {lifecycle === 'surveying' && (
@@ -265,56 +318,56 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
               <div className="progress"><div className="bar" style={{ width: `${Math.min(100, cov.percent || 0)}%` }} /></div>
               <div className="small">{cov.evaluated ?? 0}/{cov.inventory_total ?? '—'} từ khóa · {PHASE[(runner && runner.phase) || 'survey']}</div>
               <div className="muted">Form chiến lược chưa mở — chờ Agent hoàn tất khảo sát.</div>
-              {draft && <StrategyPreview body={draft.body} title={`Preview bản nháp tạm (v${draft.version}) — chưa dùng để duyệt`} />}
+              {currentDraft && <StrategyPreview body={currentDraft.body} title={`Preview bản nháp tạm (v${currentDraft.version}) — chưa dùng để duyệt`} />}
             </div>
           )}
           {lifecycle === 'synthesizing' && (
             <div className="card stack" data-ms="synthesizing">
               <b>Đang tổng hợp & soạn Master Strategy</b>
               <div className="muted">{PHASE[(runner && runner.phase) || 'synthesize']}. Bản nháp sẽ xuất hiện khi Agent hoàn tất — không nhập tay trong bước này.</div>
-              {draft && <StrategyPreview body={draft.body} title={`Preview v${draft.version}`} />}
+              {currentDraft && <StrategyPreview body={currentDraft.body} title={`Preview v${currentDraft.version}`} />}
             </div>
           )}
-          {lifecycle === 'draft' && draft && (
+          {lifecycle === 'draft' && currentDraft && (
             <div className="stack" data-ms="draft-ready">
-              <div className="banner small">Bản nháp v{draft.version} chờ duyệt{draft.provenance && draft.provenance.source ? ` · ${draft.provenance.source === 'agent_post_survey_rc2' ? 'Agent sau khảo sát (RC2)' : draft.provenance.source}` : ''}</div>
+              <div className="banner small">Bản nháp v{currentDraft.version} chờ duyệt{currentDraft.provenance && currentDraft.provenance.source ? ` · ${currentDraft.provenance.source}` : ''}</div>
               {!editDraft && (
                 <>
-                  <StrategyPreview body={draft.body} title="Xem trước bản nháp" />
-                  <StrategyScopeRadar body={draft.body} metrics={skillMetrics} />
+                  <StrategyPreview body={currentDraft.body} title="Xem trước bản nháp" />
+                  <StrategyScopeRadar body={currentDraft.body} metrics={skillMetrics} />
                   <div className="row">
                     <button className="primary" disabled={busy} onClick={() => setEditDraft(true)} data-act="open-draft-editor">Chỉnh sửa & duyệt</button>
-                    <button disabled={busy || !(draft.body.directions || []).some((d) => d.name && d.status !== 'paused')} onClick={() => act(() => unwrap(api.foundation.strategyActivate(siteId, draft.version)), `Đã kích hoạt v${draft.version}.`)} data-act="activate-from-preview">Duyệt nhanh (không sửa)</button>
+                    <button disabled={busy || !(currentDraft.body.directions || []).some((d) => d.name && d.status !== 'paused')} onClick={() => act(() => unwrap(api.foundation.strategyActivate(siteId, currentDraft.version)), `Đã kích hoạt v${currentDraft.version}.`)} data-act="activate-from-preview">Duyệt nhanh (không sửa)</button>
                   </div>
                 </>
               )}
-              {editDraft && <DraftEditor key={`d${draft.version}`} base={draft} isDraft hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => { setTab('active'); setEditDraft(false); }} />}
+              {editDraft && <DraftEditor key={`d${currentDraft.version}`} base={currentDraft} isDraft hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => { setTab('active'); setEditDraft(false); }} />}
             </div>
           )}
-          {lifecycle === 'active' && active && (
+          {lifecycle === 'active' && currentActive && (
             <div className="stack">
-              <div className="banner small ok">Đang hiệu lực · revision v{active.version}</div>
-              <StrategyScopeRadar body={active.body} metrics={skillMetrics} />
-              <ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
+              <div className="banner small ok">Đang hiệu lực · revision v{currentActive.version}</div>
+              <StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} />
+              <ActiveStrategy s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
             </div>
           )}
         </div>
       )}
 
-      {tab === 'active' && !loading && (active
-        ? <div className="stack"><StrategyScopeRadar body={active.body} metrics={skillMetrics} /><ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
-        : <div className="card">Chưa có revision hiệu lực. {draft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Hoàn tất Keyword Foundation để Agent soạn bản nháp.'}</div>)}
+      {tab === 'active' && !loading && (currentActive
+        ? <div className="stack"><StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} /><ActiveStrategy s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
+        : <div className="card">Chưa có revision hiệu lực. {currentDraft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Xác nhận 5 Directions ở Keyword Foundation (Step 1).'}</div>)}
 
       {tab === 'draft' && !loading && (
         lifecycle === 'surveying' || lifecycle === 'synthesizing'
-          ? <div className="card stack"><b>Chưa mở chỉnh sửa</b><div className="muted">Agent đang {lifecycle === 'surveying' ? 'khảo sát' : 'tổng hợp'}. Form nhập chiến lược chỉ mở khi có bản nháp hoàn chỉnh.</div>{draft && <StrategyPreview body={draft.body} />}</div>
-          : draft
+          ? <div className="card stack"><b>Chưa mở chỉnh sửa</b><div className="muted">Agent đang {lifecycle === 'surveying' ? 'khảo sát' : 'tổng hợp'}. Form nhập chiến lược chỉ mở khi có bản nháp hoàn chỉnh.</div>{currentDraft && <StrategyPreview body={currentDraft.body} />}</div>
+          : currentDraft
             ? (editDraft || lifecycle === 'draft'
-              ? <DraftEditor key={`${siteId}-d${draft.version}`} base={draft} isDraft hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />
-              : <div className="stack"><StrategyPreview body={draft.body} /><button onClick={() => setEditDraft(true)}>Chỉnh sửa bản nháp</button></div>)
-            : active
-              ? <DraftEditor key={`${siteId}-from-active`} base={active} isDraft={false} hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />
-              : <div className="card">Chưa có bản nháp. Agent sẽ tạo sau khảo sát.</div>
+              ? <DraftEditor key={`${siteId}-d${currentDraft.version}`} base={currentDraft} isDraft hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />
+              : <div className="stack"><StrategyPreview body={currentDraft.body} /><button onClick={() => setEditDraft(true)}>Chỉnh sửa bản nháp</button></div>)
+            : currentActive
+              ? <DraftEditor key={`${siteId}-from-active`} base={currentActive} isDraft={false} hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />
+              : <div className="card">{legacyDraft ? 'Draft hiện có thuộc phương pháp cũ — Generate Step 1 mới tại Keyword Foundation.' : 'Chưa có bản nháp Step 1. Mở Keyword Foundation để Generate 5 hướng.'}</div>
       )}
 
       {tab === 'history' && !loading && <History siteId={siteId} history={history || []} />}

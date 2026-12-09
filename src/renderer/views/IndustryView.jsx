@@ -665,20 +665,45 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     }
     setPhase('persisting');
     setPhaseMsg('Đang xác nhận Industry Setup cho nhóm website…');
+    let result = null;
     try {
-      const result = await runAction('confirm-setup', () => unwrap(api.industry.confirmIndustrySetup(key)));
+      result = await runAction('confirm-setup', () => unwrap(api.industry.confirmIndustrySetup(key)));
       if (!result) return;
       const failed = Number(result.failed_count || 0);
-      setPhase(failed > 0 ? 'error' : 'done');
-      setPhaseMsg(failed > 0
-        ? `Hoàn tất một phần — ${result.confirmed_count || 0} xác nhận, ${failed} lỗi.`
-        : `Đã hoàn tất Industry Setup · ${result.step0_ready_count || 0} website sẵn sàng Master Strategy.`);
+      const ready = Number(result.step0_ready_count || 0);
+      const members = Number(result.membership_count || 0);
+      const failRows = Array.isArray(result.failed) ? result.failed : [];
+      const failHint = failRows.slice(0, 4).map((f) => `${f.domain || `site:${f.site_id}`}: ${f.reason || f.error || 'failed'}`).join(' · ');
+      if (result.group_complete || (failed === 0 && members > 0 && ready >= members)) {
+        setPhase('done');
+        setPhaseMsg(`Đã hoàn tất Industry Setup · ${ready}/${members || ready} website sẵn sàng Master Strategy.`);
+        setSiteStep0((prev) => ({
+          ...(prev || {}),
+          site_confirmed: true,
+          step0_ready: true,
+          catalog_ready: true,
+          knowledge_complete: true,
+          can_start_strategy: true,
+        }));
+      } else if (failed > 0) {
+        setPhase('error');
+        setPhaseMsg(`Hoàn tất một phần — ${result.confirmed_count || 0} xác nhận, ${failed} lỗi${failHint ? ` · ${failHint}` : ''}.`);
+      } else {
+        setPhase('error');
+        setPhaseMsg(`Chưa đủ Step 0 Ready — ${ready}/${members || '?'} website. Kiểm tra membership/binding rồi thử lại.`);
+      }
+    } catch (e) {
+      setPhase('error');
+      setPhaseMsg(e.message || String(e));
+      return;
+    }
+    // Refresh must not rewrite a successful confirm into an error state.
+    try {
       await softReloadMeta();
       await refreshWorkspace(key, { soft: true });
       if (onLifecycleChanged) onLifecycleChanged();
     } catch (e) {
-      setPhase('error');
-      setPhaseMsg(e.message || String(e));
+      setPhaseMsg((prev) => `${prev || 'Đã xác nhận'} · Làm mới workspace chậm: ${e.message || e}`);
     }
   };
 

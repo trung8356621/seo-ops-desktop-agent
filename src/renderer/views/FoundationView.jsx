@@ -399,12 +399,13 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
     } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
   };
 
-  const needsReinit = status && (status.requires_reinit || (status.reasons || []).includes('methodology_outdated'));
+  const needsReinit = status && (status.legacy_execution || status.requires_reinit || (status.reasons || []).includes('methodology_outdated'));
   const canAudit = !!(status && status.strategy_init && status.strategy_init.can_start_keyword_audit);
-  const runRef = status && status.run_ref;
+  const runRef = status && status.run_ref; // null when legacy_execution isolated
   useEffect(() => {
     if (!status) return;
-    const industryReady = !!(status.industry_init && status.industry_init.ready);
+    const ind = status.industry_init || {};
+    const industryReady = !!(ind.step0_ready || ind.can_start_strategy || (ind.ready && ind.catalog_ready));
     if (status.strategy_init && status.strategy_init.state === 'confirmed' && (runRef || canAudit)) setStep(2);
     else if (industryReady && !(runRef && status.strategy_init && status.strategy_init.state === 'confirmed')) setStep(1);
     else if (!industryReady) setStep(0);
@@ -429,7 +430,7 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
       {msg && <div className="banner small" data-fnd="msg">{msg}</div>}
       {needsReinit && (
         <div className="banner warn stack small" data-fnd="reinit">
-          <div>Methodology cũ{status.methodology_version ? ` (run: ${status.methodology_version})` : ''} — hiện tại {status.current_methodology || 'two-stage'}. Kết quả Keyword trước khi có chiến lược xác nhận không được coi là hợp lệ theo phương pháp mới. Giữ lịch sử; Owner chủ động chạy Step 1 rồi Step 2.</div>
+          <div>Checkpoint phương pháp cũ{status.legacy_run?.run_ref ? ` · ${status.legacy_run.run_ref}` : (status.methodology_version ? ` · ${status.methodology_version}` : '')} — hiện tại {status.current_methodology || 'two-stage'}. Không resume tự động. Giữ lịch sử; Owner chạy Step 1 (5 Directions) rồi Step 2 mới.</div>
         </div>
       )}
       {(status.reasons || []).includes('strategy_revision_mismatch') && (
@@ -440,7 +441,7 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
 
       <div className="tabs" data-fnd="steps">
         <button className={step === 0 ? 'on' : ''} onClick={() => setStep(0)} data-step="0">Bước 0 · Industry</button>
-        <button className={step === 1 ? 'on' : ''} onClick={() => setStep(1)} data-step="1" disabled={!(status.industry_init && status.industry_init.ready) && !(status.strategy_init && status.strategy_init.state === 'confirmed')}>Bước 1 · Định hướng</button>
+        <button className={step === 1 ? 'on' : ''} onClick={() => setStep(1)} data-step="1" disabled={!(status.industry_init && (status.industry_init.step0_ready || status.industry_init.can_start_strategy || (status.industry_init.ready && status.industry_init.catalog_ready))) && !(status.strategy_init && status.strategy_init.state === 'confirmed')}>Bước 1 · Định hướng</button>
         <button className={step === 2 ? 'on' : ''} onClick={() => setStep(2)} data-step="2" disabled={!canAudit && !runRef}>Bước 2 · Keyword Foundation</button>
       </div>
 
