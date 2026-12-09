@@ -201,6 +201,16 @@ class Foundation {
     const importantItems = Array.isArray(important) ? important : (important && Array.isArray(important.items) ? important.items : []);
     const links = raw.domain_link_list;
     const linkItems = Array.isArray(links) ? links : (links && Array.isArray(links.items) ? links.items : []);
+    const importantBlock = Array.isArray(important)
+      ? { total: importantItems.length, returned: importantItems.length, truncated: false, items: importantItems, availability: importantItems.length ? 'available' : 'empty' }
+      : (important && typeof important === 'object'
+        ? { ...important, items: importantItems, total: important.total != null ? important.total : importantItems.length, returned: important.returned != null ? important.returned : importantItems.length }
+        : { total: 0, returned: 0, items: [], availability: 'empty' });
+    const linkBlock = Array.isArray(links)
+      ? { total: linkItems.length, returned: linkItems.length, truncated: false, items: linkItems, availability: linkItems.length ? 'available' : 'empty' }
+      : (links && typeof links === 'object'
+        ? { ...links, items: linkItems, total: links.total != null ? links.total : linkItems.length, returned: links.returned != null ? links.returned : linkItems.length }
+        : { total: 0, returned: 0, items: [], availability: 'empty' });
     return {
       ...raw,
       methodology_version: raw.methodology_version || null,
@@ -211,9 +221,10 @@ class Foundation {
       industry: raw.industry || id.industry_context_key || id.website_type_label || null,
       products_services: raw.products_services || null,
       primary_language: raw.primary_language || id.primary_language || null,
-      important_pages: importantItems,
-      domain_link_list: linkItems,
+      important_pages: importantBlock,
+      domain_link_list: linkBlock,
       discovery_strategy: raw.discovery_strategy || id.discovery_strategy || null,
+      content_distribution: raw.content_distribution || null,
     };
   }
 
@@ -288,7 +299,11 @@ class Foundation {
   siteContextForClassify(siteContext) {
     const sc = this.normalizeSiteContext(siteContext);
     if (!sc) return null;
-    const pick = (arr, n) => (Array.isArray(arr) ? arr.slice(0, n) : []);
+    const pickBlock = (block, n) => {
+      if (!block || typeof block !== 'object') return { total: 0, returned: 0, items: [] };
+      const items = Array.isArray(block.items) ? block.items.slice(0, n) : [];
+      return { total: block.total != null ? block.total : items.length, returned: items.length, truncated: (block.total || 0) > items.length, source: block.source || null, items };
+    };
     return {
       website_type: sc.website_type,
       website_type_label: sc.website_type_label,
@@ -298,8 +313,9 @@ class Foundation {
       products_services: sc.products_services,
       primary_language: sc.primary_language,
       discovery_strategy: sc.discovery_strategy,
-      important_pages: pick(sc.important_pages, 12),
-      domain_link_list: pick(sc.domain_link_list, 12),
+      important_pages: pickBlock(sc.important_pages, 12),
+      domain_link_list: pickBlock(sc.domain_link_list, 12),
+      content_distribution: sc.content_distribution || null,
     };
   }
 

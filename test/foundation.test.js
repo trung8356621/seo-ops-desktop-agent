@@ -176,16 +176,21 @@ test('RC2: nested site_context flattens; official profile wins over Agent strate
   const flat = f.normalizeSiteContext({
     identity: { company_short_identity: 'Hợp Phát', website_type: 'production', website_type_label: 'Manufacturer', short_description: 'May túi', industry_context_key: 'textile' },
     writing_context: { business_summary: 'ignored if short_description set' },
-    important_pages: { total: 2, items: [{ title: 'Túi' }, { title: 'Balo' }] },
-    domain_link_list: { items: [{ keyword: 'túi' }] },
+    important_pages: { total: 8, returned: 2, truncated: true, items: [{ title: 'Túi' }, { title: 'Balo' }], source: 'verified_product_cat_roots' },
+    domain_link_list: { total: 73, returned: 20, truncated: true, items: [{ keyword: 'túi' }] },
   });
   assert.equal(flat.company, 'Hợp Phát');
   assert.equal(flat.website_type, 'production');
   assert.equal(flat.industry, 'textile');
-  assert.equal(flat.important_pages.length, 2);
+  assert.equal(flat.important_pages.total, 8);
+  assert.equal(flat.important_pages.items.length, 2);
+  assert.equal(flat.domain_link_list.total, 73);
   const profile = f.officialProfileFromContext(flat);
   assert.match(profile.business_profile, /Hợp Phát/);
   assert.equal(profile.industry, 'textile');
+  const classifyCtx = f.siteContextForClassify(flat);
+  assert.equal(classifyCtx.important_pages.total, 8);
+  assert.ok(classifyCtx.important_pages.items.length <= 12);
 });
 
 test('WP1: pause stops after the current batch; restart recovery marks interrupted; resume continues from the ledger', async () => {

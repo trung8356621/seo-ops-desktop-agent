@@ -2,18 +2,16 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, unwrap } from '../api';
 
 /**
- * V0.6 WP1 — Keyword Foundation (Initialization). The survey runs in the main process (it keeps going when the
- * Manager switches menus and resumes after a restart from the server ledger). The Manager reviews the proposals
- * by category, approves all or part of them, applies, and verifies: only a passing verification unlocks the
- * growth Agent for the website. Nothing here deletes keywords, articles or URLs.
+ * Keyword Foundation — Initialization workspace.
+ * Website Overview (Official Site Context) leads; survey/review/apply follow without forcing manual strategy entry.
  */
 const STATE = {
   not_started: ['Chưa khởi tạo', 'pill-partial'], surveying: ['Đang khảo sát', 'pill-partial'], review: ['Chờ duyệt', 'pill-plan-approved'],
   applying: ['Đang áp dụng', 'pill-partial'], ready: ['Đã sẵn sàng', 'pill-ok'], unavailable: ['Backend chưa hỗ trợ', 'pill-error'],
 };
-const RUN = { idle: 'Chưa chạy', running: 'Đang chạy', paused: 'Đã tạm dừng', interrupted: 'Bị gián đoạn (ứng dụng đã đóng)', done: 'Đã khảo sát xong', error: 'Lỗi' };
+const RUN = { idle: 'Chưa chạy', running: 'Đang chạy', paused: 'Đã tạm dừng', interrupted: 'Bị gián đoạn', done: 'Đã khảo sát xong', error: 'Lỗi' };
 const PHASE = {
-  starting: 'Khởi động', context: 'Tải ngữ cảnh website', survey: 'Khảo sát từ khóa theo lô', synthesize: 'Tổng hợp sau khảo sát',
+  starting: 'Khởi động', context: 'Tải ngữ cảnh website', survey: 'Khảo sát từ khóa', synthesize: 'Tổng hợp Topic / bằng chứng',
   strategy: 'Soạn Master Strategy nháp', review: 'Chờ Manager duyệt', error: 'Dừng do lỗi',
 };
 const CATS = [['', 'Tất cả'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['new_topic', 'Topic mới']];
@@ -31,34 +29,23 @@ const CHECK = {
   strategy_active: 'Master Strategy đang hiệu lực', quarantine_recorded: 'Cách ly đã ghi nhận đủ', clean_scope_verified: 'Phạm vi tăng trưởng sạch đã kiểm tra',
 };
 const ERR = { phrase_changed_since_survey: 'Từ khóa đã đổi sau khi khảo sát — cần khảo sát lại', keyword_deleted: 'Từ khóa không còn tồn tại' };
+const WEBSITE_TYPE = { news: 'News', production: 'Manufacturer', 'e-commerce': 'Ecommerce' };
 
 const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
+const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 function roleLabel(roles) {
   if (!roles || !roles.length) return '—';
   const set = new Set(roles.map((r) => String(r).toLowerCase()));
-  const focus = set.has('focus');
-  const anchor = set.has('anchor');
-  if (focus && anchor) return 'Focus + Anchor';
-  if (focus) return 'Focus';
-  if (anchor) return 'Anchor';
+  if (set.has('focus') && set.has('anchor')) return 'Focus + Anchor';
+  if (set.has('focus')) return 'Focus';
+  if (set.has('anchor')) return 'Anchor';
   return roles.join(', ');
 }
-
 function seoTarget(i) {
-  if (i.seo_target_title || i.seo_target_url) return i.seo_target_title || i.seo_target_url;
-  if (i.focus_article && i.focus_article.title) return i.focus_article.title;
-  if (i.target_url) return i.target_url;
-  if (i.page && (i.page.title || i.page.url)) return i.page.title || i.page.url;
-  return '—';
+  return i.seo_target_title || i.seo_target_url || (i.focus_article && i.focus_article.title) || i.target_url || (i.page && (i.page.title || i.page.url)) || '—';
 }
-
-function pageTypeOf(i) {
-  if (i.page_type) return i.page_type;
-  if (i.page && i.page.type) return i.page.type;
-  return '—';
-}
-
+function pageTypeOf(i) { return i.page_type || (i.page && i.page.type) || '—'; }
 function topicCell(i) {
   if (i.topic_name) return i.topic_name;
   if (i.topic && typeof i.topic === 'object' && i.topic.name) return i.topic.name;
@@ -66,19 +53,126 @@ function topicCell(i) {
   return '—';
 }
 
+function countBag(block) {
+  if (!block || typeof block !== 'object') return { total: null, returned: 0, truncated: false, items: [], availability: 'unknown', source: null, note: null };
+  const items = Array.isArray(block.items) ? block.items : (Array.isArray(block) ? block : []);
+  const total = n(block.total);
+  const returned = n(block.returned) ?? items.length;
+  return {
+    total: total != null ? total : items.length,
+    returned,
+    truncated: !!(block.truncated || (total != null && total > returned)),
+    items,
+    availability: block.availability || (total > 0 || items.length ? 'available' : 'empty'),
+    source: block.source || null,
+    note: block.note || null,
+    tree: block.product_cat_tree || null,
+  };
+}
+
+function Stat({ label, value, hint }) {
+  return (
+    <div className="small" data-stat={label}>
+      <div className="muted">{label}</div>
+      <div><b>{value == null || value === '' ? '—' : value}</b>{hint ? <span className="muted"> · {hint}</span> : null}</div>
+    </div>
+  );
+}
+
+function PreviewList({ title, block, renderItem }) {
+  const c = countBag(block);
+  let headline = '—';
+  if (c.availability === 'empty' && (c.total === 0 || c.total == null)) headline = '0 (không có dữ liệu)';
+  else if (c.truncated) headline = `${c.total} tổng · xem trước ${c.returned}`;
+  else headline = String(c.total ?? c.returned);
+  return (
+    <details className="stack small" data-fnd-preview={title}>
+      <summary><b>{title}</b>: {headline}{c.source ? <span className="muted"> · nguồn {c.source}</span> : null}</summary>
+      {c.note && <div className="muted">{c.note}</div>}
+      {c.tree && <div className="muted">product_cat: root {c.tree.root_product_cat ?? '—'} · child {c.tree.child_product_cat ?? '—'} · tổng {c.tree.product_cat_total ?? '—'}</div>}
+      {c.items.length === 0 ? <div className="muted">Không có mục để xem trước.</div> : (
+        <ul className="compact-list">{c.items.slice(0, 12).map((it, i) => <li key={i}>{renderItem(it)}</li>)}</ul>
+      )}
+      {c.truncated && <div className="muted">Đang hiển thị bản xem trước — không phải toàn bộ danh sách.</div>}
+    </details>
+  );
+}
+
+function WebsiteOverview({ overview, status, runner, loading }) {
+  if (loading) return <div className="card skeleton" data-fnd="overview-loading">Đang tải Website Overview…</div>;
+  if (!overview) return <div className="banner warn small" data-fnd="overview-missing">Chưa tải được Website Overview.</div>;
+  const sc = overview.site_context || {};
+  const roles = overview.inventory_roles || overview.role_breakdown || {};
+  const dist = sc.content_distribution || {};
+  const typeLabel = sc.website_type_label || WEBSITE_TYPE[sc.website_type] || sc.website_type || '—';
+  const cov = (status && status.coverage) || {};
+  const phase = runner && runner.phase ? (PHASE[runner.phase] || runner.phase) : null;
+  const orientation = (runner && runner.analysis_orientation) || (sc.discovery_strategy ? `Chiến lược discovery: ${sc.discovery_strategy}` : 'Định hướng khảo sát theo Official Site Context + Focus/Anchor inventory');
+  return (
+    <div className="card stack" data-fnd="website-overview">
+      <div className="row between">
+        <b>Website Overview</b>
+        <span className="muted small">{sc.identity && sc.identity.domain ? sc.identity.domain : (overview.site_ref || '')}</span>
+      </div>
+      <div className="row wrap gap" data-fnd="overview-identity">
+        <Stat label="Loại website" value={typeLabel} />
+        <Stat label="Doanh nghiệp" value={sc.company} />
+        <Stat label="Ngôn ngữ chính" value={sc.primary_language || 'theo Site Configuration'} />
+        <Stat label="Ngành / ngữ cảnh" value={sc.industry} />
+      </div>
+      {sc.short_description && <div className="muted small">{sc.short_description}</div>}
+      <div className="row wrap gap" data-fnd="overview-inventory">
+        <Stat label="Tổng Keyword" value={n(overview.inventory_total) ?? n(roles.total)} />
+        <Stat label="Focus-only" value={n(roles.focus_only)} />
+        <Stat label="Anchor-only" value={n(roles.anchor_only)} />
+        <Stat label="Focus + Anchor" value={n(roles.focus_and_anchor)} />
+        <Stat label="Topic" value={n(overview.topics_total)} hint={overview.keywords_in_topic != null ? `${overview.keywords_in_topic} KW có Topic` : null} />
+        {dist.available && <Stat label="Article / post" value={n(dist.posts)} />}
+        {(sc.website_type === 'production' || sc.website_type === 'e-commerce' || dist.product_categories != null) && (
+          <Stat label="product_cat (phân phối)" value={n(dist.product_categories)} hint={n(dist.products) != null ? `${dist.products} product` : null} />
+        )}
+      </div>
+      <div className="row wrap gap" data-fnd="overview-progress">
+        <Stat label="Tiến độ khảo sát" value={`${cov.percent ?? 0}%`} hint={cov.inventory_total != null ? `${cov.evaluated ?? 0}/${cov.inventory_total}` : null} />
+        <Stat label="Đề xuất chờ duyệt" value={(cov.by_state && cov.by_state.proposed) || cov.proposed || 0} />
+        <Stat label="Pha hiện tại" value={phase || (status && STATE[status.state] ? STATE[status.state][0] : '—')} />
+      </div>
+      <div className="small"><b>Định hướng khảo sát:</b> {orientation}</div>
+      <PreviewList title="Important Pages" block={sc.important_pages} renderItem={(p) => `${p.title || p.keyword || '—'}${p.page_type ? ` · ${p.page_type}` : ''}${p.url ? ` · ${p.url}` : ''}`} />
+      <PreviewList title="Domain Link List" block={sc.domain_link_list} renderItem={(p) => `${p.keyword || '—'}${p.link ? ` → ${p.link}` : ''}`} />
+    </div>
+  );
+}
+
 export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo, onUnlocked }) {
   const [status, setStatus] = useState(null);
   const [runner, setRunner] = useState(null);
+  const [overview, setOverview] = useState(null);
+  const [overviewLoading, setOverviewLoading] = useState(true);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const [strategy, setStrategy] = useState(null);
+  const loadGen = useRef(0);
 
   const load = useCallback(async () => {
-    const [s, r, st] = await Promise.all([unwrap(api.foundation.status(siteId)), unwrap(api.foundation.runner(siteId)), unwrap(api.foundation.strategy(siteId)).catch(() => null)]);
-    setStatus(s); setRunner(r); setStrategy(st);
+    const gen = ++loadGen.current;
+    const [s, r, st, ov] = await Promise.all([
+      unwrap(api.foundation.status(siteId)),
+      unwrap(api.foundation.runner(siteId)),
+      unwrap(api.foundation.strategy(siteId)).catch(() => null),
+      unwrap(api.foundation.overview(siteId)).catch(() => null),
+    ]);
+    if (gen !== loadGen.current) return s;
+    setStatus(s); setRunner(r); setStrategy(st); setOverview(ov); setOverviewLoading(false);
     return s;
   }, [siteId]);
-  useEffect(() => { setStatus(null); setRunner(null); setStrategy(null); load().catch((e) => setMsg(e.message)); }, [load]);
+
+  useEffect(() => {
+    loadGen.current += 1;
+    setStatus(null); setRunner(null); setStrategy(null); setOverview(null); setOverviewLoading(true); setMsg(null);
+    load().catch((e) => { setMsg(e.message); setOverviewLoading(false); });
+  }, [load]);
+
   const reloadTimer = useRef(null);
   useEffect(() => api.onEvent((ev) => {
     if (ev.type === 'foundation.progress' && ev.siteId === siteId) {
@@ -90,17 +184,27 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
 
   const act = async (fn, okMsg) => {
     setBusy(true); setMsg(null);
-    try { const r = await fn(); if (okMsg) setMsg(typeof okMsg === 'function' ? okMsg(r) : okMsg); const s = await load(); if (s && s.unlocked && onUnlocked) onUnlocked(); return r; } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
+    try {
+      const r = await fn();
+      if (okMsg) setMsg(typeof okMsg === 'function' ? okMsg(r) : okMsg);
+      const s = await load();
+      if (s && s.unlocked && onUnlocked) onUnlocked();
+      return r;
+    } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
   };
 
   const needsReinit = status && (status.requires_reinit || (status.reasons || []).includes('methodology_outdated'));
+  if (!status) {
+    return <div className="stack" data-view="foundation"><h3>Keyword Foundation</h3>{msg ? <div className="banner danger small">{msg}</div> : <div className="muted">Đang tải…</div>}</div>;
+  }
 
-  if (!status) return <div className="stack" data-view="foundation"><h3>Keyword Foundation</h3>{msg ? <div className="banner danger small">{msg}</div> : <div className="muted">Đang tải…</div>}</div>;
   const cov = status.coverage || {};
   const runRef = status.run_ref;
   const [stLabel, stCls] = STATE[status.state] || [status.state, ''];
   const running = runner && runner.live;
   const directions = new Map(((strategy && (strategy.draft || strategy.active) && (strategy.draft || strategy.active).body.directions) || []).map((d) => [d.id, d.name]));
+  const draftVer = status.strategy && status.strategy.draft_version;
+  const activeVer = status.strategy && status.strategy.active_version;
 
   return (
     <div className="stack" data-view="foundation">
@@ -111,22 +215,21 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
       {msg && <div className="banner small" data-fnd="msg">{msg}</div>}
       {needsReinit && (
         <div className="banner warn stack small" data-fnd="reinit">
-          <div>Phương pháp khởi tạo đã lỗi thời{status.methodology_version ? ` (hiện tại: ${status.methodology_version})` : ''}. Cần chạy lại Initialization để đồng bộ dữ liệu và quy trình mới.</div>
-          <button className="primary" disabled={busy || !provider || status.state === 'unavailable'} onClick={() => act(() => unwrap(api.foundation.run({ siteId, dataLanguage, provider, restart: true })), 'Đã bắt đầu khởi tạo lại.')} data-act="fnd-reinit">Khởi động lại Initialization</button>
+          <div>Phương pháp khởi tạo đã lỗi thời{status.methodology_version ? ` (run: ${status.methodology_version})` : ''}. Kết quả RC1 không được coi là RC2 — Owner chủ động chạy lại khi sẵn sàng (không tự restart run đang chạy).</div>
+          {!running && <button className="primary" disabled={busy || !provider || status.state === 'unavailable'} onClick={() => act(() => unwrap(api.foundation.run({ siteId, dataLanguage, provider, restart: true })), 'Đã bắt đầu khởi tạo lại.')} data-act="fnd-reinit">Khởi động lại Initialization</button>}
         </div>
       )}
-      {!status.unlocked && (
-        <div className="muted small">Trước khi khởi tạo xong, chỉ Overview, số liệu đọc, Settings và quản lý kết nối hoạt động trên Desktop. Quy trình Web của nhân viên không bị khóa.</div>
-      )}
+
+      <WebsiteOverview overview={overview} status={status} runner={runner} loading={overviewLoading} />
 
       <div className="card stack" data-fnd="coverage">
         <b>Coverage Ledger</b>
         <div className="progress"><div className="bar" style={{ width: `${Math.min(100, cov.percent || 0)}%` }} /></div>
         <div className="row small wrap">
-          <span>Tổng từ khóa: <b>{cov.inventory_total ?? '—'}</b></span>
+          <span>Tổng: <b>{cov.inventory_total ?? '—'}</b></span>
           <span>Đã lấy: <b>{cov.retrieved ?? 0}</b></span>
           <span>Đã đánh giá: <b>{cov.evaluated ?? 0}</b></span>
-          <span>Có đề xuất: <b>{cov.proposed ?? 0}</b></span>
+          <span>Đề xuất: <b>{cov.proposed ?? 0}</b></span>
           <span>Đã duyệt: <b>{cov.approved ?? 0}</b></span>
           <span>Đã áp dụng: <b>{cov.applied ?? 0}</b></span>
           <span>Còn lại: <b>{cov.pending ?? '—'}</b></span>
@@ -137,23 +240,21 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
       <div className="card stack" data-fnd="runner">
         <div className="row between">
           <b>Khảo sát bằng Agent ({provider || 'chưa chọn provider'})</b>
-          <span className="pill" data-fnd="run-status">{RUN[(runner && runner.status) || 'idle'] || runner.status}{runner && runner.phase && runner.status === 'running' ? ` · ${PHASE[runner.phase] || runner.phase}` : ''}</span>
+          <span className="pill" data-fnd="run-status">{RUN[(runner && runner.status) || 'idle'] || runner.status}{runner && runner.phase && (runner.status === 'running' || runner.status === 'paused') ? ` · ${PHASE[runner.phase] || runner.phase}` : ''}</span>
         </div>
-        <div className="muted small">Mỗi lô tối đa 50 từ khóa; mỗi từ khóa được đánh giá riêng với ngữ cảnh website chính thức. Có thể chuyển sang màn hình khác hoặc đóng ứng dụng — tiến độ được lưu và tiếp tục từ lô chưa đánh giá.</div>
-        {runner && runner.batches ? <div className="small">Đã xử lý {runner.batches} lô{runner.lastBatch ? ` · lô gần nhất #${runner.lastBatch}` : ''}{runner.updatedAt ? ` · cập nhật ${runner.updatedAt.slice(11, 19)}` : ''}</div> : null}
+        <div className="muted small">Agent đề xuất phân loại / Topic / cách ly từ Official Site Context. Manager chỉ duyệt quyết định cấu trúc — không nhập lại hồ sơ doanh nghiệp tại đây.</div>
+        {runner && runner.batches ? <div className="small">Đã xử lý {runner.batches} lô{runner.lastBatch ? ` · lô #${runner.lastBatch}` : ''}{runner.updatedAt ? ` · ${runner.updatedAt.slice(11, 19)}` : ''}</div> : null}
         {runner && runner.error && <div className="banner danger small" data-fnd="run-error">{runner.error}</div>}
         <div className="row">
-          {!running && <button className="primary" disabled={busy || !provider || status.state === 'unavailable'} onClick={() => act(() => unwrap(api.foundation.run({ siteId, dataLanguage, provider })), 'Đã bắt đầu khảo sát.')} data-act="fnd-run">{runRef ? 'Tiếp tục khảo sát' : 'Bắt đầu khởi tạo'}</button>}
+          {!running && <button className="primary" disabled={busy || !provider || status.state === 'unavailable'} onClick={() => act(() => unwrap(api.foundation.run({ siteId, dataLanguage, provider })), 'Đã bắt đầu / tiếp tục khảo sát.')} data-act="fnd-run">{runRef ? 'Tiếp tục khảo sát' : 'Bắt đầu khởi tạo'}</button>}
           {running && <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.pause(siteId)), 'Sẽ dừng sau lô hiện tại.')} data-act="fnd-pause">Tạm dừng</button>}
           {!running && runRef && !needsReinit && <button disabled={busy || !provider} onClick={() => act(() => unwrap(api.foundation.run({ siteId, dataLanguage, provider, restart: true })), 'Đã mở lượt khảo sát mới.')} data-act="fnd-restart">Khảo sát lại toàn bộ</button>}
           {!provider && <span className="muted small">Chọn provider trong Agent hoặc Settings.</span>}
         </div>
-        {status.strategy && !status.strategy.active_version && (
-          <div className="banner warn small" data-fnd="strategy-needed">
-            Master Strategy {status.strategy.draft_version ? `bản nháp v${status.strategy.draft_version} đang chờ duyệt` : 'chưa có'} — cần duyệt để mở khóa.
-            <button onClick={() => onGo('master-strategy')} data-act="go-strategy">Mở Master Strategy</button>
-          </div>
-        )}
+        <div className="banner small" data-fnd="strategy-status">
+          Master Strategy: {activeVer ? `đang hiệu lực v${activeVer}` : draftVer ? `bản nháp v${draftVer} chờ duyệt` : running || (runner && ['survey', 'synthesize', 'strategy', 'context'].includes(runner.phase)) ? 'Agent sẽ soạn sau khi khảo sát + tổng hợp xong' : 'chưa có'}
+          <button onClick={() => onGo('master-strategy')} data-act="go-strategy">Mở Master Strategy</button>
+        </div>
       </div>
 
       {runRef && <Review siteId={siteId} runRef={runRef} directions={directions} busy={busy} act={act} refreshKey={cov.evaluated} />}
@@ -161,12 +262,11 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
       {runRef && (
         <div className="card stack" data-fnd="apply">
           <b>Áp dụng & kiểm tra</b>
-          <div className="small">Đã duyệt chờ áp dụng: <b>{(cov.by_state && cov.by_state.approved) || 0}</b> · Lỗi: <b>{(cov.by_state && cov.by_state.failed) || 0}</b> · Dữ liệu đã đổi: <b>{(cov.by_state && cov.by_state.stale) || 0}</b></div>
-          <div className="muted small">Áp dụng chạy theo từng phần 100 mục, an toàn khi chạy lại (mục đã áp dụng được bỏ qua). Từ khóa đổi nội dung sau khảo sát được đánh dấu “dữ liệu đã đổi”, không bị áp dụng mù.</div>
+          <div className="small">Đã duyệt chờ áp dụng: <b>{(cov.by_state && cov.by_state.approved) || 0}</b> · Lỗi: <b>{(cov.by_state && cov.by_state.failed) || 0}</b> · Đổi dữ liệu: <b>{(cov.by_state && cov.by_state.stale) || 0}</b></div>
           <div className="row">
-            <button className="primary" disabled={busy || !((cov.by_state && cov.by_state.approved) > 0)} onClick={() => act(() => unwrap(api.foundation.apply(siteId, runRef)), (r) => `Đã áp dụng ${r.counts.applied}, dữ liệu đổi ${r.counts.stale}, lỗi ${r.counts.failed}.`)} data-act="fnd-apply">Áp dụng phần đã duyệt</button>
-            <button disabled={busy || !(((cov.by_state && cov.by_state.failed) || 0) + ((cov.by_state && cov.by_state.stale) || 0))} onClick={() => act(() => unwrap(api.foundation.retry(siteId, runRef)), (r) => `Đưa lại ${r.failed_requeued} mục lỗi để áp dụng, ${r.stale_resurvey} mục để khảo sát lại.`)} data-act="fnd-retry">Thử lại lỗi / khảo sát lại mục đổi</button>
-            <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.verify(siteId, runRef)), (r) => (r.ok ? 'Kiểm tra đạt — Agent tăng trưởng đã được mở cho website này.' : 'Chưa đạt — xem các điều kiện bên dưới.'))} data-act="fnd-verify">Kiểm tra & mở khóa</button>
+            <button className="primary" disabled={busy || !((cov.by_state && cov.by_state.approved) > 0)} onClick={() => act(() => unwrap(api.foundation.apply(siteId, runRef)), (r) => `Đã áp dụng ${r.counts.applied}, đổi ${r.counts.stale}, lỗi ${r.counts.failed}.`)} data-act="fnd-apply">Áp dụng phần đã duyệt</button>
+            <button disabled={busy || !(((cov.by_state && cov.by_state.failed) || 0) + ((cov.by_state && cov.by_state.stale) || 0))} onClick={() => act(() => unwrap(api.foundation.retry(siteId, runRef)), (r) => `Đưa lại ${r.failed_requeued} lỗi, ${r.stale_resurvey} đổi.`)} data-act="fnd-retry">Thử lại lỗi / khảo sát lại mục đổi</button>
+            <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.verify(siteId, runRef)), (r) => (r.ok ? 'Kiểm tra đạt — đã mở khóa Agent tăng trưởng.' : 'Chưa đạt — xem điều kiện.'))} data-act="fnd-verify">Kiểm tra & mở khóa</button>
           </div>
           {status.apply_report && status.apply_report.checks && (
             <ul className="checks small" data-fnd="checks">
@@ -180,15 +280,14 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
 }
 
 function Proposal({ p, directions }) {
-  if (!p || !p.decision) return <span className="muted">—</span>;
+  if (!p) return null;
   return (
     <div className="small">
       <div><b>{p.decision === 'quarantine' ? 'Cách ly' : 'Giữ'}</b>{p.relevance ? ` · ${RELEVANCE[p.relevance] || p.relevance}` : ''}{typeof p.confidence === 'number' ? ` · tin cậy ${Math.round(p.confidence * 100)}%` : ''}</div>
       {p.topic_ref && <div>Topic → <b>{p.topic_name || 'Topic không còn'}</b>{p.topic_from_name ? <span className="muted"> (từ {p.topic_from_name})</span> : null}</div>}
-      {p.new_topic && <div>Topic mới đề xuất: <b>{p.new_topic}</b> <span className="muted">(cần Manager duyệt nhóm)</span></div>}
+      {p.new_topic && <div>Topic mới: <b>{p.new_topic}</b></div>}
       {(p.semantic_tags || []).length > 0 && <div className="muted">Tags (tự áp dụng): {(p.semantic_tags || []).map((t) => <span key={t} className="tag">{t}</span>)}</div>}
       {(p.quality_tags || []).length > 0 && <div>Chất lượng: {(p.quality_tags || []).map((t) => <span key={t} className="tag warn">{QUALITY[t] || t}</span>)}</div>}
-      {(p.directions || []).length > 0 && <div className="muted">Directions (không cần duyệt): {(p.directions || []).map((d) => <span key={d} className="tag">{directions.get(d) || d}</span>)}</div>}
       {p.reason && <div className="muted">{p.reason}</div>}
     </div>
   );
@@ -202,7 +301,7 @@ function TopicProposalGroups({ siteId, runRef, busy, act, onRefresh }) {
     unwrap(api.foundation.topicProposals(siteId, runRef))
       .then((r) => setGroups(r.groups || r.items || r))
       .catch((e) => {
-        if (e.kind === 'capability_required' || /404|not found/i.test(e.message)) setErr('Backend chưa trả nhóm Topic mới — dùng bảng chi tiết bên dưới.');
+        if (e.kind === 'capability_required' || /404|not found/i.test(e.message)) setErr('Backend chưa trả nhóm Topic mới — dùng bảng chi tiết.');
         else setErr(e.message);
       });
   }, [siteId, runRef, onRefresh]);
@@ -211,10 +310,8 @@ function TopicProposalGroups({ siteId, runRef, busy, act, onRefresh }) {
   const list = Array.isArray(groups) ? groups : [];
   if (!list.length) return <div className="muted small">Không có nhóm Topic mới chờ duyệt.</div>;
   const approveGroup = (g) => act(async () => {
-    const ledgerIds = Array.isArray(g.ledger_ids) ? g.ledger_ids.filter((n) => Number(n) > 0) : [];
-    const selection = ledgerIds.length
-      ? { ledgerIds }
-      : { category: 'new_topic', group_key: g.group_key || g.name || g.new_topic };
+    const ledgerIds = Array.isArray(g.ledger_ids) ? g.ledger_ids.filter((x) => Number(x) > 0) : [];
+    const selection = ledgerIds.length ? { ledgerIds } : { category: 'new_topic', group_key: g.group_key || g.name || g.new_topic };
     const r = await unwrap(api.foundation.decide(siteId, runRef, selection, true));
     await onRefresh();
     return r;
@@ -257,7 +354,7 @@ function Review({ siteId, runRef, directions, busy, act, refreshKey }) {
   return (
     <div className="card stack" data-fnd="review">
       <div className="row between">
-        <b>Kế hoạch khởi tạo (Initialization Plan)</b>
+        <b>Initialization Plan</b>
         <div className="row"><input placeholder="Tìm từ khóa…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} data-fnd="search" />
           <select value={state} onChange={(e) => { setState(e.target.value); setPage(1); }} data-fnd="state-filter"><option value="">Mọi trạng thái</option>{Object.entries(LSTATE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></div>
       </div>
@@ -271,13 +368,13 @@ function Review({ siteId, runRef, directions, busy, act, refreshKey }) {
       <div className="row wrap">
         <button disabled={busy || !chosen.some(decidable)} onClick={() => decide({ ledgerIds: chosen.filter(decidable).map((i) => i.ledger_id) }, true, 'Đã duyệt')} data-act="approve-selected">Duyệt đã chọn ({chosen.filter(decidable).length})</button>
         <button disabled={busy || !chosen.some(decidable)} onClick={() => decide({ ledgerIds: chosen.filter(decidable).map((i) => i.ledger_id) }, false, 'Đã từ chối')} data-act="reject-selected">Từ chối đã chọn</button>
-        {cat && <button disabled={busy} onClick={() => decide({ category: cat }, true, `Đã duyệt cả nhóm “${CATS.find(([k]) => k === cat)[1]}”`)} data-act="approve-category">Duyệt cả nhóm</button>}
+        {cat && <button disabled={busy} onClick={() => decide({ category: cat }, true, `Đã duyệt “${CATS.find(([k]) => k === cat)[1]}”`)} data-act="approve-category">Duyệt cả nhóm</button>}
         {cat && <button disabled={busy} onClick={() => decide({ category: cat }, false, 'Đã từ chối cả nhóm')} data-act="reject-category">Từ chối cả nhóm</button>}
         <span className="muted small">{data ? `${data.total} mục` : ''}</span>
       </div>
       <div className="table-wrap">
         <table className="rt-table" data-fnd="items">
-          <thead><tr><th style={{ width: 28 }}><input type="checkbox" checked={!!data && data.items.length > 0 && data.items.every((i) => sel[i.ledger_id])} onChange={(e) => setSel(e.target.checked && data ? Object.fromEntries(data.items.map((i) => [i.ledger_id, true])) : {})} /></th><th>Từ khóa</th><th>Vai trò</th><th>SEO target</th><th>Loại trang</th><th>Topic</th><th>Đề xuất</th><th>Trạng thái</th></tr></thead>
+          <thead><tr><th style={{ width: 28 }} /><th>Từ khóa</th><th>Vai trò</th><th>SEO target</th><th>Loại trang</th><th>Topic</th><th>Đề xuất</th><th>Trạng thái</th></tr></thead>
           <tbody>{(data ? data.items : []).map((i) => {
             const [l, c] = LSTATE[i.state] || [i.state, ''];
             return (

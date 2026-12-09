@@ -2,31 +2,32 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 
 /**
- * V0.6 WP2 / WP6 / WP7 — Master Strategy of one website (PostgreSQL, revisions, one active).
- * Topic = how keywords are organised; Direction = a growth line; Tag = intent/attribute of a keyword.
- * Directions are not fixed in number. The new-article ratio stays "not configured" until the Manager sets it.
+ * Master Strategy lifecycle UI (RC2 UX):
+ * chưa khởi tạo → đang khảo sát → đang tổng hợp → bản nháp chờ duyệt → đang hiệu lực.
+ * No empty strategy form while survey/synthesize is in progress. Agent drafts; Manager reviews/edits when ready.
  */
-/** Strategy-owned fields only — Official Business Profile is Site Configuration SSOT (read-only panel). */
 const TEXT = [
   ['audiences', 'Đối tượng nội dung ưu tiên', 3],
-  ['goals', 'Mục tiêu SEO', 3], ['focus', 'Trọng tâm nội dung', 2], ['content_scope', 'Phạm vi nội dung', 3], ['restrictions', 'Giới hạn / không làm', 3], ['foundation_summary', 'Tóm tắt khởi tạo', 3],
+  ['goals', 'Mục tiêu SEO', 3], ['focus', 'Trọng tâm nội dung', 2], ['content_scope', 'Phạm vi nội dung', 3],
+  ['restrictions', 'Giới hạn / không làm', 3], ['foundation_summary', 'Tóm tắt khởi tạo', 3],
 ];
 const OFFICIAL_KEYS = ['business_profile', 'industry', 'products_services'];
+const OFFICIAL_LABEL = { business_profile: 'Hồ sơ (tham chiếu)', industry: 'Ngành (tham chiếu)', products_services: 'Sản phẩm/dịch vụ (tham chiếu)' };
 const DIR_FIELDS = [['name', 'Tên hướng'], ['goal', 'Mục tiêu'], ['audience', 'Đối tượng'], ['content_scope', 'Phạm vi nội dung'], ['limits', 'Giới hạn'], ['focus', 'Trọng tâm'], ['keywords_hint', 'Từ khóa gợi ý (phẩy)']];
 const ORIGIN = { initialization: 'Khởi tạo', generated: 'Agent đề xuất', manual: 'Thủ công' };
+const WEBSITE_TYPE = { news: 'News', production: 'Manufacturer', 'e-commerce': 'Ecommerce' };
+const PHASE = {
+  context: 'Tải ngữ cảnh website', survey: 'Khảo sát từ khóa', synthesize: 'Tổng hợp bằng chứng', strategy: 'Soạn bản nháp Strategy', review: 'Chờ duyệt',
+};
 const emptyDir = () => ({ name: '', goal: '', audience: '', content_scope: '', limits: '', focus: '', keywords_hint: [], status: 'active' });
 const listText = (v) => (Array.isArray(v) ? v.join(', ') : v || '');
 const toList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
-const WEBSITE_TYPE = {
-  news: 'News', production: 'Manufacturer', 'e-commerce': 'Ecommerce',
-  corporate: 'Doanh nghiệp', ecommerce: 'Thương mại điện tử', blog: 'Blog', marketplace: 'Sàn', other: 'Khác',
-};
 
-function StrategySkeleton() {
+function StrategySkeleton({ label = 'Đang tải Master Strategy…' }) {
   return (
     <div className="stack" data-ms="loading">
-      <div className="card skeleton">Đang tải Master Strategy…</div>
-      <div className="card skeleton muted">Đang đồng bộ dữ liệu website…</div>
+      <div className="card skeleton">{label}</div>
+      <div className="card skeleton muted">Không mở form nhập khi dữ liệu chưa sẵn sàng.</div>
     </div>
   );
 }
@@ -39,29 +40,28 @@ function normalizeSiteContext(raw) {
   const importantItems = Array.isArray(important) ? important : (important && Array.isArray(important.items) ? important.items : []);
   const links = raw.domain_link_list;
   const linkItems = Array.isArray(links) ? links : (links && Array.isArray(links.items) ? links.items : []);
-  const company = raw.company || id.company_short_identity || id.brand || id.site_title || null;
-  const shortDescription = raw.short_description || id.short_description || wc.business_summary || null;
-  const industry = raw.industry || id.industry_context_key || id.website_type_label || null;
-  const products = raw.products_services || null;
   return {
     ...raw,
     website_type: raw.website_type || id.website_type || null,
     website_type_label: raw.website_type_label || id.website_type_label || null,
-    company,
-    short_description: shortDescription,
-    industry,
-    products_services: products,
+    company: raw.company || id.company_short_identity || id.brand || id.site_title || null,
+    short_description: raw.short_description || id.short_description || wc.business_summary || null,
+    industry: raw.industry || id.industry_context_key || id.website_type_label || null,
+    products_services: raw.products_services || null,
     primary_language: raw.primary_language || id.primary_language || null,
-    important_pages: importantItems,
+    important_pages: important,
     important_pages_count: typeof (important && important.total) === 'number' ? important.total : importantItems.length,
-    domain_link_list: linkItems,
+    domain_link_list: links,
+    domain_link_total: typeof (links && links.total) === 'number' ? links.total : linkItems.length,
   };
 }
 
 function OfficialProfilePanel({ siteContext }) {
   const sc = normalizeSiteContext(siteContext);
-  if (!sc) return <div className="banner small muted" data-ms="official-profile-missing">Chưa tải được Hồ sơ doanh nghiệp chính thức từ Site Configuration — kiểm tra cấu hình website.</div>;
+  if (!sc) return null;
   const typeLabel = sc.website_type_label || WEBSITE_TYPE[sc.website_type] || sc.website_type;
+  const ip = sc.important_pages && typeof sc.important_pages === 'object' && !Array.isArray(sc.important_pages) ? sc.important_pages : null;
+  const dl = sc.domain_link_list && typeof sc.domain_link_list === 'object' && !Array.isArray(sc.domain_link_list) ? sc.domain_link_list : null;
   return (
     <details className="card stack small" data-ms="official-profile" open>
       <summary><b>Hồ sơ doanh nghiệp chính thức</b> (chỉ đọc · Site Configuration)</summary>
@@ -69,70 +69,11 @@ function OfficialProfilePanel({ siteContext }) {
       {sc.company && <div>Công ty / thương hiệu: <b>{sc.company}</b></div>}
       {sc.short_description && <div className="muted">{sc.short_description}</div>}
       {sc.industry && <div>Ngành / ngữ cảnh: <b>{sc.industry}</b></div>}
-      {sc.products_services && <div>Sản phẩm / dịch vụ: <b>{sc.products_services}</b></div>}
       {sc.primary_language && <div>Ngôn ngữ chính: <b>{sc.primary_language}</b></div>}
-      {sc.important_pages_count != null && <div>Trang quan trọng: <b>{sc.important_pages_count}</b></div>}
-      {Array.isArray(sc.domain_link_list) && sc.domain_link_list.length > 0 && <div>Domain Link List: <b>{sc.domain_link_list.length}</b> mục (mẫu)</div>}
-      <div className="muted small">Không nhập lại tại Master Strategy. Chỉnh tại Site Configuration khi cần bổ sung.</div>
+      <div>Important Pages: <b>{ip ? `${ip.total ?? 0}${ip.truncated ? ` tổng · xem trước ${ip.returned}` : ''}` : (sc.important_pages_count ?? '—')}</b>{ip && ip.source ? <span className="muted"> · {ip.source}</span> : null}</div>
+      <div>Domain Link List: <b>{dl ? `${dl.total ?? 0}${dl.truncated ? ` tổng · xem trước ${dl.returned}` : ''}` : (sc.domain_link_total ?? '—')}</b>{dl && dl.source ? <span className="muted"> · {dl.source}</span> : null}</div>
+      <div className="muted small">Không nhập lại tại Master Strategy.</div>
     </details>
-  );
-}
-
-export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }) {
-  const [data, setData] = useState(null);
-  const [siteContext, setSiteContext] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState('active');
-  const [msg, setMsg] = useState(null);
-  const [busy, setBusy] = useState(false);
-  const loadGen = useRef(0);
-  const load = useCallback(async () => {
-    const gen = ++loadGen.current;
-    setLoading(true);
-    setMsg(null);
-    const [d, ov] = await Promise.all([
-      unwrap(api.foundation.strategy(siteId)),
-      unwrap(api.foundation.overview(siteId)).catch(() => null),
-    ]);
-    if (gen !== loadGen.current) return d;
-    setData(d);
-    setSiteContext(normalizeSiteContext((ov && ov.site_context) || (d && d.site_context) || null));
-    setLoading(false);
-    return d;
-  }, [siteId]);
-  useEffect(() => {
-    loadGen.current += 1;
-    setData(null);
-    setSiteContext(null);
-    setTab('active');
-    load().then((d) => { if (d) setTab(d.active ? 'active' : 'draft'); }).catch((e) => { setMsg(e.message); setLoading(false); });
-  }, [siteId, load]);
-  const act = async (fn, ok) => {
-    setBusy(true); setMsg(null);
-    try { const r = await fn(); await load(); if (ok) setMsg(typeof ok === 'function' ? ok(r) : ok); return r; } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
-  };
-  const { active, draft, history } = data || {};
-  const phase = loading ? 'loading' : active ? 'active' : draft ? 'draft' : 'empty';
-  return (
-    <div className="stack" data-view="master-strategy" data-ms-phase={phase}>
-      <div className="row between">
-        <h3>Master Strategy · {siteLabel}</h3>
-        <div className="tabs">
-          <button className={tab === 'active' ? 'on' : ''} onClick={() => setTab('active')} data-tab="active">Đang hiệu lực{active ? ` · v${active.version}` : ''}</button>
-          <button className={tab === 'draft' ? 'on' : ''} onClick={() => setTab('draft')} data-tab="draft">Bản nháp{draft ? ` · v${draft.version}` : ''}</button>
-          <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')} data-tab="history">Lịch sử ({(history || []).length})</button>
-        </div>
-      </div>
-      {msg && <div className="banner small" data-ms="msg">{msg}</div>}
-      <div className="muted small">Topic tổ chức từ khóa · Direction là hướng tăng trưởng · Tag mô tả ý định/thuộc tính của từ khóa. Mỗi thay đổi tạo một revision mới; chỉ một revision hiệu lực.</div>
-      <OfficialProfilePanel siteContext={siteContext} />
-      {loading && <StrategySkeleton />}
-      {!loading && tab === 'active' && (active
-        ? <ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => setTab('draft')} />
-        : <div className="card">Chưa có Master Strategy hiệu lực. {draft ? 'Duyệt bản nháp ở tab “Bản nháp”.' : 'Hoàn tất khảo sát Keyword Foundation để Agent soạn bản nháp, hoặc tự soạn ở tab Bản nháp.'}</div>)}
-      {!loading && tab === 'draft' && <DraftEditor key={`${siteId}-${draft ? `d${draft.version}` : active ? `a${active.version}` : 'new'}`} base={draft || active} isDraft={!!draft} hydrated={!loading} siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />}
-      {!loading && tab === 'history' && <History siteId={siteId} history={history || []} />}
-    </div>
   );
 }
 
@@ -141,14 +82,180 @@ function Field({ label, value }) {
   return <div className="small"><b>{label}:</b> {Array.isArray(value) ? value.join(', ') : value}</div>;
 }
 
+function StrategyPreview({ body, title }) {
+  if (!body) return null;
+  return (
+    <div className="card stack" data-ms="preview">
+      {title && <b>{title}</b>}
+      {OFFICIAL_KEYS.map((k) => <Field key={k} label={OFFICIAL_LABEL[k]} value={body[k]} />)}
+      {TEXT.map(([k, l]) => <Field key={k} label={l} value={body[k]} />)}
+      <Field label="Topic cốt lõi" value={body.core_topics} />
+      <Field label="Topic hỗ trợ" value={body.support_topics} />
+      <Field label="Directions" value={(body.directions || []).map((d) => `${d.name}${d.status === 'paused' ? ' (tạm dừng)' : ''}`)} />
+    </div>
+  );
+}
+
+function deriveLifecycle({ loading, fndStatus, runner, active, draft }) {
+  if (loading) return 'loading';
+  if (active) return 'active';
+  const runLive = runner && (runner.live || runner.status === 'running' || runner.status === 'paused' || runner.status === 'interrupted');
+  const phase = runner && runner.phase;
+  if (runLive || (fndStatus && fndStatus.state === 'surveying')) {
+    if (phase === 'synthesize' || phase === 'strategy') return 'synthesizing';
+    return 'surveying';
+  }
+  if (draft && draft.body && ((draft.body.directions || []).length > 0 || draft.body.goals || draft.body.foundation_summary)) return 'draft';
+  if (draft) return 'draft';
+  if (fndStatus && (fndStatus.state === 'not_started' || !fndStatus.run_ref)) return 'empty';
+  if (phase === 'synthesize' || phase === 'strategy') return 'synthesizing';
+  return 'empty';
+}
+
+export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }) {
+  const [data, setData] = useState(null);
+  const [siteContext, setSiteContext] = useState(null);
+  const [fndStatus, setFndStatus] = useState(null);
+  const [runner, setRunner] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState('lifecycle');
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [editDraft, setEditDraft] = useState(false);
+  const loadGen = useRef(0);
+
+  const load = useCallback(async () => {
+    const gen = ++loadGen.current;
+    setLoading(true); setMsg(null);
+    const [d, ov, st, rn] = await Promise.all([
+      unwrap(api.foundation.strategy(siteId)),
+      unwrap(api.foundation.overview(siteId)).catch(() => null),
+      unwrap(api.foundation.status(siteId)).catch(() => null),
+      unwrap(api.foundation.runner(siteId)).catch(() => null),
+    ]);
+    if (gen !== loadGen.current) return d;
+    setData(d);
+    setSiteContext(normalizeSiteContext((ov && ov.site_context) || (d && d.site_context) || null));
+    setFndStatus(st);
+    setRunner(rn);
+    setLoading(false);
+    return d;
+  }, [siteId]);
+
+  useEffect(() => {
+    loadGen.current += 1;
+    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setTab('lifecycle'); setEditDraft(false);
+    load().catch((e) => { setMsg(e.message); setLoading(false); });
+  }, [siteId, load]);
+
+  useEffect(() => api.onEvent((ev) => {
+    if (ev.type === 'foundation.progress' && ev.siteId === siteId) {
+      setRunner((cur) => ({ ...(cur || {}), ...ev.checkpoint, live: ev.checkpoint.status === 'running' }));
+    }
+  }), [siteId]);
+
+  const act = async (fn, ok) => {
+    setBusy(true); setMsg(null);
+    try { const r = await fn(); await load(); if (ok) setMsg(typeof ok === 'function' ? ok(r) : ok); return r; } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
+  };
+
+  const { active, draft, history } = data || {};
+  const lifecycle = deriveLifecycle({ loading, fndStatus, runner, active, draft });
+  const cov = (fndStatus && fndStatus.coverage) || (runner && runner.coverage) || {};
+
+  return (
+    <div className="stack" data-view="master-strategy" data-ms-phase={lifecycle}>
+      <div className="row between">
+        <h3>Master Strategy · {siteLabel}</h3>
+        <div className="tabs">
+          <button className={tab === 'lifecycle' ? 'on' : ''} onClick={() => setTab('lifecycle')} data-tab="lifecycle">Vòng đời</button>
+          <button className={tab === 'active' ? 'on' : ''} onClick={() => setTab('active')} data-tab="active">Hiệu lực{active ? ` · v${active.version}` : ''}</button>
+          <button className={tab === 'draft' ? 'on' : ''} onClick={() => { setTab('draft'); setEditDraft(false); }} data-tab="draft">Bản nháp{draft ? ` · v${draft.version}` : ''}</button>
+          <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')} data-tab="history">Lịch sử ({(history || []).length})</button>
+        </div>
+      </div>
+      {msg && <div className="banner small" data-ms="msg">{msg}</div>}
+      <OfficialProfilePanel siteContext={siteContext} />
+
+      {tab === 'lifecycle' && (
+        <div className="stack" data-ms="lifecycle">
+          {lifecycle === 'loading' && <StrategySkeleton />}
+          {lifecycle === 'empty' && (
+            <div className="card stack" data-ms="empty">
+              <b>Chưa khởi tạo Master Strategy</b>
+              <div className="muted">Agent sẽ soạn bản nháp sau khi Keyword Foundation hoàn tất khảo sát và tổng hợp. Không cần nhập thủ công trong lúc Initialization.</div>
+              <div className="small">Trạng thái Foundation: <b>{fndStatus ? fndStatus.state : '—'}</b></div>
+            </div>
+          )}
+          {lifecycle === 'surveying' && (
+            <div className="card stack" data-ms="surveying">
+              <b>Đang khảo sát Keyword</b>
+              <div className="progress"><div className="bar" style={{ width: `${Math.min(100, cov.percent || 0)}%` }} /></div>
+              <div className="small">{cov.evaluated ?? 0}/{cov.inventory_total ?? '—'} từ khóa · {PHASE[(runner && runner.phase) || 'survey']}</div>
+              <div className="muted">Form chiến lược chưa mở — chờ Agent hoàn tất khảo sát.</div>
+              {draft && <StrategyPreview body={draft.body} title={`Preview bản nháp tạm (v${draft.version}) — chưa dùng để duyệt`} />}
+            </div>
+          )}
+          {lifecycle === 'synthesizing' && (
+            <div className="card stack" data-ms="synthesizing">
+              <b>Đang tổng hợp & soạn Master Strategy</b>
+              <div className="muted">{PHASE[(runner && runner.phase) || 'synthesize']}. Bản nháp sẽ xuất hiện khi Agent hoàn tất — không nhập tay trong bước này.</div>
+              {draft && <StrategyPreview body={draft.body} title={`Preview v${draft.version}`} />}
+            </div>
+          )}
+          {lifecycle === 'draft' && draft && (
+            <div className="stack" data-ms="draft-ready">
+              <div className="banner small">Bản nháp v{draft.version} chờ duyệt{draft.provenance && draft.provenance.source ? ` · ${draft.provenance.source === 'agent_post_survey_rc2' ? 'Agent sau khảo sát (RC2)' : draft.provenance.source}` : ''}</div>
+              {!editDraft && (
+                <>
+                  <StrategyPreview body={draft.body} title="Xem trước bản nháp" />
+                  <div className="row">
+                    <button className="primary" disabled={busy} onClick={() => setEditDraft(true)} data-act="open-draft-editor">Chỉnh sửa & duyệt</button>
+                    <button disabled={busy || !(draft.body.directions || []).some((d) => d.name && d.status !== 'paused')} onClick={() => act(() => unwrap(api.foundation.strategyActivate(siteId, draft.version)), `Đã kích hoạt v${draft.version}.`)} data-act="activate-from-preview">Duyệt nhanh (không sửa)</button>
+                  </div>
+                </>
+              )}
+              {editDraft && <DraftEditor key={`d${draft.version}`} base={draft} isDraft hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => { setTab('active'); setEditDraft(false); }} />}
+            </div>
+          )}
+          {lifecycle === 'active' && active && (
+            <div className="stack">
+              <div className="banner small ok">Đang hiệu lực · revision v{active.version}</div>
+              <ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'active' && !loading && (active
+        ? <ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
+        : <div className="card">Chưa có revision hiệu lực. {draft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Hoàn tất Keyword Foundation để Agent soạn bản nháp.'}</div>)}
+
+      {tab === 'draft' && !loading && (
+        lifecycle === 'surveying' || lifecycle === 'synthesizing'
+          ? <div className="card stack"><b>Chưa mở chỉnh sửa</b><div className="muted">Agent đang {lifecycle === 'surveying' ? 'khảo sát' : 'tổng hợp'}. Form nhập chiến lược chỉ mở khi có bản nháp hoàn chỉnh.</div>{draft && <StrategyPreview body={draft.body} />}</div>
+          : draft
+            ? (editDraft || lifecycle === 'draft'
+              ? <DraftEditor key={`${siteId}-d${draft.version}`} base={draft} isDraft hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />
+              : <div className="stack"><StrategyPreview body={draft.body} /><button onClick={() => setEditDraft(true)}>Chỉnh sửa bản nháp</button></div>)
+            : active
+              ? <DraftEditor key={`${siteId}-from-active`} base={active} isDraft={false} hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />
+              : <div className="card">Chưa có bản nháp. Agent sẽ tạo sau khảo sát.</div>
+      )}
+
+      {tab === 'history' && !loading && <History siteId={siteId} history={history || []} />}
+    </div>
+  );
+}
+
 function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft, onEdit }) {
   const b = s.body;
-  const [editing, setEditing] = useState(null); // direction id | 'new'
+  const [editing, setEditing] = useState(null);
   return (
     <div className="stack">
       <div className="card stack" data-ms="active">
         <div className="row between"><b>Revision v{s.version}</b><span className="muted small">{s.approved_at ? `duyệt ${String(s.approved_at).slice(0, 16).replace('T', ' ')}` : ''}{s.change_note ? ` · ${s.change_note}` : ''}</span></div>
-        {OFFICIAL_KEYS.map((k) => <Field key={k} label={{ business_profile: 'Hồ sơ (tham chiếu)', industry: 'Ngành (tham chiếu)', products_services: 'Sản phẩm/dịch vụ (tham chiếu)' }[k]} value={b[k]} />)}
+        {OFFICIAL_KEYS.map((k) => <Field key={k} label={OFFICIAL_LABEL[k]} value={b[k]} />)}
         {TEXT.map(([k, l]) => <Field key={k} label={l} value={b[k]} />)}
         <Field label="Topic cốt lõi" value={b.core_topics} />
         <Field label="Topic hỗ trợ" value={b.support_topics} />
@@ -157,7 +264,7 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
       <Ratio s={s} siteId={siteId} busy={busy} act={act} />
       <div className="card stack" data-ms="directions">
         <div className="row between"><b>Directions ({b.directions.filter((d) => d.status === 'active').length} đang hoạt động)</b><button disabled={busy} onClick={() => setEditing('new')} data-act="add-direction">+ Thêm hướng</button></div>
-        {editing === 'new' && <DirectionForm d={emptyDir()} busy={busy} onCancel={() => setEditing(null)} onSave={(d) => act(() => unwrap(api.foundation.direction(siteId, 'add', d)), 'Đã thêm hướng (revision mới).').then((r) => r && setEditing(null))} />}
+        {editing === 'new' && <DirectionForm d={emptyDir()} busy={busy} onCancel={() => setEditing(null)} onSave={(d) => act(() => unwrap(api.foundation.direction(siteId, 'add', d)), 'Đã thêm hướng.').then((r) => r && setEditing(null))} />}
         <table className="rt-table">
           <thead><tr><th>Hướng</th><th>Mục tiêu</th><th>Nguồn</th><th>Trạng thái</th><th /></tr></thead>
           <tbody>{b.directions.map((d) => (
@@ -165,18 +272,18 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
               <tr data-direction={d.id}>
                 <td><b>{d.name}</b>{d.keywords_hint && d.keywords_hint.length ? <div className="muted small">{d.keywords_hint.slice(0, 6).join(', ')}</div> : null}</td>
                 <td className="small">{d.goal}</td>
-                <td className="small">{ORIGIN[d.origin] || d.origin}{d.created_in ? ` · v${d.created_in}` : ''}</td>
+                <td className="small">{ORIGIN[d.origin] || d.origin}</td>
                 <td><span className={`pill ${d.status === 'active' ? 'pill-ok' : 'pill-unavailable'}`}>{d.status === 'active' ? 'Hoạt động' : 'Tạm dừng'}</span></td>
                 <td className="row">
-                  <button disabled={busy} onClick={() => setEditing(d.id)} data-act="edit-direction">Sửa</button>
+                  <button disabled={busy} onClick={() => setEditing(d.id)}>Sửa</button>
                   {d.status === 'active'
-                    ? <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.direction(siteId, 'pause', { id: d.id })), `Đã tạm dừng “${d.name}”.`)} data-act="pause-direction">Tạm dừng</button>
-                    : <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.direction(siteId, 'resume', { id: d.id })), `Đã bật lại “${d.name}”.`)} data-act="resume-direction">Bật lại</button>}
+                    ? <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.direction(siteId, 'pause', { id: d.id })), `Đã tạm dừng “${d.name}”.`)}>Tạm dừng</button>
+                    : <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.direction(siteId, 'resume', { id: d.id })), `Đã bật lại “${d.name}”.`)}>Bật lại</button>}
                 </td>
               </tr>
-              {editing === d.id && <tr><td colSpan={5}><DirectionForm d={d} busy={busy} onCancel={() => setEditing(null)} onSave={(x) => act(() => unwrap(api.foundation.direction(siteId, 'update', { ...x, id: d.id })), 'Đã cập nhật hướng (revision mới).').then((r) => r && setEditing(null))} /></td></tr>}
+              {editing === d.id && <tr><td colSpan={5}><DirectionForm d={d} busy={busy} onCancel={() => setEditing(null)} onSave={(x) => act(() => unwrap(api.foundation.direction(siteId, 'update', { ...x, id: d.id })), 'Đã cập nhật hướng.').then((r) => r && setEditing(null))} /></td></tr>}
             </React.Fragment>
-          ))}{b.directions.length === 0 && <tr><td colSpan={5} className="empty">Chưa có hướng nào.</td></tr>}</tbody>
+          ))}{b.directions.length === 0 && <tr><td colSpan={5} className="empty">Chưa có hướng.</td></tr>}</tbody>
         </table>
       </div>
       <GenDirections siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} />
@@ -184,7 +291,6 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
   );
 }
 
-/** WP7: the new/rewrite ratio lives here (moved from Content Plans). Null = not configured (never assumed). */
 function Ratio({ s, siteId, busy, act }) {
   const [on, setOn] = useState(s.new_article_ratio !== null && s.new_article_ratio !== undefined);
   const [v, setV] = useState(s.new_article_ratio ?? 50);
@@ -193,10 +299,9 @@ function Ratio({ s, siteId, busy, act }) {
   return (
     <div className="card stack" data-ms="ratio">
       <b>Tỷ lệ bài mới / bài cũ</b>
-      <label className="row small"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} data-ms="ratio-on" /> Cấu hình tỷ lệ (bỏ chọn = không cấu hình; Agent và Content Projects không tự giả định)</label>
-      {on && <div className="row"><input type="range" min={0} max={100} step={5} value={v} onChange={(e) => setV(Number(e.target.value))} style={{ flex: 1 }} data-ms="ratio" /><span className="small"><b>{v}%</b> bài mới · {100 - v}% viết lại/cải thiện</span></div>}
-      {!on && <div className="muted small">Hiện tại: {s.new_article_ratio === null || s.new_article_ratio === undefined ? 'chưa cấu hình' : `${s.new_article_ratio}% bài mới`}</div>}
-      <div className="row"><button disabled={busy || !changed} onClick={() => act(() => unwrap(api.foundation.ratio(siteId, on ? v : null)), 'Đã lưu tỷ lệ (revision mới).')} data-act="save-ratio">Lưu tỷ lệ</button></div>
+      <label className="row small"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} /> Cấu hình tỷ lệ</label>
+      {on && <div className="row"><input type="range" min={0} max={100} step={5} value={v} onChange={(e) => setV(Number(e.target.value))} style={{ flex: 1 }} /><span className="small"><b>{v}%</b> bài mới</span></div>}
+      <button disabled={busy || !changed} onClick={() => act(() => unwrap(api.foundation.ratio(siteId, on ? v : null)), 'Đã lưu tỷ lệ.')}>Lưu tỷ lệ</button>
     </div>
   );
 }
@@ -208,16 +313,15 @@ function DirectionForm({ d, onSave, onCancel, busy }) {
       {DIR_FIELDS.map(([k, l]) => (
         <label key={k} className="small">{l}
           {k === 'name'
-            ? <input value={x.name} onChange={(e) => setX({ ...x, name: e.target.value })} data-df={k} />
-            : <textarea rows={k === 'keywords_hint' ? 1 : 2} value={k === 'keywords_hint' ? listText(x.keywords_hint) : x[k] || ''} onChange={(e) => setX({ ...x, [k]: k === 'keywords_hint' ? toList(e.target.value) : e.target.value })} data-df={k} />}
+            ? <input value={x.name} onChange={(e) => setX({ ...x, name: e.target.value })} />
+            : <textarea rows={k === 'keywords_hint' ? 1 : 2} value={k === 'keywords_hint' ? listText(x.keywords_hint) : x[k] || ''} onChange={(e) => setX({ ...x, [k]: k === 'keywords_hint' ? toList(e.target.value) : e.target.value })} />}
         </label>
       ))}
-      <div className="row"><button className="primary" disabled={busy || !x.name.trim()} onClick={() => onSave(x)} data-act="save-direction">Lưu</button><button onClick={onCancel}>Hủy</button></div>
+      <div className="row"><button className="primary" disabled={busy || !x.name.trim()} onClick={() => onSave(x)}>Lưu</button><button onClick={onCancel}>Hủy</button></div>
     </div>
   );
 }
 
-/** WP6 "Gen hướng mới": research → proposals (duplicate-checked) → Manager approves each → new revision. */
 function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
   const [goal, setGoal] = useState('');
   const [res, setRes] = useState(null);
@@ -231,24 +335,19 @@ function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
   return (
     <div className="card stack" data-ms="gen-directions">
       <b>Gen hướng mới</b>
-      <div className="muted small">Agent nghiên cứu Topic còn mỏng và xu hướng (phải dẫn nguồn và ngày; không bịa số liệu), đề xuất hướng chưa có, kiểm tra trùng với hướng hiện có. Manager duyệt từng đề xuất.</div>
-      <textarea rows={2} placeholder="Mục tiêu (tùy chọn), ví dụ: mở rộng sang khách hàng doanh nghiệp" value={goal} onChange={(e) => setGoal(e.target.value)} data-ms="gen-goal" />
-      <div className="row"><button className="primary" disabled={running || busy || !provider} onClick={run} data-act="gen-directions">{running ? 'Agent đang nghiên cứu…' : 'Gen hướng mới'}</button>{!provider && <span className="muted small">Chọn provider trước.</span>}</div>
+      <textarea rows={2} placeholder="Mục tiêu (tùy chọn)" value={goal} onChange={(e) => setGoal(e.target.value)} />
+      <button className="primary" disabled={running || busy || !provider} onClick={run}>{running ? 'Đang nghiên cứu…' : 'Gen hướng mới'}</button>
       {err && <div className="banner danger small">{err}</div>}
-      {res && res.proposals.length === 0 && <div className="muted small">Agent không tìm thấy hướng mới có đủ bằng chứng.</div>}
       {res && res.proposals.map((p, i) => (
-        <div key={i} className="card stack proposal" data-proposal={i}>
-          <div className="row between"><b>{p.name}</b>{p.duplicate_of && <span className="pill pill-error">Có thể trùng “{p.duplicate_of.name}” ({Math.round(p.duplicate_of.score * 100)}%)</span>}</div>
+        <div key={i} className="card stack proposal">
+          <div className="row between"><b>{p.name}</b>{p.duplicate_of && <span className="pill pill-error">Trùng “{p.duplicate_of.name}”</span>}</div>
           {p.goal && <div className="small">{p.goal}</div>}
-          {p.audience && <div className="small muted">Đối tượng: {p.audience}</div>}
-          {(p.evidence || []).length > 0 && <div className="small">Bằng chứng: {(p.evidence || []).map((e, j) => <span key={j} className="tag">{e.note || e.ref}</span>)}</div>}
-          <div className="small">Nguồn xu hướng: {(p.trend_sources || []).length ? (p.trend_sources || []).map((s, j) => <span key={j} className="tag" title={s.url}>{s.title || s.url} · {s.date}</span>) : <span className="muted">không có (không suy diễn số liệu)</span>}</div>
-          <div className="row">
-            {done[i] ? <span className="pill pill-ok">{done[i]}</span> : <>
-              <button className="primary" disabled={busy} onClick={() => act(() => unwrap(api.foundation.addDirection(siteId, p, { provider, conversationId: res.conversationId })), `Đã thêm “${p.name}” (revision mới).`).then((r) => r && setDone((d) => ({ ...d, [i]: 'Đã duyệt' })))} data-act="approve-proposal">Duyệt hướng này</button>
-              <button onClick={() => setDone((d) => ({ ...d, [i]: 'Đã bỏ qua' }))} data-act="skip-proposal">Bỏ qua</button>
-            </>}
-          </div>
+          {done[i] ? <span className="pill pill-ok">{done[i]}</span> : (
+            <div className="row">
+              <button className="primary" disabled={busy} onClick={() => act(() => unwrap(api.foundation.addDirection(siteId, p, { provider, conversationId: res.conversationId })), `Đã thêm “${p.name}”.`).then((r) => r && setDone((d) => ({ ...d, [i]: 'Đã duyệt' })))}>Duyệt hướng này</button>
+              <button onClick={() => setDone((d) => ({ ...d, [i]: 'Đã bỏ qua' }))}>Bỏ qua</button>
+            </div>
+          )}
         </div>
       ))}
     </div>
@@ -257,19 +356,16 @@ function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
 
 function officialBodyFromContext(siteContext, body = {}) {
   const sc = normalizeSiteContext(siteContext) || {};
-  const out = {};
   const profile = [sc.company, sc.short_description].filter(Boolean).join('. ').trim();
-  out.business_profile = profile || body.business_profile || '';
-  out.industry = sc.industry || body.industry || '';
-  out.products_services = sc.products_services || body.products_services || '';
-  return out;
+  return {
+    business_profile: profile || body.business_profile || '',
+    industry: sc.industry || body.industry || '',
+    products_services: sc.products_services || body.products_services || '',
+  };
 }
 
 function DraftEditor({ base, isDraft, hydrated, siteId, siteContext, dataLanguage, provider, busy, act, onActivated }) {
-  const [form, setForm] = useState({
-    ...Object.fromEntries(TEXT.map(([k]) => [k, ''])),
-    core_topics: '', support_topics: '', directions: [],
-  });
+  const [form, setForm] = useState({ ...Object.fromEntries(TEXT.map(([k]) => [k, ''])), core_topics: '', support_topics: '', directions: [] });
   const [note, setNote] = useState('');
   const [redraftNote, setRedraftNote] = useState('');
   useEffect(() => {
@@ -285,46 +381,41 @@ function DraftEditor({ base, isDraft, hydrated, siteId, siteContext, dataLanguag
   const body = () => ({
     ...officialBodyFromContext(siteContext, base ? base.body : {}),
     ...Object.fromEntries(TEXT.map(([k]) => [k, form[k]])),
-    core_topics: toList(form.core_topics),
-    support_topics: toList(form.support_topics),
+    core_topics: toList(form.core_topics), support_topics: toList(form.support_topics),
     directions: form.directions.filter((d) => d.name.trim()),
   });
   const setDir = (i, patch) => setForm((f) => ({ ...f, directions: f.directions.map((d, j) => (j === i ? { ...d, ...patch } : d)) }));
   const officialOk = !!(officialBodyFromContext(siteContext, base ? base.body : {}).business_profile || '').trim();
   const canActivate = isDraft && hydrated && officialOk && form.directions.some((d) => d.name.trim() && d.status !== 'paused');
-  const formReady = hydrated;
+  if (!hydrated) return <StrategySkeleton />;
   return (
     <div className="stack" data-ms="draft">
-      {!isDraft && base && <div className="banner small">Đang soạn từ revision v{base.version}; lưu sẽ tạo bản nháp mới, chưa ảnh hưởng revision hiệu lực.</div>}
-      {isDraft && base && base.provenance && base.provenance.source && <div className="muted small">Nguồn bản nháp: {base.provenance.source === 'agent_post_survey_rc2' ? 'Agent soạn sau khảo sát (RC2)' : base.provenance.source === 'agent_initialization' ? 'Agent soạn từ tổng quan website (RC1 — nên khảo sát lại RC2)' : base.provenance.source}{base.provenance.provider ? ` · ${base.provenance.provider}` : ''}</div>}
-      {!formReady && <StrategySkeleton />}
-      <div className="card stack" style={formReady ? undefined : { display: 'none' }} data-ms="strategy-fields">
-        <div className="muted small">Chỉ chỉnh dữ liệu chiến lược. Hồ sơ / ngành / sản phẩm lấy từ Official Site Configuration (không nhập lại).</div>
-        {TEXT.map(([k, l, rows]) => <label key={k} className="small">{l}{rows > 1 ? <textarea rows={rows} disabled={!formReady} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} data-mf={k} /> : <input disabled={!formReady} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} data-mf={k} />}</label>)}
-        <label className="small">Topic cốt lõi (phẩy)<input disabled={!formReady} value={form.core_topics} onChange={(e) => setForm({ ...form, core_topics: e.target.value })} data-mf="core_topics" /></label>
-        <label className="small">Topic hỗ trợ (phẩy)<input disabled={!formReady} value={form.support_topics} onChange={(e) => setForm({ ...form, support_topics: e.target.value })} data-mf="support_topics" /></label>
+      {!isDraft && base && <div className="banner small">Soạn từ v{base.version}; lưu tạo bản nháp mới.</div>}
+      <div className="card stack" data-ms="strategy-fields">
+        <div className="muted small">Chỉ chỉnh dữ liệu chiến lược. Hồ sơ doanh nghiệp lấy từ Official Site Configuration.</div>
+        {TEXT.map(([k, l, rows]) => <label key={k} className="small">{l}<textarea rows={rows} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} data-mf={k} /></label>)}
+        <label className="small">Topic cốt lõi (phẩy)<input value={form.core_topics} onChange={(e) => setForm({ ...form, core_topics: e.target.value })} /></label>
+        <label className="small">Topic hỗ trợ (phẩy)<input value={form.support_topics} onChange={(e) => setForm({ ...form, support_topics: e.target.value })} /></label>
       </div>
       <div className="card stack">
-        <div className="row between"><b>Directions ({form.directions.length})</b><button onClick={() => setForm((f) => ({ ...f, directions: [...f.directions, emptyDir()] }))} data-act="draft-add-direction">+ Thêm hướng</button></div>
+        <div className="row between"><b>Directions ({form.directions.length})</b><button onClick={() => setForm((f) => ({ ...f, directions: [...f.directions, emptyDir()] }))}>+ Thêm hướng</button></div>
         {form.directions.map((d, i) => (
-          <div key={d.id || `n${i}`} className="direction-row stack" data-draft-direction={i}>
+          <div key={d.id || `n${i}`} className="direction-row stack">
             <div className="row"><input value={d.name} placeholder="Tên hướng" onChange={(e) => setDir(i, { name: e.target.value })} style={{ flex: 1 }} />
               <select value={d.status || 'active'} onChange={(e) => setDir(i, { status: e.target.value })}><option value="active">Hoạt động</option><option value="paused">Tạm dừng</option></select></div>
             <textarea rows={2} value={d.goal || ''} placeholder="Mục tiêu" onChange={(e) => setDir(i, { goal: e.target.value })} />
-            <input value={listText(d.keywords_hint)} placeholder="Từ khóa gợi ý (phẩy)" onChange={(e) => setDir(i, { keywords_hint: toList(e.target.value) })} />
           </div>
         ))}
-        <div className="muted small">Hướng bị xóa khỏi bản nháp sẽ được giữ ở trạng thái tạm dừng (không mất lịch sử).</div>
       </div>
-      <label className="small">Ghi chú thay đổi<input value={note} onChange={(e) => setNote(e.target.value)} data-mf="change_note" /></label>
+      <label className="small">Ghi chú<input value={note} onChange={(e) => setNote(e.target.value)} /></label>
       <div className="row">
-        <button disabled={busy || !formReady} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })), 'Đã lưu bản nháp.')} data-act="save-draft">Lưu bản nháp</button>
-        {isDraft && <button className="primary" disabled={busy || !canActivate} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })).then(() => unwrap(api.foundation.strategyActivate(siteId, base.version))), `Đã duyệt revision v${base.version}.`).then((r) => r && onActivated())} data-act="activate">Duyệt & kích hoạt v{base.version}</button>}
-        {isDraft && !canActivate && <span className="muted small">{!officialOk ? 'Thiếu Hồ sơ doanh nghiệp chính thức từ Site Configuration.' : 'Cần ít nhất một hướng đang hoạt động.'}</span>}
+        <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })), 'Đã lưu bản nháp.')}>Lưu bản nháp</button>
+        {isDraft && <button className="primary" disabled={busy || !canActivate} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })).then(() => unwrap(api.foundation.strategyActivate(siteId, base.version))), `Đã duyệt v${base.version}.`).then((r) => r && onActivated())}>Duyệt & kích hoạt</button>}
+        {isDraft && !canActivate && <span className="muted small">{!officialOk ? 'Thiếu hồ sơ chính thức từ Site Configuration.' : 'Cần ít nhất một hướng đang hoạt động.'}</span>}
       </div>
-      <details className="card"><summary>Nhờ Agent soạn lại bản nháp</summary>
-        <div className="stack"><textarea rows={2} value={redraftNote} placeholder="Ghi chú cho Agent (tùy chọn)" onChange={(e) => setRedraftNote(e.target.value)} />
-          <button disabled={busy || !provider} onClick={() => act(() => unwrap(api.foundation.redraftStrategy({ siteId, dataLanguage, provider, note: redraftNote })), 'Agent đã soạn bản nháp mới — tải lại tab Bản nháp.')} data-act="redraft">Soạn lại bằng Agent</button></div>
+      <details className="card"><summary>Nhờ Agent soạn lại</summary>
+        <div className="stack"><textarea rows={2} value={redraftNote} onChange={(e) => setRedraftNote(e.target.value)} />
+          <button disabled={busy || !provider} onClick={() => act(() => unwrap(api.foundation.redraftStrategy({ siteId, dataLanguage, provider, note: redraftNote })), 'Agent đã soạn lại bản nháp.')}>Soạn lại bằng Agent</button></div>
       </details>
     </div>
   );
@@ -334,25 +425,17 @@ function History({ siteId, history }) {
   const [open, setOpen] = useState(null);
   const [view, setView] = useState(null);
   useEffect(() => { if (open) unwrap(api.foundation.strategy(siteId, open)).then((d) => setView(d.version)).catch(() => setView(null)); }, [open, siteId]);
-  const STATUS = { active: ['Hiệu lực', 'pill-ok'], draft: ['Nháp', 'pill-partial'], superseded: ['Đã thay thế', 'pill-unavailable'], withdrawn: ['Thu hồi · chưa được Owner xác nhận', 'pill-unavailable'] };
+  const STATUS = { active: ['Hiệu lực', 'pill-ok'], draft: ['Nháp', 'pill-partial'], superseded: ['Đã thay thế', 'pill-unavailable'], withdrawn: ['Thu hồi', 'pill-unavailable'] };
   return (
     <div className="card stack" data-ms="history">
       <table className="rt-table">
-        <thead><tr><th>Revision</th><th>Trạng thái</th><th>Ghi chú</th><th>Duyệt lúc</th><th /></tr></thead>
+        <thead><tr><th>Revision</th><th>Trạng thái</th><th>Ghi chú</th><th /></tr></thead>
         <tbody>{history.map((h) => {
           const [l, c] = STATUS[h.status] || [h.status, ''];
-          return <tr key={h.version}><td>v{h.version}</td><td><span className={`pill ${c}`}>{l}</span></td><td className="small">{h.change_note || ''}</td><td className="small muted">{h.approved_at ? String(h.approved_at).slice(0, 16).replace('T', ' ') : ''}</td><td><button onClick={() => setOpen(h.version)}>Xem</button></td></tr>;
+          return <tr key={h.version}><td>v{h.version}</td><td><span className={`pill ${c}`}>{l}</span></td><td className="small">{h.change_note || ''}</td><td><button onClick={() => setOpen(h.version)}>Xem</button></td></tr>;
         })}</tbody>
       </table>
-      {view && (
-        <div className="card stack" data-ms="history-view">
-          <b>Revision v{view.version}</b>
-          {OFFICIAL_KEYS.map((k) => <Field key={k} label={{ business_profile: 'Hồ sơ (tham chiếu)', industry: 'Ngành (tham chiếu)', products_services: 'Sản phẩm/dịch vụ (tham chiếu)' }[k]} value={view.body[k]} />)}
-          {TEXT.map(([k, l]) => <Field key={k} label={l} value={view.body[k]} />)}
-          <Field label="Directions" value={view.body.directions.map((d) => `${d.name}${d.status === 'paused' ? ' (tạm dừng)' : ''}`)} />
-          <Field label="Tỷ lệ bài mới" value={view.new_article_ratio === null ? 'chưa cấu hình' : `${view.new_article_ratio}%`} />
-        </div>
-      )}
+      {view && <StrategyPreview body={view.body} title={`Revision v${view.version}`} />}
     </div>
   );
 }
