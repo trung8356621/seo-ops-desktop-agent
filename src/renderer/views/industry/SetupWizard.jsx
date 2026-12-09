@@ -18,6 +18,7 @@ import { buttonBusyLabel, showStepSkeleton } from './wizardLifecycle';
 import { AlignmentMap } from './charts/AlignmentMap';
 import { RadarChart } from './charts/RadarChart';
 import { SkillTree } from './charts/SkillTree';
+import { catalogTreeCounts, knowledgeAxesFromNodes } from './charts/chartUtils';
 
 const {
   selectedRevision, fullJson, copyText, exportJsonFile,
@@ -408,14 +409,12 @@ function DoneStep({
     || (catalogReady && catalog?.active)
     || null;
   const reviewNodes = Array.isArray(reviewCatalog?.nodes) ? reviewCatalog.nodes : [];
-  const [selectedNode, setSelectedNode] = React.useState(null);
-  const radarAxes = reviewNodes.map((n) => ({
-    id: n.id,
-    label: n.name || n.id,
-    value: null,
-    scopeValue: 1,
-    note: 'Cấu trúc kiến thức ngành — chưa phải Coverage website',
-  }));
+  const [selectedNodeId, setSelectedNodeId] = React.useState(null);
+  const radarAxes = knowledgeAxesFromNodes(reviewNodes);
+  const treeCounts = catalogTreeCounts(reviewNodes);
+  const selectedNode = reviewNodes.find((n) => String(n.id) === String(selectedNodeId))
+    || reviewNodes[0]
+    || null;
   const catalogMeta = {
     key: workspace?.key || workspaceKey || catalogDraft?.industry_context_key,
     name: displayName,
@@ -622,26 +621,21 @@ function DoneStep({
         {reviewNodes.length > 0 && (
           <div className="stack small" data-wiz-catalog-review="1">
             <b>Review Skill Map{draftSemantic ? ' (bản nháp)' : ''}</b>
+            <div className="row wrap gap skill-map-totals" data-wiz-catalog-totals="1">
+              <span className="pill">{treeCounts.nodes} nodes</span>
+              <span className="pill">{treeCounts.topics} topics</span>
+              <span className="pill">{treeCounts.ideas} ideas</span>
+            </div>
             <div className="muted small">
-              {reviewNodes.length} lãnh địa · Radar chỉ thể hiện cấu trúc kiến thức — không hiển thị Coverage giả.
+              Bản đồ kiến thức ngành · chọn node để xem Skill Tree — không vẽ Coverage giả.
             </div>
             <RadarChart
               axes={radarAxes}
-              onSelect={(a) => setSelectedNode(reviewNodes.find((n) => n.id === a.id) || null)}
+              mode="knowledge"
+              selectedId={selectedNode?.id || null}
+              onSelect={(a) => setSelectedNodeId(a?.id || null)}
             />
-            <div className="row wrap gap">
-              {reviewNodes.slice(0, 24).map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  className={selectedNode?.id === n.id ? 'primary' : ''}
-                  onClick={() => setSelectedNode(n)}
-                >
-                  {n.name || n.id}
-                </button>
-              ))}
-            </div>
-            <SkillTree node={selectedNode || reviewNodes[0]} />
+            <SkillTree node={selectedNode} />
             <div className="row wrap gap">
               <button
                 type="button"
@@ -932,7 +926,7 @@ export function ManageWorkspace({
   const hasDraft = (branch?.revisions || []).some((r) => !r.is_active);
   const canActivate = !!rev && !rev.is_active;
   const canRegen = !!provider && (tab === 'core' || coreActive);
-  const [selectedNode, setSelectedNode] = React.useState(null);
+  const [selectedNodeId, setSelectedNodeId] = React.useState(null);
 
   const meta = { key: workspace.key, name: workspace.name, revisionId: rev?.id, isActive: !!rev?.is_active };
   const markdown = !ctx ? ''
@@ -943,6 +937,11 @@ export function ManageWorkspace({
   const catalogNodes = (catalogReady && workspace?.skill_catalog?.active?.nodes)
     || (draftSemantic && catalogDraft?.nodes)
     || [];
+  const radarAxes = knowledgeAxesFromNodes(catalogNodes);
+  const treeCounts = catalogTreeCounts(catalogNodes);
+  const selectedNode = catalogNodes.find((n) => String(n.id) === String(selectedNodeId))
+    || catalogNodes[0]
+    || null;
   const overviewSites = [
     ...((overview?.industries || []).flatMap((ind) => ind.sites || [])),
     ...(overview?.step0_ready_sites || []),
@@ -966,13 +965,6 @@ export function ManageWorkspace({
         : 'Chưa hoàn tất Keyword Foundation — chưa đặt lên bản đồ.',
     };
   });
-  const radarAxes = catalogNodes.map((n) => ({
-    id: n.id,
-    label: n.name,
-    value: null, // pre-Step2: strategic scope only — no fake coverage
-    scopeValue: 1,
-    note: 'Phạm vi Catalog — Coverage thực sau Step 2',
-  }));
 
   return (
     <div className="stack" data-fnd="industry-manage">
@@ -1001,13 +993,20 @@ export function ManageWorkspace({
       </div>
       {catalogNodes.length > 0 && (
         <div className="card stack">
-          <b>SEO Skill Map ({draftSemantic && !catalogReady ? 'bản nháp' : 'phạm vi Catalog'})</b>
-          <div className="muted small">Trước Step 2 chỉ hiện phạm vi chiến lược/Catalog — không bịa Coverage 0%.</div>
+          <b>SEO Skill Map ({draftSemantic && !catalogReady ? 'bản nháp' : 'kiến thức ngành'})</b>
+          <div className="row wrap gap skill-map-totals">
+            <span className="pill">{treeCounts.nodes} nodes</span>
+            <span className="pill">{treeCounts.topics} topics</span>
+            <span className="pill">{treeCounts.ideas} ideas</span>
+          </div>
+          <div className="muted small">Bản đồ kiến thức — Coverage website chỉ sau Keyword Foundation với metric thực.</div>
           <RadarChart
             axes={radarAxes}
-            onSelect={(a) => setSelectedNode(catalogNodes.find((n) => n.id === a.id) || null)}
+            mode="knowledge"
+            selectedId={selectedNode?.id || null}
+            onSelect={(a) => setSelectedNodeId(a?.id || null)}
           />
-          <SkillTree node={selectedNode || catalogNodes[0]} />
+          <SkillTree node={selectedNode} />
           {draftSemantic && !catalogReady && (
             <div className="muted small">Quay lại bước Hoàn tất để Export JSON / Xác nhận Skill Map.</div>
           )}

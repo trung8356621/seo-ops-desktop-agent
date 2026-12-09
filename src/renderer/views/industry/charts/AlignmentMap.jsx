@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { shortLabel } from './chartUtils';
 
 const BANDS = [
   { id: 'core', label: 'Core', r: 0.28, fill: 'rgba(16,185,129,0.12)', stroke: 'rgba(16,185,129,0.45)' },
@@ -12,80 +13,96 @@ const BAND_RADIUS = { core: 0.18, discovery: 0.38, breakout: 0.58, outside: 0.78
 /**
  * Industry Alignment Map — concentric rings. Breakout ≠ error.
  * Unsurveyed sites are listed, never placed with fake coordinates.
+ * Fixed chart frame — no full-page SVG stretch / font blow-up.
  */
-export function AlignmentMap({ sites = [], size = 420, onSelect }) {
+export function AlignmentMap({ sites = [], size = 300, onSelect }) {
   const [hover, setHover] = useState(null);
-  const cx = size / 2;
-  const cy = size / 2;
-  const maxR = size * 0.42;
+  const pad = 28;
+  const vb = size + pad * 2;
+  const cx = vb / 2;
+  const cy = vb / 2;
+  const maxR = size * 0.40;
 
   const { placed, pending } = useMemo(() => {
-    const placed = [];
-    const pending = [];
+    const placedRows = [];
+    const pendingRows = [];
     (sites || []).forEach((s, i) => {
       const band = s.band || 'unsurveyed';
       if (!s.available || BAND_RADIUS[band] == null) {
-        pending.push(s);
+        pendingRows.push(s);
         return;
       }
       const angle = (i * 2 * Math.PI) / Math.max(1, sites.length) - Math.PI / 2;
       const rr = maxR * BAND_RADIUS[band];
-      placed.push({
+      const full = s.label || s.domain || `site:${s.site_id}`;
+      placedRows.push({
         ...s,
+        fullName: full,
+        shortName: shortLabel(full, 16),
         x: cx + rr * Math.cos(angle),
         y: cy + rr * Math.sin(angle),
       });
     });
-    return { placed, pending };
+    return { placed: placedRows, pending: pendingRows };
   }, [sites, cx, cy, maxR]);
 
   return (
-    <div className="stack" data-chart="alignment-map">
-      <svg width="100%" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Industry Alignment Map">
-        {[...BANDS].reverse().map((b) => (
-          <circle
-            key={b.id}
-            cx={cx}
-            cy={cy}
-            r={maxR * b.r}
-            fill={b.fill}
-            stroke={b.stroke}
-            strokeWidth="1.5"
-          />
-        ))}
-        <text x={cx} y={cy - maxR * 0.05} textAnchor="middle" fontSize="11" fill="var(--muted)">Core</text>
-        {placed.map((s) => (
-          <g
-            key={s.site_id}
-            style={{ cursor: onSelect ? 'pointer' : 'default' }}
-            onClick={() => onSelect && onSelect(s)}
-            onMouseEnter={() => setHover(s)}
-            onMouseLeave={() => setHover(null)}
-          >
-            {s.main ? (
-              <polygon
-                points={`${s.x},${s.y - 8} ${s.x + 7},${s.y + 6} ${s.x - 7},${s.y + 6}`}
-                fill="var(--brand)"
-                stroke="#fff"
-                strokeWidth="1"
-              />
-            ) : (
-              <circle cx={s.x} cy={s.y} r="6" fill="#334155" stroke="#fff" strokeWidth="1.5" />
-            )}
-            <text x={s.x} y={s.y + 18} textAnchor="middle" fontSize="10" fill="currentColor">
-              {s.label || s.domain || `site:${s.site_id}`}
-            </text>
-          </g>
-        ))}
-      </svg>
-      <div className="muted small row">
+    <div className="stack chart-frame" data-chart="alignment-map">
+      <div className="radar-svg-wrap">
+        <svg
+          viewBox={`0 0 ${vb} ${vb}`}
+          width={Math.min(vb, 340)}
+          height={Math.min(vb, 340)}
+          role="img"
+          aria-label="Industry Alignment Map"
+        >
+          {[...BANDS].reverse().map((b) => (
+            <circle
+              key={b.id}
+              cx={cx}
+              cy={cy}
+              r={maxR * b.r}
+              fill={b.fill}
+              stroke={b.stroke}
+              strokeWidth="1.5"
+            />
+          ))}
+          <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle" className="radar-label" fill="var(--muted)">
+            Core
+          </text>
+          {placed.map((s) => (
+            <g
+              key={s.site_id}
+              style={{ cursor: onSelect ? 'pointer' : 'default' }}
+              onClick={() => onSelect && onSelect(s)}
+              onMouseEnter={() => setHover(s)}
+              onMouseLeave={() => setHover(null)}
+            >
+              {s.main ? (
+                <polygon
+                  points={`${s.x},${s.y - 7} ${s.x + 6},${s.y + 5} ${s.x - 6},${s.y + 5}`}
+                  fill="var(--brand, #2563eb)"
+                  stroke="#fff"
+                  strokeWidth="1"
+                />
+              ) : (
+                <circle cx={s.x} cy={s.y} r="5.5" fill="#334155" stroke="#fff" strokeWidth="1.5" />
+              )}
+              <text x={s.x} y={s.y + 16} textAnchor="middle" className="radar-label" fill="currentColor">
+                {s.shortName}
+              </text>
+            </g>
+          ))}
+        </svg>
+      </div>
+      <div className="muted small row wrap gap">
         <span>▲ Main Domain</span>
         <span>● Website thành viên</span>
         <span>Breakout ≠ lệch chiến lược</span>
       </div>
       {hover && (
         <div className={`banner ${hover.band === 'outside' ? 'warn' : 'ok'} small`}>
-          <b>{hover.label || hover.domain}</b>
+          <b>{hover.fullName || hover.label || hover.domain}</b>
           {' · '}
           {hover.band === 'breakout' ? 'Breakout (hợp lệ nếu đúng Strategy)' : hover.band}
           {hover.note ? <div className="muted">{hover.note}</div> : null}

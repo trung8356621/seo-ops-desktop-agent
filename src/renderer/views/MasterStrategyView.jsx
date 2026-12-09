@@ -124,16 +124,16 @@ function StrategyScopeRadar({ body, metrics }) {
     axes = nodeCov.filter((n) => n.applicable !== false).slice(0, 12).map((n) => ({
       id: n.node_id,
       label: n.name || n.node_id,
+      fullName: n.name || n.node_id,
       value: n.coverage == null ? null : Number(n.coverage),
-      scopeValue: scope.size === 0 || scope.has(n.node_id) ? 1 : null,
       note: n.status === 'unavailable' ? 'Chưa đủ idea units' : (n.status || ''),
     }));
   } else if (scopeIds.length >= 3) {
     axes = [...scope].slice(0, 12).map((id) => ({
       id,
       label: id,
+      fullName: id,
       value: null,
-      scopeValue: 1,
       note: 'Phạm vi chiến lược — Coverage sau Step 2',
     }));
   }

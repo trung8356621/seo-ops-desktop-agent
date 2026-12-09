@@ -165,8 +165,9 @@ function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
               .map((n) => ({
                 id: n.node_id,
                 label: n.name || n.node_id,
+                fullName: n.name || n.node_id,
                 value: n.coverage == null ? null : Number(n.coverage),
-                scopeValue: 1,
+                note: n.status === 'unavailable' ? 'Chưa đủ idea units' : (n.status || ''),
               }))}
           />
         </div>
@@ -255,9 +256,11 @@ function OrientationStep({ siteId, dataLanguage, provider, status, busy, act, on
     return nodes.map((n) => ({
       id: n.id,
       label: n.name,
+      fullName: n.name || n.id,
       value: null,
-      scopeValue: selected.has(n.id) ? 1 : null,
-      note: 'Phạm vi chiến lược — chưa có Coverage thực',
+      note: selected.has(n.id)
+        ? 'Trong phạm vi chiến lược — chưa có Coverage thực'
+        : 'Ngoài phạm vi đang chọn — chưa có Coverage thực',
     }));
   }, [catalogNodes, scopeIds, dirs]);
   const canStart = !!(status.strategy_init && status.strategy_init.can_start_orientations);
