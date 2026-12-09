@@ -663,7 +663,13 @@ export function ManageWorkspace({
         : discoveryBreakoutToMarkdown(tab, ctx, meta);
 
   const catalogNodes = workspace?.skill_catalog?.active?.nodes || [];
-  const summaryById = Object.fromEntries((overview?.items || overview?.site_summaries || []).map((s) => [s.site_id, s]));
+  const overviewSites = [
+    ...((overview?.industries || []).flatMap((ind) => ind.sites || [])),
+    ...(overview?.step0_ready_sites || []),
+    ...(overview?.bound_unconfirmed_sites || []),
+    ...(overview?.items || []),
+  ];
+  const summaryById = Object.fromEntries(overviewSites.map((s) => [s.site_id, s]));
   const alignmentSites = members.map((s) => {
     const sum = summaryById[s.site_id] || {};
     const band = (sum.alignment && sum.alignment.band) || 'unsurveyed';
