@@ -388,6 +388,7 @@ class Foundation {
       important_pages: this.normalizeListBlock(raw.important_pages),
       domain_link_list: this.normalizeListBlock(raw.domain_link_list),
       verified_product_cats: this.normalizeListBlock(raw.verified_product_cats),
+      seo_targets: this.normalizeListBlock(raw.seo_targets),
       topics: this.normalizeListBlock(raw.topics),
       seo_structure: raw.seo_structure || null,
       discovery_strategy: raw.discovery_strategy || id.discovery_strategy || null,
@@ -549,6 +550,9 @@ class Foundation {
         items,
       };
     };
+    const seoTargets = full(sc.seo_targets);
+    if (sc.seo_targets && sc.seo_targets.stats) seoTargets.stats = sc.seo_targets.stats;
+    // Domain links / important pages keep source rows with target_ref; Agent should prefer seo_targets for unique landings.
     return {
       website_type: sc.website_type,
       website_type_label: sc.website_type_label,
@@ -559,6 +563,7 @@ class Foundation {
       primary_language: sc.primary_language,
       discovery_strategy: sc.discovery_strategy,
       seo_structure: sc.seo_structure || null,
+      seo_targets: seoTargets,
       important_pages: full(sc.important_pages),
       domain_link_list: full(sc.domain_link_list),
       verified_product_cats: full(sc.verified_product_cats),

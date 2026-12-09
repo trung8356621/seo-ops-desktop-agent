@@ -61,6 +61,9 @@ function normalizeSiteContext(raw) {
     important_pages_count: typeof (important && important.total) === 'number' ? important.total : importantItems.length,
     domain_link_list: links,
     domain_link_total: typeof (links && links.total) === 'number' ? links.total : linkItems.length,
+    verified_product_cats: raw.verified_product_cats || null,
+    seo_targets: raw.seo_targets || null,
+    seo_structure: raw.seo_structure || null,
   };
 }
 
@@ -70,6 +73,13 @@ function OfficialProfilePanel({ siteContext }) {
   const typeLabel = sc.website_type_label || WEBSITE_TYPE[sc.website_type] || sc.website_type;
   const ip = sc.important_pages && typeof sc.important_pages === 'object' && !Array.isArray(sc.important_pages) ? sc.important_pages : null;
   const dl = sc.domain_link_list && typeof sc.domain_link_list === 'object' && !Array.isArray(sc.domain_link_list) ? sc.domain_link_list : null;
+  const cats = sc.verified_product_cats && typeof sc.verified_product_cats === 'object' && !Array.isArray(sc.verified_product_cats) ? sc.verified_product_cats : null;
+  const targets = sc.seo_targets && typeof sc.seo_targets === 'object' && !Array.isArray(sc.seo_targets) ? sc.seo_targets : null;
+  const stats = (targets && targets.stats)
+    || (sc.seo_structure && sc.seo_structure.seo_target_stats)
+    || null;
+  const targetItems = (targets && Array.isArray(targets.items) ? targets.items : [])
+    || (Array.isArray(targets) ? targets : []);
   return (
     <details className="card stack small" data-ms="official-profile" open>
       <summary><b>Hồ sơ doanh nghiệp chính thức</b> (chỉ đọc · Site Configuration)</summary>
@@ -78,9 +88,37 @@ function OfficialProfilePanel({ siteContext }) {
       {sc.short_description && <div className="muted">{sc.short_description}</div>}
       {sc.industry && <div>Ngành / ngữ cảnh: <b>{sc.industry}</b></div>}
       {sc.primary_language && <div>Ngôn ngữ chính: <b>{sc.primary_language}</b></div>}
-      <div>Important Pages: <b>{ip ? `${ip.total ?? 0}${ip.truncated ? ` tổng · xem trước ${ip.returned}` : ''}` : (sc.important_pages_count ?? '—')}</b>{ip && ip.source ? <span className="muted"> · {ip.source}</span> : null}</div>
-      <div>Domain Link List: <b>{dl ? `${dl.total ?? 0}${dl.truncated ? ` tổng · xem trước ${dl.returned}` : ''}` : (sc.domain_link_total ?? '—')}</b>{dl && dl.source ? <span className="muted"> · {dl.source}</span> : null}</div>
-      <div className="muted small">Không nhập lại tại Master Strategy.</div>
+      <div>Product Categories (nguồn): <b>{cats ? (cats.total ?? (cats.items || []).length) : '—'}</b>{cats && cats.source ? <span className="muted"> · {cats.source}</span> : null}</div>
+      <div>Domain Links (nguồn): <b>{dl ? `${dl.total ?? 0}` : (sc.domain_link_total ?? '—')}</b>{dl && dl.source ? <span className="muted"> · {dl.source}</span> : null}</div>
+      <div>Important Pages (nguồn): <b>{ip ? `${ip.total ?? 0}` : (sc.important_pages_count ?? '—')}</b>{ip && ip.source ? <span className="muted"> · {ip.source}</span> : null}</div>
+      {stats && (
+        <div className="stack small" data-ms="seo-target-stats">
+          <div>Trùng Domain Link ↔ product_cat: <b>{stats.overlap_domain_link_with_product_cat ?? 0}</b></div>
+          <div>Trùng Important ↔ product_cat: <b>{stats.overlap_important_with_product_cat ?? 0}</b></div>
+          <div>Label Domain Link cùng URL: <b>{stats.domain_link_extra_labels_same_url ?? 0}</b></div>
+          <div>SEO Targets sau chuẩn hóa: <b>{stats.unique_seo_targets ?? targets?.total ?? '—'}</b></div>
+          <div className="muted small">{stats.note || 'Dedup theo term_id / URL chuẩn hóa — alias không merge Keyword.'}</div>
+        </div>
+      )}
+      {targetItems.length > 0 && (
+        <details className="small" data-ms="seo-target-list">
+          <summary>Xem SEO Targets ({targetItems.length})</summary>
+          <div className="stack small">
+            {targetItems.map((t) => (
+              <div key={t.id || t.url} className="card stack small">
+                <div><b>{t.name || t.id}</b> <span className="muted">· {t.kind}</span></div>
+                {t.url && <div className="muted small">{t.url}</div>}
+                <div className="muted small">sources: {(t.sources || []).join(', ') || '—'}</div>
+                {(t.aliases || []).length > 0 && (
+                  <div className="muted small">aliases: {(t.aliases || []).map((a) => a.label || a.url).filter(Boolean).join(' · ')}</div>
+                )}
+                {t.term_id != null && <div className="muted small">term_id={t.term_id} · parent={t.parent_term_id ?? '—'} · depth={t.depth ?? '—'}</div>}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      <div className="muted small">Không nhập lại tại Master Strategy. Domain Link List Owner không bị xóa.</div>
     </details>
   );
 }

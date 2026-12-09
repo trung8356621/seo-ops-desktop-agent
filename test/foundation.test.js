@@ -389,9 +389,18 @@ test('RC2: nested site_context flattens; official profile wins over Agent strate
     verified_product_cats: { total: 17, applicable: true, items: Array.from({ length: 17 }, (_, i) => ({ term_id: i + 1, parent_term_id: i ? 1 : 0, name: `c${i}` })) },
     topics: { total: 4, items: [{ ref: 'topic:1', name: 'Balo', keyword_count: 9 }] },
   });
-  const agentCtx = f.siteContextForAgent(withFull);
+  const agentCtx = f.siteContextForAgent({
+    ...withFull,
+    seo_targets: {
+      total: 40,
+      items: Array.from({ length: 40 }, (_, i) => ({ id: `t${i}`, name: `T${i}` })),
+      stats: { unique_seo_targets: 40, product_cat_source_count: 29, domain_link_source_count: 15 },
+    },
+  });
   assert.equal(agentCtx.domain_link_list.items.length, 73, 'Agent gets full Domain Link List');
   assert.equal(agentCtx.verified_product_cats.items.length, 17, 'Agent gets full product_cat hierarchy');
+  assert.equal(agentCtx.seo_targets.items.length, 40, 'Agent gets unified SEO Targets');
+  assert.equal(agentCtx.seo_targets.stats.unique_seo_targets, 40);
   assert.equal(agentCtx.topics.items.length, 1);
   assert.equal(agentCtx.important_pages.total, 8);
 });
