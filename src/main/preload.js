@@ -111,8 +111,12 @@ contextBridge.exposeInMainWorld('agent', {
     persist: (body) => call('ind:persist', body),
     activate: (revisionId) => call('ind:activate', revisionId),
     compilePrompt: (body) => call('ind:compilePrompt', body),
+    prepareSeed: (body) => call('ind:prepareSeed', body),
     proposeAutoGroup: (req) => call('ind:proposeAutoGroup', req),
     generateBranch: (req) => call('ind:generateBranch', req),
+    initializeIndustry: (req) => call('ind:initializeIndustry', req),
+    generateAuxiliaries: (req) => call('ind:generateAuxiliaries', req),
+    cancelInit: () => call('ind:cancelInit'),
   },
   foundation: {
     status: (siteId) => call('fnd:status', siteId),

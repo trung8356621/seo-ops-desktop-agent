@@ -1,45 +1,108 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
 
-function valueText(v) {
-  if (v == null) return '—';
-  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
-  if (Array.isArray(v)) return v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' · ');
-  if (typeof v === 'object') {
-    return Object.entries(v).slice(0, 8).map(([k, val]) => `${k}: ${typeof val === 'object' ? JSON.stringify(val) : String(val)}`).join(' · ');
+const CORE_GROUPS = [
+  'identity', 'industry_taxonomy', 'business', 'audiences', 'offerings', 'customer_needs',
+  'demand_drivers', 'purchase_behavior', 'seasonality', 'market_context', 'trend_sensitivity',
+  'content_universe', 'search_behavior', 'content_boundaries',
+];
+
+const BRANCH_STATUS_LABEL = {
+  not_generated: 'Chưa Generate',
+  generating: 'Đang Generate',
+  awaiting_review: 'Chờ Review',
+  active: 'Active',
+  needs_update: 'Cần cập nhật',
+  error: 'Lỗi',
+};
+
+const PHASE_LABEL = {
+  preparing: 'Đang chuẩn bị ngữ cảnh website…',
+  running: 'Agent đang phân nhóm…',
+  saving: 'Đang lưu đề xuất nhóm…',
+  init_preparing: 'Đang bind website…',
+  init_seed: 'Đang chuẩn bị seed…',
+  init_core: 'Đang Generate Core…',
+  generating: 'Đang Generate…',
+  awaiting_core_review: 'Chờ Manager review Core',
+  awaiting_aux_review: 'Chờ Manager review các nhánh phụ',
+  aux_partial: 'Một số nhánh phụ lỗi — có thể retry',
+  branch_done: 'Nhánh đã lưu draft',
+  branch_skipped: 'Nhánh đã active — bỏ qua',
+  branch_error: 'Nhánh lỗi',
+  done: 'Hoàn tất',
+  error: 'Lỗi',
+};
+
+function renderValue(v, depth = 0) {
+  if (v == null || v === '') return <span className="muted">—</span>;
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return <span>{String(v)}</span>;
+  if (Array.isArray(v)) {
+    if (v.length === 0) return <span className="muted">[]</span>;
+    if (v.every((x) => typeof x !== 'object' || x == null)) {
+      return <ul className="small">{v.map((x, i) => <li key={i}>{String(x)}</li>)}</ul>;
+    }
+    return (
+      <div className="stack small">
+        {v.map((item, i) => (
+          <div key={i} className="card small">{renderValue(item, depth + 1)}</div>
+        ))}
+      </div>
+    );
   }
-  return String(v);
+  if (typeof v === 'object') {
+    const entries = Object.entries(v);
+    if (entries.length === 0) return <span className="muted">{'{}'}</span>;
+    return (
+      <div className="stack small">
+        {entries.map(([k, val]) => (
+          <div key={k}>
+            <b className="small">{k}</b>
+            <div className="muted" style={{ marginLeft: depth > 0 ? 8 : 0 }}>{renderValue(val, depth + 1)}</div>
+          </div>
+        ))}
+      </div>
+    );
+  }
+  return <span>{String(v)}</span>;
 }
 
-function BranchPreview({ title, branch }) {
+function StatusPill({ status }) {
+  const s = status || 'not_generated';
+  const cls = s === 'active' ? 'pill-ok'
+    : s === 'awaiting_review' ? 'pill-partial'
+      : s === 'needs_update' || s === 'error' ? 'pill-error'
+        : 'pill';
+  return <span className={`pill ${cls}`}>{BRANCH_STATUS_LABEL[s] || s}</span>;
+}
+
+function CoreBranchView({ branch }) {
   const activeId = branch && branch.active_id;
   const revs = (branch && branch.revisions) || [];
   const active = revs.find((r) => r.id === activeId) || revs[0];
-  if (!active) return <div className="banner small">Chưa có {title}.</div>;
+  if (!active) return <div className="banner small">Chưa Generate Core.</div>;
   const ctx = active.context || {};
-  const keys = Object.keys(ctx);
+  const groups = (branch && branch.core_groups) || CORE_GROUPS;
   return (
-    <div className="card stack small" data-branch={title}>
+    <div className="card stack" data-branch="core">
       <div className="row">
-        <b>{title}</b>
-        <span className={`pill ${active.is_active ? 'pill-ok' : 'pill-unavailable'}`}>{active.is_active ? 'Active' : 'Inactive'}</span>
-        <span className="muted">rev #{active.id}</span>
+        <b>Core</b>
+        <StatusPill status={branch.status} />
+        <span className="muted">rev #{active.id}{active.is_active ? '' : ' (draft)'}</span>
         {active.expiry_status && <span className="muted">{active.expiry_status}</span>}
         <span className="muted">{revs.length} revision(s)</span>
       </div>
-      {keys.length === 0 ? <div className="muted">Trống.</div> : (
-        <div className="stack small">
-          {keys.slice(0, 12).map((k) => (
-            <div key={k} className="small"><b>{k}</b><div className="muted">{valueText(ctx[k])}</div></div>
-          ))}
-          {keys.length > 12 && <div className="muted small">+{keys.length - 12} trường khác</div>}
-        </div>
-      )}
+      {groups.filter((g) => g !== 'schema_version').map((g) => (
+        <details key={g} open>
+          <summary><b>{g}</b></summary>
+          <div className="stack small" style={{ marginTop: 6 }}>{renderValue(ctx[g])}</div>
+        </details>
+      ))}
       <details>
         <summary className="muted small">Revision list</summary>
         <ul className="small">
           {revs.map((r) => (
-            <li key={r.id}>#{r.id} {r.is_active ? '(active)' : ''} · {r.updated_at || '—'} · {r.expiry_status || ''}</li>
+            <li key={r.id}>#{r.id} {r.is_active ? '(active)' : '(draft)'} · {r.updated_at || '—'} · {r.expiry_status || ''}</li>
           ))}
         </ul>
       </details>
@@ -47,15 +110,104 @@ function BranchPreview({ title, branch }) {
   );
 }
 
-const PHASE_LABEL = {
-  preparing: 'Đang chuẩn bị ngữ cảnh website…',
-  running: 'Agent đang phân nhóm…',
-  saving: 'Đang lưu đề xuất nhóm…',
-  done: 'Hoàn tất',
-  error: 'Lỗi',
-};
+function DiscoveryBreakoutView({ title, type, branch }) {
+  const activeId = branch && branch.active_id;
+  const revs = (branch && branch.revisions) || [];
+  const active = revs.find((r) => r.id === activeId) || revs[0];
+  if (!active) return <div className="banner small">Chưa Generate {title}.</div>;
+  const items = Array.isArray(active.context?.items) ? active.context.items : [];
+  return (
+    <div className="card stack" data-branch={type}>
+      <div className="row">
+        <b>{title}</b>
+        <StatusPill status={branch.status} />
+        <span className="muted">rev #{active.id}{active.is_active ? '' : ' (draft)'}</span>
+        {branch.source_core_id && <span className="muted">source Core #{branch.source_core_id}</span>}
+        {active.stale && <span className="pill pill-error">Core đã đổi — cần xem xét</span>}
+      </div>
+      {items.length === 0 ? <div className="muted">Không có item.</div> : items.map((item, i) => (
+        <div key={item.id || i} className="card small stack">
+          <div><b>{item.topic || '—'}</b> <span className="muted">{item.id || ''}</span></div>
+          {type === 'discovery' ? (
+            <>
+              <div className="small"><b>Attention</b>: {item.attention_reason || '—'}</div>
+              <div className="small"><b>Keywords</b>: {(item.keywords || []).join(' · ') || '—'}</div>
+              <div className="small"><b>Query examples</b>: {renderValue(item.query_examples || item.example_queries || [])}</div>
+              <div className="small"><b>Bridge → Core</b>: {renderValue(item.bridge)}</div>
+            </>
+          ) : (
+            <>
+              <div className="small"><b>Attention angle</b>: {item.attention_angle || '—'}</div>
+              <div className="small"><b>Keywords</b>: {(item.keywords || []).join(' · ') || '—'}</div>
+              <div className="small"><b>Possible bridges</b>: {renderValue(item.possible_bridges)}</div>
+              <div className="muted small">Breakout = góc mở rộng có cầu nối về Core — không phải danh sách bài ngoài ngành cần loại.</div>
+            </>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
 
-export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resourceCount = 0, onGo, onLifecycleChanged }) {
+function MatchBranchView({ branch, matchResearch }) {
+  const activeId = branch && branch.active_id;
+  const revs = (branch && branch.revisions) || [];
+  const active = revs.find((r) => r.id === activeId) || revs[0];
+  if (!active) return <div className="banner small">Chưa Generate Match.</div>;
+  const groups = (matchResearch && matchResearch.groups) || {};
+  const secondary = (matchResearch && matchResearch.secondary) || {};
+  const groupKeys = Object.keys(groups);
+  const secondaryKeys = Object.keys(secondary);
+  return (
+    <div className="card stack" data-branch="match">
+      <div className="row">
+        <b>Match & Research</b>
+        <StatusPill status={branch.status} />
+        <span className="muted">rev #{active.id}{active.is_active ? '' : ' (draft)'}</span>
+        {branch.source_core_id && <span className="muted">source Core #{branch.source_core_id}</span>}
+        {active.stale && <span className="pill pill-error">Core đã đổi — cần xem xét</span>}
+      </div>
+      {groupKeys.length === 0 && secondaryKeys.length === 0 ? (
+        <div className="muted">Chưa có presentation Match Research.</div>
+      ) : (
+        <>
+          {groupKeys.map((g) => (
+            <details key={g} open>
+              <summary><b>{g}</b> · {(groups[g] || []).length}</summary>
+              <ul className="small">
+                {(groups[g] || []).map((row, i) => (
+                  <li key={i}>
+                    <b>{row.canonical}</b>
+                    {(row.aliases || []).length > 0 && <span className="muted"> · alias: {row.aliases.join(', ')}</span>}
+                    {row.match_mode && <span className="muted"> · {row.match_mode}</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+          {secondaryKeys.map((g) => (
+            <details key={g} open={g === 'ambiguities'}>
+              <summary><b>{g}</b> · {(secondary[g] || []).length}</summary>
+              <ul className="small">
+                {(secondary[g] || []).map((row, i) => (
+                  <li key={i}>
+                    <b>{row.canonical}</b>
+                    {(row.aliases || []).length > 0 && <span className="muted"> · alias: {row.aliases.join(', ')}</span>}
+                    {(row.do_not_confuse_with || []).length > 0 && (
+                      <span className="muted"> · không nhầm với: {row.do_not_confuse_with.join(', ')}</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function IndustryView({ siteId, dataLanguage, provider, providers = [], siteLabel, resourceCount = 0, onGo, onLifecycleChanged }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState(null);
   const [overview, setOverview] = useState(null);
@@ -63,11 +215,18 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
   const [workspaceKey, setWorkspaceKey] = useState('');
   const [workspace, setWorkspace] = useState(null);
   const [siteStep0, setSiteStep0] = useState(null);
-  const [genName, setGenName] = useState('');
+  const [pendingInit, setPendingInit] = useState(null);
   const [genType, setGenType] = useState('core');
+  const [managerNotes, setManagerNotes] = useState('');
   const [phase, setPhase] = useState(null);
   const [phaseMsg, setPhaseMsg] = useState('');
   const [taskConvId, setTaskConvId] = useState(null);
+  const [activeBranch, setActiveBranch] = useState(null);
+
+  const providerKind = useMemo(() => {
+    const p = (providers || []).find((x) => x.id === provider);
+    return (p && p.kind) || 'acp';
+  }, [providers, provider]);
 
   const act = useCallback(async (fn) => {
     setBusy(true); setErr(null);
@@ -81,6 +240,13 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
     }
   }, []);
 
+  const refreshWorkspace = useCallback(async (key) => {
+    if (!key) { setWorkspace(null); return; }
+    const ws = await unwrap(api.industry.workspace(key));
+    setWorkspace(ws);
+    return ws;
+  }, []);
+
   const load = useCallback(async () => {
     setBusy(true); setErr(null);
     try {
@@ -89,7 +255,8 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
         unwrap(api.industry.groupProposal()).catch(() => ({ latest: null })),
       ]);
       setOverview(ov);
-      setProposal(gp && gp.latest ? gp.latest : null);
+      const latest = gp && gp.latest ? gp.latest : null;
+      setProposal(latest);
       if (siteId) {
         const st = await unwrap(api.industry.siteStatus(siteId));
         setSiteStep0(st);
@@ -121,21 +288,26 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
   }, [workspaceKey]);
 
   useEffect(() => api.onEvent((ev) => {
-    if (ev.type === 'task.started' && ev.kind === 'industry.auto_group') {
+    if (ev.type === 'task.started' && String(ev.kind || '').startsWith('industry.')) {
       setTaskConvId(ev.conversationId || null);
     }
-    if (ev.type === 'task.finished' && ev.kind === 'industry.auto_group') {
+    if (ev.type === 'task.finished' && String(ev.kind || '').startsWith('industry.')) {
       setTaskConvId(null);
     }
     if (ev.type !== 'industry.progress') return;
     setPhase(ev.phase || null);
     setPhaseMsg(ev.message || PHASE_LABEL[ev.phase] || '');
-    if (ev.phase === 'done') {
+    if (ev.branch) setActiveBranch(ev.branch);
+    if (ev.phase === 'awaiting_core_review' || ev.phase === 'awaiting_aux_review' || ev.phase === 'aux_partial' || ev.phase === 'done') {
       setTaskConvId(null);
-      load().then(() => { if (onLifecycleChanged) onLifecycleChanged(); });
+      if (ev.key) setWorkspaceKey(ev.key);
+      load().then(() => {
+        if (ev.key) refreshWorkspace(ev.key);
+        if (onLifecycleChanged) onLifecycleChanged();
+      });
     }
     if (ev.phase === 'error') setTaskConvId(null);
-  }), [load, onLifecycleChanged]);
+  }), [load, onLifecycleChanged, refreshWorkspace]);
 
   const runAutoGroup = async () => {
     if (busy) return;
@@ -158,12 +330,129 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
     }
   };
 
+  const confirmProposal = async () => {
+    if (!proposal || proposal.status !== 'draft') return;
+    const result = await act(() => unwrap(api.industry.confirmGroupProposal(proposal.proposal_id)));
+    await load();
+    const pending = (result && result.pending_create) || [];
+    const bound = (result && result.bound) || [];
+    const firstPending = pending[0];
+    const firstBoundKey = bound[0] && bound[0].key;
+    if (firstPending) {
+      setPendingInit(firstPending);
+      setWorkspaceKey(firstPending.key || '');
+      setPhase('awaiting_core_review');
+      setPhaseMsg(`Nhóm đã xác nhận. Mở Industry Workspace [${firstPending.name || firstPending.key}] — Khởi tạo Industry Context.`);
+    } else if (firstBoundKey) {
+      setPendingInit(null);
+      setWorkspaceKey(firstBoundKey);
+      setPhaseMsg(`Đã bind vào Industry [${firstBoundKey}]. Review / bổ sung Context nếu cần.`);
+    }
+    if (onLifecycleChanged) onLifecycleChanged();
+  };
+
+  const runInitialize = async (target = pendingInit) => {
+    if (!provider) {
+      setErr('Chưa chọn AI Provider khả dụng.');
+      return;
+    }
+    const key = (target && target.key) || workspaceKey;
+    const name = (target && target.name) || workspace?.name || key;
+    const siteIds = (target && target.site_ids) || [];
+    if (!key) {
+      setErr('Thiếu industry key để khởi tạo.');
+      return;
+    }
+    setPhase('init_preparing');
+    setPhaseMsg(PHASE_LABEL.init_preparing);
+    try {
+      const out = await act(() => unwrap(api.industry.initializeIndustry({
+        key,
+        name,
+        siteIds,
+        provider,
+        providerKind,
+        dataLanguage: dataLanguage || 'all',
+        notes: managerNotes.trim() || undefined,
+        scopeNotes: target && target.scope_notes ? target.scope_notes : undefined,
+      })));
+      if (out && out.key) setWorkspaceKey(out.key);
+      setPendingInit(null);
+      setPhase('awaiting_core_review');
+      setPhaseMsg(PHASE_LABEL.awaiting_core_review);
+      await load();
+      await refreshWorkspace(out.key || key);
+    } catch (e) {
+      setPhase('error');
+      setPhaseMsg(e.message || String(e));
+    }
+  };
+
+  const runAuxiliaries = async (types = null) => {
+    if (!provider || !workspaceKey) return;
+    setPhase('generating');
+    setPhaseMsg('Đang Generate Discovery / Breakout / Match…');
+    try {
+      await act(() => unwrap(api.industry.generateAuxiliaries({
+        key: workspaceKey,
+        name: workspace?.name || workspaceKey,
+        provider,
+        providerKind,
+        dataLanguage: dataLanguage || 'all',
+        notes: managerNotes.trim() || undefined,
+        types: types || undefined,
+      })));
+      await refreshWorkspace(workspaceKey);
+      await load();
+    } catch (e) {
+      setPhase('error');
+      setPhaseMsg(e.message || String(e));
+    }
+  };
+
+  const activateLatestDraft = async (type) => {
+    const branch = workspace?.branches?.[type];
+    if (!branch) return;
+    const draft = (branch.revisions || []).find((r) => !r.is_active) || null;
+    // Prefer newest inactive; revisions usually newest-first.
+    const target = draft || (branch.revisions || []).find((r) => r.id !== branch.active_id);
+    if (!target || target.is_active) {
+      setErr(`Không có draft ${type} để Activate.`);
+      return;
+    }
+    await act(() => unwrap(api.industry.activate(target.id)));
+    await refreshWorkspace(workspaceKey);
+    await load();
+    if (onLifecycleChanged) onLifecycleChanged();
+  };
+
+  const regenerateBranch = async (type) => {
+    if (!provider || !workspaceKey) return;
+    const seed = workspace?.generation_seed || {};
+    await act(() => unwrap(api.industry.generateBranch({
+      type,
+      name: workspace?.name || workspaceKey,
+      key: workspaceKey,
+      language: seed.language || 'vi',
+      market: seed.market || undefined,
+      notes: managerNotes.trim() || seed.notes || undefined,
+      provider,
+      providerKind,
+      dataLanguage: dataLanguage || 'all',
+      persist: true,
+      activate: false,
+    })));
+    await refreshWorkspace(workspaceKey);
+  };
+
   const siteTotal = overview?.site_count ?? resourceCount;
   const unbound = overview?.unbound_count ?? 0;
   const bound = overview?.bound_count ?? Math.max(0, siteTotal - unbound);
   const ready = overview?.step0_ready_count ?? 0;
   const boundUnconfirmed = overview?.bound_unconfirmed_count ?? 0;
   const missingCore = overview?.bound_missing_core_count ?? 0;
+  const completeness = workspace?.completeness || siteStep0?.completeness;
+  const coreActive = !!(workspace?.branches?.core?.active_id);
 
   return (
     <div className="stack" data-view="industry" data-global="1">
@@ -186,9 +475,8 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
           {missingCore > 0 && <span className="pill pill-error">Key thiếu Core {missingCore}</span>}
         </div>
         <div className="muted small">
-          Effective scope = website thuộc account owner ∩ connection rule (exclude rỗng vẫn chỉ gồm site của owner — không mở rộng sang account khác).
-          Auto Group xử lý cả {siteTotal} site trong scope, kể cả binding lỗi / thiếu Core — không chỉ Unbound.
-          Binding meta key ≠ Step 0 Ready.
+          Step 0 Ready = Manager confirm + Core + Discovery + Breakout + Match active.
+          Industry Context dùng chung cho mọi website trong nhóm đã xác nhận — không Generate lại từng site.
         </div>
         {overview?.primary_domain && (
           <div className="muted small" data-fnd="primary-domain">
@@ -204,18 +492,20 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
         )}
         <div className="stack">
           {(overview?.industries || []).map((ind) => (
-            <button key={ind.key} className="card small left" disabled={busy} onClick={() => setWorkspaceKey(ind.key)} data-industry={ind.key}>
+            <button key={ind.key} className="card small left" disabled={busy} onClick={() => { setWorkspaceKey(ind.key); setPendingInit(null); }} data-industry={ind.key}>
               <div><b>{ind.name}</b> · <code>{ind.key}</code></div>
               <div className="muted">
-                {(ind.sites || []).length} website · Core {ind.types?.core?.has_active ? 'active' : 'missing'} · updated {ind.updated_at || '—'}
+                {(ind.sites || []).length} website ·
+                Core {ind.types?.core?.has_active ? '✓' : '—'} ·
+                Discovery {ind.types?.discovery?.has_active ? '✓' : '—'} ·
+                Breakout {ind.types?.breakout?.has_active ? '✓' : '—'} ·
+                Match {ind.types?.match?.has_active ? '✓' : '—'}
               </div>
               <div className="stack small">
                 {(ind.sites || []).map((s) => (
                   <div key={s.site_id} className="muted small">
                     {s.domain || `site:${s.site_id}`}
                     {s.is_primary_domain ? ' — Main Domain' : ' — Website hỗ trợ'}
-                    {' · '}
-                    {s.status || '—'}
                     {' · Step0 '}
                     {s.step0?.ready ? 'ready' : (s.step0?.state || '—')}
                   </div>
@@ -227,7 +517,7 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
             <div key={`u-${s.site_id}`} className="muted small">Chưa bind: {s.domain || `site:${s.site_id}`}{s.is_primary_domain ? ' — Main Domain' : ''} · site:{s.site_id}</div>
           ))}
           {(overview?.bound_unconfirmed_sites || []).map((s) => (
-            <div key={`b-${s.site_id}`} className="muted small">Đã bind, chưa Step 0: {s.domain || `site:${s.site_id}`}{s.is_primary_domain ? ' — Main Domain' : ''} · <code>{s.industry_context_key}</code></div>
+            <div key={`b-${s.site_id}`} className="muted small">Đã bind, chưa Step 0: {s.domain || `site:${s.site_id}`} · <code>{s.industry_context_key}</code></div>
           ))}
           {(overview?.bound_missing_core_sites || []).map((s) => (
             <div key={`m-${s.site_id}`} className="banner warn small">Key cũ / thiếu Core active: {s.domain || `site:${s.site_id}`} · <code>{s.industry_context_key}</code></div>
@@ -237,22 +527,22 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
 
       <div className="card stack" data-fnd="auto-group">
         <b>Auto Group</b>
-        <div className="muted small">Agent đọc Official Site Configuration của toàn bộ {siteTotal || 'N'} website trong effective scope (kể cả site có binding cũ không hợp lệ). Không tự bind. Không phụ thuộc Growth Agent Ready hay website đang chọn.</div>
+        <div className="muted small">Đã nghiệm thu PASS — chỉ chạy lại khi Owner yêu cầu. Không phụ thuộc Growth Ready.</div>
         <div className="row">
           <button className="primary" disabled={busy || phase === 'running' || phase === 'preparing' || phase === 'saving'} onClick={runAutoGroup} data-act="auto-group">
             {busy && (phase === 'preparing' || phase === 'running' || phase === 'saving') ? 'Đang chạy…' : 'Agent phân nhóm website'}
           </button>
           <button disabled={!taskConvId || !(phase === 'running' || phase === 'preparing')} onClick={() => taskConvId && unwrap(api.cancel(taskConvId)).catch((e) => setErr(e.message || String(e)))} data-act="auto-group-cancel">Hủy</button>
-          <button disabled={busy || !(proposal && proposal.status === 'draft')} onClick={() => act(() => unwrap(api.industry.confirmGroupProposal(proposal.proposal_id))).then(load)}>Xác nhận nhóm đề xuất</button>
+          <button disabled={busy || !(proposal && proposal.status === 'draft')} onClick={confirmProposal}>Xác nhận nhóm đề xuất</button>
         </div>
         {phase && (
-          <div className={`banner ${phase === 'error' ? 'error' : phase === 'done' ? 'ok' : 'warn'} small`} data-phase={phase}>
+          <div className={`banner ${phase === 'error' ? 'error' : phase === 'done' || phase === 'awaiting_core_review' || phase === 'awaiting_aux_review' ? 'ok' : 'warn'} small`} data-phase={phase}>
             <b>{PHASE_LABEL[phase] || phase}</b> {phaseMsg}
-            {provider && phase !== 'done' && phase !== 'error' && <span className="muted"> · Provider: {provider}</span>}
-            {phase === 'error' && <button disabled={busy} onClick={runAutoGroup}>Thử lại</button>}
+            {provider && phase !== 'done' && phase !== 'error' && <span className="muted"> · Provider: {provider} ({providerKind})</span>}
+            {activeBranch && <span className="muted"> · branch: {activeBranch}</span>}
           </div>
         )}
-        {!provider && <div className="banner warn small">Chưa có Provider khả dụng — chọn Native/API Provider trước khi chạy Auto Group.</div>}
+        {!provider && <div className="banner warn small">Chưa có Provider khả dụng — chọn Native/API Provider trước.</div>}
         {proposal && (
           <div className="stack small">
             <div>Proposal #{proposal.proposal_id} · <span className={`pill ${proposal.status === 'confirmed' ? 'pill-ok' : 'pill-partial'}`}>{proposal.status}</span></div>
@@ -273,55 +563,106 @@ export function IndustryView({ siteId, dataLanguage, provider, siteLabel, resour
                   })}
                 </div>
                 <div className="muted">{(g.reasons || []).join(' · ')}</div>
-                {(g.differences || []).length > 0 && <div className="muted">Khác biệt: {g.differences.join(' · ')}</div>}
               </div>
             ))}
           </div>
         )}
       </div>
 
-      {siteId && (
-        <div className="card stack small" data-fnd="step0-site">
-          <b>Step 0 theo website: {siteLabel || `site:${siteId}`}</b>
-          <div>Trạng thái: {siteStep0?.state || '…'} {siteStep0?.ready ? <span className="pill pill-ok">Sẵn sàng Step 1</span> : <span className="pill pill-partial">Chưa xác nhận</span>}</div>
-          {siteStep0?.industry_context_key && <div>Key: <code>{siteStep0.industry_context_key}</code> · Core rev #{siteStep0.core_revision_id || '—'}</div>}
-          {(siteStep0?.reasons || []).length > 0 && <div className="muted small">{siteStep0.reasons.join(', ')}</div>}
+      {(pendingInit || workspaceKey) && (
+        <div className="card stack" data-fnd="industry-init">
+          <b>Khởi tạo Industry Context</b>
+          <div className="muted small">
+            Agent chuẩn bị seed từ Official Site Context → Generate Core (Prompt System cũ) → Manager review/activate →
+            Generate Discovery / Breakout / Match. Không tự activate. Không nhập lại key/name nếu đã có từ Auto Group.
+          </div>
+          <div className="row small">
+            <span>Key: <code>{(pendingInit && pendingInit.key) || workspaceKey || '—'}</code></span>
+            <span>Name: <b>{(pendingInit && pendingInit.name) || workspace?.name || '—'}</b></span>
+            {completeness && (
+              <span className="muted">
+                Completeness: C{completeness.core ? '✓' : '·'} D{completeness.discovery ? '✓' : '·'} B{completeness.breakout ? '✓' : '·'} M{completeness.match ? '✓' : '·'}
+              </span>
+            )}
+          </div>
+          {workspace?.generation_seed && (
+            <div className="muted small">
+              Seed · language: {workspace.generation_seed.language || '—'} · market: {workspace.generation_seed.market || 'chưa có (không bịa)'} ·
+              notes: {(workspace.generation_seed.notes || '').slice(0, 180)}…
+            </div>
+          )}
+          <textarea
+            value={managerNotes}
+            onChange={(e) => setManagerNotes(e.target.value)}
+            placeholder="Góp ý / notes cho Agent (ngôn ngữ tự nhiên) — cập nhật seed khi Generate lại"
+            disabled={busy}
+            rows={2}
+            style={{ width: '100%' }}
+          />
           <div className="row">
-            <button className="primary" disabled={busy || !siteStep0 || siteStep0.ready || !siteStep0.industry_context_key || !siteStep0.core_revision_id} onClick={() => act(() => unwrap(api.industry.confirmSite(siteId))).then(() => { load(); if (onLifecycleChanged) onLifecycleChanged(); })}>Xác nhận Industry cho website</button>
+            <button className="primary" disabled={busy || !provider || !(pendingInit || workspaceKey)} onClick={() => runInitialize(pendingInit || { key: workspaceKey, name: workspace?.name, site_ids: [] })}>
+              Khởi tạo Industry Context (Core draft)
+            </button>
+            <button disabled={busy || !provider || !coreActive} onClick={() => runAuxiliaries()}>
+              Generate Discovery + Breakout + Match
+            </button>
+            <button disabled={busy || !taskConvId} onClick={() => { unwrap(api.industry.cancelInit()).catch(() => {}); if (taskConvId) unwrap(api.cancel(taskConvId)).catch((e) => setErr(e.message || String(e))); }}>Hủy</button>
           </div>
         </div>
       )}
 
-      <div className="card stack" data-fnd="industry-generate">
-        <b>Generate (Manager yêu cầu)</b>
-        <div className="row">
-          <input value={genName} onChange={(e) => setGenName(e.target.value)} placeholder="Tên ngành" disabled={busy} />
-          <select value={genType} onChange={(e) => setGenType(e.target.value)} disabled={busy}>
-            <option value="core">Core</option>
-            <option value="discovery">Discovery</option>
-            <option value="breakout">Breakout</option>
-            <option value="match">Match</option>
-          </select>
-          <button className="primary" disabled={busy || !provider || !genName.trim()} onClick={() => act(() => unwrap(api.industry.generateBranch({
-            type: genType, name: genName.trim(), key: workspaceKey || undefined, provider, dataLanguage: dataLanguage || 'all', persist: true, activate: false,
-          }))).then((r) => { if (r && r.key) setWorkspaceKey(r.key); return load(); })}>Generate {genType}</button>
+      {siteId && (
+        <div className="card stack small" data-fnd="step0-site">
+          <b>Step 0 theo website: {siteLabel || `site:${siteId}`}</b>
+          <div>Trạng thái: {siteStep0?.state || '…'} {siteStep0?.ready ? <span className="pill pill-ok">Sẵn sàng Step 1</span> : <span className="pill pill-partial">Chưa đủ</span>}</div>
+          {siteStep0?.industry_context_key && <div>Key: <code>{siteStep0.industry_context_key}</code> · Core rev #{siteStep0.core_revision_id || '—'}</div>}
+          {(siteStep0?.reasons || []).length > 0 && <div className="muted small">{siteStep0.reasons.join(', ')}</div>}
+          <div className="row">
+            <button
+              className="primary"
+              disabled={busy || !siteStep0 || siteStep0.ready || !siteStep0.industry_context_key || !siteStep0.completeness?.complete}
+              onClick={() => act(() => unwrap(api.industry.confirmSite(siteId))).then(() => { load(); if (onLifecycleChanged) onLifecycleChanged(); })}
+            >
+              Xác nhận Industry cho website
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {workspace && (
         <div className="stack" data-fnd="industry-workspace">
           <div className="row">
             <h3>{workspace.name} · <code>{workspace.key}</code></h3>
-            <button disabled={busy || !(workspace.branches?.core?.revisions || []).some((r) => !r.is_active)} onClick={() => {
-              const draft = (workspace.branches.core.revisions || []).find((r) => !r.is_active);
-              if (!draft) return;
-              return act(() => unwrap(api.industry.activate(draft.id))).then(load);
-            }}>Activate Core revision mới nhất (inactive)</button>
+            <span className={`pill ${workspace.ready_for_step0_confirm ? 'pill-ok' : 'pill-partial'}`}>
+              {workspace.ready_for_step0_confirm ? 'Đủ 4 nhánh active' : 'Chưa đủ nhánh'}
+            </span>
           </div>
-          <BranchPreview title="Core" branch={workspace.branches?.core} />
-          <BranchPreview title="Discovery" branch={workspace.branches?.discovery} />
-          <BranchPreview title="Breakout" branch={workspace.branches?.breakout} />
-          <BranchPreview title="Match" branch={workspace.branches?.match} />
+
+          <div className="card stack small">
+            <b>Manager Review / Activate</b>
+            <div className="row">
+              <button disabled={busy || !(workspace.branches?.core?.revisions || []).some((r) => !r.is_active)} onClick={() => activateLatestDraft('core')}>Activate Core draft</button>
+              <button disabled={busy || !coreActive || !(workspace.branches?.discovery?.revisions || []).some((r) => !r.is_active)} onClick={() => activateLatestDraft('discovery')}>Activate Discovery</button>
+              <button disabled={busy || !coreActive || !(workspace.branches?.breakout?.revisions || []).some((r) => !r.is_active)} onClick={() => activateLatestDraft('breakout')}>Activate Breakout</button>
+              <button disabled={busy || !coreActive || !(workspace.branches?.match?.revisions || []).some((r) => !r.is_active)} onClick={() => activateLatestDraft('match')}>Activate Match</button>
+            </div>
+            <div className="row">
+              <select value={genType} onChange={(e) => setGenType(e.target.value)} disabled={busy}>
+                <option value="core">Core</option>
+                <option value="discovery">Discovery</option>
+                <option value="breakout">Breakout</option>
+                <option value="match">Match</option>
+              </select>
+              <button disabled={busy || !provider || (genType !== 'core' && !coreActive)} onClick={() => regenerateBranch(genType)}>
+                Agent Generate lại {genType}
+              </button>
+            </div>
+          </div>
+
+          <CoreBranchView branch={{ ...workspace.branches?.core, core_groups: workspace.core_groups || CORE_GROUPS }} />
+          <DiscoveryBreakoutView title="Discovery" type="discovery" branch={workspace.branches?.discovery} />
+          <DiscoveryBreakoutView title="Breakout" type="breakout" branch={workspace.branches?.breakout} />
+          <MatchBranchView branch={workspace.branches?.match} matchResearch={workspace.match_research} />
         </div>
       )}
     </div>

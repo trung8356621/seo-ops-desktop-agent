@@ -145,3 +145,111 @@ test('Auto Group refuses duplicate concurrent runs and missing provider', async 
   industry._autoGroupBusy = true;
   await assert.rejects(() => industry.proposeAutoGroup({ dataLanguage: 'all', provider: 'x' }), /đang chạy/);
 });
+
+test('generateBranch Native path: compile+runTask+persist, never API-then-fallback', async () => {
+  const calls = [];
+  const industry = new Industry({
+    call: async (workflow, action) => {
+      calls.push(action);
+      if (action === 'compile-prompt') return { prompt: 'PROMPT', type: 'core' };
+      if (action === 'persist') return { key: 'bags', type: 'core', revision_id: 11, is_active: false, persisted: true };
+      if (action === 'generate') throw new Error('API generate must not be called for acp');
+      throw new Error(`unexpected ${action}`);
+    },
+    runTask: async (req) => {
+      assert.equal(req.siteId, null);
+      assert.equal(req.kind, 'industry.generate.core');
+      return { conversationId: 'c-core', text: '```json\n{"schema_version":"1.0","identity":{}}\n```' };
+    },
+    emit: () => {},
+  });
+  const out = await industry.generateBranch({
+    type: 'core', name: 'Bags', key: 'bags', provider: 'mock-acp', providerKind: 'acp', persist: true, activate: true,
+  });
+  assert.equal(out.revision_id, 11);
+  assert.equal(out.is_active, false, 'must not auto-activate');
+  assert.ok(!calls.includes('generate'));
+  assert.deepEqual(calls, ['compile-prompt', 'persist']);
+});
+
+test('generateBranch API path uses industry.generate only (no native fallback)', async () => {
+  const industry = new Industry({
+    call: async (workflow, action) => {
+      if (action === 'generate') return { type: 'core', revision_id: 7, persisted: true, is_active: false };
+      if (action === 'compile-prompt') throw new Error('compile must not run for API provider');
+      throw new Error(`unexpected ${action}`);
+    },
+    runTask: async () => { throw new Error('runTask must not run for API provider'); },
+    emit: () => {},
+  });
+  const out = await industry.generateBranch({
+    type: 'core', name: 'Bags', key: 'bags', provider: 'seo-api', providerKind: 'api', persist: true,
+  });
+  assert.equal(out.revision_id, 7);
+});
+
+test('initializeIndustry binds sites, prepares seed, generates Core draft only', async () => {
+  const phases = [];
+  const binds = [];
+  const industry = new Industry({
+    call: async (workflow, action, method, data) => {
+      if (action === 'bind-site') { binds.push(data.site_id); return { ready: false }; }
+      if (action === 'prepare-seed') return { key: 'bags', name: 'Bags', language: 'vi', market: null, notes: 'from sites', invented: false };
+      if (action === 'compile-prompt') return { prompt: 'CORE PROMPT', type: 'core' };
+      if (action === 'persist') return { key: 'bags', type: 'core', revision_id: 42, is_active: false };
+      throw new Error(`unexpected ${action}`);
+    },
+    runTask: async () => ({ conversationId: 'c2', text: '```json\n{"schema_version":"1.0"}\n```' }),
+    emit: (ev) => phases.push(ev.phase),
+  });
+  const out = await industry.initializeIndustry({
+    key: 'bags', name: 'Bags', siteIds: [4, 5], provider: 'mock-acp', providerKind: 'acp',
+  });
+  assert.equal(out.phase, 'awaiting_core_review');
+  assert.equal(out.core.revision_id, 42);
+  assert.deepEqual(binds, [4, 5]);
+  assert.ok(phases.includes('init_core'));
+  assert.ok(phases.includes('awaiting_core_review'));
+});
+
+test('generateAuxiliaries skips already-active branches and continues after one failure', async () => {
+  const industry = new Industry({
+    call: async (workflow, action, method, data) => {
+      if (action === 'workspace') {
+        return {
+          name: 'Bags',
+          generation_seed: { language: 'vi', market: null, notes: 'n' },
+          branches: {
+            discovery: { active_id: 9, revisions: [{ id: 9, is_active: true }] },
+            breakout: { active_id: null, revisions: [] },
+            match: { active_id: null, revisions: [] },
+          },
+        };
+      }
+      if (action === 'compile-prompt') {
+        if (data.type === 'breakout') return { prompt: 'B', type: 'breakout' };
+        if (data.type === 'match') return { prompt: 'M', type: 'match' };
+      }
+      if (action === 'persist') {
+        if (data.type === 'match') throw Object.assign(new Error('INDUSTRY_SCHEMA_INVALID: bad match'), { status: 422 });
+        return { key: 'bags', type: data.type, revision_id: 20, is_active: false };
+      }
+      throw new Error(`unexpected ${action}`);
+    },
+    runTask: async (req) => {
+      if (req.kind === 'industry.generate.breakout') {
+        return { conversationId: 'cb', text: '```json\n{"schema_version":"1.0","items":[]}\n```' };
+      }
+      if (req.kind === 'industry.generate.match') {
+        return { conversationId: 'cm', text: '```json\n{"schema_version":"1.0","taxonomy":{}}\n```' };
+      }
+      throw new Error(req.kind);
+    },
+    emit: () => {},
+  });
+  const out = await industry.generateAuxiliaries({ key: 'bags', provider: 'mock-acp', providerKind: 'acp' });
+  assert.equal(out.phase, 'aux_partial');
+  assert.equal(out.results.discovery.skipped, true);
+  assert.equal(out.results.breakout.revision_id, 20);
+  assert.ok(out.results.match.error);
+});

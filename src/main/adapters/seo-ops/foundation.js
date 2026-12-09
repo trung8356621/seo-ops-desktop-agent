@@ -495,7 +495,7 @@ class Foundation {
   async assertIndustryReady(siteId) {
     const st = await this.status(siteId, { fresh: true });
     if (!(st.industry_init && st.industry_init.ready) && !(st.strategy_init && st.strategy_init.can_start_orientations)) {
-      throw tagged('rejected', 'Cần hoàn tất Step 0 — Industry Context (bind + xác nhận) trước khi Generate định hướng.');
+      throw tagged('rejected', 'Cần hoàn tất Step 0 — Industry Context đầy đủ (Core + Discovery + Breakout + Match, bind + xác nhận Manager) trước khi Generate định hướng.');
     }
     return st;
   }
@@ -526,7 +526,9 @@ class Foundation {
         ? 'Propose exactly 5 distinct growth Directions tailored to THIS website (not a generic template).'
         : 'Propose exactly 1 new Direction that does not duplicate existing_directions names.',
       'Each Direction MUST include exactly 5 concrete Content Ideas. Ideas must be specific and distinct.',
-      'Use industry_context.core as shared industry knowledge to widen angles; it is NOT a hard topic whitelist.',
+      'Use industry_context.core as shared industry knowledge to widen angles; it is NOT a hard topic whitelist that drops keywords outside direct product SKUs.',
+      'Use industry_context.discovery and industry_context.breakout to recognize valuable expanded topics (attention bridges) — do NOT auto-keep every unrelated keyword just because Discovery/Breakout exist.',
+      'Use industry_context.match (taxonomy / topic rules / ambiguities) when matching product families, audiences, and alias boundaries.',
       'Inherit Official Site Configuration; do NOT regenerate company/industry. Directions may include Traffic, GEO, B2B, fashion, product, usage knowledge — conversion is not required for every Direction.',
       'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
     ];

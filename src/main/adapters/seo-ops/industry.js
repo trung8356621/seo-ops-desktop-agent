@@ -6,15 +6,20 @@ function tagged(kind, message, extra = {}) {
   return Object.assign(new Error(message), { kind, ...extra });
 }
 
+const AUX_TYPES = ['discovery', 'breakout', 'match'];
+
 class Industry {
   /**
-   * @param {{ call: Function, runTask: Function, emit?: Function }} deps
+   * @param {{ call: Function, runTask: Function, emit?: Function, resolveProvider?: Function }} deps
    */
-  constructor({ call, runTask, emit = () => {} }) {
+  constructor({ call, runTask, emit = () => {}, resolveProvider = null }) {
     this.callWf = call;
     this.runTask = runTask;
     this.emit = typeof emit === 'function' ? emit : () => {};
+    this.resolveProvider = typeof resolveProvider === 'function' ? resolveProvider : null;
     this._autoGroupBusy = false;
+    this._initBusy = false;
+    this._cancelled = false;
   }
 
   setEmitter(fn) { this.emit = typeof fn === 'function' ? fn : () => {}; }
@@ -35,6 +40,7 @@ class Industry {
   groupProposal() { return this.call('group-proposal', 'GET', {}); }
   siteStatus(siteId) { return this.call('site-status', 'GET', { site_id: siteId }); }
   payload(siteId, compact = false) { return this.call('payload', 'GET', { site_id: siteId, compact: !!compact }); }
+  prepareSeed(body) { return this.call('prepare-seed', 'GET', body || {}); }
 
   saveGroupProposal(proposal) { return this.call('group-proposal-save', 'POST', { proposal }); }
   confirmGroupProposal(proposalId) { return this.call('group-proposal-confirm', 'POST', { proposal_id: proposalId }); }
@@ -44,6 +50,29 @@ class Industry {
   activate(revisionId) { return this.call('activate', 'POST', { revision_id: revisionId }); }
   compilePrompt(body) { return this.call('compile-prompt', 'POST', body); }
   generate(body) { return this.call('generate', 'POST', body); }
+
+  cancelInit() {
+    this._cancelled = true;
+  }
+
+  providerKind(providerId, explicitKind = null) {
+    if (explicitKind) return String(explicitKind);
+    if (this.resolveProvider && providerId) {
+      try {
+        const p = this.resolveProvider(providerId);
+        if (p && p.kind) return String(p.kind);
+      } catch (_) { /* ignore */ }
+    }
+    return 'acp';
+  }
+
+  isNativeProvider(kind) {
+    return kind === 'acp';
+  }
+
+  isApiProvider(kind) {
+    return kind === 'api' || kind === 'seo-ops-api' || kind === 'cloud_api';
+  }
 
   /**
    * Agent Auto Group — global Industry task. Does NOT require Growth unlock or Foundation ready.
@@ -130,30 +159,198 @@ class Industry {
     }
   }
 
+  /**
+   * Provider-independent branch generate.
+   * Native (acp): compile Prompt System → Global Task → server persist (schema validate).
+   * API: industry.generate path only.
+   * Never API-then-Native fallback. Never auto-activate.
+   */
   async generateBranch({
     type = 'core', name, key = null, language = 'vi', market = null, notes = null,
-    provider, dataLanguage, persist = true, activate = false,
+    provider, providerKind = null, dataLanguage, persist = true, activate = false,
   }) {
-    try {
-      return await this.generate({ type, name, key, language, market, notes, persist, activate });
-    } catch (err) {
-      if (!(err && (err.status === 409 || err.kind === 'capability_required' || err.kind === 'rejected'))) throw err;
-      const compiled = await this.compilePrompt({ type, name, key, language, market, notes });
-      const out = await this.runTask({
-        siteId: null,
-        dataLanguage: dataLanguage || 'all',
-        provider,
-        kind: `industry.generate.${type}`,
-        title: `Industry · Gen ${type}`,
-        prompt: compiled.prompt,
+    if (activate) {
+      // Desktop init path must not auto-activate; Manager activates explicitly.
+      activate = false;
+    }
+    if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
+    const kind = this.providerKind(provider, providerKind);
+
+    if (this.isApiProvider(kind)) {
+      this.progress('generating', { branch: type, message: `API Provider đang Generate ${type}…`, provider });
+      const out = await this.generate({
+        type, name, key, language, market, notes, persist, activate: false,
       });
-      let context = parseTaskResult(out.text);
-      if (!context || typeof context !== 'object' || Array.isArray(context)) {
-        throw tagged('unsupported', 'Agent chưa trả Industry Context JSON hợp lệ.');
+      this.progress('branch_done', { branch: type, revision_id: out.revision_id || null });
+      return out;
+    }
+
+    if (!this.isNativeProvider(kind)) {
+      throw tagged('unsupported', `Provider kind [${kind}] không hỗ trợ Industry Generate. Chọn Native (ACP) hoặc API Provider.`);
+    }
+
+    this.progress('generating', { branch: type, message: `Native Provider đang Generate ${type}…`, provider });
+    const compiled = await this.compilePrompt({ type, name, key, language, market, notes });
+    const out = await this.runTask({
+      siteId: null,
+      dataLanguage: dataLanguage || 'all',
+      provider,
+      kind: `industry.generate.${type}`,
+      title: `Industry · Gen ${type}`,
+      prompt: compiled.prompt,
+    });
+    let context = parseTaskResult(out.text);
+    if (!context || typeof context !== 'object' || Array.isArray(context)) {
+      throw tagged('unsupported', 'Agent chưa trả Industry Context JSON hợp lệ.');
+    }
+    if (!persist) return { type, context, persisted: false, conversationId: out.conversationId };
+    // Server validate + persist; Desktop JSON parse alone is never enough.
+    const saved = await this.persist({ type, key: key || undefined, name, context, activate: false });
+    this.progress('branch_done', { branch: type, revision_id: saved.revision_id || null, conversationId: out.conversationId });
+    return { ...saved, context, persisted: true, conversationId: out.conversationId };
+  }
+
+  /**
+   * Agent-driven Industry Initialization after Auto Group confirm.
+   * Binds pending sites, prepares seed, generates Core draft only (Manager reviews Core first).
+   * Does not activate. Does not re-run Auto Group.
+   */
+  async initializeIndustry({
+    key, name, siteIds = [], provider, providerKind = null, dataLanguage,
+    language = null, market = null, notes = null, scopeNotes = null,
+  }) {
+    if (this._initBusy) throw tagged('busy', 'Khởi tạo Industry Context đang chạy.');
+    if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
+    if (!key && !name) throw tagged('unsupported', 'Thiếu industry key/name để khởi tạo.');
+    this._initBusy = true;
+    this._cancelled = false;
+    try {
+      const industryKey = (key || '').trim() || String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      const industryName = (name || '').trim() || industryKey;
+      const sites = Array.isArray(siteIds) ? siteIds.map((id) => Number(id)).filter((id) => id > 0) : [];
+
+      this.progress('init_preparing', { message: 'Đang bind website vào Industry Workspace…', key: industryKey });
+      for (const siteId of sites) {
+        if (this._cancelled) throw tagged('cancelled', 'Đã hủy khởi tạo Industry Context.');
+        await this.bindSite(siteId, industryKey);
       }
-      if (!persist) return { type, context, persisted: false, conversationId: out.conversationId };
-      const saved = await this.persist({ type, key: key || undefined, name, context, activate });
-      return { ...saved, context, persisted: true, conversationId: out.conversationId };
+
+      this.progress('init_seed', { message: 'Đang chuẩn bị language / market / notes từ Official Site Context…', key: industryKey });
+      const seed = await this.prepareSeed({
+        key: industryKey,
+        name: industryName,
+        site_ids: sites.length ? sites : undefined,
+      });
+      const genLanguage = language || seed.language || 'vi';
+      const genMarket = market || seed.market || null;
+      let genNotes = notes || seed.notes || null;
+      if (scopeNotes) {
+        genNotes = [genNotes, `Scope notes: ${scopeNotes}`].filter(Boolean).join('\n');
+      }
+
+      if (this._cancelled) throw tagged('cancelled', 'Đã hủy khởi tạo Industry Context.');
+      this.progress('init_core', { message: 'Đang Generate Core (14 nhóm) — draft, chưa activate…', key: industryKey, branch: 'core' });
+      const core = await this.generateBranch({
+        type: 'core',
+        name: industryName,
+        key: industryKey,
+        language: genLanguage,
+        market: genMarket,
+        notes: genNotes,
+        provider,
+        providerKind,
+        dataLanguage: dataLanguage || 'all',
+        persist: true,
+        activate: false,
+      });
+
+      this.progress('awaiting_core_review', {
+        message: 'Core draft đã lưu. Manager review và Activate Core trước khi Generate Discovery / Breakout / Match.',
+        key: industryKey,
+        revision_id: core.revision_id || null,
+      });
+      return {
+        key: industryKey,
+        name: industryName,
+        seed,
+        core,
+        phase: 'awaiting_core_review',
+        next: ['activate_core', 'generate_auxiliaries'],
+      };
+    } catch (err) {
+      this.progress('error', { message: err.message || String(err), kind: err.kind || 'provider_error', branch: 'core' });
+      throw err;
+    } finally {
+      this._initBusy = false;
+    }
+  }
+
+  /**
+   * After Core is active — generate Discovery / Breakout / Match drafts (resume-safe).
+   * Skips branches that already have an active revision. Does not activate.
+   */
+  async generateAuxiliaries({
+    key, name, provider, providerKind = null, dataLanguage,
+    language = null, market = null, notes = null, types = null,
+  }) {
+    if (this._initBusy) throw tagged('busy', 'Industry pipeline đang chạy.');
+    if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
+    if (!key) throw tagged('unsupported', 'Thiếu industry key.');
+    this._initBusy = true;
+    this._cancelled = false;
+    const results = {};
+    try {
+      const ws = await this.workspace(key);
+      const industryName = name || ws.name || key;
+      const seed = ws.generation_seed || await this.prepareSeed({ key, name: industryName });
+      const want = Array.isArray(types) && types.length
+        ? types.filter((t) => AUX_TYPES.includes(t))
+        : AUX_TYPES.slice();
+
+      for (const type of want) {
+        if (this._cancelled) throw tagged('cancelled', `Đã hủy khi đang Generate ${type}.`);
+        const branch = ws.branches && ws.branches[type];
+        if (branch && branch.active_id) {
+          results[type] = { skipped: true, reason: 'already_active', active_id: branch.active_id };
+          this.progress('branch_skipped', { branch: type, message: `${type} đã active — giữ nguyên.`, active_id: branch.active_id });
+          continue;
+        }
+        this.progress('generating', { branch: type, message: `Đang Generate ${type} dựa trên Core active…`, key });
+        try {
+          results[type] = await this.generateBranch({
+            type,
+            name: industryName,
+            key,
+            language: language || seed.language || 'vi',
+            market: market || seed.market || null,
+            notes: notes || seed.notes || null,
+            provider,
+            providerKind,
+            dataLanguage: dataLanguage || 'all',
+            persist: true,
+            activate: false,
+          });
+        } catch (err) {
+          results[type] = { error: err.message || String(err), kind: err.kind || 'provider_error' };
+          this.progress('branch_error', { branch: type, message: err.message || String(err) });
+          // Resume: continue other branches; do not regenerate completed ones.
+        }
+      }
+
+      const failed = want.filter((t) => results[t] && results[t].error);
+      this.progress(failed.length ? 'aux_partial' : 'awaiting_aux_review', {
+        message: failed.length
+          ? `Một số nhánh lỗi: ${failed.join(', ')}. Nhánh thành công giữ nguyên — retry từng nhánh.`
+          : 'Discovery / Breakout / Match draft đã lưu. Manager review và Activate từng nhánh.',
+        key,
+        results,
+      });
+      return { key, results, phase: failed.length ? 'aux_partial' : 'awaiting_aux_review' };
+    } catch (err) {
+      this.progress('error', { message: err.message || String(err), kind: err.kind || 'provider_error' });
+      throw err;
+    } finally {
+      this._initBusy = false;
     }
   }
 }

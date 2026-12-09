@@ -304,6 +304,7 @@ app.whenReady().then(() => {
   handle('ind:persist', (body) => I().persist(obj(body, 500000)));
   handle('ind:activate', (revisionId) => I().activate(int(revisionId)));
   handle('ind:compilePrompt', (body) => I().compilePrompt(obj(body, 20000)));
+  handle('ind:prepareSeed', (body) => I().prepareSeed(obj(body || {}, 20000)));
   handle('ind:proposeAutoGroup', (r) => I().proposeAutoGroup({ dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
   handle('ind:generateBranch', (r) => I().generateBranch({
     type: str((r && r.type) || 'core', 32),
@@ -313,10 +314,35 @@ app.whenReady().then(() => {
     market: r && r.market ? str(r.market, 64) : null,
     notes: r && r.notes ? str(r.notes, 5000) : null,
     provider: str(r && r.provider, 64),
+    providerKind: r && r.providerKind ? str(r.providerKind, 32) : null,
     dataLanguage: lang(r && r.dataLanguage),
     persist: r && r.persist !== false,
-    activate: !!(r && r.activate),
+    activate: false,
   }));
+  handle('ind:initializeIndustry', (r) => I().initializeIndustry({
+    key: r && r.key ? str(r.key, 120) : null,
+    name: str(r && r.name, 255),
+    siteIds: Array.isArray(r && r.siteIds) ? r.siteIds.map(int) : [],
+    provider: str(r && r.provider, 64),
+    providerKind: r && r.providerKind ? str(r.providerKind, 32) : null,
+    dataLanguage: lang(r && r.dataLanguage),
+    language: r && r.language ? str(r.language, 16) : null,
+    market: r && r.market ? str(r.market, 64) : null,
+    notes: r && r.notes ? str(r.notes, 5000) : null,
+    scopeNotes: r && r.scopeNotes ? str(r.scopeNotes, 2000) : null,
+  }));
+  handle('ind:generateAuxiliaries', (r) => I().generateAuxiliaries({
+    key: str(r && r.key, 120),
+    name: r && r.name ? str(r.name, 255) : null,
+    provider: str(r && r.provider, 64),
+    providerKind: r && r.providerKind ? str(r.providerKind, 32) : null,
+    dataLanguage: lang(r && r.dataLanguage),
+    language: r && r.language ? str(r.language, 16) : null,
+    market: r && r.market ? str(r.market, 64) : null,
+    notes: r && r.notes ? str(r.notes, 5000) : null,
+    types: Array.isArray(r && r.types) ? r.types.map((t) => str(t, 32)) : null,
+  }));
+  handle('ind:cancelInit', () => { I().cancelInit(); return { ok: true }; });
   const runRefArg = (v) => { const r = str(v, 40); if (!/^fnd_[a-z0-9]{6,32}$/.test(r)) throw new Error('invalid run'); return r; };
   const after = (siteId) => (r) => { manager.forgetFoundation(siteId); return r; };
   handle('fnd:status', (siteId) => F().status(int(siteId), { fresh: true }));
