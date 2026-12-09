@@ -1,6 +1,15 @@
 'use strict';
 
 const { taskPrompt, parseTaskResult } = require('./foundation');
+const {
+  isActivePhase,
+  isReviewPhase,
+  isExecutionActive,
+  statusForPhase,
+  normalizeCheckpoint,
+  reconcileWithWorkspace,
+  shouldOpportunisticCoreRecover,
+} = require('../../../shared/industry-execution');
 
 function tagged(kind, message, extra = {}) {
   return Object.assign(new Error(message), { kind, ...extra });
@@ -86,32 +95,70 @@ class Industry {
   progress(phase, extra = {}) {
     const message = extra.message || phase;
     this.pushActivity(message, { phase, branch: extra.branch || null });
-    const cp = this.saveCheckpoint({
-      phase,
-      status: ['error', 'awaiting_core_review', 'awaiting_aux_review', 'aux_partial', 'done', 'interrupted', 'cancelled'].includes(phase)
-        ? (phase === 'error' ? 'error' : (phase === 'cancelled' ? 'cancelled' : (phase === 'interrupted' ? 'interrupted' : 'idle')))
-        : 'running',
-      message,
-      branch: extra.branch || null,
-      provider: extra.provider || (this.checkpoint() || {}).provider || null,
-      conversationId: extra.conversationId || (this.checkpoint() || {}).conversationId || null,
-      key: extra.key || (this.checkpoint() || {}).key || null,
-      name: extra.name || (this.checkpoint() || {}).name || null,
-      live: this._live,
-      startedAt: (this.checkpoint() || {}).startedAt || (['init_preparing', 'preparing', 'generating', 'compiling_prompt'].includes(phase) ? new Date().toISOString() : (this.checkpoint() || {}).startedAt),
+    const prev = this.checkpoint() || {};
+    const active = isActivePhase(phase);
+    const review = isReviewPhase(phase);
+    const patch = {
       ...extra,
-    });
+      phase,
+      message,
+      branch: extra.branch !== undefined ? extra.branch : null,
+      provider: extra.provider || prev.provider || null,
+      conversationId: extra.conversationId || prev.conversationId || null,
+      key: extra.key || prev.key || null,
+      name: extra.name || prev.name || null,
+      // Hard lifecycle fields win over ...extra — review/terminal never stay "live".
+      status: statusForPhase(phase, extra.status),
+      live: active ? !!this._live : false,
+      startedAt: active
+        ? (prev.startedAt || new Date().toISOString())
+        : null,
+      endedAt: active ? null : (extra.endedAt || new Date().toISOString()),
+    };
+    if (review || phase === 'done') {
+      patch.status = 'idle';
+      patch.live = false;
+      patch.startedAt = null;
+    }
+    const cp = this.saveCheckpoint(patch);
     this.emit({ type: 'industry.progress', phase, ...extra, checkpoint: cp, activity: this._activity.slice(-12) });
   }
 
   runnerState() {
-    const cp = this.checkpoint() || { status: 'idle', phase: null };
-    // Restart recovery: running checkpoint without live loop → interrupted (do not auto-generate).
-    if (cp.status === 'running' && !this._live && !this._initBusy && !this._autoGroupBusy) {
-      const next = this.saveCheckpoint({ status: 'interrupted', phase: 'interrupted', message: 'Task bị gián đoạn (app/menu). Có thể Resume/Retry — không tự Generate lại.', live: false });
-      return { ...next, live: false };
+    const raw = this.checkpoint() || { status: 'idle', phase: null };
+    const normalized = normalizeCheckpoint(raw, {
+      processLive: this._live,
+      initBusy: this._initBusy,
+      autoGroupBusy: this._autoGroupBusy,
+    });
+    if (normalized.status !== raw.status || normalized.live !== raw.live || normalized.startedAt !== raw.startedAt
+      || normalized.phase !== raw.phase) {
+      this.saveCheckpoint(normalized);
     }
-    return { ...cp, live: this._live || this._initBusy || this._autoGroupBusy };
+    return {
+      ...normalized,
+      live: isExecutionActive(normalized, {
+        live: this._live,
+        initBusy: this._initBusy,
+        autoGroupBusy: this._autoGroupBusy,
+      }),
+      execution_active: isExecutionActive(normalized, {
+        live: this._live,
+        initBusy: this._initBusy,
+        autoGroupBusy: this._autoGroupBusy,
+      }),
+    };
+  }
+
+  /** Soft reconcile after Manager activated branches — does not wipe activity/conversations. */
+  reconcileRunnerWithWorkspace(workspace) {
+    const next = reconcileWithWorkspace(this.checkpoint() || {}, workspace);
+    const cur = this.checkpoint() || {};
+    if (next.phase !== cur.phase || next.startedAt !== cur.startedAt || next.live !== cur.live) {
+      this.saveCheckpoint(next);
+      this.emit({ type: 'industry.progress', phase: next.phase, message: next.message, checkpoint: next, activity: this._activity.slice(-12) });
+    }
+    return this.runnerState();
   }
 
   overview() { return this.call('overview', 'GET', {}); }
@@ -154,8 +201,20 @@ class Industry {
     if (!this.isNativeProvider(kind) && !this.isApiProvider(kind)) {
       throw tagged('unsupported', `Provider kind [${kind}] không hỗ trợ Skill Catalog. Chọn Native (ACP) hoặc API Provider.`);
     }
+    // Only block on a truly live pipeline — awaiting_aux_review / branches_ready must not block Catalog.
     if (this._live || this._initBusy || this._autoGroupBusy) {
       throw tagged('busy', 'Đang có Industry task — không tạo trùng Skill Catalog.');
+    }
+    const idleCp = normalizeCheckpoint(this.checkpoint() || {});
+    if (idleCp.phase !== 'branches_ready' && (idleCp.phase === 'awaiting_aux_review' || idleCp.phase === 'aux_partial')) {
+      this.saveCheckpoint({
+        ...idleCp,
+        phase: 'branches_ready',
+        status: 'idle',
+        live: false,
+        startedAt: null,
+        message: 'Chuyển sang Skill Map ngành — auxiliary review không khóa execution mới.',
+      });
     }
     this._live = true;
     this._cancelled = false;
@@ -792,7 +851,7 @@ class Industry {
 
   /** On Industry menu open: hydrate runner + attempt persist recovery when Provider already finished. */
   async hydrateOnOpen({ provider = null, dataLanguage = 'all', key = null, name = null } = {}) {
-    const state = this.runnerState();
+    let state = this.runnerState();
     const cp = this.checkpoint() || {};
     const industryKey = key || cp.key || null;
     const industryName = name || cp.name || industryKey;
@@ -810,22 +869,46 @@ class Industry {
       return { runner: this.runnerState(), recovered };
     };
 
+    // Soft-reconcile with workspace when 4 branches already Active (no wipe).
+    if (industryKey && !this._live && !this._initBusy) {
+      try {
+        const ws = await this.workspace(industryKey);
+        state = this.reconcileRunnerWithWorkspace(ws);
+      } catch (_) {
+        /* keep normalized runner */
+      }
+    }
+
     if (this._live || this._initBusy || !industryKey || !prov) {
       return { runner: state };
     }
 
-    // Checkpoint says persist still pending / failed after Provider completed.
-    if ((cp.pendingPersist || cp.phase === 'error') && !cp.revisionId && (cp.lastConversationId || cp.conversationId)) {
+    const latest = this.checkpoint() || cp;
+
+    // Explicit pending persist only — skill_catalog recover OK; opportunistic Gen-core blocked during aux review.
+    if (latest.pendingPersist && (latest.lastConversationId || latest.conversationId)) {
+      const persistType = latest.pendingPersistType || 'core';
+      if (persistType === 'skill_catalog' || shouldOpportunisticCoreRecover(latest)) {
+        try {
+          return await tryRecover(latest.lastConversationId || latest.conversationId, persistType);
+        } catch (err) {
+          return { runner: this.runnerState(), recoverError: err.message };
+        }
+      }
+    }
+
+    if (latest.phase === 'error' && !latest.revisionId && (latest.lastConversationId || latest.conversationId)
+      && shouldOpportunisticCoreRecover(latest)) {
       try {
-        return await tryRecover(cp.lastConversationId || cp.conversationId, cp.pendingPersistType || 'core');
+        return await tryRecover(latest.lastConversationId || latest.conversationId, latest.pendingPersistType || 'core');
       } catch (err) {
         return { runner: this.runnerState(), recoverError: err.message };
       }
     }
 
-    // Owner already finished Gen Core in SQLite but draft never persisted (fence parse / UI lost).
-    if (!cp.revisionId && typeof this.listConversations === 'function') {
-      const langs = [...new Set([dataLanguage || 'all', cp.dataLanguage || null, 'vi', 'all'].filter(Boolean))];
+    // Opportunistic Gen-core hunt — blocked during awaiting_aux_review / branches_ready / catalog.
+    if (shouldOpportunisticCoreRecover(latest) && typeof this.listConversations === 'function') {
+      const langs = [...new Set([dataLanguage || 'all', latest.dataLanguage || null, 'vi', 'all'].filter(Boolean))];
       for (const lang of langs) {
         const list = this.listConversations({ siteId: 0, dataLanguage: lang, provider: prov }) || [];
         const hit = list.find((c) => /Industry\s*·\s*Gen\s*core/i.test(String(c.title || '')));

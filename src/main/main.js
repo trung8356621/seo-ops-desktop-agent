@@ -340,6 +340,16 @@ app.whenReady().then(() => {
   handle('ind:compilePrompt', (body) => I().compilePrompt(obj(body, 20000)));
   handle('ind:prepareSeed', (body) => I().prepareSeed(obj(body || {}, 20000)));
   handle('ind:runner', () => I().runnerState());
+  handle('ind:reconcileRunner', async (key) => {
+    const industry = I();
+    if (key) {
+      try {
+        const ws = await industry.workspace(str(key, 120));
+        return industry.reconcileRunnerWithWorkspace(ws);
+      } catch (_) { /* fall through */ }
+    }
+    return industry.runnerState();
+  });
   handle('ind:hydrate', (r) => I().hydrateOnOpen({
     provider: r && r.provider ? str(r.provider, 64) : null,
     dataLanguage: lang(r && r.dataLanguage),

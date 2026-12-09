@@ -51,11 +51,16 @@ function ExecutionStrip({
   runnerLive, phase, phaseMsg, activity, elapsed, onCancel, busy,
 }) {
   if (!runnerLive && !phase) return null;
+  const reviewIdle = !runnerLive && [
+    'awaiting_core_review', 'awaiting_aux_review', 'aux_partial',
+    'catalog_draft_ready', 'branches_ready', 'done', 'branch_done',
+  ].includes(phase);
   return (
     <div className={`banner ${phase === 'error' ? 'error' : runnerLive ? 'warn' : 'ok'} small`} data-wiz-exec="1">
       <div className="row">
         <b>{runnerLive ? 'Agent đang chạy…' : (phaseMsg || phase || '—')}</b>
-        {elapsed && <span className="muted">{elapsed}</span>}
+        {runnerLive && elapsed && <span className="muted">{elapsed}</span>}
+        {reviewIdle && <span className="muted small">Chờ Manager — không khóa workflow tiếp theo</span>}
         {runnerLive && (
           <button type="button" disabled={busy} onClick={onCancel}>Hủy</button>
         )}

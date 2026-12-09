@@ -13,6 +13,10 @@ import {
   nextRefreshGeneration,
   resolveStepAfterAction,
 } from './industry/wizardLifecycle';
+import {
+  isExecutionActive,
+  elapsedStartedAt,
+} from './industry/executionLifecycle';
 
   const PHASE_LABEL = {
   preparing: 'Đang chuẩn bị…',
@@ -23,6 +27,7 @@ import {
   validating_schema: 'Đang kiểm tra…',
   persisting: 'Đang lưu nháp…',
   catalog_draft_ready: 'Đã lưu bản nháp Skill Map',
+  branches_ready: 'Đủ 4 nhánh Active — sẵn sàng Skill Map',
   init_preparing: 'Đang chuẩn bị nhóm…',
   init_seed: 'Đang chuẩn bị ngữ cảnh…',
   init_core: 'Đang tạo Core…',
@@ -86,7 +91,8 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     return (p && p.kind) || 'acp';
   }, [providers, provider]);
 
-  const runnerLive = !!(runner && (runner.live || runner.status === 'running'));
+  // Review/awaiting Manager ≠ live execution — do not lock Skill Catalog generate.
+  const runnerLive = isExecutionActive(runner);
   const actionLocked = !!pendingAction || busy;
 
   const displayName = (pendingInit && pendingInit.name)
@@ -258,6 +264,10 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         ws = await refreshWorkspace(hydrated.recovered.key, { soft: true });
       } else if (keyForHydrate) {
         ws = await refreshWorkspace(keyForHydrate, { soft: true }).catch(() => workspaceRef.current);
+      }
+      if (keyForHydrate && api.industry.reconcileRunner) {
+        const reconciled = await unwrap(api.industry.reconcileRunner(keyForHydrate)).catch(() => null);
+        if (reconciled) applyRunner(reconciled);
       }
       if (hydrated && hydrated.recoverError) setErr(`Recover: ${hydrated.recoverError}`);
 
@@ -598,9 +608,14 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       setPhaseMsg('Chưa chọn AI Provider.');
       return;
     }
-    if (runnerLive || actionLocked) {
-      setActionError('Đang có tác vụ chạy — không tạo trùng Skill Map.');
-      setErr('Đang có tác vụ chạy — không tạo trùng Skill Map.');
+    if (actionLocked && pendingAction) {
+      setActionError('Đang xử lý thao tác trước — không bấm trùng.');
+      setErr('Đang xử lý thao tác trước — không bấm trùng.');
+      return;
+    }
+    if (runnerLive) {
+      setActionError('Đang có Industry execution thật sự chạy — chờ xong hoặc Hủy trước.');
+      setErr('Đang có Industry execution thật sự chạy — chờ xong hoặc Hủy trước.');
       return;
     }
     setWorkspaceKey(key);
@@ -608,7 +623,12 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     setPhaseMsg(PHASE_LABEL.preparing);
     setActivity((prev) => [...prev.slice(-39), { at: new Date().toISOString(), message: 'Preparing Skill Map…', phase: 'preparing' }]);
     try {
+      // Drop stale review timer before starting a new lifecycle kind.
+      setRunner((cur) => (cur ? { ...cur, live: false, status: 'idle', startedAt: null } : cur));
       await runAction('semantic-catalog', async () => {
+        if (api.industry.reconcileRunner) {
+          await unwrap(api.industry.reconcileRunner(key)).catch(() => null);
+        }
         await unwrap(api.industry.generateSemanticCatalog({
           key,
           provider,
@@ -662,7 +682,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
 
   const completeness = workspace?.completeness || siteStep0?.completeness;
   const coreActive = !!(workspace?.branches?.core?.active_id);
-  const elapsed = elapsedLabel((runner && runner.startedAt) || null);
+  const elapsed = elapsedLabel(elapsedStartedAt(runner));
   void tick;
   void resourceCount;
 

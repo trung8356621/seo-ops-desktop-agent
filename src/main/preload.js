@@ -116,6 +116,7 @@ contextBridge.exposeInMainWorld('agent', {
     compilePrompt: (body) => call('ind:compilePrompt', body),
     prepareSeed: (body) => call('ind:prepareSeed', body),
     runner: () => call('ind:runner'),
+    reconcileRunner: (key) => call('ind:reconcileRunner', key),
     hydrate: (req) => call('ind:hydrate', req),
     recoverPersist: (req) => call('ind:recoverPersist', req),
     proposeAutoGroup: (req) => call('ind:proposeAutoGroup', req),

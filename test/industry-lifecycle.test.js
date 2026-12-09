@@ -352,6 +352,67 @@ test('recoverPersistFromConversation persists without calling Provider', async (
   assert.equal(out.recovered, true);
 });
 
+test('awaiting_aux_review does not block generateSemanticCatalog; elapsed starts fresh', async () => {
+  const { isExecutionActive, elapsedStartedAt, shouldOpportunisticCoreRecover } = require('../src/shared/industry-execution');
+  const storeData = new Map();
+  const industry = new Industry({
+    call: async (wf, action) => {
+      if (action === 'workspace') {
+        return {
+          key: 'bags',
+          name: 'Bags',
+          branches: {
+            core: { active_id: 1 },
+            discovery: { active_id: 2 },
+            breakout: { active_id: 3 },
+            match: { active_id: 4 },
+          },
+        };
+      }
+      if (action === 'skill-catalog-compile-prompt') return { prompt: 'P', schema_version: 'skill_catalog.v1', synthesis_mode: 'semantic' };
+      if (action === 'skill-catalog-save') {
+        return { draft: { catalog_revision: 1, status: 'draft', synthesis_mode: 'semantic', nodes: [{ id: 'n1', name: 'N' }] } };
+      }
+      throw new Error(action);
+    },
+    runTask: async (req) => {
+      assert.equal(req.siteId, null);
+      return {
+        conversationId: 'c-cat',
+        text: '{"schema_version":"skill_catalog.v1","synthesis_mode":"semantic","nodes":[{"id":"n1","name":"N","description":"","topics":[],"provenance":{"sources":["core"],"classification":["core"]}}]}',
+      };
+    },
+    emit: () => {},
+    store: () => ({ load: (k) => storeData.get(k) || null, save: (k, v) => storeData.set(k, v) }),
+  });
+  industry.saveCheckpoint({
+    status: 'idle',
+    phase: 'awaiting_aux_review',
+    kind: 'industry.generate_aux',
+    live: false,
+    startedAt: '2026-12-09T04:12:30.869Z',
+    key: 'bags',
+    provider: 'mock-acp',
+    message: 'Discovery / Breakout / Match draft đã lưu.',
+  });
+  const before = industry.runnerState();
+  assert.equal(isExecutionActive(before), false);
+  assert.equal(elapsedStartedAt(before), null);
+  assert.equal(shouldOpportunisticCoreRecover(before), false);
+  const reconciled = industry.reconcileRunnerWithWorkspace({
+    branches: {
+      core: { active_id: 1 }, discovery: { active_id: 2 }, breakout: { active_id: 3 }, match: { active_id: 4 },
+    },
+  });
+  assert.equal(reconciled.phase, 'branches_ready');
+  assert.equal(reconciled.startedAt, null);
+  const out = await industry.generateSemanticCatalog({
+    key: 'bags', provider: 'mock-acp', providerKind: 'acp', dataLanguage: 'all',
+  });
+  assert.equal(out.draft.catalog_revision, 1);
+  assert.equal(industry.checkpoint().kind, 'industry.skill_catalog.semantic');
+});
+
 test('generateSemanticCatalog: siteId null, phases emit, compile+runTask+save — no silent skip', async () => {
   const phases = [];
   let runTaskArgs = null;
