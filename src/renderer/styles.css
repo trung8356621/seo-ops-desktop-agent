@@ -422,3 +422,18 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .ke-leg.strong { background: #fff3d6; }
 .ke-leg.normal { background: #eef6ff; }
 .ke-leg.low { background: #f0f1f4; }
+
+/* Industry Setup Wizard */
+.wiz-shell { gap: 12px; }
+.wiz-blurb h3 { margin: 0 0 4px; font-size: 16px; }
+.wiz-blurb p { margin: 0; }
+.wiz-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
+.wiz-step button { width: 100%; text-align: left; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line2); background: #fbfcfe; display: flex; flex-direction: column; gap: 2px; min-height: 64px; }
+.wiz-step.active button { border-color: var(--brand); background: var(--brand-soft); }
+.wiz-step.done button { border-color: #b7e0c2; }
+.wiz-step.locked button { opacity: .45; cursor: not-allowed; }
+.wiz-num { font-size: 11px; color: var(--muted); font-weight: 650; }
+.wiz-label { font-size: 12px; font-weight: 600; line-height: 1.25; }
+@media (max-width: 1100px) {
+  .wiz-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
