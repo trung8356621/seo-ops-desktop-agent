@@ -39,12 +39,20 @@ class ManagerService {
       ? adapter.createFoundation({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: () => this.ctx().foundationStore })
       : null;
     this.industry = this.planning && typeof adapter.createIndustry === 'function'
-      ? adapter.createIndustry({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req) })
+      ? adapter.createIndustry({
+        call: (...a) => this.planning.call(...a),
+        runTask: (req) => this.runTask(req),
+        emit: (ev) => this.emit && this.emit(ev),
+      })
       : null;
     this.foundationCtxCache = new Map();
   }
 
-  setEmitter(fn) { if (this.foundation) this.foundation.setEmitter(fn); }
+  setEmitter(fn) {
+    this.emit = typeof fn === 'function' ? fn : () => {};
+    if (this.foundation) this.foundation.setEmitter(fn);
+    if (this.industry && typeof this.industry.setEmitter === 'function') this.industry.setEmitter(fn);
+  }
 
   /**
    * V0.6 WP4: growth context of one website for the Agent — gate state, compact active Master Strategy (and the

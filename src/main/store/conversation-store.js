@@ -15,8 +15,10 @@ class ConversationStore {
   dir(profileId, siteId, dataLanguage, provider) {
     if (provider === undefined) { provider = dataLanguage; dataLanguage = 'all'; }
     assertSlug(profileId); assertSlug(dataLanguage); assertSlug(provider);
-    if (!Number.isInteger(siteId) || siteId <= 0) throw new Error('invalid site id');
-    return path.join(this.root, profileId, `site-${siteId}`, `language-${dataLanguage}`, provider);
+    // siteId 0 = global Manager tasks (Industry Auto Group / generate) — not a Growth-gated website turn.
+    if (!Number.isInteger(siteId) || siteId < 0) throw new Error('invalid site id');
+    const siteSeg = siteId === 0 ? 'site-global' : `site-${siteId}`;
+    return path.join(this.root, profileId, siteSeg, `language-${dataLanguage}`, provider);
   }
 
   list(profileId, siteId, dataLanguage, provider) {

@@ -8,15 +8,23 @@ function tagged(kind, message, extra = {}) {
 
 class Industry {
   /**
-   * @param {{ call: Function, runTask: Function }} deps
+   * @param {{ call: Function, runTask: Function, emit?: Function }} deps
    */
-  constructor({ call, runTask }) {
+  constructor({ call, runTask, emit = () => {} }) {
     this.callWf = call;
     this.runTask = runTask;
+    this.emit = typeof emit === 'function' ? emit : () => {};
+    this._autoGroupBusy = false;
   }
+
+  setEmitter(fn) { this.emit = typeof fn === 'function' ? fn : () => {}; }
 
   call(action, method, data = {}) {
     return this.callWf('industry', action, method, data);
+  }
+
+  progress(phase, extra = {}) {
+    this.emit({ type: 'industry.progress', phase, ...extra });
   }
 
   overview() { return this.call('overview', 'GET', {}); }
@@ -37,44 +45,73 @@ class Industry {
   compilePrompt(body) { return this.call('compile-prompt', 'POST', body); }
   generate(body) { return this.call('generate', 'POST', body); }
 
+  /**
+   * Agent Auto Group — global Industry task. Does NOT require Growth unlock or Foundation ready.
+   * Uses runTask(siteId: null) → session site-global path (no Growth gate).
+   */
   async proposeAutoGroup({ dataLanguage, provider }) {
-    const summaries = await this.siteSummaries();
-    const existing = await this.overview();
-    const payload = {
-      site_summaries: summaries.items || [],
-      existing_industries: (existing.industries || []).map((i) => ({
-        key: i.key,
-        name: i.name,
-        site_ids: (i.sites || []).map((s) => s.site_id),
-      })),
-      unbound_sites: existing.unbound_sites || [],
-      output_template: '{"groups":[{"name":"","key":"","key_action":"reuse|create","scope_notes":"","site_ids":[1],"reasons":[""],"differences":[""]}],"ungrouped_site_ids":[],"notes":""}',
-    };
-    const rules = [
-      'Group websites that can share one Industry Context (same industry/business world).',
-      'Prefer key_action=reuse when an existing industry key fits; otherwise key_action=create with a kebab-case key.',
-      'Do not merge keyword inventories or topics across sites. Grouping is Industry Context only.',
-      'Do not invent website facts. Use site_summaries only.',
-      'Do not claim external research was performed.',
-    ];
-    const out = await this.runTask({
-      siteId: null,
-      dataLanguage,
-      provider,
-      kind: 'industry.auto_group',
-      title: 'Industry · Auto Group websites',
-      prompt: taskPrompt('industry.auto_group', payload, rules),
-    });
-    let parsed = parseTaskResult(out.text) || {};
-    const proposal = {
-      groups: Array.isArray(parsed.groups) ? parsed.groups : [],
-      ungrouped_site_ids: Array.isArray(parsed.ungrouped_site_ids) ? parsed.ungrouped_site_ids : [],
-      notes: parsed.notes || null,
-      provenance: { source: 'agent_auto_group_v1', provider, conversationId: out.conversationId },
-    };
-    if (!proposal.groups.length) throw tagged('unsupported', 'Agent chưa đề xuất nhóm Industry Context.');
-    const saved = await this.saveGroupProposal(proposal);
-    return { ...saved, conversationId: out.conversationId };
+    if (this._autoGroupBusy) throw tagged('busy', 'Auto Group đang chạy — không tạo run trùng.');
+    if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
+    this._autoGroupBusy = true;
+    try {
+      this.progress('preparing', { message: 'Đang chuẩn bị ngữ cảnh website trong phạm vi Manager…' });
+      const summaries = await this.siteSummaries();
+      const existing = await this.overview();
+      const items = summaries.items || [];
+      if (!items.length) throw tagged('unsupported', 'Không có website trong phạm vi được cấp quyền để phân nhóm.');
+
+      const payload = {
+        site_summaries: items,
+        existing_industries: (existing.industries || []).map((i) => ({
+          key: i.key,
+          name: i.name,
+          site_ids: (i.sites || []).map((s) => s.site_id),
+        })),
+        unbound_sites: existing.unbound_sites || [],
+        bound_unconfirmed: (existing.bound_unconfirmed_sites || []),
+        output_template: '{"groups":[{"name":"","key":"","key_action":"reuse|create","scope_notes":"","site_ids":[1],"reasons":[""],"differences":[""]}],"ungrouped_site_ids":[],"notes":""}',
+      };
+      const rules = [
+        'Group websites that can share one Industry Context (same industry/business world).',
+        'Prefer key_action=reuse when an existing industry key fits; otherwise key_action=create with a kebab-case key.',
+        'Do not merge keyword inventories or topics across sites. Grouping is Industry Context only.',
+        'Do not invent website facts. Use site_summaries only.',
+        'Do not claim external research was performed.',
+      ];
+
+      this.progress('running', {
+        message: 'Agent đang phân nhóm…',
+        provider,
+        site_count: items.length,
+      });
+      // siteId null on purpose — global Industry task; must not hit Growth/Foundation site gates.
+      const out = await this.runTask({
+        siteId: null,
+        dataLanguage: dataLanguage || 'all',
+        provider,
+        kind: 'industry.auto_group',
+        title: 'Industry · Auto Group websites',
+        prompt: taskPrompt('industry.auto_group', payload, rules),
+      });
+
+      this.progress('saving', { message: 'Đang lưu đề xuất nhóm…', conversationId: out.conversationId });
+      let parsed = parseTaskResult(out.text) || {};
+      const proposal = {
+        groups: Array.isArray(parsed.groups) ? parsed.groups : [],
+        ungrouped_site_ids: Array.isArray(parsed.ungrouped_site_ids) ? parsed.ungrouped_site_ids : [],
+        notes: parsed.notes || null,
+        provenance: { source: 'agent_auto_group_v1', provider, conversationId: out.conversationId },
+      };
+      if (!proposal.groups.length) throw tagged('unsupported', 'Agent chưa đề xuất nhóm Industry Context.');
+      const saved = await this.saveGroupProposal(proposal);
+      this.progress('done', { message: 'Đã lưu đề xuất nhóm.', proposal_id: saved.proposal_id });
+      return { ...saved, conversationId: out.conversationId };
+    } catch (err) {
+      this.progress('error', { message: err.message || String(err), kind: err.kind || 'provider_error' });
+      throw err;
+    } finally {
+      this._autoGroupBusy = false;
+    }
   }
 
   async generateBranch({
@@ -88,7 +125,7 @@ class Industry {
       const compiled = await this.compilePrompt({ type, name, key, language, market, notes });
       const out = await this.runTask({
         siteId: null,
-        dataLanguage,
+        dataLanguage: dataLanguage || 'all',
         provider,
         kind: `industry.generate.${type}`,
         title: `Industry · Gen ${type}`,

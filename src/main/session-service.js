@@ -250,7 +250,15 @@ class SessionService {
   }
 
   workspaceDir(siteId, dataLanguage, provider) {
-    return path.join(this.workspaceRoot, this.seo.profileId, `site-${siteId}`, `language-${dataLanguage}`, provider);
+    const siteSeg = siteId === 0 || siteId == null ? 'site-global' : `site-${siteId}`;
+    return path.join(this.workspaceRoot, this.seo.profileId, siteSeg, `language-${dataLanguage}`, provider);
+  }
+
+  /** Anchor site for MCP headers when the task itself is global (Industry Context). */
+  mcpSiteId(siteId) {
+    if (Number.isInteger(siteId) && siteId > 0) return siteId;
+    const first = this.seo && this.seo.sites && this.seo.sites[0];
+    return first ? first.site_id : 0;
   }
 
   /** Sends one user-typed prompt. Each turn starts here; nothing runs in the background. */
@@ -592,20 +600,32 @@ class SessionService {
    * history as chat; no intent routing, no Manager chat context, no paid fallback. Returns the provider's text.
    */
   async runTask({ siteId, dataLanguage, provider, title, prompt, kind }) {
-    dataLanguage ||= this.defaultDataLanguage(siteId);
-    this.assertDataLanguage(siteId, dataLanguage);
+    // Global Industry tasks intentionally pass siteId null/0 — must not use Growth Agent readiness or per-site assert.
+    const globalTask = siteId == null || siteId === 0;
+    const taskSiteId = globalTask ? 0 : siteId;
+    if (globalTask) {
+      if (!this.seo) throw tagged('offline', 'Chưa kết nối SEO-OPS.');
+      dataLanguage = dataLanguage && String(dataLanguage).trim() !== '' ? String(dataLanguage) : 'all';
+    } else {
+      dataLanguage ||= this.defaultDataLanguage(siteId);
+      this.assertDataLanguage(siteId, dataLanguage);
+    }
     const text = String(prompt || '');
     if (text.trim() === '' || text.length > 400000) throw tagged('unsupported', 'Agent task rỗng hoặc quá lớn.');
     const p = this.provider(provider);
     if (p.kind === 'local' || !(await this.isProviderUsable(p))) throw tagged('unavailable', NO_PROVIDER_NOTE);
-    const conv = this.conversations.create(this.seo.profileId, siteId, dataLanguage, provider);
+    const conv = this.conversations.create(this.seo.profileId, taskSiteId, dataLanguage, provider);
     conv.title = String(title || kind || 'Agent task').slice(0, 80);
-    conv.task = { kind: String(kind || 'task').slice(0, 60) };
-    const turn = { convId: conv.id, siteId, dataLanguage, provider, startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null, task: true };
+    conv.task = { kind: String(kind || 'task').slice(0, 60), global: globalTask };
+    const turn = {
+      convId: conv.id, siteId: taskSiteId, dataLanguage, provider,
+      startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null, task: true, globalTask,
+      mcpSiteId: this.mcpSiteId(taskSiteId),
+    };
     this.activeTurns.set(conv.id, turn);
     conv.messages.push({ role: 'user', text, at: new Date().toISOString() });
     this.conversations.save(conv);
-    this.emit({ type: 'task.started', conversationId: conv.id, kind: conv.task.kind });
+    this.emit({ type: 'task.started', conversationId: conv.id, kind: conv.task.kind, global: globalTask });
     let outcome = 'completed';
     let error = null;
     try {
@@ -616,11 +636,11 @@ class SessionService {
     } finally {
       this.activeTurns.delete(conv.id);
     }
-    const fresh = this.conversations.get(this.seo.profileId, siteId, dataLanguage, provider, conv.id) || conv;
+    const fresh = this.conversations.get(this.seo.profileId, taskSiteId, dataLanguage, provider, conv.id) || conv;
     fresh.providerSessionId = conv.providerSessionId;
     fresh.messages.push({ role: 'assistant', text: turn.text, outcome, error, at: new Date().toISOString(), metrics: { totalMs: Date.now() - turn.startedAt, toolCalls: turn.tools.length, tools: turn.tools, blocked: turn.blocked, usage: turn.usage } });
     this.conversations.save(fresh);
-    this.emit({ type: 'task.finished', conversationId: conv.id, kind: conv.task.kind, outcome });
+    this.emit({ type: 'task.finished', conversationId: conv.id, kind: conv.task.kind, outcome, global: globalTask });
     if (outcome !== 'completed') throw tagged(error ? error.kind : 'cancelled', error ? error.message : 'Agent task đã bị hủy.', { conversationId: conv.id });
     return { conversationId: conv.id, text: turn.text };
   }
@@ -635,7 +655,9 @@ class SessionService {
     await syncSkills({ discoveryUrl: this.seo.client.discoveryUrl, workspaceDir: cwd, fetchImpl: this.fetch })
       .catch((err) => this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không đồng bộ được skill package: ${err.message}` }));
     // V0.4: every MCP read of this conversation is recorded in the server ledger under this key (D-85).
-    const mcpServers = [this.seo.client.mcpServerEntry(turn.siteId, turn.dataLanguage, ledgerKeyOf(conv.id))];
+    // Global Industry tasks pin MCP to an authorized anchor site; the task prompt remains global.
+    const mcpSite = turn.mcpSiteId || this.mcpSiteId(turn.siteId);
+    const mcpServers = [this.seo.client.mcpServerEntry(mcpSite, turn.dataLanguage, ledgerKeyOf(conv.id))];
     turn.prepared = plan.context && plan.context.prepared ? plan.context.prepared : null;
     const hadSession = conv.providerSessionId || null;
     turn.sessionId = await this.ensureSession(conn, conv, { cwd, mcpServers });
