@@ -293,10 +293,44 @@ class Foundation {
         }
         break;
       }
-      const proposals = await this.classify({ siteId, dataLanguage, provider, items: b.items, directions, topics, strategy: s, siteContext, overview, batchNo: b.batch_no });
-      const res = await this.call('propose', 'POST', { site_id: siteId, run_ref: runRef, items: proposals.items, meta: { provider, skill: 'foundation.survey.v1' } });
+      const skillCatalog = { catalog_revision: null, nodes: [], skill_node_ids: s.body.skill_node_ids || [] };
+      try {
+        const stFresh = await this.status(siteId, { fresh: true });
+        const cat = (stFresh.strategy_init && stFresh.strategy_init.skill_catalog)
+          || (stFresh.industry_init && stFresh.industry_init.skill_catalog);
+        if (cat && cat.active) {
+          skillCatalog.catalog_revision = cat.active.catalog_revision;
+          skillCatalog.nodes = cat.active.nodes || [];
+        }
+      } catch (_) { /* keep strategy-only pin */ }
+      const cpPin = this.checkpoint(siteId) || {};
+      const pinnedCat = cpPin.pinned_catalog_revision || this._pinnedCatalogRevision || skillCatalog.catalog_revision;
+      if (pinnedCat && skillCatalog.catalog_revision && pinnedCat !== skillCatalog.catalog_revision) {
+        throw tagged('rejected', 'Catalog revision changed mid-Audit — không trộn nhiều revision trong một lần khảo sát.');
+      }
+      this._pinnedCatalogRevision = pinnedCat || skillCatalog.catalog_revision;
+      skillCatalog.catalog_revision = this._pinnedCatalogRevision;
+      const proposals = await this.classify({
+        siteId, dataLanguage, provider, items: b.items, directions, topics, strategy: s, siteContext, overview,
+        batchNo: b.batch_no, skillCatalog,
+      });
+      const res = await this.call('propose', 'POST', {
+        site_id: siteId,
+        run_ref: runRef,
+        items: proposals.items,
+        meta: {
+          provider,
+          skill: 'foundation.survey.v1',
+          catalog_revision: skillCatalog.catalog_revision,
+          strategy_version: s.version || null,
+        },
+      });
       batches += 1;
-      this.saveCheckpoint(siteId, { batches, lastBatch: b.batch_no, coverage: res.coverage, lastCounts: res.counts, error: null });
+      this.saveCheckpoint(siteId, {
+        batches, lastBatch: b.batch_no, coverage: res.coverage, lastCounts: res.counts, error: null,
+        pinned_catalog_revision: skillCatalog.catalog_revision,
+        pinned_strategy_version: s.version || null,
+      });
     }
     // 3) Synthesize survey evidence, then draft Master Strategy (never before survey; never auto-activate).
     this.saveCheckpoint(siteId, { phase: 'synthesize' });
@@ -396,8 +430,10 @@ class Foundation {
     };
   }
 
-  async classify({ siteId, dataLanguage, provider, items, directions, topics, strategy, siteContext, overview, batchNo }) {
+  async classify({ siteId, dataLanguage, provider, items, directions, topics, strategy, siteContext, overview, batchNo, skillCatalog = null }) {
     const sc = this.siteContextForAgent(siteContext || (overview && overview.site_context));
+    const catalog = skillCatalog || (strategy && strategy.body && strategy.body.skill_catalog) || null;
+    const catalogNodes = catalog && Array.isArray(catalog.nodes) ? catalog.nodes : (catalog && catalog.active && catalog.active.nodes) || [];
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
@@ -411,24 +447,32 @@ class Foundation {
         restrictions: strategy.body.restrictions,
         core_topics: strategy.body.core_topics,
         foundation_summary: strategy.body.foundation_summary || null,
+        skill_node_ids: strategy.body.skill_node_ids || [],
       } : null,
       strategy_revision: strategy && strategy.version ? strategy.version : null,
+      catalog_revision: (catalog && (catalog.catalog_revision || (catalog.active && catalog.active.catalog_revision))) || null,
+      skill_catalog_nodes: catalogNodes.slice(0, 80).map((n) => ({
+        id: n.id, name: n.name,
+        ideas: (n.topics || []).flatMap((t) => (t.ideas || []).map((i) => ({ id: i.id, name: i.name, topic_id: t.id }))).slice(0, 40),
+      })),
       directions,
       topics,
       quality_codes: QUALITY_CODES,
       keywords: items.map((k) => this.mapKeywordForClassify(k)),
-      output_template: '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1 (only when move/join EXISTING topic)","new_topic":"(only if no existing topic fits)","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","content_opportunities":[{"topic":"","idea":"","direction":""}],"confidence":0.0}]}',
+      output_template: '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1","new_topic":"","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","skill_mapping":{"industry_zone":"core|discovery|breakout|outside|unclassified","skill_node_id":"","secondary_node_ids":[],"topic_idea_ref":"","strategy_fit":"aligned|partial|off|unknown","mapping_confidence":0.0,"evidence_status":"sufficient|insufficient|unavailable","expansion_candidate":false,"evidence":{"article_ref":"","topic_ref":"","note":""}},"opportunity":{"topic":"","skill_node_id":"","direction_id":"","idea":"","gap":"","evidence_note":"","cannibalization_risk":false},"confidence":0.0}]}',
     };
     const rules = [
       'Return exactly one item per keyword ref in `keywords`; never add, drop or swap refs. Judge EACH keyword on its own phrase and data; never generalise from a few samples to the rest of the batch.',
       'Judge keywords against ALL confirmed Strategy Directions (goals, audiences, content_ideas) — not only the core manufacturing niche. Traffic/GEO/fashion/supporting content directions are legitimate.',
       'relevance: core | support_expertise | support_traffic | peripheral_valuable | off_strategy | junk. Peripheral_valuable is KEEP (not quarantine) when it can serve a confirmed Direction (e.g. fashion traffic for a bag manufacturer).',
-      'decision "quarantine" ONLY for junk/malformed/CTA/generic anchors/encoding errors OR clearly off_strategy with no value for any confirmed Direction. Never quarantine solely because a keyword is not about production process.',
+      'decision "quarantine" ONLY for junk/malformed/CTA/generic anchors/encoding errors OR clearly off_strategy with no value for any confirmed Direction. Never quarantine solely because a keyword is not about production process. Breakout ≠ Outside. Unclassified ≠ Outside. Unknown node ≠ Outside.',
+      'skill_mapping is required when possible: use ONLY node/idea ids from skill_catalog_nodes for THIS pinned catalog_revision. Do NOT invent nodes. Do NOT use Match aliases as sole merge/quarantine evidence.',
+      'Anchor-only keyword is NOT proof an idea was written as an article — set evidence_status accordingly. expansion_candidate=true when territory is valid but missing from catalog.',
+      'When proposing new_topic, also fill opportunity (topic, skill_node_id, direction, idea, gap, evidence). Do not create Articles. Avoid cannibalization.',
       'Do not invent a quarantine/topic-move quota. Do not move Topic just because a finer Topic exists if the current Topic remains reasonable.',
       'important_pages are roots only. Use verified_product_cats + domain_link_list + topics + Directions for structure.',
-      'Optional content_opportunities: short article/keyword ideas when a Topic gap is visible; do not require Manager approval for Foundation unlock.',
       'Always leave directions as an empty array in the item output (Directions are strategy-level, already confirmed). quality_tags only from quality_codes.',
-      'reason: one short Vietnamese sentence citing Direction and evidence. confidence 0..1.',
+      'reason: one short Vietnamese sentence citing Direction and evidence. confidence 0..1. Never invent Coverage percentages.',
     ];
     return this.withRetry(async () => {
       const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.survey', title: `Keyword Foundation · lô ${batchNo}`, prompt: taskPrompt('foundation.survey', payload, rules) });
@@ -495,23 +539,45 @@ class Foundation {
 
   async assertIndustryReady(siteId) {
     const st = await this.status(siteId, { fresh: true });
-    if (!(st.industry_init && st.industry_init.ready) && !(st.strategy_init && st.strategy_init.can_start_orientations)) {
-      throw tagged('rejected', 'Cần hoàn tất Step 0 — Industry Context đầy đủ (Core + Discovery + Breakout + Match, bind + xác nhận Manager) trước khi Generate định hướng.');
-    }
-    return st;
+    if (st.strategy_init && st.strategy_init.can_start_orientations) return st;
+    if (st.industry_init && st.industry_init.ready && st.industry_init.can_start_strategy) return st;
+    const reasons = (st.industry_init && st.industry_init.reasons) || (st.strategy_init && st.strategy_init.reasons) || [];
+    const needCatalog = reasons.includes('skill_catalog_semantic_required')
+      || (st.strategy_init && st.strategy_init.skill_catalog && !st.strategy_init.skill_catalog.semantic_ready);
+    throw tagged(
+      'rejected',
+      needCatalog
+        ? 'Cần Skill Map ngành (semantic Catalog) đã xác nhận trước khi Generate Master Strategy Directions. Scaffold chưa đủ.'
+        : 'Cần hoàn tất Step 0 — Industry Context đầy đủ (Core + Discovery + Breakout + Match + Skill Map ngành) trước khi Generate định hướng.',
+    );
   }
 
   /** Step 1 — Agent proposes Directions × Content Ideas (does not start Keyword Audit). */
   async proposeOrientations({ siteId, dataLanguage, provider, replaceIndex = null, current = null, extra = false }) {
-    await this.assertIndustryReady(siteId);
+    const st = await this.assertIndustryReady(siteId);
     const overview = await this.overview(siteId);
     const siteContext = await this.loadSiteContext(siteId, overview);
+    let skillCatalog = (siteContext && siteContext.skill_catalog)
+      || (siteContext && siteContext.industry_context && siteContext.industry_context.skill_catalog)
+      || (st.strategy_init && st.strategy_init.skill_catalog)
+      || (st.industry_init && st.industry_init.skill_catalog)
+      || null;
+    if (skillCatalog && skillCatalog.active && Array.isArray(skillCatalog.active.nodes)) {
+      skillCatalog = {
+        catalog_revision: skillCatalog.active.catalog_revision,
+        synthesis_mode: skillCatalog.active.synthesis_mode || 'semantic',
+        nodes: skillCatalog.active.nodes.map((n) => ({
+          id: n.id, name: n.name, description: n.description || '',
+          topics: (n.topics || []).slice(0, 40).map((t) => ({ id: t.id, name: t.name })),
+        })),
+      };
+    }
     const want = (replaceIndex != null || extra) ? 1 : 5;
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
       site_context: this.siteContextForAgent(siteContext),
-      industry_context: siteContext.industry_context || null,
+      industry_context: (siteContext && siteContext.industry_context) || null,
       existing_directions: Array.isArray(current) ? current.map((d) => ({ name: d.name, goal: d.goal, objective: d.objective })) : null,
       mode: replaceIndex != null ? 'replace_one' : (extra ? 'add_one' : 'initial_five'),
       overview: {
@@ -520,21 +586,32 @@ class Foundation {
         topics_total: overview.topics_total,
         topics: (overview.topics || []).slice(0, 80),
       },
-      output_template: '{"directions":[{"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","reason":"","content_ideas":["","","","",""]}]}',
+      skill_catalog: skillCatalog,
+      output_template: '{"directions":[{"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","reason":"","content_ideas":["","","","",""],"skill_node_ids":["node_id"],"skill_node_reasons":[{"node_id":"","reason":""}]}],"skill_node_ids":[],"skill_node_reasons":[]}',
     };
     const rules = [
       want === 5
         ? 'Propose exactly 5 distinct growth Directions tailored to THIS website (not a generic template).'
         : 'Propose exactly 1 new Direction that does not duplicate existing_directions names.',
-      'Each Direction MUST include exactly 5 concrete Content Ideas. Ideas must be specific and distinct.',
+      'Each Direction MUST include exactly 5 concrete Content Ideas as string[] (not objects). Ideas must be specific and distinct.',
+      'Each Direction MUST reference one or more skill_node_ids from the active Industry Skill Catalog. Directions ≠ Radar axes; one Direction may span multiple nodes.',
+      'Also return top-level skill_node_ids + skill_node_reasons for the website strategic scope (union of selected nodes). Reasons must explain fit for THIS website.',
+      'Only use node ids present in skill_catalog.nodes. Do not invent nodes or coverage percentages.',
       'Use industry_context.core as shared industry knowledge to widen angles; it is NOT a hard topic whitelist that drops keywords outside direct product SKUs.',
       'Use industry_context.discovery and industry_context.breakout to recognize valuable expanded topics (attention bridges) — do NOT auto-keep every unrelated keyword just because Discovery/Breakout exist.',
-      'Use industry_context.match (taxonomy / topic rules / ambiguities) when matching product families, audiences, and alias boundaries.',
+      'Use industry_context.match (taxonomy / topic rules / ambiguities) when matching product families, audiences, and alias boundaries. Match aliases are NOT automatic merge rules.',
       'Inherit Official Site Configuration; do NOT regenerate company/industry. Directions may include Traffic, GEO, B2B, fashion, product, usage knowledge — conversion is not required for every Direction.',
       'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
     ];
     const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.orientations', title: want === 5 ? 'Step 1 · Định hướng phát triển' : 'Step 1 · Gen hướng', prompt: taskPrompt('foundation.orientations', payload, rules) }));
     const parsed = parseTaskResult(out.text);
+    const catalogNodes = Array.isArray(payload.skill_catalog && payload.skill_catalog.nodes)
+      ? payload.skill_catalog.nodes
+      : (Array.isArray(payload.skill_catalog && payload.skill_catalog.active && payload.skill_catalog.active.nodes)
+        ? payload.skill_catalog.active.nodes
+        : []);
+    const allowed = new Set(catalogNodes.map((n) => n && n.id).filter(Boolean));
+    const filterNodes = (ids) => (Array.isArray(ids) ? ids : []).map(String).map((x) => x.trim()).filter((id) => id && (!allowed.size || allowed.has(id))).slice(0, 20);
     const directions = (Array.isArray(parsed.directions) ? parsed.directions : []).filter((d) => d && d.name).slice(0, want === 5 ? 8 : 1).map((d) => ({
       name: String(d.name),
       goal: String(d.goal || ''),
@@ -543,6 +620,12 @@ class Foundation {
       content_scope: String(d.content_scope || ''),
       reason: String(d.reason || ''),
       content_ideas: (Array.isArray(d.content_ideas) ? d.content_ideas : []).map(String).filter((x) => x.trim()).slice(0, 5),
+      skill_node_ids: filterNodes(d.skill_node_ids),
+      skill_node_reasons: (Array.isArray(d.skill_node_reasons) ? d.skill_node_reasons : [])
+        .filter((r) => r && r.node_id && r.reason)
+        .map((r) => ({ node_id: String(r.node_id), reason: String(r.reason).slice(0, 500) }))
+        .filter((r) => !allowed.size || allowed.has(r.node_id))
+        .slice(0, 20),
       selected: true,
     }));
     if (want === 5 && directions.length < 3) throw tagged('unsupported', 'Agent chưa đề xuất đủ Direction cho Step 1.');
@@ -551,13 +634,25 @@ class Foundation {
       while (d.content_ideas.length < 5) d.content_ideas.push(`Ý tưởng bổ sung cho hướng ${d.name}`.slice(0, 240));
       d.content_ideas = d.content_ideas.slice(0, 5);
     }
+    const scopeIds = filterNodes(parsed.skill_node_ids);
+    const unionIds = [...new Set([...scopeIds, ...directions.flatMap((d) => d.skill_node_ids)])];
+    const scopeReasons = (Array.isArray(parsed.skill_node_reasons) ? parsed.skill_node_reasons : [])
+      .filter((r) => r && r.node_id && r.reason)
+      .map((r) => ({ node_id: String(r.node_id), reason: String(r.reason).slice(0, 500) }))
+      .filter((r) => !allowed.size || allowed.has(r.node_id))
+      .slice(0, 40);
     if (want === 5) {
-      const draft = { directions, provenance: { source: 'agent_orientation_v1', provider, conversationId: out.conversationId } };
+      const draft = {
+        directions,
+        skill_node_ids: unionIds,
+        skill_node_reasons: scopeReasons,
+        provenance: { source: 'agent_orientation_v1', provider, conversationId: out.conversationId },
+      };
       await this.orientationSave(siteId, draft);
       this.forget(siteId);
       return { ...draft, conversationId: out.conversationId };
     }
-    return { directions, conversationId: out.conversationId };
+    return { directions, skill_node_ids: unionIds, skill_node_reasons: scopeReasons, conversationId: out.conversationId };
   }
 
   /**

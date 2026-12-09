@@ -384,8 +384,17 @@ app.whenReady().then(() => {
   }));
   handle('ind:skillCatalog', (key) => I().skillCatalog(str(key, 120)));
   handle('ind:skillCatalogScaffold', (key) => I().skillCatalogScaffold(str(key, 120)));
+  handle('ind:skillCatalogCompilePrompt', (body) => I().skillCatalogCompilePrompt(obj(body || {}, 20000)));
   handle('ind:skillCatalogSave', (body) => I().skillCatalogSave(obj(body || {}, 500000)));
   handle('ind:skillCatalogActivate', (key, catalogRevision) => I().skillCatalogActivate(str(key, 120), int(catalogRevision)));
+  handle('ind:generateSemanticCatalog', (r) => I().generateSemanticCatalog({
+    key: str(r && r.key, 120),
+    provider: str(r && r.provider, 64),
+    providerKind: r && r.providerKind ? str(r.providerKind, 32) : null,
+    dataLanguage: lang(r && r.dataLanguage),
+    notes: r && r.notes ? str(r.notes, 5000) : null,
+    language: r && r.language ? str(r.language, 16) : 'vi',
+  }));
   handle('ind:cancelInit', () => {
     const info = I().cancelInit();
     if (info && info.conversationId) {

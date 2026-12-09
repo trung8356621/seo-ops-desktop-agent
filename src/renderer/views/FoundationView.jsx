@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
+import { RadarChart } from './industry/charts/RadarChart';
 
 /**
  * Keyword Foundation — Initialization workspace.
@@ -199,11 +200,25 @@ function emptyOrientation() {
 function OrientationStep({ siteId, dataLanguage, provider, status, busy, act, onRefresh }) {
   const draft = (status.strategy_init && status.strategy_init.draft) || { directions: [] };
   const [dirs, setDirs] = useState(() => (draft.directions && draft.directions.length ? draft.directions : []));
+  const [scopeIds, setScopeIds] = useState(() => draft.skill_node_ids || []);
+  const [scopeReasons, setScopeReasons] = useState(() => draft.skill_node_reasons || []);
   const [open, setOpen] = useState({});
   const confirmed = status.strategy_init && status.strategy_init.state === 'confirmed';
+  const catalog = (status.strategy_init && status.strategy_init.skill_catalog)
+    || (status.industry_init && status.industry_init.skill_catalog)
+    || null;
+  const catalogNodes = (catalog && catalog.active && catalog.active.nodes) || [];
+  const nodeName = (id) => {
+    const n = catalogNodes.find((x) => x.id === id);
+    return n ? n.name : id;
+  };
   useEffect(() => {
     const d = status.strategy_init && status.strategy_init.draft && status.strategy_init.draft.directions;
     if (d && d.length) setDirs(d);
+    const sids = status.strategy_init && status.strategy_init.draft && status.strategy_init.draft.skill_node_ids;
+    if (Array.isArray(sids)) setScopeIds(sids);
+    const reasons = status.strategy_init && status.strategy_init.draft && status.strategy_init.draft.skill_node_reasons;
+    if (Array.isArray(reasons)) setScopeReasons(reasons);
   }, [status.strategy_init]);
   const setDir = (i, patch) => setDirs((list) => list.map((d, j) => (j === i ? { ...d, ...patch } : d)));
   const setIdea = (i, k, v) => setDirs((list) => list.map((d, j) => {
@@ -212,17 +227,38 @@ function OrientationStep({ siteId, dataLanguage, provider, status, busy, act, on
     ideas[k] = v;
     return { ...d, content_ideas: ideas };
   }));
+  const draftPayload = () => ({ directions: dirs, skill_node_ids: scopeIds, skill_node_reasons: scopeReasons });
+  const radarAxes = useMemo(() => {
+    const selected = new Set([
+      ...scopeIds,
+      ...dirs.flatMap((d) => d.skill_node_ids || []),
+    ]);
+    const nodes = catalogNodes.length
+      ? catalogNodes.filter((n) => selected.size === 0 || selected.has(n.id)).slice(0, 12)
+      : [];
+    return nodes.map((n) => ({
+      id: n.id,
+      label: n.name,
+      value: null,
+      scopeValue: selected.has(n.id) ? 1 : null,
+      note: 'Phạm vi chiến lược — chưa có Coverage thực',
+    }));
+  }, [catalogNodes, scopeIds, dirs]);
+  const canStart = !!(status.strategy_init && status.strategy_init.can_start_orientations);
   return (
     <div className="card stack" data-fnd="step1">
       <div className="row between">
         <b>Bước 1 · Định hướng phát triển</b>
         <span className="pill">{confirmed ? `Đã xác nhận · v${status.strategy_init.confirmed_version}` : (dirs.length ? 'Chờ xác nhận' : 'Chưa Generate')}</span>
       </div>
-      <div className="muted small">Agent đề xuất 5 hướng × 5 Content Ideas dựa trên Official Site Context. Xác nhận trước khi Keyword Audit. Không tạo Article/Keyword/Topic từ Idea mẫu.</div>
+      <div className="muted small">Agent đề xuất 5 hướng × 5 Content Ideas + Skill Nodes từ Skill Map ngành. Xác nhận trước khi Keyword Audit. Không tạo Article/Keyword/Topic từ Idea mẫu. Không nhập tỷ trọng.</div>
+      {!canStart && !confirmed && (
+        <div className="banner warn small">Chưa đủ điều kiện Generate Directions — cần Industry Context + Skill Map ngành đã xác nhận.</div>
+      )}
       <div className="row wrap">
-        <button className="primary" disabled={busy || !provider || confirmed} onClick={() => act(() => unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage, provider })), 'Đã Generate 5 Direction.').then(onRefresh)} data-act="gen-orientations">{dirs.length ? 'Generate lại 5 hướng' : 'Generate 5 hướng ban đầu'}</button>
-        <button disabled={busy || confirmed || !dirs.length} onClick={() => act(() => unwrap(api.foundation.orientationSave(siteId, { directions: dirs })), 'Đã lưu bản nháp định hướng.').then(onRefresh)} data-act="save-orientations">Lưu chỉnh sửa</button>
-        <button className="primary" disabled={busy || confirmed || !dirs.some((d) => d.selected !== false && d.name.trim())} onClick={() => act(() => unwrap(api.foundation.orientationConfirm(siteId, { directions: dirs })), 'Đã xác nhận định hướng — có thể chạy Keyword Audit.').then(onRefresh)} data-act="confirm-orientations">Xác nhận định hướng & Tiếp tục Keyword Audit</button>
+        <button className="primary" disabled={busy || !provider || confirmed || !canStart} onClick={() => act(() => unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage, provider })), 'Đã Generate 5 Direction.').then(onRefresh)} data-act="gen-orientations">{dirs.length ? 'Generate lại 5 hướng' : 'Generate 5 hướng ban đầu'}</button>
+        <button disabled={busy || confirmed || !dirs.length} onClick={() => act(() => unwrap(api.foundation.orientationSave(siteId, draftPayload())), 'Đã lưu bản nháp định hướng.').then(onRefresh)} data-act="save-orientations">Lưu chỉnh sửa</button>
+        <button className="primary" disabled={busy || confirmed || !dirs.some((d) => d.selected !== false && d.name.trim())} onClick={() => act(() => unwrap(api.foundation.orientationConfirm(siteId, draftPayload())), 'Đã xác nhận định hướng — có thể chạy Keyword Audit.').then(onRefresh)} data-act="confirm-orientations">Xác nhận định hướng & Tiếp tục Keyword Audit</button>
         <button disabled={busy || confirmed} onClick={() => setDirs((list) => [...list, emptyOrientation()])}>+ Thêm hướng thủ công</button>
         <button disabled={busy || confirmed || !provider} onClick={() => act(async () => {
           const r = await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage, provider, extra: true }));
@@ -257,6 +293,11 @@ function OrientationStep({ siteId, dataLanguage, provider, status, busy, act, on
             <textarea disabled={confirmed} rows={2} value={d.goal || ''} placeholder="Mục tiêu / mô tả hướng" onChange={(e) => setDir(i, { goal: e.target.value })} />
             <textarea disabled={confirmed} rows={2} value={d.content_scope || ''} placeholder="Phạm vi chủ đề" onChange={(e) => setDir(i, { content_scope: e.target.value })} />
             <textarea disabled={confirmed} rows={2} value={d.reason || ''} placeholder="Lý do phù hợp website" onChange={(e) => setDir(i, { reason: e.target.value })} />
+            {(d.skill_node_ids || []).length > 0 && (
+              <div className="small">Skill Nodes: {(d.skill_node_ids || []).map((id) => (
+                <span key={id} className="tag">{nodeName(id)}</span>
+              ))}</div>
+            )}
             {(open[i] || !confirmed) && (
               <div className="stack small">
                 <b>5 Content Ideas mẫu</b>
@@ -269,6 +310,20 @@ function OrientationStep({ siteId, dataLanguage, provider, status, busy, act, on
         ))}
         {!dirs.length && <div className="muted">Chưa có Direction — bấm Generate.</div>}
       </div>
+      {radarAxes.length >= 3 && (
+        <div className="card stack small" data-fnd="strategy-scope-radar">
+          <b>Phạm vi chiến lược trên Radar</b>
+          <div className="muted small">Trước Step 2 chỉ hiện phạm vi đã chọn — không bịa Coverage 75%/80%/100%.</div>
+          <RadarChart axes={radarAxes} />
+          {scopeReasons.length > 0 && (
+            <div className="stack small">
+              {scopeReasons.slice(0, 12).map((r) => (
+                <div key={r.node_id} className="muted small"><b>{nodeName(r.node_id)}:</b> {r.reason}</div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -459,11 +514,32 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
 
 function Proposal({ p, directions }) {
   if (!p) return null;
+  const sm = p.skill_mapping || null;
+  const opportunity = p.opportunity || p.article_opportunity || null;
   return (
     <div className="small">
       <div><b>{p.decision === 'quarantine' ? 'Cách ly' : 'Giữ'}</b>{p.relevance ? ` · ${RELEVANCE[p.relevance] || p.relevance}` : ''}{typeof p.confidence === 'number' ? ` · tin cậy ${Math.round(p.confidence * 100)}%` : ''}</div>
       {p.topic_ref && <div>Topic → <b>{p.topic_name || 'Topic không còn'}</b>{p.topic_from_name ? <span className="muted"> (từ {p.topic_from_name})</span> : null}</div>}
       {p.new_topic && <div>Topic mới: <b>{p.new_topic}</b></div>}
+      {sm && (
+        <div className="muted">
+          Skill Map: {sm.industry_zone || '—'}
+          {sm.skill_node_id ? ` · node ${sm.skill_node_id}` : ''}
+          {sm.topic_idea_ref ? ` · idea ${sm.topic_idea_ref}` : ''}
+          {sm.evidence_status ? ` · evidence ${sm.evidence_status}` : ''}
+          {sm.expansion_candidate ? ' · ứng viên mở rộng' : ''}
+        </div>
+      )}
+      {opportunity && (
+        <div className="stack" data-fnd="opportunity">
+          <div><b>Cơ hội viết bài</b>{opportunity.direction_name || opportunity.direction_id ? ` · hướng ${opportunity.direction_name || opportunity.direction_id}` : ''}</div>
+          {opportunity.skill_node_id && <div className="muted">Node: {opportunity.skill_node_id}</div>}
+          {opportunity.gap && <div className="muted">Khoảng trống: {opportunity.gap}</div>}
+          {opportunity.idea && <div>Idea: {opportunity.idea}</div>}
+          {opportunity.evidence_note && <div className="muted">{opportunity.evidence_note}</div>}
+          {opportunity.cannibalization_risk && <div className="warn">Cảnh báo cannibalization — không bắt buộc viết thêm bài.</div>}
+        </div>
+      )}
       {(p.semantic_tags || []).length > 0 && <div className="muted">Tags (tự áp dụng): {(p.semantic_tags || []).map((t) => <span key={t} className="tag">{t}</span>)}</div>}
       {(p.quality_tags || []).length > 0 && <div>Chất lượng: {(p.quality_tags || []).map((t) => <span key={t} className="tag warn">{QUALITY[t] || t}</span>)}</div>}
       {p.reason && <div className="muted">{p.reason}</div>}
@@ -497,12 +573,30 @@ function TopicProposalGroups({ siteId, runRef, busy, act, onRefresh }) {
   return (
     <div className="stack" data-fnd="topic-groups">
       {list.map((g, i) => (
-        <div key={g.group_key || g.name || g.new_topic || i} className="card stack small">
+        <div key={g.group_key || g.name || g.new_topic || i} className="card stack small" data-fnd="topic-opportunity">
           <div className="row between">
             <b>{g.name || g.new_topic}</b>
             <button className="primary" disabled={busy || !(g.pending > 0 || (g.ledger_ids || []).length)} onClick={() => approveGroup(g)} data-act="approve-topic-group">Duyệt nhóm{g.pending ? ` (${g.pending})` : ''}</button>
           </div>
           <div className="muted small">{(g.keywords || []).length} từ khóa: {(g.keywords || []).slice(0, 12).map((k) => (typeof k === 'string' ? k : (k.phrase || k.ref))).filter(Boolean).join(', ')}{(g.keywords || []).length > 12 ? '…' : ''}</div>
+          {(g.skill_node_id || g.skill_node_name) && (
+            <div className="small">Skill Node: <b>{g.skill_node_name || g.skill_node_id}</b></div>
+          )}
+          {(g.direction_name || g.direction_id) && (
+            <div className="small">Direction: {g.direction_name || g.direction_id}</div>
+          )}
+          {g.existing_content_note && <div className="muted small">Nội dung hiện có: {g.existing_content_note}</div>}
+          {g.knowledge_gap && <div className="muted small">Khoảng trống: {g.knowledge_gap}</div>}
+          {(g.article_ideas || g.ideas || []).length > 0 && (
+            <div className="stack small">
+              <b>Idea viết bài tiềm năng</b>
+              {(g.article_ideas || g.ideas).slice(0, 5).map((idea, j) => (
+                <div key={j} className="muted">{typeof idea === 'string' ? idea : (idea.name || idea.title || JSON.stringify(idea))}</div>
+              ))}
+            </div>
+          )}
+          {g.evidence && <div className="muted small">Evidence: {typeof g.evidence === 'string' ? g.evidence : (g.evidence.note || 'có')}</div>}
+          <div className="muted small">Duyệt Topic không tự tạo Article hàng loạt — triển khai qua Plan/Content Project.</div>
         </div>
       ))}
     </div>

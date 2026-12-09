@@ -510,21 +510,26 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     if (onLifecycleChanged) onLifecycleChanged();
   });
 
-  const scaffoldCatalog = async () => {
+  const generateSemanticCatalog = async () => {
     const key = workspaceKey || workspace?.key;
-    if (!key) return;
+    if (!key || !provider) return;
+    if (runnerLive || actionLocked) {
+      setErr('Đang có tác vụ chạy — không tạo trùng Skill Map.');
+      return;
+    }
     try {
-      await runAction('scaffold-catalog', async () => {
-        const scaffold = await unwrap(api.industry.skillCatalogScaffold(key));
-        const catalog = scaffold && scaffold.catalog ? scaffold.catalog : scaffold;
-        await unwrap(api.industry.skillCatalogSave({
+      await runAction('semantic-catalog', async () => {
+        await unwrap(api.industry.generateSemanticCatalog({
           key,
-          catalog,
-          provenance: { generator: 'scaffold', note: 'Derived from active Industry branches without regenerating them.' },
+          provider,
+          providerKind,
+          dataLanguage: dataLanguage || 'all',
+          notes: managerNotes.trim() || undefined,
+          language: (workspace?.generation_seed || {}).language || 'vi',
         }));
         await refreshWorkspace(key, { soft: true });
       });
-    } catch (_) { /* actionError set */ }
+    } catch (_) { /* actionError set — stay on done */ }
   };
 
   const activateCatalog = async (revision) => {
@@ -534,6 +539,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       await runAction('activate-catalog', async () => {
         await unwrap(api.industry.skillCatalogActivate(key, revision));
         await refreshWorkspace(key, { soft: true });
+        softReloadMeta();
       });
     } catch (_) { /* stay on done */ }
   };
@@ -627,7 +633,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           onGo={onGo}
           onCopyFeedback={onCopyFeedback}
           onRefresh={() => load()}
-          onScaffoldCatalog={scaffoldCatalog}
+          onGenerateSemanticCatalog={generateSemanticCatalog}
           onActivateCatalog={activateCatalog}
         />
       )}

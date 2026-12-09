@@ -134,9 +134,121 @@ class Industry {
   generate(body) { return this.call('generate', 'POST', body); }
   skillCatalog(key) { return this.call('skill-catalog', 'GET', { key }); }
   skillCatalogScaffold(key) { return this.call('skill-catalog-scaffold', 'GET', { key }); }
+  skillCatalogCompilePrompt(body) { return this.call('skill-catalog-compile-prompt', 'POST', body || {}); }
   skillCatalogSave(body) { return this.call('skill-catalog-save', 'POST', body); }
   skillCatalogActivate(key, catalogRevision) {
     return this.call('skill-catalog-activate', 'POST', { key, catalog_revision: catalogRevision });
+  }
+
+  /**
+   * Semantic Skill Catalog (shared Prompt System). Provider chosen explicitly — no API fallback.
+   * Scaffold is only a server-side hint inside the compiled prompt; never activate scaffold as complete.
+   */
+  async generateSemanticCatalog({
+    key, provider, providerKind = null, dataLanguage, notes = null, language = 'vi',
+  }) {
+    if (!key) throw tagged('unsupported', 'Thiếu industry key để Generate Skill Map ngành.');
+    if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
+    const kind = this.providerKind(provider, providerKind);
+    if (!this.isNativeProvider(kind) && !this.isApiProvider(kind)) {
+      throw tagged('unsupported', `Provider kind [${kind}] không hỗ trợ Skill Catalog. Chọn Native (ACP) hoặc API Provider.`);
+    }
+    if (this._live || this._initBusy || this._autoGroupBusy) {
+      throw tagged('busy', 'Đang có Industry task — không tạo trùng Skill Catalog.');
+    }
+    this._live = true;
+    this._cancelled = false;
+    this._activity = [];
+    this.saveCheckpoint({
+      status: 'running',
+      phase: 'compiling_prompt',
+      kind: 'industry.skill_catalog.semantic',
+      provider,
+      providerKind: kind,
+      key,
+      startedAt: new Date().toISOString(),
+      error: null,
+      conversationId: null,
+      pendingPersist: false,
+    });
+    try {
+      this.progress('compiling_prompt', { message: 'Đang biên dịch Prompt Skill Map ngành…', provider, key });
+      const compiled = await this.skillCatalogCompilePrompt({ key, notes, language });
+      if (this._cancelled) throw tagged('cancelled', 'Đã hủy Generate Skill Map ngành.');
+      this.progress('agent_running', {
+        message: `Agent đang tổng hợp lãnh địa nội dung (${kind})…`,
+        provider, key,
+      });
+      const out = await this.runTask({
+        siteId: null,
+        dataLanguage: dataLanguage || 'all',
+        provider,
+        kind: 'industry.skill_catalog.semantic',
+        title: 'Industry · Skill Map ngành',
+        prompt: compiled.prompt,
+      });
+      this.saveCheckpoint({ conversationId: out.conversationId });
+      this.progress('receiving_output', { message: 'Đang nhận output Skill Catalog…', conversationId: out.conversationId, key });
+      let catalog;
+      try {
+        catalog = parseIndustryResult(out.text);
+      } catch (err) {
+        this.saveCheckpoint({
+          lastConversationId: out.conversationId,
+          pendingPersist: true,
+          pendingPersistType: 'skill_catalog',
+          parseError: err.message,
+          status: 'interrupted',
+          phase: 'parse_error',
+        });
+        throw tagged('unsupported', 'Agent chưa trả Skill Catalog JSON hợp lệ (output đã lưu để recover).', { conversationId: out.conversationId });
+      }
+      if (!catalog || typeof catalog !== 'object' || !Array.isArray(catalog.nodes)) {
+        throw tagged('unsupported', 'Skill Catalog thiếu nodes[] — không persist.', { conversationId: out.conversationId });
+      }
+      catalog.schema_version = catalog.schema_version || compiled.schema_version || 'skill_catalog.v1';
+      catalog.synthesis_mode = 'semantic';
+      const generator = this.isApiProvider(kind) ? 'api_semantic' : 'native_semantic';
+      this.progress('persisting', { message: 'Đang validate + lưu bản nháp semantic…', conversationId: out.conversationId, key });
+      const saved = await this.skillCatalogSave({
+        key,
+        catalog,
+        provenance: {
+          generator,
+          synthesis_mode: 'semantic',
+          conversationId: out.conversationId,
+          provider,
+          provider_kind: kind,
+          source_revisions: compiled.source_revisions || null,
+        },
+      });
+      this.saveCheckpoint({
+        status: 'idle',
+        phase: 'catalog_draft_ready',
+        pendingPersist: false,
+        conversationId: out.conversationId,
+        lastConversationId: out.conversationId,
+        catalogRevision: (saved && saved.draft && saved.draft.catalog_revision) || null,
+        live: false,
+      });
+      this.progress('branch_done', {
+        message: 'Đã lưu bản nháp Skill Map — chờ Manager xác nhận.',
+        conversationId: out.conversationId,
+        key,
+      });
+      return { ...(saved || {}), conversationId: out.conversationId, catalog };
+    } catch (err) {
+      this.saveCheckpoint({
+        status: 'interrupted',
+        phase: 'error',
+        error: err.message || String(err),
+        live: false,
+      });
+      throw err;
+    } finally {
+      this._live = false;
+      this.saveCheckpoint({ live: false });
+    }
   }
 
   cancelInit() {
