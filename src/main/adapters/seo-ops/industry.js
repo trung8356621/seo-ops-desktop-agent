@@ -18,6 +18,10 @@ function tagged(kind, message, extra = {}) {
 const AUX_TYPES = ['discovery', 'breakout', 'match'];
 const RUNNER_KEY = 'runner';
 
+/** ACP/Native truncates inline prompts ~192KB mid-JSON — keep Skill Catalog payload on disk. */
+const SKILL_CATALOG_INPUT_FILE = 'industry-skill-catalog-input.json';
+const ACP_INLINE_PROMPT_SOFT_LIMIT = 120000;
+
 /** Parse Industry Agent output: prefer fenced blocks, accept raw JSON object (legacy Prompt often returns bare JSON). */
 function parseIndustryResult(text) {
   try {
@@ -39,6 +43,73 @@ function parseIndustryResult(text) {
       throw fenceErr;
     }
   }
+}
+
+function extractIndustryPayloadJson(prompt) {
+  const m = String(prompt || '').match(/industry_payload_json:\n```json\n([\s\S]*?)\n```/);
+  return m ? m[1] : null;
+}
+
+function skillCatalogFileBackedPrompt({ name, key, language = 'vi', inputFile = SKILL_CATALOG_INPUT_FILE }) {
+  const rules = [
+    'You build an Industry Skill Node Catalog — shared content territories for ALL websites in this industry.',
+    'Synthesize meaningful long-term SEO content territories from Core + Discovery + Breakout (Match only for semantic recognition).',
+    'Do NOT hardcode a fixed number of radar axes. Do NOT turn every Discovery/Breakout item into its own radar axis.',
+    'Top-level nodes must be distinct territories suitable as Radar axes; detailed themes belong under topics/ideas in the Skill Tree.',
+    'Preserve provenance: every node/topic/idea must keep knowledge_refs back to source Core groups or Discovery/Breakout item ids when possible.',
+    'You may merge many source refs into one node; one source may map to multiple nodes when justified.',
+    'Do NOT invent website-specific strategy, selected flags, directions, content_ideas, or coverage percentages.',
+    'Do NOT regenerate Core/Discovery/Breakout/Match. Do NOT create seo_topics or merge Keyword identities.',
+    'Use deterministic_scaffold only as a hint for coverage of source material; replace it with semantic territories.',
+    'If existing_catalog is present, preserve stable ids for same-named nodes/topics/ideas when meaning is unchanged.',
+    'Output ONE JSON object only in your assistant reply (optional markdown fence). Schema: skill_catalog.v1',
+    'Required top-level: schema_version="skill_catalog.v1", synthesis_mode="semantic", nodes=[...].',
+    'Each node: id, name, description, parent_id|null, status, knowledge_refs[], provenance{sources,refs,classification}, topics[{id,name,description,status,knowledge_refs,ideas[{id,name,description,status,knowledge_refs}]}].',
+    `classification values: core|discovery|breakout. Write names/descriptions in ${language}.`,
+    'Unknown facts stay empty strings — never invent market volumes, prices, or competitor lists.',
+    `READ the full Industry Context JSON from workspace file ./${inputFile} before synthesizing (do not reconstruct from truncated chat logs).`,
+    'Do not dig into transcript/brain logs. The workspace file is the authoritative industry_payload.',
+  ];
+  return [
+    'task: industry.skill_catalog.semantic',
+    `industry: ${name} (${key})`,
+    `industry_payload_file: ./${inputFile}`,
+    'rules:',
+    ...rules.map((r) => `- ${r}`),
+    '',
+    'Return JSON now in the assistant message.',
+  ].join('\n');
+}
+
+/**
+ * Classify Skill Catalog parse/persist failures without inventing semantic content.
+ * @returns {{ code: string, message: string }}
+ */
+function diagnoseSkillCatalogOutput(text, parseErr = null) {
+  const raw = String(text || '');
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return {
+      code: 'empty_assistant_text',
+      message: 'Provider trả assistant text rỗng — không có Skill Catalog JSON trong message (thường do prompt inline bị ACP truncate). Output đã lưu conversation để recover; nếu rỗng thì phải Generate lại sau khi Desktop ghi Industry Context ra file workspace.',
+    };
+  }
+  if (/<truncated\s+\d+\s+bytes>/i.test(raw) || /Input payload truncated/i.test(raw)) {
+    return {
+      code: 'prompt_truncated',
+      message: 'Prompt/Industry Context bị truncate trước khi Agent trả Catalog JSON. Generate lại với file-backed payload.',
+    };
+  }
+  if (parseErr) {
+    return {
+      code: 'parse_error',
+      message: `Agent chưa trả Skill Catalog JSON hợp lệ: ${parseErr.message || parseErr}`,
+    };
+  }
+  return {
+    code: 'schema_incomplete',
+    message: 'Skill Catalog thiếu nodes[] hoặc không đúng object — không persist.',
+  };
 }
 
 class Industry {
@@ -237,6 +308,24 @@ class Industry {
       this.progress('compiling_prompt', { message: 'Đang biên dịch Prompt Skill Map ngành…', provider, key });
       const compiled = await this.skillCatalogCompilePrompt({ key, notes, language });
       if (this._cancelled) throw tagged('cancelled', 'Đã hủy Generate Skill Map ngành.');
+      let prompt = String(compiled.prompt || '');
+      let workspaceFiles = null;
+      const payloadJson = extractIndustryPayloadJson(prompt);
+      const promptBytes = Buffer.byteLength(prompt, 'utf8');
+      // Native ACP truncates ~192KB mid-JSON — always file-back large Industry Context for ACP.
+      if (this.isNativeProvider(kind) && payloadJson && promptBytes > ACP_INLINE_PROMPT_SOFT_LIMIT) {
+        workspaceFiles = [{ path: SKILL_CATALOG_INPUT_FILE, content: payloadJson }];
+        prompt = skillCatalogFileBackedPrompt({
+          name: compiled.industry_name || key,
+          key,
+          language: language || 'vi',
+          inputFile: SKILL_CATALOG_INPUT_FILE,
+        });
+        this.progress('compiling_prompt', {
+          message: `Prompt lớn (${promptBytes} bytes) — ghi Industry Context ra ./${SKILL_CATALOG_INPUT_FILE} để tránh ACP truncate.`,
+          provider, key, promptBytes, payloadBytes: Buffer.byteLength(payloadJson, 'utf8'),
+        });
+      }
       this.progress('connecting_provider', { message: `Đang kết nối Provider ${provider}…`, provider, key });
       this.progress('agent_running', {
         message: `Agent đang tổng hợp lãnh địa nội dung (${kind})…`,
@@ -248,7 +337,8 @@ class Industry {
         provider,
         kind: 'industry.skill_catalog.semantic',
         title: 'Industry · Skill Map ngành',
-        prompt: compiled.prompt,
+        prompt,
+        workspaceFiles,
       });
       this.saveCheckpoint({ conversationId: out.conversationId });
       this.progress('receiving_output', { message: 'Đang nhận output Skill Catalog…', conversationId: out.conversationId, key });
@@ -257,31 +347,37 @@ class Industry {
         this.progress('validating_schema', { message: 'Đang kiểm tra schema Skill Catalog…', conversationId: out.conversationId, key });
         catalog = parseIndustryResult(out.text);
       } catch (err) {
+        const diag = diagnoseSkillCatalogOutput(out.text, err);
         this.saveCheckpoint({
           lastConversationId: out.conversationId,
           pendingPersist: true,
           pendingPersistType: 'skill_catalog',
-          parseError: err.message,
+          parseError: diag.message,
+          parseErrorCode: diag.code,
           status: 'interrupted',
           phase: 'parse_error',
         });
         this.progress('error', {
-          message: 'Agent chưa trả Skill Catalog JSON hợp lệ (output đã lưu để recover).',
+          message: diag.message,
           conversationId: out.conversationId,
           key,
+          parseErrorCode: diag.code,
         });
-        throw tagged('unsupported', 'Agent chưa trả Skill Catalog JSON hợp lệ (output đã lưu để recover).', { conversationId: out.conversationId });
+        throw tagged('unsupported', diag.message, { conversationId: out.conversationId, parseErrorCode: diag.code });
       }
       if (!catalog || typeof catalog !== 'object' || !Array.isArray(catalog.nodes)) {
+        const diag = diagnoseSkillCatalogOutput(out.text, null);
         this.saveCheckpoint({
           lastConversationId: out.conversationId,
           pendingPersist: true,
           pendingPersistType: 'skill_catalog',
+          parseError: diag.message,
+          parseErrorCode: diag.code,
           status: 'interrupted',
           phase: 'parse_error',
         });
-        this.progress('error', { message: 'Skill Catalog thiếu nodes[] — không persist.', conversationId: out.conversationId, key });
-        throw tagged('unsupported', 'Skill Catalog thiếu nodes[] — không persist.', { conversationId: out.conversationId });
+        this.progress('error', { message: diag.message, conversationId: out.conversationId, key, parseErrorCode: diag.code });
+        throw tagged('unsupported', diag.message, { conversationId: out.conversationId, parseErrorCode: diag.code });
       }
       catalog.schema_version = catalog.schema_version || compiled.schema_version || 'skill_catalog.v1';
       catalog.synthesis_mode = 'semantic';
@@ -754,8 +850,11 @@ class Industry {
       revisionId: null,
     });
     try {
+      const lookingFor = (type === 'skill_catalog' || cp.pendingPersistType === 'skill_catalog')
+        ? 'Skill Map'
+        : 'Gen Core';
       this.progress('receiving_output', {
-        message: 'Đang tìm conversation Gen Core (siteId=0) — không gọi lại Provider…',
+        message: `Đang tìm conversation ${lookingFor} (siteId=0) — không gọi lại Provider…`,
         key: industryKey,
         name: industryName,
         branch: type,
@@ -763,7 +862,7 @@ class Industry {
       });
       const found = this.findRecoverConversation({ conversationId, provider: prov, dataLanguage });
       if (!found || !found.conv) {
-        throw tagged('unsupported', `Không tìm thấy conversation Gen Core (id=${conversationId || cp.lastConversationId || 'auto'}, langs tried).`);
+        throw tagged('unsupported', `Không tìm thấy conversation ${lookingFor} (id=${conversationId || cp.lastConversationId || 'auto'}, langs tried).`);
       }
       const convId = found.conversationId;
       const conv = found.conv;
@@ -775,18 +874,37 @@ class Industry {
         name: industryName,
         branch: type,
       });
-      const assistant = [...(conv.messages || [])].reverse().find((m) => m && m.role === 'assistant' && m.text);
-      if (!assistant) throw tagged('unsupported', 'Conversation chưa có assistant output.');
+      const assistant = [...(conv.messages || [])].reverse().find((m) => m && m.role === 'assistant');
+      if (!assistant) throw tagged('unsupported', 'Conversation chưa có assistant message.');
+      const assistantText = String(assistant.text || '');
+      if (!assistantText.trim()) {
+        const persistHint = (type === 'skill_catalog' || cp.pendingPersistType === 'skill_catalog')
+          ? diagnoseSkillCatalogOutput('').message
+          : 'Conversation assistant text rỗng — không recover được draft (cần Generate lại, không gọi Provider từ Recover).';
+        throw tagged('unsupported', persistHint, { conversationId: convId, parseErrorCode: 'empty_assistant_text' });
+      }
       let context;
       try {
-        context = parseIndustryResult(assistant.text);
+        context = parseIndustryResult(assistantText);
       } catch (err) {
+        const persistTypeEarly = type === 'skill_catalog' || cp.pendingPersistType === 'skill_catalog' ? 'skill_catalog' : type;
+        if (persistTypeEarly === 'skill_catalog') {
+          const diag = diagnoseSkillCatalogOutput(assistantText, err);
+          throw tagged('unsupported', `Recover parse thất bại: ${diag.message}`, {
+            conversationId: convId,
+            parseErrorCode: diag.code,
+          });
+        }
         throw tagged('unsupported', `Parse JSON thất bại: ${err.message}`, { conversationId: convId });
       }
       const persistType = type === 'skill_catalog' || cp.pendingPersistType === 'skill_catalog' ? 'skill_catalog' : type;
       if (persistType === 'skill_catalog') {
         if (!context || typeof context !== 'object' || !Array.isArray(context.nodes)) {
-          throw tagged('unsupported', 'Recover Skill Catalog thiếu nodes[].', { conversationId: convId });
+          const diag = diagnoseSkillCatalogOutput(assistantText, null);
+          throw tagged('unsupported', `Recover Skill Catalog: ${diag.message}`, {
+            conversationId: convId,
+            parseErrorCode: diag.code,
+          });
         }
         context.schema_version = context.schema_version || 'skill_catalog.v1';
         context.synthesis_mode = 'semantic';
@@ -809,10 +927,10 @@ class Industry {
           pendingPersist: false,
           catalogRevision: (saved && saved.draft && saved.draft.catalog_revision) || null,
         });
-        return { ...(saved || {}), recovered: true, conversationId: convId, output_chars: String(assistant.text).length };
+        return { ...(saved || {}), recovered: true, conversationId: convId, output_chars: assistantText.length };
       }
       this.progress('validating_schema', {
-        message: `Validate schema + persist draft (${Object.keys(context).length} top-level keys, ${String(assistant.text).length} chars)…`,
+        message: `Validate schema + persist draft (${Object.keys(context).length} top-level keys, ${assistantText.length} chars)…`,
         conversationId: convId,
         key: industryKey,
         branch: type,
@@ -833,7 +951,7 @@ class Industry {
         pendingPersist: false,
         revisionId: saved.revision_id,
       });
-      return { ...saved, recovered: true, conversationId: convId, output_chars: String(assistant.text).length };
+      return { ...saved, recovered: true, conversationId: convId, output_chars: assistantText.length };
     } catch (err) {
       this.progress('error', {
         message: err.message || String(err),
@@ -934,4 +1052,12 @@ class Industry {
   }
 }
 
-module.exports = { Industry, parseIndustryResult };
+module.exports = {
+  Industry,
+  parseIndustryResult,
+  diagnoseSkillCatalogOutput,
+  extractIndustryPayloadJson,
+  skillCatalogFileBackedPrompt,
+  SKILL_CATALOG_INPUT_FILE,
+  ACP_INLINE_PROMPT_SOFT_LIMIT,
+};

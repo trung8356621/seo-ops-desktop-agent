@@ -601,7 +601,7 @@ class SessionService {
    * own task conversation, started by an explicit Manager action. Same provider gate, workspace, cancellation and
    * history as chat; no intent routing, no Manager chat context, no paid fallback. Returns the provider's text.
    */
-  async runTask({ siteId, dataLanguage, provider, title, prompt, kind }) {
+  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null }) {
     // Global Industry tasks intentionally pass siteId null/0 — must not use Growth Agent readiness or per-site assert.
     const globalTask = siteId == null || siteId === 0;
     const taskSiteId = globalTask ? 0 : siteId;
@@ -616,9 +616,16 @@ class SessionService {
     if (text.trim() === '' || text.length > 400000) throw tagged('unsupported', 'Agent task rỗng hoặc quá lớn.');
     const p = this.provider(provider);
     if (p.kind === 'local' || !(await this.isProviderUsable(p))) throw tagged('unavailable', NO_PROVIDER_NOTE);
+    const cwd = this.workspaceDir(taskSiteId, dataLanguage, provider);
+    fs.mkdirSync(cwd, { recursive: true });
+    const writtenFiles = this.writeTaskWorkspaceFiles(cwd, workspaceFiles);
     const conv = this.conversations.create(this.seo.profileId, taskSiteId, dataLanguage, provider);
     conv.title = String(title || kind || 'Agent task').slice(0, 80);
-    conv.task = { kind: String(kind || 'task').slice(0, 60), global: globalTask };
+    conv.task = {
+      kind: String(kind || 'task').slice(0, 60),
+      global: globalTask,
+      workspaceFiles: writtenFiles.length ? writtenFiles : undefined,
+    };
     const turn = {
       convId: conv.id, siteId: taskSiteId, dataLanguage, provider,
       startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null, task: true, globalTask,
@@ -644,7 +651,29 @@ class SessionService {
     this.conversations.save(fresh);
     this.emit({ type: 'task.finished', conversationId: conv.id, kind: conv.task.kind, outcome, global: globalTask });
     if (outcome !== 'completed') throw tagged(error ? error.kind : 'cancelled', error ? error.message : 'Agent task đã bị hủy.', { conversationId: conv.id });
-    return { conversationId: conv.id, text: turn.text };
+    return { conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles };
+  }
+
+  /** Write relative task inputs into the ACP workspace (no absolute / traversal paths). */
+  writeTaskWorkspaceFiles(cwd, workspaceFiles) {
+    if (!Array.isArray(workspaceFiles) || !workspaceFiles.length) return [];
+    const root = path.resolve(cwd);
+    const written = [];
+    for (const file of workspaceFiles) {
+      const rel = String(file && file.path || '').replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!rel || rel.includes('..') || path.isAbsolute(rel)) {
+        throw tagged('unsupported', `workspace file path không hợp lệ: ${rel || '(empty)'}`);
+      }
+      const target = path.resolve(root, rel);
+      if (target !== root && !target.startsWith(root + path.sep)) {
+        throw tagged('unsupported', `workspace file path thoát thư mục: ${rel}`);
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const content = String(file && file.content != null ? file.content : '');
+      fs.writeFileSync(target, content, 'utf8');
+      written.push({ path: rel, bytes: Buffer.byteLength(content, 'utf8') });
+    }
+    return written;
   }
 
   /** Native runtime turn over ACP (provider must be usable: installed and past its security/policy gate). */

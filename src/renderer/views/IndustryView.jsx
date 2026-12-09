@@ -671,6 +671,52 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     }
   };
 
+  const recoverPersistCatalog = async () => {
+    const key = workspaceKey || workspace?.key || (runner && runner.key) || null;
+    if (!key) {
+      setActionError('Thiếu Industry key để Recover Persist.');
+      setErr('Thiếu Industry key — không Recover.');
+      return;
+    }
+    if (!provider && !(runner && runner.provider)) {
+      setActionError('Thiếu Provider id để đọc conversation Global Task.');
+      return;
+    }
+    if (runnerLive || actionLocked) {
+      setErr('Đang có Industry task — không Recover trùng.');
+      return;
+    }
+    setPhase('receiving_output');
+    setPhaseMsg('Đang Recover Persist Skill Catalog từ conversation (không gọi Provider)…');
+    try {
+      await runAction('recover-catalog', async () => {
+        const out = await unwrap(api.industry.recoverPersist({
+          conversationId: (runner && (runner.lastConversationId || runner.conversationId)) || null,
+          type: 'skill_catalog',
+          key,
+          name: displayName || (runner && runner.name) || key,
+          provider: provider || (runner && runner.provider),
+          dataLanguage: dataLanguage || 'all',
+        }));
+        await refreshWorkspace(key, { soft: true });
+        await softReloadMeta();
+        const run = await unwrap(api.industry.runner()).catch(() => null);
+        if (run) applyRunner(run);
+        return out;
+      });
+      setPhase('catalog_draft_ready');
+      setPhaseMsg('Recover OK — đã lưu bản nháp Skill Map (chưa Activate).');
+      setActionError(null);
+      setErr(null);
+    } catch (e) {
+      setPhase('parse_error');
+      setPhaseMsg(e.message || String(e));
+      setActionError(e.message || String(e));
+      const run = await unwrap(api.industry.runner()).catch(() => null);
+      if (run) applyRunner(run);
+    }
+  };
+
   const selectIndustryKey = async (key) => {
     if (!key || key === workspaceKey) return;
     setWorkspaceKey(key);
@@ -775,6 +821,8 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           onRefresh={() => load()}
           onGenerateSemanticCatalog={generateSemanticCatalog}
           onActivateCatalog={activateCatalog}
+          onRecoverPersist={recoverPersistCatalog}
+          runner={runner}
         />
       )}
     </div>

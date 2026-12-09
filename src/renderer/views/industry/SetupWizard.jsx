@@ -366,7 +366,8 @@ function DoneStep({
   busy, pendingAction, actionError, runnerLive, completeness, provider,
   phase, phaseMsg, activity, elapsed, onCancel,
   onConfirmSite, onConfirmIndustrySetup, onGo, onManage,
-  onGenerateSemanticCatalog, onActivateCatalog,
+  onGenerateSemanticCatalog, onActivateCatalog, onRecoverPersist,
+  runner = null,
   industries = [], workspaceKey = '', onSelectIndustry,
 }) {
   const step = WIZARD_STEPS[5];
@@ -459,6 +460,8 @@ function DoneStep({
       </div>
     );
   } else {
+    const pendingCatalogPersist = !!(runner?.pendingPersist && (runner?.pendingPersistType === 'skill_catalog' || phase === 'parse_error'));
+    const parseDetail = runner?.parseError || (phase === 'parse_error' ? phaseMsg : null);
     catalogCta = (
       <div className="stack small">
         <div className="banner warn small">
@@ -466,18 +469,48 @@ function DoneStep({
             ? 'Đã có khung dữ liệu tạm — cần Agent tổng hợp ngữ nghĩa trước khi xác nhận.'
             : 'Skill Map ngành giúp Agent định hướng nội dung và đánh giá website. Generate một lần cho cả ngành — không cần xác nhận website trước.'}
         </div>
-        <button
-          className="primary"
-          disabled={!canGenerate}
-          onClick={onGenerateSemanticCatalog}
-        >
-          {buttonBusyLabel(
-            pendingAction,
-            'semantic-catalog',
-            draftScaffold ? 'Tổng hợp Skill Map ngành' : 'Generate Skill Map ngành',
-            'Đang tổng hợp…',
-          )}
-        </button>
+        {pendingCatalogPersist && (
+          <div className="banner error small" data-wiz-catalog-parse="1">
+            <div><b>Skill Map chưa persist</b> — {parseDetail || 'Agent chưa trả Skill Catalog JSON hợp lệ (output đã lưu để recover).'}</div>
+            {runner?.parseErrorCode && <div className="muted small">Mã: {runner.parseErrorCode}</div>}
+            {runner?.lastConversationId && (
+              <div className="muted small">Conversation: {String(runner.lastConversationId).slice(0, 8)}…</div>
+            )}
+            <div className="row wrap gap" style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                disabled={busy || runnerLive || !onRecoverPersist}
+                onClick={onRecoverPersist}
+                data-act="recover-skill-catalog"
+              >
+                {buttonBusyLabel(pendingAction, 'recover-catalog', 'Recover Persist', 'Đang recover…')}
+              </button>
+              <button
+                className="primary"
+                type="button"
+                disabled={!canGenerate}
+                onClick={onGenerateSemanticCatalog}
+              >
+                {buttonBusyLabel(pendingAction, 'semantic-catalog', 'Generate lại', 'Đang tổng hợp…')}
+              </button>
+            </div>
+            <div className="muted small">Recover chỉ đọc conversation đã lưu — không gọi lại Provider. Nếu assistant text rỗng thì bắt buộc Generate lại.</div>
+          </div>
+        )}
+        {!pendingCatalogPersist && (
+          <button
+            className="primary"
+            disabled={!canGenerate}
+            onClick={onGenerateSemanticCatalog}
+          >
+            {buttonBusyLabel(
+              pendingAction,
+              'semantic-catalog',
+              draftScaffold ? 'Tổng hợp Skill Map ngành' : 'Generate Skill Map ngành',
+              'Đang tổng hợp…',
+            )}
+          </button>
+        )}
         {generateBlockers.map((r) => (
           <div key={r} className="muted small">Không Generate được: {r}</div>
         ))}
@@ -632,7 +665,8 @@ export function SetupWizard({
   industries = [], workspaceKey = '', onSelectIndustry,
   onAutoGroup, onConfirmProposal, onGenerate, onActivateNext, onRegenerate,
   onCancel, onConfirmSite, onConfirmIndustrySetup, onGo, onCopyFeedback, onRefresh,
-  onGenerateSemanticCatalog, onActivateCatalog,
+  onGenerateSemanticCatalog, onActivateCatalog, onRecoverPersist,
+  runner = null,
 }) {
   const progressId = workspace?.branches?.match?.active_id ? 'done'
     : workspace?.branches?.breakout?.active_id ? 'match'
@@ -745,6 +779,8 @@ export function SetupWizard({
           onManage={() => setModeManage(true)}
           onGenerateSemanticCatalog={onGenerateSemanticCatalog}
           onActivateCatalog={onActivateCatalog}
+          onRecoverPersist={onRecoverPersist}
+          runner={runner}
           industries={industries}
           workspaceKey={workspaceKey}
           onSelectIndustry={onSelectIndustry}

@@ -461,3 +461,127 @@ test('generateSemanticCatalog: siteId null, phases emit, compile+runTask+save �
     /Thiếu industry key/i,
   );
 });
+
+test('diagnoseSkillCatalogOutput: real empty assistant from Skill Map failure', () => {
+  const {
+    diagnoseSkillCatalogOutput,
+    parseIndustryResult,
+  } = require('../src/main/adapters/seo-ops/industry');
+  const emptyPath = path.join(__dirname, 'fixtures', 'skill-map-fail', 'assistant-empty.txt');
+  const raw = fs.readFileSync(emptyPath, 'utf8');
+  assert.equal(raw, '');
+  const diag = diagnoseSkillCatalogOutput(raw);
+  assert.equal(diag.code, 'empty_assistant_text');
+  assert.match(diag.message, /assistant text rỗng/i);
+  assert.throws(() => parseIndustryResult(raw));
+  const trunc = diagnoseSkillCatalogOutput('partial…\n<truncated 115574 bytes>\n');
+  assert.equal(trunc.code, 'prompt_truncated');
+});
+
+test('recoverPersist skill_catalog refuses empty assistant (real failure output) — no Provider', async () => {
+  const storeData = new Map();
+  const empty = fs.readFileSync(path.join(__dirname, 'fixtures', 'skill-map-fail', 'assistant-empty.txt'), 'utf8');
+  const industry = new Industry({
+    call: async () => { throw new Error('skill-catalog-save must not run on empty recover'); },
+    runTask: async () => { throw new Error('Provider must not run'); },
+    emit: () => {},
+    store: () => ({ load: (k) => storeData.get(k) || null, save: (k, v) => storeData.set(k, v) }),
+    getConversation: () => ({
+      id: '6d47ada8-6e69-4985-8a79-b0031ff772a2',
+      title: 'Industry · Skill Map ngành',
+      messages: [
+        { role: 'user', text: 'task: industry.skill_catalog.semantic…' },
+        { role: 'assistant', text: empty, outcome: 'completed', metrics: { toolCalls: 2 } },
+      ],
+    }),
+  });
+  industry.saveCheckpoint({
+    key: 'b2b-bag-backpack-manufacturing',
+    name: 'Bags',
+    provider: 'google-antigravity',
+    pendingPersist: true,
+    pendingPersistType: 'skill_catalog',
+    lastConversationId: '6d47ada8-6e69-4985-8a79-b0031ff772a2',
+    phase: 'parse_error',
+    parseErrorCode: 'empty_assistant_text',
+  });
+  await assert.rejects(
+    () => industry.recoverPersistFromConversation({
+      provider: 'google-antigravity',
+      type: 'skill_catalog',
+      conversationId: '6d47ada8-6e69-4985-8a79-b0031ff772a2',
+    }),
+    (err) => err && err.parseErrorCode === 'empty_assistant_text' && /rỗng/i.test(String(err.message)),
+  );
+});
+
+test('generateSemanticCatalog Native file-backs large industry_payload (no ACP truncate)', async () => {
+  const storeData = new Map();
+  let runTaskArgs = null;
+  const fatPayload = {
+    industry_context_key: 'bags',
+    industry_name: 'Bags',
+    language: 'vi',
+    source_revisions: { core: 1, discovery: 2, breakout: 3, match: 4 },
+    core: { pad: 'x'.repeat(80000) },
+    discovery: { pad: 'y'.repeat(40000) },
+    breakout: { pad: 'z'.repeat(40000) },
+    match: { pad: 'm'.repeat(40000) },
+    deterministic_scaffold: null,
+    existing_catalog: null,
+    manager_notes: null,
+  };
+  const fatJson = JSON.stringify(fatPayload);
+  const compiledPrompt = [
+    'task: industry.skill_catalog.semantic',
+    'industry: Bags (bags)',
+    'rules:',
+    '- Output ONE JSON object',
+    '',
+    'industry_payload_json:',
+    '```json',
+    fatJson,
+    '```',
+    '',
+    'Return JSON now.',
+  ].join('\n');
+  assert.ok(Buffer.byteLength(compiledPrompt, 'utf8') > 120000);
+  const industry = new Industry({
+    call: async (wf, action, method, data) => {
+      if (action === 'skill-catalog-compile-prompt') {
+        return {
+          prompt: compiledPrompt,
+          schema_version: 'skill_catalog.v1',
+          synthesis_mode: 'semantic',
+          industry_name: 'Bags',
+          source_revisions: fatPayload.source_revisions,
+        };
+      }
+      if (action === 'skill-catalog-save') {
+        assert.equal(data.catalog.synthesis_mode, 'semantic');
+        return { draft: { catalog_revision: 9, status: 'draft', synthesis_mode: 'semantic', nodes: data.catalog.nodes } };
+      }
+      throw new Error(action);
+    },
+    runTask: async (req) => {
+      runTaskArgs = req;
+      return {
+        conversationId: 'c-file',
+        text: '{"schema_version":"skill_catalog.v1","synthesis_mode":"semantic","nodes":[{"id":"n1","name":"N","description":"","topics":[],"provenance":{"sources":["core"],"classification":["core"]}}]}',
+      };
+    },
+    emit: () => {},
+    store: () => ({ load: (k) => storeData.get(k) || null, save: (k, v) => storeData.set(k, v) }),
+  });
+
+  const out = await industry.generateSemanticCatalog({
+    key: 'bags', provider: 'mock-acp', providerKind: 'acp', dataLanguage: 'all',
+  });
+  assert.equal(out.draft.catalog_revision, 9);
+  assert.ok(runTaskArgs.workspaceFiles);
+  assert.equal(runTaskArgs.workspaceFiles[0].path, 'industry-skill-catalog-input.json');
+  assert.ok(runTaskArgs.workspaceFiles[0].content.includes('"industry_context_key":"bags"'));
+  assert.match(runTaskArgs.prompt, /industry_payload_file/);
+  assert.ok(!runTaskArgs.prompt.includes('industry_payload_json:'));
+  assert.ok(Buffer.byteLength(runTaskArgs.prompt, 'utf8') < 120000);
+});
