@@ -55,18 +55,20 @@ function topicCell(i) {
 
 function countBag(block) {
   if (!block || typeof block !== 'object') return { total: null, returned: 0, truncated: false, items: [], availability: 'unknown', source: null, note: null };
-  const items = Array.isArray(block.items) ? block.items : (Array.isArray(block) ? block : []);
+  const all = Array.isArray(block.items) ? block.items : (Array.isArray(block) ? block : []);
+  const preview = Array.isArray(block.preview) ? block.preview : all.slice(0, block.preview_limit || 20);
   const total = n(block.total);
-  const returned = n(block.returned) ?? items.length;
+  const returned = n(block.returned) ?? all.length;
   return {
-    total: total != null ? total : items.length,
+    total: total != null ? total : all.length,
     returned,
-    truncated: !!(block.truncated || (total != null && total > returned)),
-    items,
-    availability: block.availability || (total > 0 || items.length ? 'available' : 'empty'),
+    truncated: !!(block.truncated || (total != null && total > preview.length)),
+    items: preview,
+    availability: block.availability || (total > 0 || all.length ? 'available' : 'empty'),
     source: block.source || null,
     note: block.note || null,
-    tree: block.product_cat_tree || null,
+    tree: block.tree || block.product_cat_tree || null,
+    applicable: block.applicable,
   };
 }
 
@@ -138,8 +140,11 @@ function WebsiteOverview({ overview, status, runner, loading }) {
         <Stat label="Pha hiện tại" value={phase || (status && STATE[status.state] ? STATE[status.state][0] : '—')} />
       </div>
       <div className="small"><b>Định hướng khảo sát:</b> {orientation}</div>
-      <PreviewList title="Important Pages" block={sc.important_pages} renderItem={(p) => `${p.title || p.keyword || '—'}${p.page_type ? ` · ${p.page_type}` : ''}${p.url ? ` · ${p.url}` : ''}`} />
+      <PreviewList title="Important Pages (root)" block={sc.important_pages} renderItem={(p) => `${p.title || p.keyword || '—'}${p.page_type ? ` · ${p.page_type}` : ''}${p.url ? ` · ${p.url}` : ''}`} />
+      <PreviewList title="Verified product_cat (mọi cấp)" block={sc.verified_product_cats} renderItem={(p) => `${p.name || '—'} · parent ${p.parent_term_id ?? '—'} · depth ${p.depth ?? '—'}${p.focus_keyword && p.focus_keyword.phrase ? ` · FK ${p.focus_keyword.phrase}` : ''}`} />
       <PreviewList title="Domain Link List" block={sc.domain_link_list} renderItem={(p) => `${p.keyword || '—'}${p.link ? ` → ${p.link}` : ''}`} />
+      <PreviewList title="Topics" block={sc.topics} renderItem={(p) => `${p.name || '—'} (${p.keyword_count ?? 0} KW)`} />
+      <div className="muted small">UI chỉ xem trước; Agent nhận đủ domain_link_list / verified_product_cats / topics (không cắt 20 mục).</div>
     </div>
   );
 }

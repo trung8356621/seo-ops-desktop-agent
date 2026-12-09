@@ -193,24 +193,30 @@ class Foundation {
   }
 
   /** Flatten nested FoundationSiteContextService payload for prompts/UI. */
+  normalizeListBlock(block, fallbackItems = []) {
+    if (Array.isArray(block)) {
+      return { total: block.length, returned: block.length, truncated: false, preview: block.slice(0, 20), items: block, availability: block.length ? 'available' : 'empty' };
+    }
+    if (!block || typeof block !== 'object') {
+      const items = Array.isArray(fallbackItems) ? fallbackItems : [];
+      return { total: items.length, returned: items.length, truncated: false, preview: items.slice(0, 20), items, availability: items.length ? 'available' : 'empty' };
+    }
+    const items = Array.isArray(block.items) ? block.items : [];
+    const preview = Array.isArray(block.preview) ? block.preview : items.slice(0, block.preview_limit || 20);
+    return {
+      ...block,
+      items,
+      preview,
+      total: block.total != null ? block.total : items.length,
+      returned: block.returned != null ? block.returned : items.length,
+      truncated: !!(block.truncated || ((block.total || items.length) > preview.length)),
+    };
+  }
+
   normalizeSiteContext(raw) {
     if (!raw || typeof raw !== 'object') return null;
     const id = raw.identity && typeof raw.identity === 'object' ? raw.identity : {};
     const wc = raw.writing_context && typeof raw.writing_context === 'object' ? raw.writing_context : {};
-    const important = raw.important_pages;
-    const importantItems = Array.isArray(important) ? important : (important && Array.isArray(important.items) ? important.items : []);
-    const links = raw.domain_link_list;
-    const linkItems = Array.isArray(links) ? links : (links && Array.isArray(links.items) ? links.items : []);
-    const importantBlock = Array.isArray(important)
-      ? { total: importantItems.length, returned: importantItems.length, truncated: false, items: importantItems, availability: importantItems.length ? 'available' : 'empty' }
-      : (important && typeof important === 'object'
-        ? { ...important, items: importantItems, total: important.total != null ? important.total : importantItems.length, returned: important.returned != null ? important.returned : importantItems.length }
-        : { total: 0, returned: 0, items: [], availability: 'empty' });
-    const linkBlock = Array.isArray(links)
-      ? { total: linkItems.length, returned: linkItems.length, truncated: false, items: linkItems, availability: linkItems.length ? 'available' : 'empty' }
-      : (links && typeof links === 'object'
-        ? { ...links, items: linkItems, total: links.total != null ? links.total : linkItems.length, returned: links.returned != null ? links.returned : linkItems.length }
-        : { total: 0, returned: 0, items: [], availability: 'empty' });
     return {
       ...raw,
       methodology_version: raw.methodology_version || null,
@@ -221,8 +227,11 @@ class Foundation {
       industry: raw.industry || id.industry_context_key || id.website_type_label || null,
       products_services: raw.products_services || null,
       primary_language: raw.primary_language || id.primary_language || null,
-      important_pages: importantBlock,
-      domain_link_list: linkBlock,
+      important_pages: this.normalizeListBlock(raw.important_pages),
+      domain_link_list: this.normalizeListBlock(raw.domain_link_list),
+      verified_product_cats: this.normalizeListBlock(raw.verified_product_cats),
+      topics: this.normalizeListBlock(raw.topics),
+      seo_structure: raw.seo_structure || null,
       discovery_strategy: raw.discovery_strategy || id.discovery_strategy || null,
       content_distribution: raw.content_distribution || null,
     };
@@ -254,7 +263,12 @@ class Foundation {
     const strat = await this.strategy(siteId);
     const s = strat.draft || strat.active;
     const directions = s ? s.body.directions.filter((d) => d.status === 'active').map((d) => ({ id: d.id, name: d.name, goal: d.goal })) : [];
-    const topics = (overview.topics || []).map((t) => ({ ref: t.ref, name: t.name }));
+    const topicsFromCtx = siteContext && siteContext.topics && Array.isArray(siteContext.topics.items)
+      ? siteContext.topics.items.map((t) => ({ ref: t.ref, name: t.name, keyword_count: t.keyword_count }))
+      : null;
+    const topics = topicsFromCtx && topicsFromCtx.length
+      ? topicsFromCtx
+      : (overview.topics || []).map((t) => ({ ref: t.ref, name: t.name, keyword_count: t.keywords }));
     // 2) Survey every keyword in batches.
     this.saveCheckpoint(siteId, { phase: 'survey', inventoryTotal: status.coverage ? status.coverage.inventory_total : overview.inventory_total });
     let batches = (this.checkpoint(siteId) || {}).batches || 0;
@@ -296,13 +310,25 @@ class Foundation {
     throw lastErr;
   }
 
-  siteContextForClassify(siteContext) {
+  /** Full SEO structure for Agent (no preview truncation). Compact fields only. */
+  siteContextForAgent(siteContext) {
     const sc = this.normalizeSiteContext(siteContext);
     if (!sc) return null;
-    const pickBlock = (block, n) => {
-      if (!block || typeof block !== 'object') return { total: 0, returned: 0, items: [] };
-      const items = Array.isArray(block.items) ? block.items.slice(0, n) : [];
-      return { total: block.total != null ? block.total : items.length, returned: items.length, truncated: (block.total || 0) > items.length, source: block.source || null, items };
+    const full = (block) => {
+      if (!block || typeof block !== 'object') return { total: 0, items: [] };
+      const items = Array.isArray(block.items) ? block.items : [];
+      return {
+        total: block.total != null ? block.total : items.length,
+        returned: items.length,
+        truncated: false,
+        source: block.source || null,
+        availability: block.availability || null,
+        applicable: block.applicable,
+        tree: block.tree || null,
+        link_policy_source: block.link_policy_source || null,
+        note: block.note || null,
+        items,
+      };
     };
     return {
       website_type: sc.website_type,
@@ -313,10 +339,17 @@ class Foundation {
       products_services: sc.products_services,
       primary_language: sc.primary_language,
       discovery_strategy: sc.discovery_strategy,
-      important_pages: pickBlock(sc.important_pages, 12),
-      domain_link_list: pickBlock(sc.domain_link_list, 12),
+      seo_structure: sc.seo_structure || null,
+      important_pages: full(sc.important_pages),
+      domain_link_list: full(sc.domain_link_list),
+      verified_product_cats: full(sc.verified_product_cats),
+      topics: full(sc.topics),
       content_distribution: sc.content_distribution || null,
     };
+  }
+
+  siteContextForClassify(siteContext) {
+    return this.siteContextForAgent(siteContext);
   }
 
   mapKeywordForClassify(k) {
@@ -330,7 +363,7 @@ class Foundation {
   }
 
   async classify({ siteId, dataLanguage, provider, items, directions, topics, strategy, siteContext, overview, batchNo }) {
-    const sc = this.siteContextForClassify(siteContext || (overview && overview.site_context));
+    const sc = this.siteContextForAgent(siteContext || (overview && overview.site_context));
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
@@ -341,15 +374,16 @@ class Foundation {
       topics,
       quality_codes: QUALITY_CODES,
       keywords: items.map((k) => this.mapKeywordForClassify(k)),
-      output_template: '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1 (only when the keyword should move/join an EXISTING topic from `topics`)","new_topic":"(name, only if no existing topic fits AND not duplicating important page / existing topic names)","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support|peripheral|off_strategy","confidence":0.0}]}',
+      output_template: '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1 (only when the keyword should move/join an EXISTING topic from `topics`)","new_topic":"(name, only if no existing topic fits AND not duplicating important page / existing topic / product_cat names)","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support|peripheral|off_strategy","confidence":0.0}]}',
     };
     const rules = [
       'Return exactly one item per keyword ref in `keywords`; never add, drop or swap refs. Judge EACH keyword on its own phrase and data; never generalise from a few samples to the rest of the batch.',
       'When `site_context` is present, it wins over inferring industry or business from topic names alone. Do not judge industry from anchor density or anchor-only keywords.',
-      'Keywords tied to important_pages, product category pages, or focus_targets are usually core or support — not peripheral merely because the topic label is missing.',
+      'important_pages are root landing pages only — NOT the full SEO structure. Use verified_product_cats (all levels) + domain_link_list.items (full) + topics for structure.',
+      'Keywords tied to important_pages, verified_product_cats, domain_link_list, or focus_targets are usually core or support — not peripheral merely because a Topic label is missing.',
+      'Do not propose new_topic names that duplicate important_pages, verified_product_cats names, domain_link_list keywords, or existing topics.',
       'decision "quarantine" only for keywords that cannot be a growth target: junk/malformed text, CTA or generic anchors, sentences, encoding errors, or clearly outside the business (off_strategy). When in doubt, keep.',
       'A keyword whose current topic is right keeps it: leave topic_ref empty. Use topic_ref only with a ref from `topics`; never invent topic refs.',
-      'new_topic only when no existing topic fits AND the name does not duplicate an important page title or an existing topic name.',
       'quality_tags only from the codes in `quality_codes`; keep the codes the system already detected when they are right.',
       'semantic_tags: 1–4 short intent/attribute labels (propose freely). Always leave directions as an empty array — do not assign growth directions per keyword.',
       'reason: one short sentence in Vietnamese naming the evidence (phrase, topic, focus article, role). confidence 0..1.',
@@ -379,20 +413,31 @@ class Foundation {
   /** Master Strategy draft after survey + synthesis (saved as draft; never activated without the Manager). */
   async draftStrategy({ siteId, dataLanguage, provider, overview, siteContext = null, synthesis = null, note = '' }) {
     const sc = this.normalizeSiteContext(siteContext || (overview && overview.site_context) || null);
+    const agentCtx = this.siteContextForAgent(sc);
+    const topicsFull = (agentCtx && agentCtx.topics && agentCtx.topics.items) || (overview.topics || []);
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
-      site_context: this.siteContextForClassify(sc),
+      site_context: agentCtx,
       synthesis: synthesis || null,
-      overview: { inventory_total: overview.inventory_total, keywords_in_topic: overview.keywords_in_topic, topics_total: overview.topics_total, topics: (overview.topics || []).slice(0, 150), quality: overview.quality, quarantine: overview.quarantine, role_breakdown: overview.role_breakdown || (overview.inventory_roles || null) },
+      overview: {
+        inventory_total: overview.inventory_total,
+        keywords_in_topic: overview.keywords_in_topic,
+        topics_total: overview.topics_total || topicsFull.length,
+        topics: topicsFull,
+        quality: overview.quality,
+        quarantine: overview.quarantine,
+        role_breakdown: overview.role_breakdown || overview.inventory_roles || null,
+      },
       manager_note: note || null,
       output_template: '{"audiences":"","goals":"","focus":"","content_scope":"","restrictions":"","core_topics":[""],"support_topics":[""],"directions":[{"name":"","goal":"","audience":"","content_scope":"","limits":"","keywords_hint":[""],"focus":""}],"foundation_summary":""}',
     };
     const rules = [
       'Official Site Configuration in `site_context` is SSOT for company, industry and products. Do NOT regenerate or rewrite those fields; leave them out of the JSON output.',
-      'Author only strategy fields: audiences, goals, focus, content_scope, restrictions, core_topics, support_topics, directions, foundation_summary — from survey evidence (`synthesis`) and overview. Unknown facts stay empty; never invent products, prices or volumes.',
+      'important_pages are roots only. Ground strategy in full domain_link_list, verified_product_cats hierarchy, and topics — do not treat the site as empty SEO just because Topic coverage is incomplete.',
+      'Author only strategy fields: audiences, goals, focus, content_scope, restrictions, core_topics, support_topics, directions, foundation_summary — from survey evidence (`synthesis`) and site_context. Unknown facts stay empty; never invent products, prices or volumes.',
       'Propose as many growth Directions as the evidence supports (no fixed number); each Direction is a distinct growth line, not a topic copy.',
-      'core_topics / support_topics prefer topic names from overview.topics that survey evidence supports. Write in Vietnamese.',
+      'core_topics / support_topics prefer existing topic names and major product_cat / Domain Link themes that survey evidence supports. Write in Vietnamese.',
     ];
     const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.strategy', title: 'Master Strategy · bản nháp sau khảo sát', prompt: taskPrompt('foundation.strategy', payload, rules) }));
     const p = parseTaskResult(out.text);

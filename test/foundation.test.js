@@ -188,9 +188,17 @@ test('RC2: nested site_context flattens; official profile wins over Agent strate
   const profile = f.officialProfileFromContext(flat);
   assert.match(profile.business_profile, /Hợp Phát/);
   assert.equal(profile.industry, 'textile');
-  const classifyCtx = f.siteContextForClassify(flat);
-  assert.equal(classifyCtx.important_pages.total, 8);
-  assert.ok(classifyCtx.important_pages.items.length <= 12);
+  const withFull = f.normalizeSiteContext({
+    ...flat,
+    domain_link_list: { total: 73, items: Array.from({ length: 73 }, (_, i) => ({ keyword: `k${i}`, link: `https://x.test/${i}` })), preview: [{ keyword: 'k0' }] },
+    verified_product_cats: { total: 17, applicable: true, items: Array.from({ length: 17 }, (_, i) => ({ term_id: i + 1, parent_term_id: i ? 1 : 0, name: `c${i}` })) },
+    topics: { total: 4, items: [{ ref: 'topic:1', name: 'Balo', keyword_count: 9 }] },
+  });
+  const agentCtx = f.siteContextForAgent(withFull);
+  assert.equal(agentCtx.domain_link_list.items.length, 73, 'Agent gets full Domain Link List');
+  assert.equal(agentCtx.verified_product_cats.items.length, 17, 'Agent gets full product_cat hierarchy');
+  assert.equal(agentCtx.topics.items.length, 1);
+  assert.equal(agentCtx.important_pages.total, 8);
 });
 
 test('WP1: pause stops after the current batch; restart recovery marks interrupted; resume continues from the ledger', async () => {
