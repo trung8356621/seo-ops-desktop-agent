@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
+import { RadarChart } from './industry/charts/RadarChart';
 
 /**
  * Master Strategy lifecycle UI (RC2 UX):
@@ -84,6 +85,8 @@ function Field({ label, value }) {
 
 function StrategyPreview({ body, title }) {
   if (!body) return null;
+  const scopeIds = body.skill_node_ids || [];
+  const reasons = body.skill_node_reasons || [];
   return (
     <div className="card stack" data-ms="preview">
       {title && <b>{title}</b>}
@@ -92,6 +95,54 @@ function StrategyPreview({ body, title }) {
       <Field label="Topic cốt lõi" value={body.core_topics} />
       <Field label="Topic hỗ trợ" value={body.support_topics} />
       <Field label="Directions" value={(body.directions || []).map((d) => `${d.name}${d.status === 'paused' ? ' (tạm dừng)' : ''}`)} />
+      {scopeIds.length > 0 && (
+        <div className="small"><b>Skill Nodes (phạm vi):</b> {scopeIds.join(', ')}</div>
+      )}
+      {reasons.slice(0, 8).map((r) => (
+        <div key={r.node_id} className="muted small">{r.node_id}: {r.reason}</div>
+      ))}
+      {(body.directions || []).some((d) => (d.skill_node_ids || []).length) && (
+        <div className="stack small">
+          {(body.directions || []).filter((d) => (d.skill_node_ids || []).length).map((d) => (
+            <div key={d.id || d.name} className="muted">{d.name}: {(d.skill_node_ids || []).join(', ')}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StrategyScopeRadar({ body, metrics }) {
+  const scopeIds = [
+    ...(body?.skill_node_ids || []),
+    ...((body?.directions || []).flatMap((d) => d.skill_node_ids || [])),
+  ];
+  const scope = new Set(scopeIds);
+  const nodeCov = (metrics && metrics.node_coverage && metrics.node_coverage.nodes) || [];
+  let axes = [];
+  if (nodeCov.length >= 3) {
+    axes = nodeCov.filter((n) => n.applicable !== false).slice(0, 12).map((n) => ({
+      id: n.node_id,
+      label: n.name || n.node_id,
+      value: n.coverage == null ? null : Number(n.coverage),
+      scopeValue: scope.size === 0 || scope.has(n.node_id) ? 1 : null,
+      note: n.status === 'unavailable' ? 'Chưa đủ idea units' : (n.status || ''),
+    }));
+  } else if (scopeIds.length >= 3) {
+    axes = [...scope].slice(0, 12).map((id) => ({
+      id,
+      label: id,
+      value: null,
+      scopeValue: 1,
+      note: 'Phạm vi chiến lược — Coverage sau Step 2',
+    }));
+  }
+  if (axes.length < 3) return null;
+  return (
+    <div className="card stack small" data-ms="skill-radar">
+      <b>SEO Skill Map</b>
+      <div className="muted small">Trước khảo sát chỉ hiện phạm vi — không bịa Coverage 0%.</div>
+      <RadarChart axes={axes} />
     </div>
   );
 }
@@ -122,6 +173,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
   const [siteContext, setSiteContext] = useState(null);
   const [fndStatus, setFndStatus] = useState(null);
   const [runner, setRunner] = useState(null);
+  const [skillMetrics, setSkillMetrics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('lifecycle');
   const [msg, setMsg] = useState(null);
@@ -132,24 +184,26 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
   const load = useCallback(async () => {
     const gen = ++loadGen.current;
     setLoading(true); setMsg(null);
-    const [d, ov, st, rn] = await Promise.all([
+    const [d, ov, st, rn, mx] = await Promise.all([
       unwrap(api.foundation.strategy(siteId)),
       unwrap(api.foundation.overview(siteId)).catch(() => null),
       unwrap(api.foundation.status(siteId)).catch(() => null),
       unwrap(api.foundation.runner(siteId)).catch(() => null),
+      unwrap(api.foundation.metrics(siteId)).catch(() => null),
     ]);
     if (gen !== loadGen.current) return d;
     setData(d);
     setSiteContext(normalizeSiteContext((ov && ov.site_context) || (d && d.site_context) || null));
     setFndStatus(st);
     setRunner(rn);
+    setSkillMetrics(mx);
     setLoading(false);
     return d;
   }, [siteId]);
 
   useEffect(() => {
     loadGen.current += 1;
-    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setTab('lifecycle'); setEditDraft(false);
+    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false);
     load().catch((e) => { setMsg(e.message); setLoading(false); });
   }, [siteId, load]);
 
@@ -227,6 +281,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
               {!editDraft && (
                 <>
                   <StrategyPreview body={draft.body} title="Xem trước bản nháp" />
+                  <StrategyScopeRadar body={draft.body} metrics={skillMetrics} />
                   <div className="row">
                     <button className="primary" disabled={busy} onClick={() => setEditDraft(true)} data-act="open-draft-editor">Chỉnh sửa & duyệt</button>
                     <button disabled={busy || !(draft.body.directions || []).some((d) => d.name && d.status !== 'paused')} onClick={() => act(() => unwrap(api.foundation.strategyActivate(siteId, draft.version)), `Đã kích hoạt v${draft.version}.`)} data-act="activate-from-preview">Duyệt nhanh (không sửa)</button>
@@ -239,6 +294,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
           {lifecycle === 'active' && active && (
             <div className="stack">
               <div className="banner small ok">Đang hiệu lực · revision v{active.version}</div>
+              <StrategyScopeRadar body={active.body} metrics={skillMetrics} />
               <ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
             </div>
           )}
@@ -246,7 +302,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, siteLabel }
       )}
 
       {tab === 'active' && !loading && (active
-        ? <ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
+        ? <div className="stack"><StrategyScopeRadar body={active.body} metrics={skillMetrics} /><ActiveStrategy s={active} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!draft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
         : <div className="card">Chưa có revision hiệu lực. {draft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Hoàn tất Keyword Foundation để Agent soạn bản nháp.'}</div>)}
 
       {tab === 'draft' && !loading && (
@@ -288,7 +344,7 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
           <tbody>{b.directions.map((d) => (
             <React.Fragment key={d.id}>
               <tr data-direction={d.id}>
-                <td><b>{d.name}</b>{d.keywords_hint && d.keywords_hint.length ? <div className="muted small">{d.keywords_hint.slice(0, 6).join(', ')}</div> : null}</td>
+                <td><b>{d.name}</b>{d.keywords_hint && d.keywords_hint.length ? <div className="muted small">{d.keywords_hint.slice(0, 6).join(', ')}</div> : null}{(d.skill_node_ids || []).length ? <div className="muted small">Nodes: {d.skill_node_ids.join(', ')}</div> : null}</td>
                 <td className="small">{d.goal}</td>
                 <td className="small">{ORIGIN[d.origin] || d.origin}</td>
                 <td><span className={`pill ${d.status === 'active' ? 'pill-ok' : 'pill-unavailable'}`}>{d.status === 'active' ? 'Hoạt động' : 'Tạm dừng'}</span></td>
@@ -401,6 +457,8 @@ function DraftEditor({ base, isDraft, hydrated, siteId, siteContext, dataLanguag
     ...Object.fromEntries(TEXT.map(([k]) => [k, form[k]])),
     core_topics: toList(form.core_topics), support_topics: toList(form.support_topics),
     directions: form.directions.filter((d) => d.name.trim()),
+    skill_node_ids: (base && base.body && base.body.skill_node_ids) || [],
+    skill_node_reasons: (base && base.body && base.body.skill_node_reasons) || [],
   });
   const setDir = (i, patch) => setForm((f) => ({ ...f, directions: f.directions.map((d, j) => (j === i ? { ...d, ...patch } : d)) }));
   const officialOk = !!(officialBodyFromContext(siteContext, base ? base.body : {}).business_profile || '').trim();

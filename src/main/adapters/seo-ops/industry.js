@@ -701,7 +701,35 @@ class Industry {
       try {
         context = parseIndustryResult(assistant.text);
       } catch (err) {
-        throw tagged('unsupported', `Parse Core JSON thất bại: ${err.message}`, { conversationId: convId });
+        throw tagged('unsupported', `Parse JSON thất bại: ${err.message}`, { conversationId: convId });
+      }
+      const persistType = type === 'skill_catalog' || cp.pendingPersistType === 'skill_catalog' ? 'skill_catalog' : type;
+      if (persistType === 'skill_catalog') {
+        if (!context || typeof context !== 'object' || !Array.isArray(context.nodes)) {
+          throw tagged('unsupported', 'Recover Skill Catalog thiếu nodes[].', { conversationId: convId });
+        }
+        context.schema_version = context.schema_version || 'skill_catalog.v1';
+        context.synthesis_mode = 'semantic';
+        this.progress('persisting', { message: 'Đang persist Skill Catalog semantic draft…', conversationId: convId, key: industryKey });
+        const saved = await this.skillCatalogSave({
+          key: industryKey,
+          catalog: context,
+          provenance: {
+            generator: 'native_semantic',
+            synthesis_mode: 'semantic',
+            conversationId: convId,
+            recovered: true,
+          },
+        });
+        this.progress('branch_done', {
+          message: `Recover OK — Skill Catalog draft #${(saved && saved.draft && saved.draft.catalog_revision) || '?'} (chưa Activate).`,
+          conversationId: convId,
+          key: industryKey,
+          status: 'idle',
+          pendingPersist: false,
+          catalogRevision: (saved && saved.draft && saved.draft.catalog_revision) || null,
+        });
+        return { ...(saved || {}), recovered: true, conversationId: convId, output_chars: String(assistant.text).length };
       }
       this.progress('validating_schema', {
         message: `Validate schema + persist draft (${Object.keys(context).length} top-level keys, ${String(assistant.text).length} chars)…`,
