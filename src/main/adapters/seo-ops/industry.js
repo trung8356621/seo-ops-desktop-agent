@@ -132,6 +132,12 @@ class Industry {
   activate(revisionId) { return this.call('activate', 'POST', { revision_id: revisionId }); }
   compilePrompt(body) { return this.call('compile-prompt', 'POST', body); }
   generate(body) { return this.call('generate', 'POST', body); }
+  skillCatalog(key) { return this.call('skill-catalog', 'GET', { key }); }
+  skillCatalogScaffold(key) { return this.call('skill-catalog-scaffold', 'GET', { key }); }
+  skillCatalogSave(body) { return this.call('skill-catalog-save', 'POST', body); }
+  skillCatalogActivate(key, catalogRevision) {
+    return this.call('skill-catalog-activate', 'POST', { key, catalog_revision: catalogRevision });
+  }
 
   cancelInit() {
     this._cancelled = true;

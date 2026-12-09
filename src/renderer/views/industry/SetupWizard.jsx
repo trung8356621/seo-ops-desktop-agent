@@ -14,6 +14,10 @@ import {
   stepIndex,
 } from './wizardSteps';
 import { selectedRevisionHelpers } from './branchActions';
+import { buttonBusyLabel, showStepSkeleton } from './wizardLifecycle';
+import { AlignmentMap } from './charts/AlignmentMap';
+import { RadarChart } from './charts/RadarChart';
+import { SkillTree } from './charts/SkillTree';
 
 const { selectedRevision, fullJson, copyText, exportJsonFile, coreToMarkdown, discoveryBreakoutToMarkdown, matchToMarkdown } = selectedRevisionHelpers;
 
@@ -80,7 +84,8 @@ function BranchExplorer({ type, ctx, matchResearch }) {
 }
 
 function BranchStepBody({
-  type, workspace, matchResearch, workspaceMeta, busy, runnerLive, provider, coreActive,
+  type, workspace, matchResearch, workspaceMeta, busy, hydrating, pendingAction, actionError,
+  runnerLive, provider, coreActive,
   activeBranch, phase, phaseMsg, activity, elapsed,
   managerNotes, setManagerNotes,
   onGenerate, onActivateNext, onRegenerate, onCancel, onCopyFeedback, onNextOnly,
@@ -91,6 +96,15 @@ function BranchStepBody({
   const mode = branchActionMode(workspace, type, { runnerLive, activeBranch });
   const canGen = !!provider && (type === 'core' || coreActive);
   const stepMeta = WIZARD_STEPS.find((s) => s.id === type);
+  const skeleton = showStepSkeleton({
+    mode,
+    hydrating,
+    pendingAction,
+    runnerLive,
+    hasWorkspace: !!workspace,
+  });
+  const activateKey = `activate-${type}`;
+  const generateKey = type === 'core' ? 'generate-core' : 'generate-aux';
 
   const meta = {
     key: workspaceMeta?.key,
@@ -137,7 +151,17 @@ function BranchStepBody({
         busy={busy}
       />
 
-      {mode === 'missing' && (
+      {actionError && (pendingAction == null || String(pendingAction).includes(type) || mode === 'review' || mode === 'active') && (
+        <div className="banner error small" data-wiz-action-error={type}>{actionError}</div>
+      )}
+
+      {skeleton && mode !== 'review' && mode !== 'active' && (
+        <div className="card skeleton" data-wiz-skeleton={type}>
+          Đang tải kết quả bước này… Giữ nguyên giao diện — không mất tiến trình.
+        </div>
+      )}
+
+      {mode === 'missing' && !skeleton && (
         <div className="card stack">
           <div className="muted">Chưa có kết quả cho bước này.</div>
           {type === 'core' && (
@@ -153,9 +177,6 @@ function BranchStepBody({
           {type !== 'core' && !coreActive && (
             <div className="banner warn small">Cần xác nhận Core trước khi tạo bước này.</div>
           )}
-          {type !== 'core' && coreActive && runnerLive && (
-            <div className="banner warn small">Agent đang tạo Discovery / Breakout / Match — vui lòng đợi.</div>
-          )}
           <div className="row">
             <button
               className="primary"
@@ -163,15 +184,14 @@ function BranchStepBody({
               onClick={() => onGenerate(type)}
               data-act={`generate-${type}`}
             >
-              {type === 'core' ? 'Bắt đầu hiểu ngành nghề' : `Tạo ${stepMeta?.title?.split('—')[0]?.trim() || type}`}
+              {buttonBusyLabel(
+                pendingAction,
+                generateKey,
+                type === 'core' ? 'Bắt đầu hiểu ngành nghề' : `Tạo ${stepMeta?.title?.split('—')[0]?.trim() || type}`,
+                'Đang tạo…',
+              )}
             </button>
           </div>
-        </div>
-      )}
-
-      {mode === 'running' && (
-        <div className="card stack">
-          <div className="muted">Đang chờ Agent hoàn tất… Có thể chuyển menu — tiến trình được giữ.</div>
         </div>
       )}
 
@@ -185,11 +205,11 @@ function BranchStepBody({
                 onClick={() => onActivateNext(type)}
                 data-act={`confirm-${type}`}
               >
-                Xác nhận & Tiếp theo
+                {buttonBusyLabel(pendingAction, activateKey, 'Xác nhận & Tiếp theo', 'Đang xác nhận…')}
               </button>
             )}
             {mode === 'active' && (
-              <button className="primary" type="button" onClick={onNextOnly} data-act={`next-${type}`}>
+              <button className="primary" type="button" disabled={busy} onClick={onNextOnly} data-act={`next-${type}`}>
                 Tiếp theo →
               </button>
             )}
@@ -208,7 +228,7 @@ function BranchStepBody({
                 disabled={busy || runnerLive || !canGen}
                 onClick={() => onRegenerate(type)}
               >
-                Generate lại {type}
+                {buttonBusyLabel(pendingAction, `regen-${type}`, `Generate lại ${type}`, 'Đang tạo lại…')}
               </button>
               <details>
                 <summary className="muted small">Raw JSON</summary>
@@ -226,13 +246,19 @@ function BranchStepBody({
           </details>
         </>
       )}
+
+      {(mode === 'review' || mode === 'active') && !ctx && (
+        <div className="card skeleton" data-wiz-skeleton={`${type}-hydrate`}>
+          Đang đồng bộ nội dung bước này…
+        </div>
+      )}
     </div>
   );
 }
 
 function GroupStep({
   overview, proposal, pendingInit, workspace, displayName,
-  busy, runnerLive, provider, phase, phaseMsg, activity, elapsed,
+  busy, pendingAction, actionError, runnerLive, provider, phase, phaseMsg, activity, elapsed,
   onAutoGroup, onConfirmProposal, onContinue, onCancel,
 }) {
   const step = WIZARD_STEPS[0];
@@ -257,13 +283,15 @@ function GroupStep({
         busy={busy}
       />
 
+      {actionError && <div className="banner error small" data-wiz-action-error="group">{actionError}</div>}
+
       {!confirmed && !draft && (
         <div className="card stack">
           <div className="muted">Agent sẽ đề xuất cách gom website cùng ngành.</div>
           {!provider && <div className="banner warn small">Chọn AI Provider trên thanh công cụ trước.</div>}
           <div className="row">
             <button className="primary" disabled={busy || runnerLive || !provider} onClick={onAutoGroup} data-act="auto-group">
-              Phân nhóm website
+              {buttonBusyLabel(pendingAction, 'auto-group', 'Phân nhóm website', 'Đang phân nhóm…')}
             </button>
           </div>
         </div>
@@ -291,7 +319,9 @@ function GroupStep({
             </div>
           ))}
           <div className="row">
-            <button className="primary" disabled={busy} onClick={onConfirmProposal}>Xác nhận nhóm & Tiếp theo</button>
+            <button className="primary" disabled={busy} onClick={onConfirmProposal}>
+              {buttonBusyLabel(pendingAction, 'confirm-group', 'Xác nhận nhóm & Tiếp theo', 'Đang xác nhận…')}
+            </button>
           </div>
         </div>
       )}
@@ -328,13 +358,18 @@ function GroupStep({
 
 function DoneStep({
   workspace, overview, pendingInit, displayName, siteId, siteLabel, siteStep0,
-  busy, completeness, onConfirmSite, onGo, onManage,
+  busy, pendingAction, completeness, onConfirmSite, onGo, onManage,
+  onScaffoldCatalog, onActivateCatalog,
 }) {
   const step = WIZARD_STEPS[5];
   const members = memberSitesFromWorkspace(workspace, overview, pendingInit);
   const fourOk = BRANCH_STEP_IDS.every((t) => workspace?.branches?.[t]?.active_id);
+  const catalog = workspace?.skill_catalog || null;
+  const catalogConfirmed = !!catalog?.confirmed || !!catalog?.active;
+  const catalogDraft = catalog?.draft || null;
   const siteReady = !!siteStep0?.ready;
   const canConfirmSite = !!(siteId && siteStep0 && !siteStep0.ready && siteStep0.industry_context_key && siteStep0.completeness?.complete);
+  const canGoStrategy = fourOk && catalogConfirmed && (siteId ? siteReady : true);
 
   return (
     <div className="stack" data-wiz-branch="done">
@@ -346,6 +381,45 @@ function DoneStep({
         {fourOk
           ? 'Đã có đủ Core, Discovery, Breakout và Match.'
           : 'Chưa đủ 4 phần kiến thức — quay lại các bước còn thiếu.'}
+      </div>
+      <div className="card stack" data-wiz-catalog="1">
+        <b>Skill Node Catalog (chuẩn chung ngành)</b>
+        <div className="muted small">
+          Tổng hợp lãnh địa nội dung từ Industry Context — không hardcode theo ngành.
+          Xác nhận trước khi sang Master Strategy.
+        </div>
+        {catalogConfirmed ? (
+          <div className="banner ok small">
+            Đã xác nhận Catalog · {catalog.active?.node_count ?? '—'} node
+            {catalog.active?.catalog_revision != null ? ` · rev #${catalog.active.catalog_revision}` : ''}
+          </div>
+        ) : catalogDraft ? (
+          <div className="stack small">
+            <div className="banner warn small">
+              Có bản nháp Catalog · {catalogDraft.node_count ?? '—'} node · rev #{catalogDraft.catalog_revision}
+            </div>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => onActivateCatalog && onActivateCatalog(catalogDraft.catalog_revision)}
+            >
+              {buttonBusyLabel(pendingAction, 'activate-catalog', 'Xác nhận Skill Node Catalog', 'Đang xác nhận…')}
+            </button>
+          </div>
+        ) : fourOk ? (
+          <div className="stack small">
+            <div className="banner warn small">Chưa có Catalog — tạo bản nháp từ Industry Context (không Generate lại 4 nhánh).</div>
+            <button
+              className="primary"
+              disabled={busy || !onScaffoldCatalog}
+              onClick={onScaffoldCatalog}
+            >
+              {buttonBusyLabel(pendingAction, 'scaffold-catalog', 'Tạo Skill Node Catalog', 'Đang tạo…')}
+            </button>
+          </div>
+        ) : (
+          <div className="muted small">Hoàn tất 4 nhánh trước khi tạo Catalog.</div>
+        )}
       </div>
       <div className="card stack">
         <div><b>{displayName}</b></div>
@@ -377,7 +451,7 @@ function DoneStep({
           {onGo && (
             <button
               className="primary"
-              disabled={siteId ? !siteReady : !fourOk}
+              disabled={!canGoStrategy}
               onClick={() => onGo('foundation')}
             >
               Sang Master Strategy →
@@ -398,10 +472,11 @@ export function SetupWizard({
   stepId, setStepId, setModeManage,
   overview, proposal, pendingInit, workspace, workspaceMeta,
   displayName, siteId, siteLabel, siteStep0, completeness,
-  busy, runnerLive, provider, coreActive, activeBranch,
+  busy, hydrating, pendingAction, actionError, runnerLive, provider, coreActive, activeBranch,
   phase, phaseMsg, activity, elapsed, managerNotes, setManagerNotes, copyMsg,
   onAutoGroup, onConfirmProposal, onGenerate, onActivateNext, onRegenerate,
   onCancel, onConfirmSite, onGo, onCopyFeedback, onRefresh,
+  onScaffoldCatalog, onActivateCatalog,
 }) {
   const progressId = workspace?.branches?.match?.active_id ? 'done'
     : workspace?.branches?.breakout?.active_id ? 'match'
@@ -430,6 +505,10 @@ export function SetupWizard({
         <div className={`banner ${copyMsg.kind === 'error' ? 'error' : 'ok'} small`}>{copyMsg.text}</div>
       )}
 
+      {hydrating && !workspace && stepId !== 'group' && (
+        <div className="card skeleton" data-wiz-hydrate="1">Đang tải Industry Context…</div>
+      )}
+
       {stepId === 'group' && (
         <GroupStep
           overview={overview}
@@ -438,6 +517,8 @@ export function SetupWizard({
           workspace={workspace}
           displayName={displayName}
           busy={busy}
+          pendingAction={pendingAction}
+          actionError={actionError}
           runnerLive={runnerLive}
           provider={provider}
           phase={phase}
@@ -458,6 +539,9 @@ export function SetupWizard({
           matchResearch={workspace?.match_research}
           workspaceMeta={workspaceMeta}
           busy={busy}
+          hydrating={hydrating}
+          pendingAction={pendingAction}
+          actionError={actionError}
           runnerLive={runnerLive}
           provider={provider}
           coreActive={coreActive}
@@ -489,10 +573,13 @@ export function SetupWizard({
           siteLabel={siteLabel}
           siteStep0={siteStep0}
           busy={busy}
+          pendingAction={pendingAction}
           completeness={completeness}
           onConfirmSite={onConfirmSite}
           onGo={onGo}
           onManage={() => setModeManage(true)}
+          onScaffoldCatalog={onScaffoldCatalog}
+          onActivateCatalog={onActivateCatalog}
         />
       )}
     </div>
@@ -500,7 +587,7 @@ export function SetupWizard({
 }
 
 export function ManageWorkspace({
-  workspace, tab, setTab, busy, runnerLive, provider, coreActive,
+  workspace, tab, setTab, busy, pendingAction, runnerLive, provider, coreActive,
   siteId, siteLabel, siteStep0, displayName, overview, pendingInit,
   onActivate, onRegenerate, onConfirmSite, onGo, onCopyFeedback, onBackWizard, copyMsg,
 }) {
@@ -513,12 +600,31 @@ export function ManageWorkspace({
   const hasDraft = (branch?.revisions || []).some((r) => !r.is_active);
   const canActivate = !!rev && !rev.is_active;
   const canRegen = !!provider && (tab === 'core' || coreActive);
+  const [selectedNode, setSelectedNode] = React.useState(null);
 
   const meta = { key: workspace.key, name: workspace.name, revisionId: rev?.id, isActive: !!rev?.is_active };
   const markdown = !ctx ? ''
     : tab === 'core' ? coreToMarkdown(ctx, meta)
       : tab === 'match' ? matchToMarkdown(ctx, workspace.match_research, meta)
         : discoveryBreakoutToMarkdown(tab, ctx, meta);
+
+  const catalogNodes = workspace?.skill_catalog?.active?.nodes || [];
+  const alignmentSites = members.map((s) => ({
+    site_id: s.site_id,
+    domain: s.domain,
+    label: s.domain,
+    main: !!s.main,
+    available: false,
+    band: 'unsurveyed',
+    note: 'Chưa hoàn tất Keyword Foundation — chưa đặt lên bản đồ.',
+  }));
+  const radarAxes = catalogNodes.map((n) => ({
+    id: n.id,
+    label: n.name,
+    value: null, // pre-Step2: strategic scope only — no fake coverage
+    scopeValue: 1,
+    note: 'Phạm vi Catalog — Coverage thực sau Step 2',
+  }));
 
   return (
     <div className="stack" data-fnd="industry-manage">
@@ -532,6 +638,21 @@ export function ManageWorkspace({
         )}
         <button type="button" onClick={onBackWizard}>Xem lại wizard</button>
       </div>
+      <div className="card stack small">
+        <b>Industry Alignment Map</b>
+        <AlignmentMap sites={alignmentSites} />
+      </div>
+      {catalogNodes.length > 0 && (
+        <div className="card stack">
+          <b>SEO Skill Map (phạm vi Catalog)</b>
+          <div className="muted small">Trước Step 2 chỉ hiện phạm vi chiến lược/Catalog — không bịa Coverage 0%.</div>
+          <RadarChart
+            axes={radarAxes}
+            onSelect={(a) => setSelectedNode(catalogNodes.find((n) => n.id === a.id) || null)}
+          />
+          <SkillTree node={selectedNode || catalogNodes[0]} />
+        </div>
+      )}
       <div className="card stack small">
         <b>Website trong nhóm</b>
         {members.map((s) => (
@@ -565,7 +686,7 @@ export function ManageWorkspace({
           <button disabled={!ctx || busy} onClick={() => { exportJsonFile(`industry-${workspace.key}-${tab}-rev${rev.id}.json`, ctx); onCopyFeedback('ok', 'Đã export'); }}>Export JSON</button>
           {hasDraft && (
             <button className="primary" disabled={busy || !canActivate || (tab !== 'core' && !coreActive)} onClick={() => onActivate(tab)}>
-              Xác nhận bản nháp
+              {buttonBusyLabel(pendingAction, `activate-${tab}`, 'Xác nhận bản nháp', 'Đang xác nhận…')}
             </button>
           )}
         </div>

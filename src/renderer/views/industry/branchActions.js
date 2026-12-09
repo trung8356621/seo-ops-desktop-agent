@@ -1,4 +1,5 @@
 import { CORE_GROUP_LABELS } from './KnowledgeExplorer';
+import { copyTextViaAgent } from '../../../shared/clipboard-write.js';
 
 const CORE_GROUPS = [
   'identity', 'industry_taxonomy', 'business', 'audiences', 'offerings', 'customer_needs',
@@ -102,13 +103,19 @@ function matchToMarkdown(ctx, matchResearch, meta = {}) {
   return lines.join('\n');
 }
 
+/**
+ * Copy via Electron main-process clipboard (preload IPC).
+ * Do not use navigator.clipboard — Desktop denies clipboard permission to the renderer.
+ * Payload is not truncated; large Markdown/JSON is supported.
+ */
 async function copyText(text, onOk, onErr) {
-  try {
-    await navigator.clipboard.writeText(String(text ?? ''));
-    if (onOk) onOk();
-  } catch (e) {
-    if (onErr) onErr(e.message || String(e));
-  }
+  const write = typeof window !== 'undefined'
+    && window.agent
+    && window.agent.clipboard
+    && typeof window.agent.clipboard.writeText === 'function'
+    ? window.agent.clipboard.writeText
+    : null;
+  await copyTextViaAgent(write, text, onOk, onErr);
 }
 
 function exportJsonFile(filename, value) {

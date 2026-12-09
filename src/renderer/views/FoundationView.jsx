@@ -103,7 +103,41 @@ function PreviewList({ title, block, renderItem }) {
   );
 }
 
-function WebsiteOverview({ overview, status, runner, loading }) {
+function SkillMetricsPanel({ metrics }) {
+  if (!metrics) return null;
+  if (metrics.available === false) {
+    return <div className="banner warn small" data-fnd="skill-metrics-missing">Skill metrics chưa sẵn sàng — không hiển thị 0% giả.</div>;
+  }
+  const ic = metrics.industry_coverage || {};
+  const exp = metrics.expansion || {};
+  const ia = metrics.industry_alignment || {};
+  return (
+    <div className="card stack small" data-fnd="skill-metrics">
+      <b>SEO Skill / Alignment Metrics</b>
+      <div className="row wrap gap">
+        <Stat
+          label="Industry Coverage"
+          value={ic.available && ic.ratio != null ? `${Math.round(ic.ratio * 100)}%` : 'chưa có'}
+          hint={ic.available ? `${ic.numerator}/${ic.denominator}` : (ic.reason || 'unavailable')}
+        />
+        <Stat label="Core" value={ia.available ? (ia.counts?.core ?? '—') : '—'} />
+        <Stat label="Discovery" value={ia.available ? (ia.counts?.discovery ?? '—') : '—'} />
+        <Stat label="Breakout" value={ia.available ? (ia.counts?.breakout ?? '—') : '—'} hint="Breakout ≠ lỗi" />
+        <Stat label="Outside" value={ia.available ? (ia.counts?.outside ?? '—') : '—'} />
+        <Stat label="Unclassified" value={ia.available ? (ia.counts?.unclassified ?? '—') : '—'} hint="≠ Outside" />
+      </div>
+      {exp.triggered ? (
+        <div className="banner warn small">
+          Coverage ≥ 90% — có thể đề xuất mở rộng Industry Knowledge. Không tự gọi Provider.
+        </div>
+      ) : (
+        <div className="muted small">{exp.note || 'Expansion trigger chưa đủ điều kiện.'}</div>
+      )}
+    </div>
+  );
+}
+
+function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
   if (loading) return <div className="card skeleton" data-fnd="overview-loading">Đang tải Website Overview…</div>;
   if (!overview) return <div className="banner warn small" data-fnd="overview-missing">Chưa tải được Website Overview.</div>;
   const sc = overview.site_context || {};
@@ -119,6 +153,7 @@ function WebsiteOverview({ overview, status, runner, loading }) {
         <b>Website Overview</b>
         <span className="muted small">{sc.identity && sc.identity.domain ? sc.identity.domain : (overview.site_ref || '')}</span>
       </div>
+      <SkillMetricsStrip metrics={skillMetrics} />
       <div className="row wrap gap" data-fnd="overview-identity">
         <Stat label="Loại website" value={typeLabel} />
         <Stat label="Doanh nghiệp" value={sc.company} />
@@ -243,6 +278,7 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
   const [runner, setRunner] = useState(null);
   const [overview, setOverview] = useState(null);
   const [overviewLoading, setOverviewLoading] = useState(true);
+  const [skillMetrics, setSkillMetrics] = useState(null);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const [strategy, setStrategy] = useState(null);
@@ -251,20 +287,21 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
 
   const load = useCallback(async () => {
     const gen = ++loadGen.current;
-    const [s, r, st, ov] = await Promise.all([
+    const [s, r, st, ov, mx] = await Promise.all([
       unwrap(api.foundation.status(siteId)),
       unwrap(api.foundation.runner(siteId)),
       unwrap(api.foundation.strategy(siteId)).catch(() => null),
       unwrap(api.foundation.overview(siteId)).catch(() => null),
+      unwrap(api.foundation.metrics(siteId)).catch(() => null),
     ]);
     if (gen !== loadGen.current) return s;
-    setStatus(s); setRunner(r); setStrategy(st); setOverview(ov); setOverviewLoading(false);
+    setStatus(s); setRunner(r); setStrategy(st); setOverview(ov); setSkillMetrics(mx); setOverviewLoading(false);
     return s;
   }, [siteId]);
 
   useEffect(() => {
     loadGen.current += 1;
-    setStatus(null); setRunner(null); setStrategy(null); setOverview(null); setOverviewLoading(true); setMsg(null);
+    setStatus(null); setRunner(null); setStrategy(null); setOverview(null); setSkillMetrics(null); setOverviewLoading(true); setMsg(null);
     load().catch((e) => { setMsg(e.message); setOverviewLoading(false); });
   }, [load]);
 
@@ -325,7 +362,7 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
         <div className="banner danger small">Strategy revision mismatch — Direction đã đổi sau Audit. Không trộn kết quả; chạy lại Keyword Audit theo revision đã xác nhận.</div>
       )}
 
-      <WebsiteOverview overview={overview} status={status} runner={runner} loading={overviewLoading} />
+      <WebsiteOverview overview={overview} status={status} runner={runner} loading={overviewLoading} skillMetrics={skillMetrics} />
 
       <div className="tabs" data-fnd="steps">
         <button className={step === 0 ? 'on' : ''} onClick={() => setStep(0)} data-step="0">Bước 0 · Industry</button>

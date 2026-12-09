@@ -6,6 +6,9 @@ const call = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 
 // Narrow, allowlisted API. The renderer gets no Node, fs, process or raw ipcRenderer access.
 contextBridge.exposeInMainWorld('agent', {
+  clipboard: {
+    writeText: (text) => call('clipboard:writeText', text),
+  },
   getSettings: () => call('settings:get'),
   saveSettings: (patch) => call('settings:save', patch),
   connect: () => call('seoops:connect'),
@@ -120,6 +123,10 @@ contextBridge.exposeInMainWorld('agent', {
     initializeIndustry: (req) => call('ind:initializeIndustry', req),
     generateAuxiliaries: (req) => call('ind:generateAuxiliaries', req),
     cancelInit: () => call('ind:cancelInit'),
+    skillCatalog: (key) => call('ind:skillCatalog', key),
+    skillCatalogScaffold: (key) => call('ind:skillCatalogScaffold', key),
+    skillCatalogSave: (body) => call('ind:skillCatalogSave', body),
+    skillCatalogActivate: (key, catalogRevision) => call('ind:skillCatalogActivate', key, catalogRevision),
   },
   foundation: {
     status: (siteId) => call('fnd:status', siteId),
@@ -127,6 +134,7 @@ contextBridge.exposeInMainWorld('agent', {
     run: (req) => call('fnd:run', req),
     pause: (siteId) => call('fnd:pause', siteId),
     overview: (siteId) => call('fnd:overview', siteId),
+    metrics: (siteId) => call('fnd:metrics', siteId),
     topicProposals: (siteId, runRef) => call('fnd:topicProposals', siteId, runRef),
     review: (siteId, runRef, filter) => call('fnd:review', siteId, runRef, filter),
     decide: (siteId, runRef, sel, approve) => call('fnd:decide', siteId, runRef, sel, approve),

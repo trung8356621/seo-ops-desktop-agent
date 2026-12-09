@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { SetupWizard, ManageWorkspace } from './industry/SetupWizard';
 import {
@@ -6,6 +6,13 @@ import {
   deriveWizardStep,
   nextStepId,
 } from './industry/wizardSteps';
+import {
+  beginAction,
+  isStaleGeneration,
+  keepWorkspace,
+  nextRefreshGeneration,
+  resolveStepAfterAction,
+} from './industry/wizardLifecycle';
 
 const PHASE_LABEL = {
   preparing: 'Đang chuẩn bị…',
@@ -45,6 +52,9 @@ function elapsedLabel(startedAt) {
 
 export function IndustryView({ siteId, dataLanguage, provider, providers = [], siteLabel, resourceCount = 0, onGo, onLifecycleChanged }) {
   const [busy, setBusy] = useState(false);
+  const [hydrating, setHydrating] = useState(true);
+  const [pendingAction, setPendingAction] = useState(null);
+  const [actionError, setActionError] = useState(null);
   const [err, setErr] = useState(null);
   const [overview, setOverview] = useState(null);
   const [proposal, setProposal] = useState(null);
@@ -65,6 +75,10 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   const [activity, setActivity] = useState([]);
   const [tick, setTick] = useState(0);
   const [auxKickKey, setAuxKickKey] = useState(null);
+  const refreshGen = useRef(0);
+  const workspaceRef = useRef(null);
+  const pendingRef = useRef(null);
+  workspaceRef.current = workspace;
 
   const providerKind = useMemo(() => {
     const p = (providers || []).find((x) => x.id === provider);
@@ -72,16 +86,34 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   }, [providers, provider]);
 
   const runnerLive = !!(runner && (runner.live || runner.status === 'running'));
+  const actionLocked = !!pendingAction || busy;
 
-  const act = useCallback(async (fn) => {
-    setBusy(true); setErr(null);
+  const displayName = (pendingInit && pendingInit.name)
+    || (workspace && workspace.name)
+    || (runner && runner.name)
+    || (workspace && workspace.generation_seed && workspace.generation_seed.name)
+    || '—';
+
+  const runAction = useCallback(async (key, fn) => {
+    const gate = beginAction(pendingRef.current, key);
+    if (!gate.ok) {
+      setActionError('Đang xử lý thao tác trước — không bấm trùng.');
+      return null;
+    }
+    pendingRef.current = gate.key;
+    setPendingAction(gate.key);
+    setActionError(null);
+    setErr(null);
     try {
       return await fn();
     } catch (e) {
-      setErr(e.message || String(e));
+      const msg = e.message || String(e);
+      setActionError(msg);
+      setErr(msg);
       throw e;
     } finally {
-      setBusy(false);
+      pendingRef.current = null;
+      setPendingAction(null);
     }
   }, []);
 
@@ -97,24 +129,64 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     if (r.notes && !managerNotes) setManagerNotes(r.notes);
   }, [managerNotes]);
 
-  const refreshWorkspace = useCallback(async (key) => {
-    if (!key) { setWorkspace(null); return null; }
-    const ws = await unwrap(api.industry.workspace(key));
-    setWorkspace(ws);
-    if (ws && ws.name) {
-      setPendingInit((prev) => (prev && prev.key === key ? { ...prev, name: ws.name, site_ids: ws.membership_site_ids || prev.site_ids } : prev));
+  const refreshWorkspace = useCallback(async (key, { soft = true } = {}) => {
+    if (!key) {
+      if (!soft) setWorkspace(null);
+      return null;
     }
-    return ws;
+    const gen = nextRefreshGeneration(refreshGen.current);
+    refreshGen.current = gen;
+    try {
+      const ws = await unwrap(api.industry.workspace(key));
+      if (isStaleGeneration(gen, refreshGen.current)) return workspaceRef.current;
+      setWorkspace((prev) => keepWorkspace(prev, ws));
+      if (ws && ws.name) {
+        setPendingInit((prev) => (prev && prev.key === key ? { ...prev, name: ws.name, site_ids: ws.membership_site_ids || prev.site_ids } : prev));
+      }
+      return ws;
+    } catch (e) {
+      if (isStaleGeneration(gen, refreshGen.current)) return workspaceRef.current;
+      if (!soft) throw e;
+      return workspaceRef.current;
+    }
   }, []);
 
-  const load = useCallback(async () => {
-    setBusy(true); setErr(null);
+  const softReloadMeta = useCallback(async () => {
+    const gen = nextRefreshGeneration(refreshGen.current);
+    refreshGen.current = gen;
     try {
       const [ov, gp, run] = await Promise.all([
         unwrap(api.industry.overview()),
         unwrap(api.industry.groupProposal()).catch(() => ({ latest: null })),
         unwrap(api.industry.runner()).catch(() => null),
       ]);
+      if (isStaleGeneration(gen, refreshGen.current)) return;
+      setOverview(ov);
+      setProposal(gp && gp.latest ? gp.latest : null);
+      if (run) applyRunner(run);
+      if (siteId) {
+        const st = await unwrap(api.industry.siteStatus(siteId)).catch(() => null);
+        if (isStaleGeneration(gen, refreshGen.current)) return;
+        if (st) setSiteStep0(st);
+      }
+    } catch (_) {
+      /* keep prior overview during soft refresh */
+    }
+  }, [applyRunner, siteId]);
+
+  const load = useCallback(async ({ initial = false } = {}) => {
+    if (initial || !workspaceRef.current) setHydrating(true);
+    if (!workspaceRef.current) setBusy(true);
+    setErr(null);
+    const gen = nextRefreshGeneration(refreshGen.current);
+    refreshGen.current = gen;
+    try {
+      const [ov, gp, run] = await Promise.all([
+        unwrap(api.industry.overview()),
+        unwrap(api.industry.groupProposal()).catch(() => ({ latest: null })),
+        unwrap(api.industry.runner()).catch(() => null),
+      ]);
+      if (isStaleGeneration(gen, refreshGen.current)) return;
       setOverview(ov);
       const latest = gp && gp.latest ? gp.latest : null;
       setProposal(latest);
@@ -132,6 +204,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       let nameForHydrate = (run && run.name) || (firstPending && firstPending.name) || null;
       if (siteId) {
         const st = await unwrap(api.industry.siteStatus(siteId));
+        if (isStaleGeneration(gen, refreshGen.current)) return;
         setSiteStep0(st);
         if (st.industry_context_key) {
           setWorkspaceKey(st.industry_context_key);
@@ -147,13 +220,14 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         key: keyForHydrate || undefined,
         name: nameForHydrate || undefined,
       })).catch(() => null);
+      if (isStaleGeneration(gen, refreshGen.current)) return;
       if (hydrated && hydrated.runner) applyRunner(hydrated.runner);
-      let ws = null;
+      let ws = workspaceRef.current;
       if (hydrated && hydrated.recovered && hydrated.recovered.key) {
         setWorkspaceKey(hydrated.recovered.key);
-        ws = await refreshWorkspace(hydrated.recovered.key);
+        ws = await refreshWorkspace(hydrated.recovered.key, { soft: true });
       } else if (keyForHydrate) {
-        ws = await refreshWorkspace(keyForHydrate).catch(() => null);
+        ws = await refreshWorkspace(keyForHydrate, { soft: true }).catch(() => workspaceRef.current);
       }
       if (hydrated && hydrated.recoverError) setErr(`Recover: ${hydrated.recoverError}`);
 
@@ -163,17 +237,20 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         workspace: ws,
         workspaceKey: keyForHydrate,
       });
+      // Never override user back-navigation / in-wizard step with a full remount.
       setWizardStep((prev) => prev || derived);
-      if (allBranchesActive(ws)) setModeManage((m) => m || true);
     } catch (e) {
-      setErr(e.message || String(e));
+      if (!isStaleGeneration(gen, refreshGen.current)) setErr(e.message || String(e));
     } finally {
-      setBusy(false);
+      if (!isStaleGeneration(gen, refreshGen.current)) {
+        setBusy(false);
+        setHydrating(false);
+      }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: reload on site/provider/lang
   }, [siteId, provider, dataLanguage, applyRunner, refreshWorkspace]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load({ initial: true }); }, [load]);
 
   useEffect(() => {
     if (!runnerLive) return undefined;
@@ -198,26 +275,28 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     if (ev.conversationId) setTaskConvId(ev.conversationId);
     if (ev.phase === 'awaiting_core_review' || ev.phase === 'awaiting_aux_review' || ev.phase === 'aux_partial' || ev.phase === 'done') {
       if (ev.key) setWorkspaceKey(ev.key);
-      load().then(() => {
-        if (ev.key) refreshWorkspace(ev.key);
+      // Soft refresh only — keep Wizard mounted and retain viewed branch data.
+      const key = ev.key || workspaceKey;
+      if (key) refreshWorkspace(key, { soft: true });
+      softReloadMeta().then(() => {
         if (onLifecycleChanged) onLifecycleChanged();
       });
     }
-  }), [load, onLifecycleChanged, refreshWorkspace, applyRunner]);
+  }), [applyRunner, onLifecycleChanged, refreshWorkspace, softReloadMeta, workspaceKey]);
 
   const runAutoGroup = async () => {
-    if (busy) return;
+    if (actionLocked || runnerLive) return;
     if (!provider) {
       setErr('Chưa chọn AI Provider. Chọn Provider trên thanh công cụ trước.');
       return;
     }
     setPhase('preparing');
     setPhaseMsg(PHASE_LABEL.preparing);
-    setErr(null);
     try {
-      await act(() => unwrap(api.industry.proposeAutoGroup({ dataLanguage: dataLanguage || 'all', provider })));
+      await runAction('auto-group', () => unwrap(api.industry.proposeAutoGroup({ dataLanguage: dataLanguage || 'all', provider })));
       setPhase('done');
       setPhaseMsg('Đã có đề xuất nhóm.');
+      await softReloadMeta();
       await load();
       if (onLifecycleChanged) onLifecycleChanged();
     } catch (e) {
@@ -228,27 +307,38 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
 
   const confirmProposal = async () => {
     if (!proposal || proposal.status !== 'draft') return;
-    const result = await act(() => unwrap(api.industry.confirmGroupProposal(proposal.proposal_id)));
-    await load();
-    const pending = (result && result.pending_create) || [];
-    const bound = (result && result.bound) || [];
-    const firstPending = pending[0];
-    const firstBoundKey = bound[0] && bound[0].key;
-    if (firstPending) {
-      setPendingInit(firstPending);
-      setWorkspaceKey(firstPending.key || '');
-      setWizardStep('core');
-      setPhaseMsg('Nhóm đã xác nhận — tiếp tục hiểu ngành nghề.');
-    } else if (firstBoundKey) {
-      setPendingInit(null);
-      setWorkspaceKey(firstBoundKey);
-      setWizardStep('core');
+    try {
+      const result = await runAction('confirm-group', () => unwrap(api.industry.confirmGroupProposal(proposal.proposal_id)));
+      if (!result) return;
+      await softReloadMeta();
+      const pending = (result && result.pending_create) || [];
+      const bound = (result && result.bound) || [];
+      const firstPending = pending[0];
+      const firstBoundKey = bound[0] && bound[0].key;
+      const outcome = resolveStepAfterAction({
+        ok: true,
+        currentStep: wizardStep || 'group',
+        nextStep: 'core',
+      });
+      if (firstPending) {
+        setPendingInit(firstPending);
+        setWorkspaceKey(firstPending.key || '');
+        setWizardStep(outcome.stepId);
+        setPhaseMsg('Nhóm đã xác nhận — tiếp tục hiểu ngành nghề.');
+      } else if (firstBoundKey) {
+        setPendingInit(null);
+        setWorkspaceKey(firstBoundKey);
+        setWizardStep(outcome.stepId);
+        await refreshWorkspace(firstBoundKey, { soft: true });
+      }
+      if (onLifecycleChanged) onLifecycleChanged();
+    } catch (_) {
+      /* actionError already set; stay on group */
     }
-    if (onLifecycleChanged) onLifecycleChanged();
   };
 
   const runInitialize = async (target = pendingInit) => {
-    if (runnerLive || busy) {
+    if (runnerLive || actionLocked) {
       setErr('Đang có tác vụ Industry chạy — không tạo trùng.');
       return;
     }
@@ -266,7 +356,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     setPhase('init_preparing');
     setPhaseMsg(PHASE_LABEL.init_preparing);
     try {
-      const out = await act(() => unwrap(api.industry.initializeIndustry({
+      const out = await runAction('generate-core', () => unwrap(api.industry.initializeIndustry({
         key,
         name,
         siteIds,
@@ -276,12 +366,13 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         notes: managerNotes.trim() || undefined,
         scopeNotes: target && target.scope_notes ? target.scope_notes : undefined,
       })));
-      if (out && out.key) setWorkspaceKey(out.key);
+      if (!out) return;
+      if (out.key) setWorkspaceKey(out.key);
       setPhase('awaiting_core_review');
       setPhaseMsg(PHASE_LABEL.awaiting_core_review);
       setWizardStep('core');
-      await load();
-      await refreshWorkspace(out.key || key);
+      await refreshWorkspace(out.key || key, { soft: true });
+      await softReloadMeta();
     } catch (e) {
       setPhase('error');
       setPhaseMsg(e.message || String(e));
@@ -291,7 +382,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   };
 
   const runAuxiliaries = async (types = null) => {
-    if (runnerLive || busy) {
+    if (runnerLive || actionLocked) {
       setErr('Đang có tác vụ Industry chạy — không tạo trùng.');
       return;
     }
@@ -299,7 +390,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     setPhase('generating');
     setPhaseMsg('Đang tạo Discovery / Breakout / Match…');
     try {
-      await act(() => unwrap(api.industry.generateAuxiliaries({
+      await runAction('generate-aux', () => unwrap(api.industry.generateAuxiliaries({
         key: workspaceKey,
         name: workspace?.name || pendingInit?.name || workspaceKey,
         provider,
@@ -308,8 +399,8 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
         notes: managerNotes.trim() || undefined,
         types: types || undefined,
       })));
-      await refreshWorkspace(workspaceKey);
-      await load();
+      await refreshWorkspace(workspaceKey, { soft: true });
+      await softReloadMeta();
     } catch (e) {
       setPhase('error');
       setPhaseMsg(e.message || String(e));
@@ -322,41 +413,57 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     const draft = (branch.revisions || []).find((r) => !r.is_active) || null;
     const target = draft || (branch.revisions || []).find((r) => r.id !== branch.active_id);
     if (!target || target.is_active) {
+      setActionError(`Không có bản nháp ${type} để xác nhận.`);
       setErr(`Không có bản nháp ${type} để xác nhận.`);
       return false;
     }
-    await act(() => unwrap(api.industry.activate(target.id)));
-    const ws = await refreshWorkspace(workspaceKey);
-    await load();
+    await unwrap(api.industry.activate(target.id));
+    const ws = await refreshWorkspace(workspaceKey, { soft: true });
+    await softReloadMeta();
     if (onLifecycleChanged) onLifecycleChanged();
     return ws;
   };
 
   const activateAndNext = async (type) => {
-    const ws = await activateLatestDraft(type);
-    if (ws === false) return;
-    if (type === 'core') {
-      const missing = ['discovery', 'breakout', 'match'].filter((t) => !ws?.branches?.[t]?.active_id && !(ws?.branches?.[t]?.revisions || []).length);
-      if (missing.length && auxKickKey !== workspaceKey) {
-        setAuxKickKey(workspaceKey);
-        // Fire-and-forget pipeline — wizard stays on next step for review
-        runAuxiliaries().catch(() => {});
+    const current = wizardStep || type;
+    try {
+      const ws = await runAction(`activate-${type}`, () => activateLatestDraft(type));
+      if (ws === false || ws == null) {
+        const fail = resolveStepAfterAction({
+          ok: false,
+          currentStep: current,
+          errorMessage: actionError || `Xác nhận ${type} thất bại.`,
+        });
+        setActionError(fail.error);
+        return;
       }
-    }
-    setWizardStep(nextStepId(type));
-    if (type === 'match' || allBranchesActive(ws)) {
-      // stay on done; manage unlock available from done step
+      if (type === 'core') {
+        const missing = ['discovery', 'breakout', 'match'].filter((t) => !ws?.branches?.[t]?.active_id && !(ws?.branches?.[t]?.revisions || []).length);
+        if (missing.length && auxKickKey !== workspaceKey) {
+          setAuxKickKey(workspaceKey);
+          runAuxiliaries().catch(() => {});
+        }
+      }
+      const outcome = resolveStepAfterAction({
+        ok: true,
+        currentStep: current,
+        nextStep: nextStepId(type),
+      });
+      setWizardStep(outcome.stepId);
+      // Stay in Setup Wizard — do not auto-unmount into ManageWorkspace.
+    } catch (_) {
+      resolveStepAfterAction({ ok: false, currentStep: current });
     }
   };
 
   const regenerateBranch = async (type) => {
     if (!provider || !workspaceKey) return;
-    if (runnerLive || busy) {
+    if (runnerLive || actionLocked) {
       setErr('Đang có tác vụ chạy — không tạo trùng.');
       return;
     }
     const seed = workspace?.generation_seed || {};
-    await act(() => unwrap(api.industry.generateBranch({
+    await runAction(`regen-${type}`, () => unwrap(api.industry.generateBranch({
       type,
       name: workspace?.name || workspaceKey,
       key: workspaceKey,
@@ -369,7 +476,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       persist: true,
       activate: false,
     })));
-    await refreshWorkspace(workspaceKey);
+    await refreshWorkspace(workspaceKey, { soft: true });
   };
 
   const onGenerateStep = async (type) => {
@@ -381,7 +488,6 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       });
       return;
     }
-    // Prefer full aux pipeline once; single-branch only if others already exist
     const othersMissing = ['discovery', 'breakout', 'match'].filter((t) => !(workspace?.branches?.[t]?.revisions || []).length);
     if (othersMissing.length > 1) {
       await runAuxiliaries();
@@ -398,29 +504,60 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     }).catch((e) => setErr(e.message || String(e)));
   };
 
-  const confirmSite = () => act(() => unwrap(api.industry.confirmSite(siteId))).then(() => {
-    load();
+  const confirmSite = () => runAction('confirm-site', () => unwrap(api.industry.confirmSite(siteId))).then((r) => {
+    if (!r) return;
+    softReloadMeta();
     if (onLifecycleChanged) onLifecycleChanged();
   });
 
+  const scaffoldCatalog = async () => {
+    const key = workspaceKey || workspace?.key;
+    if (!key) return;
+    try {
+      await runAction('scaffold-catalog', async () => {
+        const scaffold = await unwrap(api.industry.skillCatalogScaffold(key));
+        const catalog = scaffold && scaffold.catalog ? scaffold.catalog : scaffold;
+        await unwrap(api.industry.skillCatalogSave({
+          key,
+          catalog,
+          provenance: { generator: 'scaffold', note: 'Derived from active Industry branches without regenerating them.' },
+        }));
+        await refreshWorkspace(key, { soft: true });
+      });
+    } catch (_) { /* actionError set */ }
+  };
+
+  const activateCatalog = async (revision) => {
+    const key = workspaceKey || workspace?.key;
+    if (!key || !revision) return;
+    try {
+      await runAction('activate-catalog', async () => {
+        await unwrap(api.industry.skillCatalogActivate(key, revision));
+        await refreshWorkspace(key, { soft: true });
+      });
+    } catch (_) { /* stay on done */ }
+  };
+
   const completeness = workspace?.completeness || siteStep0?.completeness;
   const coreActive = !!(workspace?.branches?.core?.active_id);
-  const displayName = (pendingInit && pendingInit.name)
-    || (workspace && workspace.name)
-    || (runner && runner.name)
-    || (workspace && workspace.generation_seed && workspace.generation_seed.name)
-    || '—';
   const elapsed = elapsedLabel((runner && runner.startedAt) || null);
   void tick;
   void resourceCount;
 
   const stepId = wizardStep || 'group';
+  // Manage mode only when user explicitly chooses it — never auto-unmount Wizard on activate.
   const showManage = modeManage && !!workspace && allBranchesActive(workspace);
 
   const onCopyFeedback = (kind, text) => {
     setCopyMsg({ kind, text });
     if (kind === 'error') setErr(text);
   };
+
+  const setStepSafe = useCallback((id) => {
+    // Back-navigation keeps runner/workspace state; only changes visible step.
+    setWizardStep(id);
+    setActionError(null);
+  }, []);
 
   return (
     <div className="stack" data-view="industry" data-global="1">
@@ -431,7 +568,8 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           workspace={workspace}
           tab={workspaceTab}
           setTab={setWorkspaceTab}
-          busy={busy}
+          busy={actionLocked}
+          pendingAction={pendingAction}
           runnerLive={runnerLive}
           provider={provider}
           coreActive={coreActive}
@@ -441,7 +579,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           displayName={displayName}
           overview={overview}
           pendingInit={pendingInit}
-          onActivate={activateLatestDraft}
+          onActivate={(type) => runAction(`activate-${type}`, () => activateLatestDraft(type))}
           onRegenerate={regenerateBranch}
           onConfirmSite={confirmSite}
           onGo={onGo}
@@ -452,7 +590,7 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       ) : (
         <SetupWizard
           stepId={stepId}
-          setStepId={setWizardStep}
+          setStepId={setStepSafe}
           setModeManage={setModeManage}
           overview={overview}
           proposal={proposal}
@@ -464,7 +602,10 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           siteLabel={siteLabel}
           siteStep0={siteStep0}
           completeness={completeness}
-          busy={busy}
+          busy={actionLocked}
+          hydrating={hydrating}
+          pendingAction={pendingAction}
+          actionError={actionError}
           runnerLive={runnerLive}
           provider={provider}
           coreActive={coreActive}
@@ -485,7 +626,9 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           onConfirmSite={confirmSite}
           onGo={onGo}
           onCopyFeedback={onCopyFeedback}
-          onRefresh={load}
+          onRefresh={() => load()}
+          onScaffoldCatalog={scaffoldCatalog}
+          onActivateCatalog={activateCatalog}
         />
       )}
     </div>

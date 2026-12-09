@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { app, BrowserWindow, dialog, ipcMain, safeStorage, session, shell } = require('electron');
+const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, session, shell } = require('electron');
 const { SettingsStore } = require('./store/settings-store');
 const { validateSettingsPatch } = require('./store/settings-validation');
 const { ConversationStore } = require('./store/conversation-store');
@@ -117,6 +117,13 @@ app.whenReady().then(() => {
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
   });
 
+  // Renderer cannot use navigator.clipboard (permission handler denies all). Copy via main-process clipboard only.
+  handle('clipboard:writeText', (text) => {
+    if (typeof text !== 'string') throw new Error('invalid clipboard text');
+    if (text.length > 50_000_000) throw new Error('clipboard text too large');
+    clipboard.writeText(text);
+    return { length: text.length };
+  });
   handle('settings:get', () => settingsStore.publicView());
   handle('settings:save', (patch) => {
     const valid = validateSettingsPatch(patch); // throws per-field errors; never echoes the key
@@ -375,6 +382,10 @@ app.whenReady().then(() => {
     notes: r && r.notes ? str(r.notes, 5000) : null,
     types: Array.isArray(r && r.types) ? r.types.map((t) => str(t, 32)) : null,
   }));
+  handle('ind:skillCatalog', (key) => I().skillCatalog(str(key, 120)));
+  handle('ind:skillCatalogScaffold', (key) => I().skillCatalogScaffold(str(key, 120)));
+  handle('ind:skillCatalogSave', (body) => I().skillCatalogSave(obj(body || {}, 500000)));
+  handle('ind:skillCatalogActivate', (key, catalogRevision) => I().skillCatalogActivate(str(key, 120), int(catalogRevision)));
   handle('ind:cancelInit', () => {
     const info = I().cancelInit();
     if (info && info.conversationId) {
@@ -389,6 +400,7 @@ app.whenReady().then(() => {
   handle('fnd:run', (r) => F().run({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), restart: !!(r && r.restart === true) }).then(after(int(r.siteId))));
   handle('fnd:pause', (siteId) => F().pause(int(siteId)));
   handle('fnd:overview', (siteId) => F().overview(int(siteId)));
+  handle('fnd:metrics', (siteId) => F().metrics(int(siteId)));
   handle('fnd:topicProposals', (siteId, runRef) => F().topicProposals(int(siteId), runRefArg(runRef)));
   const CATS = ['quarantine', 'topic', 'new_topic'];
   const STATES = ['retrieved', 'evaluated', 'proposed', 'approved', 'rejected', 'applied', 'stale', 'failed'];

@@ -119,6 +119,7 @@ class Foundation {
     return this.call('remediation', 'GET', { site_id: siteId, page, links_page: linksPage, per_page: 50, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
   }
   strategy(siteId, version = null) { return this.call('strategy', 'GET', { site_id: siteId, ...(version ? { version } : {}) }); }
+  metrics(siteId) { return this.call('metrics', 'GET', { site_id: siteId }); }
   agentContext(siteId, directionId = null, dataLanguage = null) {
     return this.call('agent-context', 'GET', { site_id: siteId, ...(directionId ? { direction_id: directionId } : {}), ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
   }
