@@ -491,46 +491,136 @@ class Industry {
    * Persist Core/aux from an already-completed Global Task conversation — no Provider call.
    * Used after parse failures / menu switch / app restart when Agent already returned JSON.
    */
+  findRecoverConversation({ conversationId = null, provider = null, dataLanguage = 'all' } = {}) {
+    const cp = this.checkpoint() || {};
+    const prov = provider || cp.provider || null;
+    const langs = [...new Set([dataLanguage || null, cp.dataLanguage || null, 'vi', 'all'].filter(Boolean))];
+    const wantedId = conversationId || cp.lastConversationId || cp.conversationId || null;
+
+    // Prefer findById (siteId/dataLanguage-agnostic) when available via getConversation wrapper.
+    if (wantedId && this.getConversation) {
+      for (const lang of langs) {
+        const hit = this.getConversation({
+          conversationId: wantedId,
+          siteId: 0,
+          dataLanguage: lang,
+          provider: prov,
+        });
+        if (hit) return { conv: hit, dataLanguage: lang, conversationId: wantedId };
+      }
+      // Profile-scoped id lookup without language match.
+      const byId = this.getConversation({ conversationId: wantedId, siteId: 0, dataLanguage: 'vi', provider: prov, findById: true });
+      if (byId) return { conv: byId, dataLanguage: byId.dataLanguage || 'vi', conversationId: wantedId };
+    }
+
+    if (!prov || typeof this.listConversations !== 'function') return null;
+    for (const lang of langs) {
+      const list = this.listConversations({ siteId: 0, dataLanguage: lang, provider: prov }) || [];
+      const hit = list.find((c) => /Industry\s*·\s*Gen\s*core/i.test(String(c.title || ''))
+        || (wantedId && c.id === wantedId));
+      if (!hit) continue;
+      const conv = this.getConversation({
+        conversationId: hit.id,
+        siteId: 0,
+        dataLanguage: lang,
+        provider: prov,
+      });
+      if (conv) return { conv, dataLanguage: lang, conversationId: hit.id };
+    }
+    return null;
+  }
+
   async recoverPersistFromConversation({
     conversationId = null, type = 'core', key = null, name = null, provider = null, dataLanguage = 'all',
   } = {}) {
     if (this._initBusy || this._live) throw tagged('busy', 'Industry pipeline đang chạy — không recover trùng.');
-    const cp = this.checkpoint() || {};
-    const convId = conversationId || cp.lastConversationId || cp.conversationId;
-    if (!convId) throw tagged('unsupported', 'Không có conversation để recover.');
     if (!this.getConversation) throw tagged('unsupported', 'Conversation reader chưa sẵn sàng.');
+    const cp = this.checkpoint() || {};
     const industryKey = key || cp.key;
     const industryName = name || cp.name || industryKey;
     if (!industryKey) throw tagged('unsupported', 'Thiếu industry key để persist recovery.');
-    this.progress('receiving_output', {
-      message: 'Đang recover output từ conversation đã hoàn thành (không gọi lại Provider)…',
-      conversationId: convId,
+    const prov = provider || cp.provider;
+    if (!prov) throw tagged('unavailable', 'Thiếu Provider id để đọc conversation Global Task.');
+
+    this._live = true;
+    this._activity = [];
+    this.saveCheckpoint({
+      status: 'running',
+      phase: 'receiving_output',
+      kind: 'industry.recover',
       key: industryKey,
       name: industryName,
-      branch: type,
+      provider: prov,
+      startedAt: new Date().toISOString(),
+      error: null,
+      revisionId: null,
     });
-    const conv = this.getConversation({
-      conversationId: convId,
-      siteId: 0,
-      dataLanguage: dataLanguage || cp.dataLanguage || 'all',
-      provider: provider || cp.provider,
-    });
-    if (!conv) throw tagged('unsupported', `Không tìm thấy conversation ${convId}.`);
-    const assistant = [...(conv.messages || [])].reverse().find((m) => m && m.role === 'assistant' && m.text);
-    if (!assistant) throw tagged('unsupported', 'Conversation chưa có assistant output.');
-    const context = parseIndustryResult(assistant.text);
-    this.progress('validating_schema', { message: 'Validate + persist draft từ conversation…', conversationId: convId, key: industryKey, branch: type });
-    const saved = await this.persist({ type, key: industryKey, name: industryName, context, activate: false });
-    this.progress(type === 'core' ? 'awaiting_core_review' : 'branch_done', {
-      message: `Đã persist ${type} draft từ conversation (không gọi Provider).`,
-      revision_id: saved.revision_id,
-      conversationId: convId,
-      key: saved.key || industryKey,
-      name: industryName,
-      status: 'idle',
-      pendingPersist: false,
-    });
-    return { ...saved, context, recovered: true, conversationId: convId };
+    try {
+      this.progress('receiving_output', {
+        message: 'Đang tìm conversation Gen Core (siteId=0) — không gọi lại Provider…',
+        key: industryKey,
+        name: industryName,
+        branch: type,
+        provider: prov,
+      });
+      const found = this.findRecoverConversation({ conversationId, provider: prov, dataLanguage });
+      if (!found || !found.conv) {
+        throw tagged('unsupported', `Không tìm thấy conversation Gen Core (id=${conversationId || cp.lastConversationId || 'auto'}, langs tried).`);
+      }
+      const convId = found.conversationId;
+      const conv = found.conv;
+      this.saveCheckpoint({ conversationId: convId, lastConversationId: convId, dataLanguage: found.dataLanguage });
+      this.progress('receiving_output', {
+        message: `Đã đọc conversation ${String(convId).slice(0, 8)}… (${found.dataLanguage})`,
+        conversationId: convId,
+        key: industryKey,
+        name: industryName,
+        branch: type,
+      });
+      const assistant = [...(conv.messages || [])].reverse().find((m) => m && m.role === 'assistant' && m.text);
+      if (!assistant) throw tagged('unsupported', 'Conversation chưa có assistant output.');
+      let context;
+      try {
+        context = parseIndustryResult(assistant.text);
+      } catch (err) {
+        throw tagged('unsupported', `Parse Core JSON thất bại: ${err.message}`, { conversationId: convId });
+      }
+      this.progress('validating_schema', {
+        message: `Validate schema + persist draft (${Object.keys(context).length} top-level keys, ${String(assistant.text).length} chars)…`,
+        conversationId: convId,
+        key: industryKey,
+        branch: type,
+      });
+      this.progress('persisting', { message: 'Đang persist Core draft (activate=false)…', conversationId: convId, key: industryKey, branch: type });
+      const saved = await this.persist({ type, key: industryKey, name: industryName, context, activate: false });
+      if (saved && saved.is_active) {
+        // Defensive: recovery must never leave Core active without Manager confirm.
+        throw tagged('unsupported', `Persist trả is_active=true (revision ${saved.revision_id}) — expect draft. Kiểm tra server activate=false.`);
+      }
+      this.progress(type === 'core' ? 'awaiting_core_review' : 'branch_done', {
+        message: `Recover OK — ${type} draft #${saved.revision_id} đã lưu (chưa Activate).`,
+        revision_id: saved.revision_id,
+        conversationId: convId,
+        key: saved.key || industryKey,
+        name: industryName,
+        status: 'idle',
+        pendingPersist: false,
+        revisionId: saved.revision_id,
+      });
+      return { ...saved, recovered: true, conversationId: convId, output_chars: String(assistant.text).length };
+    } catch (err) {
+      this.progress('error', {
+        message: err.message || String(err),
+        kind: err.kind || 'provider_error',
+        error: err.message,
+        key: industryKey,
+        name: industryName,
+      });
+      throw err;
+    } finally {
+      this._live = false;
+      this.saveCheckpoint({ live: false });
+    }
   }
 
   /** On Industry menu open: hydrate runner + attempt persist recovery when Provider already finished. */

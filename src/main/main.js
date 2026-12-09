@@ -250,8 +250,12 @@ app.whenReady().then(() => {
   handle('content:cancel', () => manager.contentCancel());
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
-  manager.setConversationReader(({ conversationId, siteId = 0, dataLanguage = 'all', provider }) => {
-    if (!service || !service.seo || !conversationId || !provider) return null;
+  manager.setConversationReader(({ conversationId, siteId = 0, dataLanguage = 'all', provider, findById = false }) => {
+    if (!service || !service.seo || !conversationId) return null;
+    if (findById && typeof service.conversations.findById === 'function') {
+      return service.conversations.findById(service.seo.profileId, conversationId);
+    }
+    if (!provider) return null;
     return service.conversations.get(service.seo.profileId, siteId == null ? 0 : Number(siteId) || 0, dataLanguage || 'all', provider, conversationId);
   });
   manager.setConversationLister(({ siteId = 0, dataLanguage = 'all', provider }) => {

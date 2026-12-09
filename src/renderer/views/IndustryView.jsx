@@ -490,18 +490,49 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
 
   const recoverDraft = async () => {
     const key = workspaceKey || pendingInit?.key || runner?.key;
-    const name = workspace?.name || pendingInit?.name || runner?.name || key;
-    if (!key || !provider) return;
-    await act(() => unwrap(api.industry.recoverPersist({
-      key,
-      name,
-      provider,
-      dataLanguage: dataLanguage || 'all',
-      type: 'core',
-      conversationId: taskConvId || runner?.lastConversationId || runner?.conversationId || undefined,
-    })));
-    await load();
-    await refreshWorkspace(key);
+    const name = (displayName !== '—' ? displayName : null) || workspace?.name || pendingInit?.name || runner?.name || key;
+    if (!key) {
+      setErr('Recover: thiếu industry key (pending Auto Group / workspace).');
+      setPhase('error');
+      setPhaseMsg('Thiếu industry key');
+      return;
+    }
+    if (!provider) {
+      setErr('Recover: chưa chọn Provider (cần để đọc Global Task conversation).');
+      setPhase('error');
+      setPhaseMsg('Thiếu Provider');
+      return;
+    }
+    if (runnerLive) {
+      setErr('Recover: Industry task đang chạy — đợi xong hoặc Hủy trước.');
+      return;
+    }
+    setPhase('receiving_output');
+    setPhaseMsg('Đang Recover persist từ conversation…');
+    setErr(null);
+    try {
+      const out = await act(() => unwrap(api.industry.recoverPersist({
+        key,
+        name,
+        provider,
+        dataLanguage: dataLanguage || 'all',
+        type: 'core',
+        conversationId: taskConvId || runner?.lastConversationId || runner?.conversationId || undefined,
+      })));
+      setPhase('awaiting_core_review');
+      setPhaseMsg(`Recover OK — Core draft #${out?.revision_id || '?'} (chưa Activate)`);
+      if (out && out.key) setWorkspaceKey(out.key);
+      const run = await unwrap(api.industry.runner()).catch(() => null);
+      if (run) applyRunner(run);
+      await load();
+      await refreshWorkspace(out?.key || key);
+    } catch (e) {
+      setPhase('error');
+      setPhaseMsg(e.message || String(e));
+      setErr(`Recover thất bại: ${e.message || String(e)}`);
+      const run = await unwrap(api.industry.runner()).catch(() => null);
+      if (run) applyRunner(run);
+    }
   };
 
   const activateLatestDraft = async (type) => {

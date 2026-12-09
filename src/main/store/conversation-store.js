@@ -55,6 +55,28 @@ class ConversationStore {
     return conv;
   }
 
+  /** Profile-scoped lookup by id (Global Task recovery when dataLanguage differs). */
+  findById(profileId, id) {
+    assertSlug(profileId); assertSlug(id);
+    const root = path.join(this.root, profileId);
+    if (!fs.existsSync(root)) return null;
+    const stack = [root];
+    while (stack.length) {
+      const dir = stack.pop();
+      let entries = [];
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+      for (const ent of entries) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) stack.push(full);
+        else if (ent.isFile() && ent.name === `${id}.json`) {
+          const conv = this.readFile(full);
+          if (conv && conv.profileId === profileId) return conv;
+        }
+      }
+    }
+    return null;
+  }
+
   save(conv) {
     const dir = this.dir(conv.profileId, conv.siteId, conv.dataLanguage, conv.provider);
     fs.mkdirSync(dir, { recursive: true });
