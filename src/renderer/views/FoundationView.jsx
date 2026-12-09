@@ -12,8 +12,8 @@ const STATE = {
 };
 const RUN = { idle: 'Chưa chạy', running: 'Đang chạy', paused: 'Đã tạm dừng', interrupted: 'Bị gián đoạn', done: 'Đã khảo sát xong', error: 'Lỗi' };
 const PHASE = {
-  starting: 'Khởi động', context: 'Tải ngữ cảnh website', survey: 'Khảo sát từ khóa', synthesize: 'Tổng hợp Topic / bằng chứng',
-  strategy: 'Soạn Master Strategy nháp', review: 'Chờ Manager duyệt', error: 'Dừng do lỗi',
+  starting: 'Preparing', context: 'Loading Context', survey: 'Agent running / Validating', synthesize: 'Synthesize',
+  strategy: 'Persisting summary', review: 'Manager Review (sau full survey)', error: 'Dừng do lỗi',
 };
 const CATS = [['', 'Tất cả'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['new_topic', 'Topic mới']];
 const LSTATE = {
@@ -146,7 +146,13 @@ function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
   const dist = sc.content_distribution || {};
   const typeLabel = sc.website_type_label || WEBSITE_TYPE[sc.website_type] || sc.website_type || '—';
   const cov = (status && status.coverage) || {};
-  const phase = runner && runner.phase ? (PHASE[runner.phase] || runner.phase) : null;
+  const surveyDone = !!(cov.inventory_total > 0 && (cov.evaluated || 0) >= cov.inventory_total && (cov.pending || 0) === 0);
+  let phase = runner && runner.phase ? (PHASE[runner.phase] || runner.phase) : null;
+  if (!phase && status) {
+    if (!surveyDone && (status.state === 'surveying' || status.state === 'review')) phase = 'Đang khảo sát';
+    else if (STATE[status.state]) phase = STATE[status.state][0];
+  }
+  if (runner && runner.phase === 'review' && !surveyDone) phase = PHASE.survey;
   const orientation = (runner && runner.analysis_orientation) || (sc.discovery_strategy ? `Chiến lược discovery: ${sc.discovery_strategy}` : 'Định hướng khảo sát theo Official Site Context + Focus/Anchor inventory');
   return (
     <div className="card stack" data-fnd="website-overview">
@@ -210,7 +216,7 @@ const LIFE = {
   keyword_audit: 'Đang Keyword Audit', keyword_review: 'Chờ duyệt Keyword/Topic', applying: 'Đang Apply', growth_ready: 'Growth Agent Ready',
 };
 
-export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo, onUnlocked }) {
+export function FoundationView({ siteId, dataLanguage, provider, providers = [], siteLabel, onGo, onUnlocked }) {
   const [status, setStatus] = useState(null);
   const [runner, setRunner] = useState(null);
   const [overview, setOverview] = useState(null);
@@ -221,9 +227,14 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
   const [strategy, setStrategy] = useState(null);
   const [step, setStep] = useState(0);
   const loadGen = useRef(0);
+  const providerKind = useMemo(() => {
+    const p = (providers || []).find((x) => x.id === provider);
+    return (p && (p.kind || p.providerKind)) || 'acp';
+  }, [providers, provider]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async ({ soft = false, keepMsg = false } = {}) => {
     const gen = ++loadGen.current;
+    if (!soft && !keepMsg) setMsg(null);
     const [s, r, st, ov, mx] = await Promise.all([
       unwrap(api.foundation.status(siteId)),
       unwrap(api.foundation.runner(siteId)),
@@ -247,7 +258,8 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
     if (ev.type === 'foundation.progress' && ev.siteId === siteId) {
       setRunner((cur) => ({ ...(cur || {}), ...ev.checkpoint, live: ev.checkpoint.status === 'running' }));
       clearTimeout(reloadTimer.current);
-      reloadTimer.current = setTimeout(() => load().catch(() => {}), 800);
+      // Soft refresh must not wipe runner.error / parse banners.
+      reloadTimer.current = setTimeout(() => load({ soft: true, keepMsg: true }).catch(() => {}), 800);
     }
   }), [siteId, load]);
 
@@ -256,11 +268,13 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
     try {
       const r = await fn();
       if (okMsg) setMsg(typeof okMsg === 'function' ? okMsg(r) : okMsg);
-      const s = await load();
+      const s = await load({ soft: true, keepMsg: true });
       if (s && s.unlocked && onUnlocked) onUnlocked();
       return r;
     } catch (e) { setMsg(e.message); return null; } finally { setBusy(false); }
   };
+
+  const runPayload = (extra = {}) => ({ siteId, dataLanguage, provider, providerKind, ...extra });
 
   const needsReinit = status && (status.legacy_execution || status.requires_reinit || (status.reasons || []).includes('methodology_outdated'));
   const canAudit = !!(status && status.strategy_init && status.strategy_init.can_start_keyword_audit);
@@ -283,8 +297,17 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
   const [stLabel, stCls] = STATE[status.state] || [status.state, ''];
   const running = runner && runner.live;
   const directions = new Map(((strategy && (strategy.draft || strategy.active) && (strategy.draft || strategy.active).body.directions) || []).map((d) => [d.id, d.name]));
-  const life = LIFE[status.lifecycle] || status.lifecycle || stLabel;
+  const surveyComplete = !!(cov.inventory_total > 0 && (cov.evaluated || 0) >= cov.inventory_total && (cov.pending || 0) === 0);
+  const runnerReadyForReview = !!(runner && (runner.status === 'done' || runner.phase === 'review') && !runner.live && !runner.error);
+  const showManagerReview = !!(runRef && surveyComplete && runnerReadyForReview);
+  // retrieved-only / mid-survey must not surface as Manager Review.
+  const life = (!surveyComplete && (status.state === 'surveying' || status.lifecycle === 'keyword_review'))
+    ? (LIFE.keyword_audit || 'Đang Keyword Audit')
+    : (LIFE[status.lifecycle] || status.lifecycle || stLabel);
   const activeVer = status.strategy && status.strategy.active_version;
+  const runBtnLabel = runner && (runner.status === 'error' || runner.status === 'interrupted')
+    ? (runner.lastBatch ? `Retry lô #${runner.lastBatch}` : 'Retry khảo sát')
+    : (runRef ? 'Tiếp tục khảo sát' : 'Bắt đầu Keyword Audit');
 
   return (
     <div className="stack" data-view="foundation">
@@ -355,16 +378,51 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
 
           <div className="card stack" data-fnd="runner">
             <div className="row between">
-              <b>Bước 2 · Keyword Audit ({provider || 'chưa chọn provider'})</b>
-              <span className="pill" data-fnd="run-status">{RUN[(runner && runner.status) || 'idle'] || runner.status}{runner && runner.phase && (runner.status === 'running' || runner.status === 'paused') ? ` · ${PHASE[runner.phase] || runner.phase}` : ''}</span>
+              <b>Bước 2 · Keyword Audit ({provider || 'chưa chọn provider'} · {providerKind})</b>
+              <span className="pill" data-fnd="run-status">{RUN[(runner && runner.status) || 'idle'] || runner.status}{runner && runner.phase ? ` · ${PHASE[runner.phase] || runner.phase}` : ''}</span>
             </div>
-            <div className="muted small">Đánh giá Keyword theo toàn bộ Direction đã xác nhận (Traffic/GEO/B2B…), không chỉ ngành sản xuất cốt lõi. Ngoại vi có giá trị ≠ cách ly.</div>
-            {runner && runner.batches ? <div className="small">Đã xử lý {runner.batches} lô{runner.lastBatch ? ` · lô #${runner.lastBatch}` : ''}{runner.updatedAt ? ` · ${runner.updatedAt.slice(11, 19)}` : ''}</div> : null}
+            <div className="muted small">Agent tự khảo sát toàn bộ inventory theo batch — không cần Manager duyệt từng lô. Retrieved ≠ Evaluated. Manager Review chỉ sau full survey + synthesis.</div>
+            {runner && runner.message ? <div className="small" data-fnd="run-msg">{runner.message}</div> : null}
+            {runner && (runner.batches || runner.lastBatch) ? (
+              <div className="small">
+                Đã xử lý {runner.batches || 0} lô
+                {runner.lastBatch ? ` · lô #${runner.lastBatch}` : ''}
+                {cov.retrieved != null ? ` · retrieved ${cov.retrieved}` : ''}
+                {cov.evaluated != null ? ` · evaluated ${cov.evaluated}` : ''}
+                {runner.updatedAt ? ` · ${String(runner.updatedAt).slice(11, 19)}` : ''}
+              </div>
+            ) : null}
+            {runner && Array.isArray(runner.activity) && runner.activity.length > 0 && (
+              <details className="small" data-fnd="activity">
+                <summary>Activity ({runner.activity.length})</summary>
+                <ul className="compact-list">{runner.activity.slice(-8).map((a, i) => (
+                  <li key={i}>{a.at ? String(a.at).slice(11, 19) : '—'} · {a.phase || '—'} · {a.message}</li>
+                ))}</ul>
+              </details>
+            )}
             {runner && runner.error && <div className="banner danger small" data-fnd="run-error">{runner.error}</div>}
+            {!surveyComplete && runRef && (cov.retrieved || 0) > (cov.evaluated || 0) && (
+              <div className="banner warn small" data-fnd="retrieved-gap">
+                Có {((cov.retrieved || 0) - (cov.evaluated || 0))} Keyword đã lấy nhưng chưa đánh giá — chưa hoàn thành survey, chưa vào Manager Review.
+              </div>
+            )}
             <div className="row">
-              {!running && <button className="primary" disabled={busy || !provider || status.state === 'unavailable' || (!canAudit && !runRef)} onClick={() => act(() => unwrap(api.foundation.run({ siteId, dataLanguage, provider })), 'Đã bắt đầu / tiếp tục Keyword Audit.')} data-act="fnd-run">{runRef ? 'Tiếp tục khảo sát' : 'Bắt đầu Keyword Audit'}</button>}
+              {!running && (
+                <button
+                  className="primary"
+                  disabled={busy || !provider || status.state === 'unavailable' || (!canAudit && !runRef)}
+                  onClick={() => act(() => unwrap(api.foundation.run(runPayload())), 'Đã bắt đầu / tiếp tục Keyword Audit.')}
+                  data-act="fnd-run"
+                >{runBtnLabel}</button>
+              )}
               {running && <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.pause(siteId)), 'Sẽ dừng sau lô hiện tại.')} data-act="fnd-pause">Tạm dừng</button>}
-              {!running && runRef && canAudit && <button disabled={busy || !provider} onClick={() => act(() => unwrap(api.foundation.run({ siteId, dataLanguage, provider, restart: true })), 'Đã mở lượt Keyword Audit mới theo chiến lược đã xác nhận.')} data-act="fnd-restart">Khảo sát lại toàn bộ</button>}
+              {!running && runRef && canAudit && (
+                <button
+                  disabled={busy || !provider}
+                  onClick={() => act(() => unwrap(api.foundation.run(runPayload({ restart: true }))), 'Đã mở lượt Keyword Audit mới theo chiến lược đã xác nhận.')}
+                  data-act="fnd-restart"
+                >Khảo sát lại toàn bộ</button>
+              )}
               {!provider && <span className="muted small">Chọn provider trong Agent hoặc Settings.</span>}
             </div>
             <div className="banner small" data-fnd="strategy-status">
@@ -373,9 +431,14 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
             </div>
           </div>
 
-          {runRef && <Review siteId={siteId} runRef={runRef} directions={directions} busy={busy} act={act} refreshKey={cov.evaluated} />}
+          {showManagerReview && <Review siteId={siteId} runRef={runRef} directions={directions} busy={busy} act={act} refreshKey={cov.evaluated} />}
+          {runRef && !showManagerReview && (
+            <div className="banner small" data-fnd="review-gated">
+              Manager Review sẽ mở sau khi survey đủ inventory ({cov.evaluated || 0}/{cov.inventory_total || '—'} evaluated) và synthesis xong.
+            </div>
+          )}
 
-          {runRef && (
+          {showManagerReview && (
             <div className="card stack" data-fnd="apply">
               <b>Áp dụng & kiểm tra</b>
               <div className="small">Đã duyệt chờ áp dụng: <b>{(cov.by_state && cov.by_state.approved) || 0}</b> · Lỗi: <b>{(cov.by_state && cov.by_state.failed) || 0}</b> · Đổi dữ liệu: <b>{(cov.by_state && cov.by_state.stale) || 0}</b></div>

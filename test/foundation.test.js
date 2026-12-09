@@ -7,7 +7,8 @@ const path = require('node:path');
 const REF = require('../src/main/core/plans/references');
 const {
   Foundation, similarity, parseOrientationResult, diagnoseOrientationOutput,
-  ORIENTATION_INPUT_FILE, ACP_INLINE_PROMPT_SOFT_LIMIT,
+  ORIENTATION_INPUT_FILE, SURVEY_INPUT_FILE,
+  ACP_INLINE_PROMPT_SOFT_LIMIT, ACP_SURVEY_INLINE_SOFT_LIMIT,
 } = require('../src/main/adapters/seo-ops/foundation');
 const { JsonStore } = require('../src/main/core/store/json-store');
 const { SessionService } = require('../src/main/session-service');
@@ -484,6 +485,127 @@ test('WP1: a locked website refuses the Agent turn before the conversation chang
   ctx = { locked: false, strategy: { strategy_version: 3, selected_direction: { id: 'dir_aaaaaa', name: 'Mua sỉ', status: 'paused' } } };
   await assert.rejects(svc.send({ siteId: 5, dataLanguage: 'vi', provider: 'mock', conversationId: conv.id, text: '10 bài', mode: 'generate', directionId: 'dir_aaaaaa' }), (e) => e.kind === 'unsupported');
   assert.equal(conversations.get('p1', 5, 'vi', 'mock', conv.id).messages.length, 0);
+});
+
+test('KF Step2: Native survey classifies file-backs large ACP payload under soft limit', async () => {
+  let captured = null;
+  const store = memStore();
+  const f = new Foundation({
+    call: async () => ({}),
+    runTask: async (req) => {
+      captured = req;
+      const items = Array.from({ length: 50 }, (_, i) => ({
+        ref: `keyword:${i + 1}`, decision: 'keep', directions: [], relevance: 'core', confidence: 0.9,
+      }));
+      return { conversationId: 'c-survey-fb', text: JSON.stringify({ items }) };
+    },
+    store: () => store,
+  });
+  const fatCtx = {
+    company: 'Công ty Balo', website_type: 'production', short_description: 'x'.repeat(2000),
+    seo_targets: { total: 40, items: Array.from({ length: 40 }, (_, i) => ({ id: `t${i}`, name: `Target ${i}`, url: `https://x.test/${i}`, note: 'n'.repeat(200) })) },
+    verified_product_cats: { total: 29, items: Array.from({ length: 29 }, (_, i) => ({ term_id: i, name: `Cat ${i}`, body: 'c'.repeat(300) })) },
+    domain_link_list: { total: 80, items: Array.from({ length: 80 }, (_, i) => ({ keyword: `kw${i}`, link: `https://x.test/l/${i}`, note: 'd'.repeat(120) })) },
+    important_pages: { total: 6, items: Array.from({ length: 6 }, (_, i) => ({ title: `P${i}`, url: `https://x.test/p/${i}` })) },
+    topics: { total: 10, items: Array.from({ length: 10 }, (_, i) => ({ ref: `topic:${i}`, name: `Topic ${i}`, keyword_count: 9 })) },
+  };
+  const items = Array.from({ length: 50 }, (_, i) => ({
+    ref: `keyword:${i + 1}`, phrase: `balo ${i} ${'p'.repeat(40)}`, roles: ['focus'],
+    target_url: `https://x.test/k/${i}`, topic_ref: 'topic:1', volume: 10, difficulty: 20,
+  }));
+  const catalogNodes = Array.from({ length: 40 }, (_, i) => ({
+    id: `n${i}`, name: `Node ${i}`,
+    topics: [{ id: `t${i}`, ideas: Array.from({ length: 8 }, (_, j) => ({ id: `i${i}_${j}`, name: `Idea ${i}.${j} ${'z'.repeat(80)}` })) }],
+  }));
+  const r = await f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'google-antigravity', providerKind: 'acp', batchNo: 2,
+    directions: Array.from({ length: 5 }, (_, i) => ({
+      id: `dir_${i}`, name: `Hướng ${i}`, goal: 'g'.repeat(80), content_ideas: Array.from({ length: 5 }, (_, j) => `Idea ${j} ${'y'.repeat(60)}`),
+    })),
+    topics: fatCtx.topics.items, strategy: {
+      version: 4,
+      body: {
+        business_profile: 'B'.repeat(500), focus: 'f'.repeat(200), content_scope: 's'.repeat(200),
+        restrictions: 'r'.repeat(100), core_topics: ['a', 'b'], foundation_summary: 'sum'.repeat(100),
+        skill_node_ids: catalogNodes.map((n) => n.id),
+      },
+    },
+    siteContext: fatCtx, skillCatalog: { catalog_revision: 3, nodes: catalogNodes },
+    items,
+  });
+  assert.equal(r.fileBacked, true);
+  assert.equal(r.items.length, 50);
+  assert.ok(captured.workspaceFiles && captured.workspaceFiles[0].path === SURVEY_INPUT_FILE);
+  assert.match(captured.prompt, /survey_payload_file/);
+  assert.ok(Buffer.byteLength(captured.prompt, 'utf8') < ACP_SURVEY_INLINE_SOFT_LIMIT);
+  assert.ok(Buffer.byteLength(captured.workspaceFiles[0].content, 'utf8') > ACP_SURVEY_INLINE_SOFT_LIMIT);
+});
+
+test('KF Step2: runner prefers survey checkpoint over idle orientation review (no Manager Review hijack)', async () => {
+  const be = fakeBackend({ keywords: 50, orientationConfirmed: true });
+  const store = memStore();
+  store.save('orient-site-2', {
+    status: 'idle', phase: 'review', kind: 'foundation.orientations',
+    message: 'Orientation confirmed — ready for Manager review.',
+  });
+  store.save('site-2', {
+    status: 'interrupted', phase: 'survey', kind: 'foundation.survey',
+    lastBatch: 1, batches: 0, error: 'ACP truncated',
+    message: 'Batch #2 thất bại — prompt truncated',
+  });
+  const f = new Foundation({ call: be.call, runTask: async () => ({ conversationId: 'x', text: '' }), store: () => store });
+  const r = await f.runner(2);
+  assert.equal(r.kind, 'foundation.survey');
+  assert.equal(r.status, 'interrupted');
+  assert.match(r.message || r.error || '', /Batch|truncated|thất bại/i);
+  assert.notEqual(r.phase, 'review');
+});
+
+test('KF Step2: retrieved-only batch (evaluated=0) never enters review phase; empty evaluate errors at checkpoint', async () => {
+  const be = fakeBackend({ keywords: 50 });
+  const store = memStore();
+  const f = new Foundation({
+    call: be.call,
+    runTask: async () => ({ conversationId: 'c-empty-eval', text: '```manager-task\n{"items":[]}\n```' }),
+    store: () => store,
+  });
+  await f.run({ siteId: 9, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' });
+  await wait(() => !f.runnerState(9).live);
+  const cp = f.runnerState(9);
+  assert.equal(cp.status, 'error');
+  assert.equal(cp.phase, 'error');
+  assert.match(cp.error || cp.message || '', /evaluated=0|không trả đánh giá|Survey/i);
+  assert.equal([...be.state.ledger.values()].filter((v) => v === 'retrieved').length, 50);
+  assert.equal(be.state.proposals.length, 0);
+  assert.notEqual(cp.phase, 'review');
+});
+
+test('KF Step2: pending inventory after empty loop blocks Manager Review', async () => {
+  const be = fakeBackend({ keywords: 10 });
+  // Force batch to report done while ledger still has pending (simulate partial server state).
+  const orig = be.call;
+  be.call = async (wf, action, method, data) => {
+    if (action === 'batch') {
+      return { items: [], done: true, coverage: { inventory_total: 10, retrieved: 10, evaluated: 0, proposed: 0, pending: 10 } };
+    }
+    if (action === 'status') {
+      const st = await orig(wf, action, method, data);
+      return { ...st, coverage: { ...(st.coverage || {}), inventory_total: 10, evaluated: 0, pending: 10, retrieved: 10 } };
+    }
+    return orig(wf, action, method, data);
+  };
+  const store = memStore();
+  const f = new Foundation({
+    call: be.call,
+    runTask: async () => ({ conversationId: 'x', text: '{"items":[]}' }),
+    store: () => store,
+  });
+  await f.run({ siteId: 11, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' });
+  await wait(() => !f.runnerState(11).live);
+  const cp = f.runnerState(11);
+  assert.equal(cp.status, 'error');
+  assert.match(cp.error || cp.message || '', /pending|Survey chưa đủ|Manager Review/i);
+  assert.notEqual(cp.phase, 'review');
 });
 
 test('WP4: Agent context carries the Master Strategy, the selected Direction and the create-first growth rules', async () => {
