@@ -492,8 +492,17 @@ class Foundation {
     return this.strategySave(siteId, { body, changeNote, provenance: { source: 'agent_post_survey_rc2', provider, note: `task foundation.strategy · conversation ${out.conversationId}` } });
   }
 
+  async assertIndustryReady(siteId) {
+    const st = await this.status(siteId, { fresh: true });
+    if (!(st.industry_init && st.industry_init.ready) && !(st.strategy_init && st.strategy_init.can_start_orientations)) {
+      throw tagged('rejected', 'Cần hoàn tất Step 0 — Industry Context (bind + xác nhận) trước khi Generate định hướng.');
+    }
+    return st;
+  }
+
   /** Step 1 — Agent proposes Directions × Content Ideas (does not start Keyword Audit). */
   async proposeOrientations({ siteId, dataLanguage, provider, replaceIndex = null, current = null, extra = false }) {
+    await this.assertIndustryReady(siteId);
     const overview = await this.overview(siteId);
     const siteContext = await this.loadSiteContext(siteId, overview);
     const want = (replaceIndex != null || extra) ? 1 : 5;
@@ -501,6 +510,7 @@ class Foundation {
       website: `site:${siteId}`,
       data_language: dataLanguage,
       site_context: this.siteContextForAgent(siteContext),
+      industry_context: siteContext.industry_context || null,
       existing_directions: Array.isArray(current) ? current.map((d) => ({ name: d.name, goal: d.goal, objective: d.objective })) : null,
       mode: replaceIndex != null ? 'replace_one' : (extra ? 'add_one' : 'initial_five'),
       overview: {
@@ -516,6 +526,7 @@ class Foundation {
         ? 'Propose exactly 5 distinct growth Directions tailored to THIS website (not a generic template).'
         : 'Propose exactly 1 new Direction that does not duplicate existing_directions names.',
       'Each Direction MUST include exactly 5 concrete Content Ideas. Ideas must be specific and distinct.',
+      'Use industry_context.core as shared industry knowledge to widen angles; it is NOT a hard topic whitelist.',
       'Inherit Official Site Configuration; do NOT regenerate company/industry. Directions may include Traffic, GEO, B2B, fashion, product, usage knowledge — conversion is not required for every Direction.',
       'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
     ];
@@ -599,4 +610,4 @@ class Foundation {
   }
 }
 
-module.exports = { Foundation, parseTaskResult, similarity, QUALITY_CODES, BATCH_SIZE };
+module.exports = { Foundation, parseTaskResult, similarity, QUALITY_CODES, BATCH_SIZE, taskPrompt };

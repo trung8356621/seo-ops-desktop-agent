@@ -38,6 +38,9 @@ class ManagerService {
     this.foundation = this.planning && typeof adapter.createFoundation === 'function'
       ? adapter.createFoundation({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: () => this.ctx().foundationStore })
       : null;
+    this.industry = this.planning && typeof adapter.createIndustry === 'function'
+      ? adapter.createIndustry({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req) })
+      : null;
     this.foundationCtxCache = new Map();
   }
 

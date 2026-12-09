@@ -153,7 +153,7 @@ function WebsiteOverview({ overview, status, runner, loading }) {
 }
 
 const LIFE = {
-  not_started: 'Chưa khởi tạo', awaiting_orientation_confirm: 'Chờ duyệt định hướng', orientation_confirmed: 'Đã xác nhận định hướng',
+  not_started: 'Chưa khởi tạo', awaiting_industry: 'Chờ Industry Context', industry_confirmed: 'Đã xác nhận ngành', awaiting_orientation_confirm: 'Chờ duyệt định hướng', orientation_confirmed: 'Đã xác nhận định hướng',
   keyword_audit: 'Đang Keyword Audit', keyword_review: 'Chờ duyệt Keyword/Topic', applying: 'Đang Apply', growth_ready: 'Growth Agent Ready',
 };
 
@@ -246,7 +246,7 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const [strategy, setStrategy] = useState(null);
-  const [step, setStep] = useState(1);
+  const [step, setStep] = useState(0);
   const loadGen = useRef(0);
 
   const load = useCallback(async () => {
@@ -293,8 +293,10 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
   const runRef = status && status.run_ref;
   useEffect(() => {
     if (!status) return;
+    const industryReady = !!(status.industry_init && status.industry_init.ready);
     if (status.strategy_init && status.strategy_init.state === 'confirmed' && (runRef || canAudit)) setStep(2);
-    else if (!(runRef && status.strategy_init && status.strategy_init.state === 'confirmed')) setStep(1);
+    else if (industryReady && !(runRef && status.strategy_init && status.strategy_init.state === 'confirmed')) setStep(1);
+    else if (!industryReady) setStep(0);
   }, [status, runRef, canAudit]);
   if (!status) {
     return <div className="stack" data-view="foundation"><h3>Keyword Foundation</h3>{msg ? <div className="banner danger small">{msg}</div> : <div className="muted">Đang tải…</div>}</div>;
@@ -326,10 +328,27 @@ export function FoundationView({ siteId, dataLanguage, provider, siteLabel, onGo
       <WebsiteOverview overview={overview} status={status} runner={runner} loading={overviewLoading} />
 
       <div className="tabs" data-fnd="steps">
-        <button className={step === 1 ? 'on' : ''} onClick={() => setStep(1)} data-step="1">Bước 1 · Định hướng</button>
+        <button className={step === 0 ? 'on' : ''} onClick={() => setStep(0)} data-step="0">Bước 0 · Industry</button>
+        <button className={step === 1 ? 'on' : ''} onClick={() => setStep(1)} data-step="1" disabled={!(status.industry_init && status.industry_init.ready) && !(status.strategy_init && status.strategy_init.state === 'confirmed')}>Bước 1 · Định hướng</button>
         <button className={step === 2 ? 'on' : ''} onClick={() => setStep(2)} data-step="2" disabled={!canAudit && !runRef}>Bước 2 · Keyword Foundation</button>
       </div>
 
+      {step === 0 && (
+        <div className="card stack" data-fnd="step0">
+          <b>Bước 0 · Industry Context</b>
+          <div className="small">Bắt buộc trước Generate 5 Directions. Industry là kiến thức ngành dùng chung — quản lý tại menu Industry Context.</div>
+          <div>Trạng thái: {status.industry_init?.state || '—'} {status.industry_init?.ready ? <span className="pill pill-ok">Ready</span> : <span className="pill pill-partial">Blocked</span>}</div>
+          {status.industry_init?.industry_context_key && <div>Key: <code>{status.industry_init.industry_context_key}</code></div>}
+          {(status.industry_init?.reasons || []).length > 0 && <div className="muted small">{status.industry_init.reasons.join(', ')}</div>}
+          <div className="row">
+            <button className="primary" onClick={() => onGo && onGo('industry')}>Mở Industry Context</button>
+            <button disabled={busy || !(status.industry_init && status.industry_init.industry_context_key) || status.industry_init.ready} onClick={() => act(() => unwrap(api.industry.confirmSite(siteId)), 'Đã xác nhận Step 0').then(load)}>Xác nhận Industry cho website này</button>
+          </div>
+        </div>
+      )}
+      {step === 1 && !(status.industry_init && status.industry_init.ready) && !(status.strategy_init && status.strategy_init.state === 'confirmed') && (
+        <div className="banner warn small">Chưa xác nhận Step 0 — Generate định hướng bị khóa (backend gate).</div>
+      )}
       {step === 1 && <OrientationStep siteId={siteId} dataLanguage={dataLanguage} provider={provider} status={status} busy={busy} act={act} onRefresh={load} />}
 
       {step === 2 && !canAudit && !runRef && (

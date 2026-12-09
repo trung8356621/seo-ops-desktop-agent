@@ -16,6 +16,7 @@ const { WRITE_CONTRACTS, validateSeoPlan } = require('./contracts');
 const { skillProfile } = require('./skills');
 const { ContentPlanning } = require('./content-planning');
 const { Foundation } = require('./foundation');
+const { Industry } = require('./industry');
 
 const CACHE_MS = 60_000;
 const TOPIC_CACHE_MS = 10 * 60_000; // B-125: the topic list for reference suggestions (paged read) changes rarely
@@ -99,6 +100,7 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
 
     /** V0.6 Keyword Foundation + Master Strategy (workflow foundation): survey runner, strategy, growth gate. */
     createFoundation({ call, runTask, store }) { return new Foundation({ call, runTask, store }); },
+    createIndustry({ call, runTask }) { return new Industry({ call, runTask }); },
 
     /**
      * V0.6 B-125 — website entity search for `$Keyword:` / `$Article:` / `$Topic:` reference tags through the

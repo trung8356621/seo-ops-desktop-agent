@@ -290,6 +290,33 @@ app.whenReady().then(() => {
   });
   // --- V0.6 Keyword Foundation / Master Strategy / Growth scope / Quick Fix link -----------------------------
   const F = () => { if (!manager.foundation) throw Object.assign(new Error('Sản phẩm này không có Keyword Foundation.'), { kind: 'unsupported' }); return manager.foundation; };
+  const I = () => { if (!manager.industry) throw Object.assign(new Error('Sản phẩm này không có Industry Context Native.'), { kind: 'unsupported' }); return manager.industry; };
+  handle('ind:overview', () => I().overview());
+  handle('ind:siteSummaries', (siteIds) => I().siteSummaries(Array.isArray(siteIds) ? siteIds.map(int) : null));
+  handle('ind:workspace', (key) => I().workspace(str(key, 120)));
+  handle('ind:groupProposal', () => I().groupProposal());
+  handle('ind:siteStatus', (siteId) => I().siteStatus(int(siteId)));
+  handle('ind:payload', (siteId, compact) => I().payload(int(siteId), !!compact));
+  handle('ind:saveGroupProposal', (proposal) => I().saveGroupProposal(obj(proposal, 200000)));
+  handle('ind:confirmGroupProposal', (proposalId) => I().confirmGroupProposal(int(proposalId)));
+  handle('ind:bindSite', (siteId, key) => I().bindSite(int(siteId), str(key, 120)));
+  handle('ind:confirmSite', (siteId) => I().confirmSite(int(siteId)).then((r) => { manager.forgetFoundation(int(siteId)); return r; }));
+  handle('ind:persist', (body) => I().persist(obj(body, 500000)));
+  handle('ind:activate', (revisionId) => I().activate(int(revisionId)));
+  handle('ind:compilePrompt', (body) => I().compilePrompt(obj(body, 20000)));
+  handle('ind:proposeAutoGroup', (r) => I().proposeAutoGroup({ dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
+  handle('ind:generateBranch', (r) => I().generateBranch({
+    type: str((r && r.type) || 'core', 32),
+    name: str(r && r.name, 255),
+    key: r && r.key ? str(r.key, 120) : null,
+    language: r && r.language ? str(r.language, 16) : 'vi',
+    market: r && r.market ? str(r.market, 64) : null,
+    notes: r && r.notes ? str(r.notes, 5000) : null,
+    provider: str(r && r.provider, 64),
+    dataLanguage: lang(r && r.dataLanguage),
+    persist: r && r.persist !== false,
+    activate: !!(r && r.activate),
+  }));
   const runRefArg = (v) => { const r = str(v, 40); if (!/^fnd_[a-z0-9]{6,32}$/.test(r)) throw new Error('invalid run'); return r; };
   const after = (siteId) => (r) => { manager.forgetFoundation(siteId); return r; };
   handle('fnd:status', (siteId) => F().status(int(siteId), { fresh: true }));

@@ -12,10 +12,12 @@ import { LinkPoolView } from './views/LinkPoolView';
 import { SkillsView } from './views/SkillsView';
 import { FoundationView } from './views/FoundationView';
 import { MasterStrategyView } from './views/MasterStrategyView';
+import { IndustryView } from './views/IndustryView';
 
 // V0.6 WP7 navigation. "Content Plans" is gone as a menu (its services live on under Content Projects).
 const NAV = [
   ['overview', 'Overview', '◧'],
+  ['industry', 'Industry Context', '◎'],
   ['master-strategy', 'Master Strategy', '◈'],
   ['foundation', 'Keyword Foundation', '▦'],
   ['quarantine', 'Quarantine', '⊘'],
@@ -38,6 +40,7 @@ const ALL_VIEWS = [...NAV, ...MORE];
 // Growth areas locked until the website's Keyword Foundation is verified (WP1). Overview, read stats, Settings,
 // connection management, Master Strategy, Keyword Foundation and Quarantine stay open.
 const LOCKED_VIEWS = ['agent', 'plans', 'content-projects', 'seo-audit', 'skills', 'link-pool', 'templates'];
+// Industry Context stays reachable before Initialization (Step 0).
 const LEGACY_VIEW = { 'content-plans': 'content-projects' };
 
 /** Native Manager Workspace shell: Dashboard-first, scope bar (website + data language), product-neutral areas. */
@@ -255,6 +258,7 @@ export default function App() {
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
           {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
+          {view === 'industry' && session.connected && <IndustryView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
           {view === 'foundation' && session.connected && siteId && <FoundationView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} onUnlocked={loadFnd} />}
           {view === 'master-strategy' && session.connected && siteId && <MasterStrategyView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} />}
           {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
