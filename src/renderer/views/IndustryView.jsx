@@ -1,12 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { api, unwrap } from '../api';
 
+function valueText(v) {
+  if (v == null) return '—';
+  if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
+  if (Array.isArray(v)) return v.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' · ');
+  if (typeof v === 'object') {
+    const entries = Object.entries(v).slice(0, 8);
+    return entries.map(([k, val]) => `${k}: ${typeof val === 'object' ? JSON.stringify(val) : String(val)}`).join(' · ');
+  }
+  return String(v);
+}
+
 function BranchPreview({ title, branch }) {
   const activeId = branch && branch.active_id;
   const revs = (branch && branch.revisions) || [];
   const active = revs.find((r) => r.id === activeId) || revs[0];
   if (!active) return <div className="banner small">Chưa có {title}.</div>;
   const ctx = active.context || {};
+  const keys = Object.keys(ctx);
   return (
     <div className="card stack small" data-branch={title}>
       <div className="row">
@@ -14,8 +26,29 @@ function BranchPreview({ title, branch }) {
         <span className={`pill ${active.is_active ? 'pill-ok' : 'pill-unavailable'}`}>{active.is_active ? 'Active' : 'Inactive'}</span>
         <span className="muted">rev #{active.id}</span>
         {active.expiry_status && <span className="muted">{active.expiry_status}</span>}
+        <span className="muted">{revs.length} revision(s)</span>
       </div>
-      <pre className="codeblock" style={{ maxHeight: 280, overflow: 'auto' }}>{JSON.stringify(ctx, null, 2)}</pre>
+      {keys.length === 0 ? (
+        <div className="muted">Trống.</div>
+      ) : (
+        <div className="stack small">
+          {keys.slice(0, 12).map((k) => (
+            <div key={k} className="small">
+              <b>{k}</b>
+              <div className="muted">{valueText(ctx[k])}</div>
+            </div>
+          ))}
+          {keys.length > 12 && <div className="muted small">+{keys.length - 12} trường khác</div>}
+        </div>
+      )}
+      <details>
+        <summary className="muted small">Revision list / so sánh</summary>
+        <ul className="small">
+          {revs.map((r) => (
+            <li key={r.id}>#{r.id} {r.is_active ? '(active)' : ''} · {r.updated_at || '—'} · {r.expiry_status || ''}</li>
+          ))}
+        </ul>
+      </details>
     </div>
   );
 }
