@@ -1,6 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
+import { selectedRevisionHelpers } from './industry/branchActions';
+import {
+  strategicNodeIdsFromDirections,
+  buildStrategicRadarAxes,
+  buildMasterStrategyExport,
+  masterStrategyToMarkdown,
+} from '../../shared/master-strategy-presentation.js';
 
 function emptyOrientation() {
   return { name: '', goal: '', objective: 'Traffic', audience: '', content_scope: '', reason: '', content_ideas: ['', '', '', '', ''], selected: true };
@@ -18,12 +25,111 @@ const PHASE_LABEL = {
   parse_error: 'Parse error',
 };
 
+const DIR_FIELDS = [
+  ['name', 'Tên định hướng'],
+  ['objective', 'Mục tiêu SEO (GEO/Traffic/Conversion/Other)'],
+  ['audience', 'Đối tượng mục tiêu'],
+  ['goal', 'Mục tiêu phát triển'],
+  ['content_scope', 'Phạm vi nội dung'],
+  ['reason', 'Lý do đề xuất'],
+];
+
+function FieldLabel({ children }) {
+  return <span className="ms-field-label">{children}</span>;
+}
+
+function DirectionCard({
+  d, index, confirmed, busy, orientLive, provider, editing, ideasOpen,
+  nodeName, onToggleSelect, onPatch, onIdea, onToggleEdit, onToggleIdeas, onRegen,
+}) {
+  const ideas = (d.content_ideas || ['', '', '', '', '']).slice(0, 5);
+  const nodes = d.skill_node_ids || [];
+  const canEdit = editing && !confirmed;
+
+  return (
+    <div className={`card stack small ms-dir-card${d.selected === false ? ' is-deselected' : ''}`} data-orientation={index}>
+      <div className="row between">
+        <label className="row small">
+          <input type="checkbox" checked={d.selected !== false} disabled={confirmed} onChange={(e) => onToggleSelect(e.target.checked)} />
+          Chọn hướng vào Strategic Skill Map
+        </label>
+        <div className="row wrap">
+          {!confirmed && (
+            <button disabled={busy || orientLive} onClick={onToggleEdit} data-act={`edit-orientation-${index}`}>
+              {canEdit ? 'Xong chỉnh sửa' : 'Chỉnh sửa'}
+            </button>
+          )}
+          <button
+            disabled={confirmed || busy || orientLive || !provider}
+            onClick={onRegen}
+            data-act={`regen-orientation-${index}`}
+          >
+            Gen lại hướng
+          </button>
+          <button onClick={onToggleIdeas} data-act={`toggle-ideas-${index}`}>
+            {ideasOpen ? 'Thu gọn Ideas' : 'Xem 5 Ideas'}
+          </button>
+        </div>
+      </div>
+
+      {DIR_FIELDS.map(([key, label]) => (
+        <div key={key} className="stack" style={{ gap: 2 }}>
+          <FieldLabel>{label}</FieldLabel>
+          {canEdit ? (
+            key === 'name' || key === 'objective' || key === 'audience' ? (
+              <input value={d[key] || ''} onChange={(e) => onPatch({ [key]: e.target.value })} />
+            ) : (
+              <textarea rows={2} value={d[key] || ''} onChange={(e) => onPatch({ [key]: e.target.value })} />
+            )
+          ) : (
+            <div className="ms-field-value">{(d[key] && String(d[key]).trim()) || <span className="muted">—</span>}</div>
+          )}
+        </div>
+      ))}
+
+      <div className="stack" style={{ gap: 4 }}>
+        <FieldLabel>Skill Nodes liên quan</FieldLabel>
+        {nodes.length ? (
+          <div className="row wrap gap">{nodes.map((id) => <span key={id} className="tag">{nodeName(id)}</span>)}</div>
+        ) : (
+          <div className="muted small">—</div>
+        )}
+        {(d.skill_node_reasons || []).length > 0 && (
+          <div className="stack small">
+            {(d.skill_node_reasons || []).slice(0, 8).map((r) => (
+              <div key={r.node_id} className="muted small"><b>{nodeName(r.node_id)}:</b> {r.reason}</div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {ideasOpen && (
+        <div className="stack small" data-orient="ideas">
+          <FieldLabel>5 Content Ideas mẫu</FieldLabel>
+          {ideas.map((idea, k) => (
+            <div key={k} className="stack" style={{ gap: 2 }}>
+              <FieldLabel>Idea {k + 1}</FieldLabel>
+              {canEdit ? (
+                <input value={idea} onChange={(e) => onIdea(k, e.target.value)} />
+              ) : (
+                <div className="ms-field-value">{(idea && String(idea).trim()) || <span className="muted">—</span>}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Step 1 — Generate / review / confirm 5 Directions × 5 Ideas + Skill Nodes.
  * Owned by Master Strategy. Reuses foundation.proposeOrientations / orientationSave / orientationConfirm.
  */
 export function OrientationStep({
   siteId,
+  siteLabel = null,
+  siteContext = null,
   dataLanguage,
   provider,
   providerKind = null,
@@ -40,9 +146,10 @@ export function OrientationStep({
 }) {
   const draft = (status.strategy_init && status.strategy_init.draft) || { directions: [] };
   const [dirs, setDirs] = useState(() => (draft.directions && draft.directions.length ? draft.directions : []));
-  const [scopeIds, setScopeIds] = useState(() => draft.skill_node_ids || []);
   const [scopeReasons, setScopeReasons] = useState(() => draft.skill_node_reasons || []);
-  const [open, setOpen] = useState({});
+  const [ideasOpen, setIdeasOpen] = useState({});
+  const [editing, setEditing] = useState({});
+  const [exportMsg, setExportMsg] = useState(null);
   const confirmed = status.strategy_init && status.strategy_init.state === 'confirmed';
   const catalog = (status.strategy_init && status.strategy_init.skill_catalog)
     || (status.industry_init && status.industry_init.skill_catalog)
@@ -55,11 +162,11 @@ export function OrientationStep({
   useEffect(() => {
     const d = status.strategy_init && status.strategy_init.draft && status.strategy_init.draft.directions;
     if (d && d.length) setDirs(d);
-    const sids = status.strategy_init && status.strategy_init.draft && status.strategy_init.draft.skill_node_ids;
-    if (Array.isArray(sids)) setScopeIds(sids);
     const reasons = status.strategy_init && status.strategy_init.draft && status.strategy_init.draft.skill_node_reasons;
     if (Array.isArray(reasons)) setScopeReasons(reasons);
   }, [status.strategy_init, siteId]);
+
+  const strategicIds = useMemo(() => strategicNodeIdsFromDirections(dirs), [dirs]);
   const setDir = (i, patch) => setDirs((list) => list.map((d, j) => (j === i ? { ...d, ...patch } : d)));
   const setIdea = (i, k, v) => setDirs((list) => list.map((d, j) => {
     if (j !== i) return d;
@@ -67,25 +174,18 @@ export function OrientationStep({
     ideas[k] = v;
     return { ...d, content_ideas: ideas };
   }));
-  const draftPayload = () => ({ directions: dirs, skill_node_ids: scopeIds, skill_node_reasons: scopeReasons });
-  const radarAxes = useMemo(() => {
-    const selected = new Set([
-      ...scopeIds,
-      ...dirs.flatMap((d) => d.skill_node_ids || []),
-    ]);
-    const nodes = catalogNodes.length
-      ? catalogNodes.filter((n) => selected.size === 0 || selected.has(n.id)).slice(0, 12)
-      : [];
-    return nodes.map((n) => ({
-      id: n.id,
-      label: n.name,
-      fullName: n.name || n.id,
-      value: null,
-      note: selected.has(n.id)
-        ? 'Trong phạm vi chiến lược — chưa có Coverage thực'
-        : 'Ngoài phạm vi đang chọn — chưa có Coverage thực',
-    }));
-  }, [catalogNodes, scopeIds, dirs]);
+  const draftPayload = () => ({
+    directions: dirs,
+    skill_node_ids: strategicIds,
+    skill_node_reasons: scopeReasons,
+  });
+
+  const radarAxes = useMemo(() => buildStrategicRadarAxes({
+    catalogNodes,
+    strategicIds,
+    coverageNodes: null, // Actual Skill Map only after Keyword Foundation
+  }), [catalogNodes, strategicIds]);
+
   const canStart = !!(status.strategy_init && status.strategy_init.can_start_orientations);
   const orientRunner = runner && runner.kind === 'foundation.orientations' ? runner : null;
   const orientLive = !!(orientRunner && (orientRunner.live || orientRunner.status === 'running'));
@@ -98,15 +198,23 @@ export function OrientationStep({
     || null;
   const activity = (orientRunner && Array.isArray(orientRunner.activity) ? orientRunner.activity : []).slice(-8);
 
+  const exportPayload = useMemo(() => buildMasterStrategyExport({
+    siteId,
+    siteLabel,
+    siteContext,
+    status,
+    draft: { ...draft, directions: dirs, skill_node_ids: strategicIds, skill_node_reasons: scopeReasons },
+    directions: dirs,
+    catalog,
+    strategicScopeIds: strategicIds,
+  }), [siteId, siteLabel, siteContext, status, draft, dirs, strategicIds, scopeReasons, catalog]);
+
   const runGenerate = (req, okMsg) => act(
     () => unwrap(api.foundation.proposeOrientations({
       siteId, dataLanguage, provider, providerKind, ...req,
     })),
     okMsg,
   ).then((r) => {
-    if (!r && onLocalError) {
-      /* act already set parent msg; keep local mirror if parent cleared */
-    }
     if (r && onRefresh) return onRefresh({ keepMsg: true });
     return r;
   }).catch((e) => {
@@ -123,6 +231,29 @@ export function OrientationStep({
     })),
     'Đã recover bản nháp Directions từ conversation (chưa xác nhận).',
   ).then((r) => (r && onRefresh ? onRefresh({ keepMsg: true }) : r));
+
+  const copyMd = () => {
+    setExportMsg(null);
+    selectedRevisionHelpers.copyText(
+      masterStrategyToMarkdown(exportPayload),
+      () => setExportMsg('Đã copy Markdown Master Strategy'),
+      (m) => setExportMsg(m || 'Copy Markdown thất bại'),
+    );
+  };
+  const copyJson = () => {
+    setExportMsg(null);
+    selectedRevisionHelpers.copyText(
+      selectedRevisionHelpers.fullJson(exportPayload),
+      () => setExportMsg('Đã copy JSON Master Strategy'),
+      (m) => setExportMsg(m || 'Copy JSON thất bại'),
+    );
+  };
+  const exportJson = () => {
+    setExportMsg(null);
+    const file = `master-strategy-site-${siteId || 'x'}.json`;
+    selectedRevisionHelpers.exportJsonFile(file, exportPayload);
+    setExportMsg(`Đã export ${file}`);
+  };
 
   return (
     <div className="card stack" data-ms="orientation-step" data-fnd="step1" data-orient-phase={phase}>
@@ -217,7 +348,11 @@ export function OrientationStep({
         >
           Gen hướng mới
         </button>
+        <button disabled={!dirs.length} onClick={copyMd} data-act="copy-ms-md">Copy Markdown</button>
+        <button disabled={!dirs.length} onClick={copyJson} data-act="copy-ms-json">Copy JSON</button>
+        <button disabled={!dirs.length} onClick={exportJson} data-act="export-ms-json">Export JSON</button>
       </div>
+      {exportMsg && <div className="banner small" data-ms="export-msg">{exportMsg}</div>}
       {confirmed && (
         <div className="banner ok small stack">
           <div>Step 1 đã xác nhận. Keyword Foundation (Step 2) đã mở khóa cho Keyword Audit / Coverage / Alignment.</div>
@@ -231,56 +366,45 @@ export function OrientationStep({
       )}
       <div className="stack" data-ms="orientation-cards">
         {dirs.map((d, i) => (
-          <div key={i} className="card stack small" data-orientation={i} style={{ opacity: d.selected === false ? 0.55 : 1 }}>
-            <div className="row between">
-              <label className="row small"><input type="checkbox" checked={d.selected !== false} disabled={confirmed} onChange={(e) => setDir(i, { selected: e.target.checked })} /> Chọn hướng</label>
-              <div className="row">
-                <button
-                  disabled={confirmed || busy || orientLive || !provider}
-                  onClick={() => runGenerate({ replaceIndex: i, current: dirs }, 'Đã Gen lại hướng.').then((r) => {
-                    if (r && r.directions && r.directions[0]) setDir(i, { ...r.directions[0], selected: d.selected !== false });
-                    return r;
-                  })}
-                  data-act={`regen-orientation-${i}`}
-                >
-                  Gen lại hướng
-                </button>
-                <button disabled={confirmed} onClick={() => setOpen((o) => ({ ...o, [i]: !o[i] }))}>{open[i] ? 'Thu gọn Ideas' : 'Xem 5 Ideas'}</button>
-              </div>
-            </div>
-            <input disabled={confirmed} value={d.name} placeholder="Tên hướng" onChange={(e) => setDir(i, { name: e.target.value })} />
-            <div className="row wrap gap">
-              <input disabled={confirmed} value={d.objective || ''} placeholder="Mục tiêu (GEO/Traffic/Conversion…)" onChange={(e) => setDir(i, { objective: e.target.value })} style={{ flex: 1 }} />
-              <input disabled={confirmed} value={d.audience || ''} placeholder="Đối tượng nội dung" onChange={(e) => setDir(i, { audience: e.target.value })} style={{ flex: 1 }} />
-            </div>
-            <textarea disabled={confirmed} rows={2} value={d.goal || ''} placeholder="Mục tiêu / mô tả hướng" onChange={(e) => setDir(i, { goal: e.target.value })} />
-            <textarea disabled={confirmed} rows={2} value={d.content_scope || ''} placeholder="Phạm vi chủ đề" onChange={(e) => setDir(i, { content_scope: e.target.value })} />
-            <textarea disabled={confirmed} rows={2} value={d.reason || ''} placeholder="Lý do phù hợp website" onChange={(e) => setDir(i, { reason: e.target.value })} />
-            {(d.skill_node_ids || []).length > 0 && (
-              <div className="small">Skill Nodes: {(d.skill_node_ids || []).map((id) => (
-                <span key={id} className="tag">{nodeName(id)}</span>
-              ))}</div>
-            )}
-            {(open[i] || !confirmed) && (
-              <div className="stack small">
-                <b>5 Content Ideas mẫu</b>
-                {(d.content_ideas || ['', '', '', '', '']).slice(0, 5).map((idea, k) => (
-                  <input key={k} disabled={confirmed} value={idea} placeholder={`Idea ${k + 1}`} onChange={(e) => setIdea(i, k, e.target.value)} />
-                ))}
-              </div>
-            )}
-          </div>
+          <DirectionCard
+            key={i}
+            d={d}
+            index={i}
+            confirmed={confirmed}
+            busy={busy}
+            orientLive={orientLive}
+            provider={provider}
+            editing={!!editing[i]}
+            ideasOpen={ideasOpen[i] !== false}
+            nodeName={nodeName}
+            onToggleSelect={(checked) => setDir(i, { selected: checked })}
+            onPatch={(patch) => setDir(i, patch)}
+            onIdea={(k, v) => setIdea(i, k, v)}
+            onToggleEdit={() => setEditing((o) => ({ ...o, [i]: !o[i] }))}
+            onToggleIdeas={() => setIdeasOpen((o) => ({ ...o, [i]: o[i] === false }))}
+            onRegen={() => runGenerate({ replaceIndex: i, current: dirs }, 'Đã Gen lại hướng.').then((r) => {
+              if (r && r.directions && r.directions[0]) setDir(i, { ...r.directions[0], selected: d.selected !== false });
+              return r;
+            })}
+          />
         ))}
         {!dirs.length && !errText && <div className="muted">Chưa có Direction — bấm Generate 5 hướng ban đầu.</div>}
       </div>
-      {radarAxes.length >= 3 && (
+      {catalogNodes.length >= 3 && (
         <div className="card stack small" data-ms="strategy-scope-radar">
-          <b>Phạm vi chiến lược trên Radar</b>
-          <div className="muted small">Trước Step 2 chỉ hiện phạm vi đã chọn — không bịa Coverage %.</div>
-          <RadarChart axes={radarAxes} />
+          <div className="row between wrap">
+            <b>Strategic Skill Map</b>
+            <span className="pill skill-map-totals" data-ms="strategic-count">
+              {strategicIds.length} / {catalogNodes.length} lãnh địa chiến lược
+            </span>
+          </div>
+          <div className="muted small">
+            Ba lớp: <b>Industry</b> (toàn ngành) · <b>Strategic</b> (Directions đang chọn, dedupe node) · <b>Actual</b> (Coverage sau Keyword Foundation — hiện chưa khảo sát, không phải 0%).
+          </div>
+          <RadarChart axes={radarAxes} mode="knowledge" />
           {scopeReasons.length > 0 && (
             <div className="stack small">
-              {scopeReasons.slice(0, 12).map((r) => (
+              {scopeReasons.filter((r) => strategicIds.includes(String(r.node_id))).slice(0, 12).map((r) => (
                 <div key={r.node_id} className="muted small"><b>{nodeName(r.node_id)}:</b> {r.reason}</div>
               ))}
             </div>

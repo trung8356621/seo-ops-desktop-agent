@@ -1,7 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
 import { OrientationStep } from './OrientationStep';
+import { selectedRevisionHelpers } from './industry/branchActions';
+import {
+  strategicNodeIdsFromDirections,
+  buildStrategicRadarAxes,
+  buildMasterStrategyExport,
+  masterStrategyToMarkdown,
+} from '../../shared/master-strategy-presentation.js';
 
 /**
  * Master Strategy = Step 1 (5 Directions × 5 Ideas) then active strategy lifecycle.
@@ -112,48 +119,36 @@ function StrategyPreview({ body, title }) {
   );
 }
 
-function StrategyScopeRadar({ body, metrics }) {
-  const scopeIds = [
-    ...(body?.skill_node_ids || []),
-    ...((body?.directions || []).flatMap((d) => d.skill_node_ids || [])),
-  ];
-  const scope = new Set(scopeIds);
+function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
+  const fromDirs = strategicNodeIdsFromDirections(body?.directions || []);
+  const strategicIds = fromDirs.length
+    ? fromDirs
+    : [...new Set((body?.skill_node_ids || []).map(String))];
   const nodeCov = (metrics && metrics.node_coverage && metrics.node_coverage.nodes) || [];
-  const applicable = nodeCov.filter((n) => n.applicable !== false);
-  const usableCov = applicable.filter((n) => n.coverage != null && n.status !== 'unavailable');
-  let axes = [];
-  if (usableCov.length >= 3) {
-    axes = usableCov.slice(0, 12).map((n) => ({
-      id: n.node_id,
-      label: n.name || n.node_id,
-      fullName: n.name || n.node_id,
-      value: Number(n.coverage),
-      note: n.status || '',
-    }));
-  } else if (applicable.length >= 3) {
-    // Unsurveyed catalog nodes → knowledge/scope-only (null), never fake 0%.
-    axes = applicable.slice(0, 12).map((n) => ({
-      id: n.node_id,
-      label: n.name || n.node_id,
-      fullName: n.name || n.node_id,
-      value: null,
-      note: 'Chưa khảo sát — unavailable',
-    }));
-  } else if (scopeIds.length >= 3) {
-    axes = [...scope].slice(0, 12).map((id) => ({
-      id,
-      label: id,
-      fullName: id,
-      value: null,
-      note: 'Phạm vi chiến lược — Coverage sau Step 2',
-    }));
-  }
+  const usableCov = nodeCov.filter((n) => n && n.applicable !== false && n.status !== 'unavailable'
+    && n.coverage != null && Number.isFinite(Number(n.coverage)));
+  const industryNodes = (catalogNodes && catalogNodes.length)
+    ? catalogNodes
+    : (usableCov.length
+      ? usableCov.map((n) => ({ id: n.node_id, name: n.name || n.node_id }))
+      : strategicIds.map((id) => ({ id, name: id })));
+  const hasActual = usableCov.length >= 3;
+  const axes = buildStrategicRadarAxes({
+    catalogNodes: industryNodes,
+    strategicIds,
+    coverageNodes: hasActual ? nodeCov : null,
+  });
   if (axes.length < 3) return null;
   return (
     <div className="card stack small" data-ms="skill-radar">
-      <b>SEO Skill Map</b>
-      <div className="muted small">Trước khảo sát chỉ hiện phạm vi — không bịa Coverage 0%.</div>
-      <RadarChart axes={axes} />
+      <div className="row between wrap">
+        <b>Strategic Skill Map</b>
+        <span className="pill skill-map-totals">{strategicIds.length} / {industryNodes.length} lãnh địa chiến lược</span>
+      </div>
+      <div className="muted small">
+        Industry · Strategic{hasActual ? ' · Actual Coverage' : ' · Actual chưa khảo sát (≠ 0%)'}.
+      </div>
+      <RadarChart axes={axes} mode={hasActual ? 'auto' : 'knowledge'} />
     </div>
   );
 }
@@ -224,6 +219,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   const [busy, setBusy] = useState(false);
   const [editDraft, setEditDraft] = useState(false);
   const [orientError, setOrientError] = useState(null);
+  const [exportMsg, setExportMsg] = useState(null);
   const loadGen = useRef(0);
   const reloadTimer = useRef(null);
   const providerKind = (() => {
@@ -254,7 +250,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
 
   useEffect(() => {
     loadGen.current += 1;
-    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null);
+    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null); setExportMsg(null);
     load().then(() => unwrap(api.foundation.hydrateOrientations({ siteId, dataLanguage, provider })).catch(() => null))
       .then((hyd) => {
         if (hyd && hyd.runner) setRunner(hyd.runner);
@@ -315,6 +311,37 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   const legacyNote = legacyExec || legacyDraft
     ? `Checkpoint phương pháp cũ được giữ trong lịch sử${fndStatus?.legacy_run?.run_ref ? ` · run ${fndStatus.legacy_run.run_ref}` : ''}${legacyDraft && draft ? ` · draft v${draft.version}` : ''} — không phải execution hiện tại.`
     : null;
+  const catalogNodes = useMemo(() => {
+    const c = (fndStatus && fndStatus.strategy_init && fndStatus.strategy_init.skill_catalog)
+      || (fndStatus && fndStatus.industry_init && fndStatus.industry_init.skill_catalog)
+      || null;
+    return (c && c.active && c.active.nodes) || [];
+  }, [fndStatus]);
+  const exportBody = (currentActive && currentActive.body) || (currentDraft && currentDraft.body) || null;
+  const runExport = (kind) => {
+    if (!exportBody) return;
+    const payload = buildMasterStrategyExport({
+      siteId,
+      siteLabel,
+      siteContext,
+      status: fndStatus,
+      draft: currentDraft,
+      active: currentActive,
+      directions: exportBody.directions,
+      catalog: (fndStatus && fndStatus.strategy_init && fndStatus.strategy_init.skill_catalog)
+        || (fndStatus && fndStatus.industry_init && fndStatus.industry_init.skill_catalog)
+        || null,
+      strategicScopeIds: strategicNodeIdsFromDirections(exportBody.directions || []),
+    });
+    if (kind === 'md') {
+      selectedRevisionHelpers.copyText(masterStrategyToMarkdown(payload), () => setExportMsg('Đã copy Markdown Master Strategy'), (m) => setExportMsg(m || 'Copy thất bại'));
+    } else if (kind === 'json') {
+      selectedRevisionHelpers.copyText(selectedRevisionHelpers.fullJson(payload), () => setExportMsg('Đã copy JSON Master Strategy'), (m) => setExportMsg(m || 'Copy thất bại'));
+    } else {
+      selectedRevisionHelpers.exportJsonFile(`master-strategy-site-${siteId}.json`, payload);
+      setExportMsg(`Đã export master-strategy-site-${siteId}.json`);
+    }
+  };
 
   return (
     <div className="stack" data-view="master-strategy" data-ms-phase={lifecycle}>
@@ -328,7 +355,15 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
         </div>
       </div>
       {msg && <div className="banner small" data-ms="msg">{msg}</div>}
+      {exportMsg && <div className="banner small" data-ms="export-msg">{exportMsg}</div>}
       {legacyNote && <div className="banner warn small" data-ms="legacy">{legacyNote}</div>}
+      {exportBody && !showOrientation && (
+        <div className="row wrap">
+          <button disabled={busy} onClick={() => runExport('md')} data-act="copy-ms-md">Copy Markdown</button>
+          <button disabled={busy} onClick={() => runExport('json')} data-act="copy-ms-json">Copy JSON</button>
+          <button disabled={busy} onClick={() => runExport('file')} data-act="export-ms-json">Export JSON</button>
+        </div>
+      )}
       <OfficialProfilePanel siteContext={siteContext} />
 
       {tab === 'lifecycle' && (
@@ -338,6 +373,8 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
             <OrientationStep
               key={`orient-${siteId}`}
               siteId={siteId}
+              siteLabel={siteLabel}
+              siteContext={siteContext}
               dataLanguage={dataLanguage}
               provider={provider}
               providerKind={providerKind}
@@ -367,7 +404,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
               <b>Đã xác nhận Master Strategy (Step 1)</b>
               <div className="muted">Growth Agent vẫn khóa cho đến khi Step 2 (Keyword Foundation) hoàn tất Verify.</div>
               {currentActive && <StrategyPreview body={currentActive.body} title={`Directions đã xác nhận · v${currentActive.version}`} />}
-              <StrategyScopeRadar body={(currentActive && currentActive.body) || (fndStatus?.strategy_init?.draft) || {}} metrics={skillMetrics} />
+              <StrategyScopeRadar body={(currentActive && currentActive.body) || (fndStatus?.strategy_init?.draft) || {}} metrics={skillMetrics} catalogNodes={catalogNodes} />
               {onGo && <button className="primary" onClick={() => onGo('foundation')} data-act="next-foundation">Tiếp theo · Keyword Foundation →</button>}
             </div>
           )}
@@ -393,7 +430,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
               {!editDraft && (
                 <>
                   <StrategyPreview body={currentDraft.body} title="Xem trước bản nháp" />
-                  <StrategyScopeRadar body={currentDraft.body} metrics={skillMetrics} />
+                  <StrategyScopeRadar body={currentDraft.body} metrics={skillMetrics} catalogNodes={catalogNodes} />
                   <div className="row">
                     <button className="primary" disabled={busy} onClick={() => setEditDraft(true)} data-act="open-draft-editor">Chỉnh sửa & duyệt</button>
                     <button disabled={busy || !(currentDraft.body.directions || []).some((d) => d.name && d.status !== 'paused')} onClick={() => act(() => unwrap(api.foundation.strategyActivate(siteId, currentDraft.version)), `Đã kích hoạt v${currentDraft.version}.`)} data-act="activate-from-preview">Duyệt nhanh (không sửa)</button>
@@ -406,7 +443,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
           {lifecycle === 'active' && currentActive && (
             <div className="stack">
               <div className="banner small ok">Đang hiệu lực · revision v{currentActive.version}</div>
-              <StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} />
+              <StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} />
               <ActiveStrategy s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
             </div>
           )}
@@ -414,7 +451,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
       )}
 
       {tab === 'active' && !loading && (currentActive
-        ? <div className="stack"><StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} /><ActiveStrategy s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
+        ? <div className="stack"><StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} /><ActiveStrategy s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
         : <div className="card">Chưa có revision hiệu lực. {currentDraft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Generate và xác nhận 5 Directions ở tab Vòng đời (Step 1).'}</div>)}
 
       {tab === 'draft' && !loading && (

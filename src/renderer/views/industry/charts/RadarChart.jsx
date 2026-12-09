@@ -90,6 +90,7 @@ export function RadarChart({
     const lx = cx + (r + 22) * Math.cos(angle);
     const ly = cy + (r + 22) * Math.sin(angle);
     const active = selectedId != null && String(selectedId) === String(a.id);
+    const dimmed = !!a.dimmed;
     return (
       <text
         key={`l-${a.id}`}
@@ -97,8 +98,9 @@ export function RadarChart({
         y={ly}
         textAnchor="middle"
         dominantBaseline="middle"
-        className={`radar-label${active ? ' is-active' : ''}`}
+        className={`radar-label${active ? ' is-active' : ''}${dimmed ? ' is-dimmed' : ''}${a.inStrategy ? ' is-strategic' : ''}`}
         fill={a.colorStroke}
+        opacity={dimmed ? 0.4 : 1}
         style={{ cursor: onSelect ? 'pointer' : 'default' }}
         onClick={() => onSelect && onSelect(a)}
         onMouseEnter={() => setHover(a)}
@@ -131,15 +133,18 @@ export function RadarChart({
             if (rim == null) return null;
             const [x, y] = point(i, rim);
             const active = selectedId != null && String(selectedId) === String(a.id);
+            const dimmed = !!a.dimmed;
+            const strategic = !!a.inStrategy;
             return (
               <circle
                 key={`p-${a.id}`}
                 cx={x}
                 cy={y}
-                r={active ? 7 : 5.5}
+                r={active || strategic ? 7 : (dimmed ? 4 : 5.5)}
                 fill={a.color}
-                stroke="#fff"
-                strokeWidth={active ? 2 : 1.25}
+                fillOpacity={dimmed ? 0.35 : 1}
+                stroke={strategic ? a.colorStroke : '#fff'}
+                strokeWidth={strategic || active ? 2 : 1.25}
                 style={{ cursor: onSelect ? 'pointer' : 'default' }}
                 onClick={() => onSelect && onSelect(a)}
                 onMouseEnter={() => setHover(a)}
@@ -154,9 +159,9 @@ export function RadarChart({
       {legend && (
         <div className="muted small row wrap gap radar-legend-meta">
           {isKnowledge
-            ? <span>Bản đồ kiến thức ngành · không vẽ Coverage giả</span>
-            : <span>■ Coverage thực (Website Skill Map)</span>}
-          <span>Unavailable = ẩn, không phải 0%</span>
+            ? <span>Industry Skill Map · Strategic nodes nổi bật · không vẽ Coverage giả</span>
+            : <span>■ Actual Skill Map — Coverage thực (sau Keyword Foundation)</span>}
+          <span>Unavailable / chưa khảo sát ≠ 0%</span>
         </div>
       )}
 
@@ -164,23 +169,26 @@ export function RadarChart({
         <div className="radar-node-cards" role="list">
           {series.map((a) => {
             const active = selectedId != null && String(selectedId) === String(a.id);
+            const dimmed = !!a.dimmed;
             return (
               <button
                 key={a.id}
                 type="button"
                 role="listitem"
-                className={`radar-node-card${active ? ' is-active' : ''}`}
-                style={{ borderColor: a.colorStroke, background: active ? a.colorSoft : undefined }}
+                className={`radar-node-card${active ? ' is-active' : ''}${a.inStrategy ? ' is-strategic' : ''}${dimmed ? ' is-dimmed' : ''}`}
+                style={{ borderColor: a.colorStroke, background: active || a.inStrategy ? a.colorSoft : undefined }}
                 onClick={() => onSelect && onSelect(a)}
                 onMouseEnter={() => setHover(a)}
                 onMouseLeave={() => setHover(null)}
                 title={a.fullName}
               >
-                <span className="radar-node-swatch" style={{ background: a.color }} />
+                <span className="radar-node-swatch" style={{ background: a.color, opacity: dimmed ? 0.4 : 1 }} />
                 <span className="radar-node-card-text">
                   <span className="radar-node-card-name">{a.shortLabel}</span>
-                  {a.value != null && (
+                  {a.value != null ? (
                     <span className="muted small">{Math.round(a.value * 100)}%</span>
+                  ) : (
+                    <span className="muted small">{a.inStrategy ? 'Strategic' : 'Industry'}</span>
                   )}
                 </span>
               </button>

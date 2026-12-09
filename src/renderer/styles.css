@@ -468,6 +468,8 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
   pointer-events: auto;
 }
 .radar-label.is-active { font-weight: 700; text-decoration: underline; }
+.radar-label.is-strategic { font-weight: 700; }
+.radar-label.is-dimmed { font-weight: 500; }
 .radar-node-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
@@ -485,9 +487,26 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
   cursor: pointer;
   min-height: 36px;
 }
-.radar-node-card.is-active {
+.radar-node-card.is-active,
+.radar-node-card.is-strategic {
   box-shadow: inset 0 0 0 1px currentColor;
 }
+.radar-node-card.is-dimmed { opacity: .55; }
+.ms-field-label {
+  display: block;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--muted, #64748b);
+  margin-bottom: 2px;
+}
+.ms-field-value {
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.ms-dir-card { gap: 8px; }
+.ms-dir-card.is-deselected { opacity: .55; }
 .radar-node-swatch {
   width: 10px;
   height: 10px;
