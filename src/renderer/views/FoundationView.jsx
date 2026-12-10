@@ -112,12 +112,17 @@ function SkillMetricsStrip({ metrics, surveyPartial = false }) {
   const ic = metrics.industry_coverage || {};
   const exp = metrics.expansion || {};
   const ia = metrics.industry_alignment || {};
-  const cl = metrics.classification || {};
-  const pct = (n, d) => (d > 0 ? `${Math.round((n / d) * 1000) / 10}%` : '—');
+  const survey = metrics.survey || {};
+  if (survey.status === 'unavailable' || !metrics.run_ref) {
+    return <div className="banner warn small" data-fnd="skill-metrics-unavailable">SEO Skill Map: Unavailable — run hiện tại chưa có assessment. Không dùng Coverage lịch sử và không giả lập 0%.</div>;
+  }
   const partial = surveyPartial || ic.partial === true;
   return (
     <div className="card stack small" data-fnd="skill-metrics">
       <b>SEO Skill / Alignment Metrics</b>
+      <div className="muted small" data-fnd="skill-survey-coverage">
+        {survey.status === 'complete' ? 'Coverage chính thức' : 'Partial Coverage'} · {survey.evaluated ?? 0}/{survey.inventory_total ?? '—'} Keyword đã đánh giá
+      </div>
       <div className="row wrap gap">
         <Stat
           label="Industry Coverage"
@@ -130,15 +135,6 @@ function SkillMetricsStrip({ metrics, surveyPartial = false }) {
         <Stat label="Outside" value={ia.available ? (ia.counts?.outside ?? '—') : '—'} />
         <Stat label="Unclassified" value={ia.available ? (ia.counts?.unclassified ?? '—') : '—'} hint="≠ Outside" />
       </div>
-      {cl.available && (
-        <div className="row wrap gap" data-fnd="classification-buckets">
-          <Stat label="Matched" value={cl.counts?.matched ?? 0} hint={pct(cl.counts?.matched || 0, cl.denominator)} />
-          <Stat label="Other" value={cl.counts?.other ?? 0} hint={`${pct(cl.counts?.other || 0, cl.denominator)} · ≠ Quarantine / ≠ Radar`} />
-          <Stat label="Outside" value={cl.counts?.outside ?? 0} hint={pct(cl.counts?.outside || 0, cl.denominator)} />
-          <Stat label="Unclassified" value={cl.counts?.unclassified ?? 0} hint={`${pct(cl.counts?.unclassified || 0, cl.denominator)} · ≠ chưa evaluate`} />
-          <Stat label="Denominator" value={cl.denominator ?? 0} hint="evaluated + skill_mapping" />
-        </div>
-      )}
       {partial && <div className="muted small">Coverage trong survey đang partial — chưa đủ inventory evaluated.</div>}
       {exp.triggered ? (
         <div className="banner warn small">
@@ -147,6 +143,25 @@ function SkillMetricsStrip({ metrics, surveyPartial = false }) {
       ) : (
         <div className="muted small">{exp.note || 'Expansion trigger chưa đủ điều kiện.'}</div>
       )}
+    </div>
+  );
+}
+
+function ClassificationBuckets({ metrics }) {
+  if (!metrics) return null;
+  const currentRun = !!metrics.run_ref;
+  const cl = currentRun ? (metrics.classification || {}) : {};
+  const pct = (value) => (cl.denominator > 0 ? `${Math.round((value / cl.denominator) * 1000) / 10}%` : '—');
+  return (
+    <div className="card stack small" data-fnd="classification-buckets">
+      <b>Keyword Classification · run hiện tại{currentRun ? '' : ' · Unavailable'}</b>
+      <div className="row wrap gap">
+        <Stat label="Matched" value={cl.counts?.matched ?? 0} hint={pct(cl.counts?.matched || 0)} />
+        <Stat label="Other" value={cl.counts?.other ?? 0} hint={`${pct(cl.counts?.other || 0)} · ≠ Quarantine / ≠ Radar`} />
+        <Stat label="Outside" value={cl.counts?.outside ?? 0} hint={pct(cl.counts?.outside || 0)} />
+        <Stat label="Unclassified" value={cl.counts?.unclassified ?? 0} hint={`${pct(cl.counts?.unclassified || 0)} · ≠ chưa evaluate`} />
+        <Stat label="Denominator" value={cl.denominator ?? 0} hint="evaluated + skill_mapping" />
+      </div>
     </div>
   );
 }
@@ -174,7 +189,7 @@ function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
         <span className="muted small">{sc.identity && sc.identity.domain ? sc.identity.domain : (overview.site_ref || '')}</span>
       </div>
       <SkillMetricsStrip metrics={skillMetrics} surveyPartial={!surveyDone} />
-      {skillMetrics && skillMetrics.node_coverage && (skillMetrics.node_coverage.nodes || []).filter((n) => n.applicable !== false && n.coverage != null).length >= 3 && (
+      {skillMetrics && skillMetrics.run_ref && skillMetrics.node_coverage && (skillMetrics.node_coverage.nodes || []).filter((n) => n.applicable !== false && n.coverage != null).length >= 3 && (
         <div className="stack small" data-fnd="overview-radar">
           <b>SEO Skill Map (Coverage thực — Skill Node)</b>
           <RadarChart
@@ -191,6 +206,7 @@ function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
           />
         </div>
       )}
+      <ClassificationBuckets metrics={skillMetrics} />
       <div className="row wrap gap" data-fnd="overview-identity">
         <Stat label="Loại website" value={typeLabel} />
         <Stat label="Doanh nghiệp" value={sc.company} />

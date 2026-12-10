@@ -805,3 +805,15 @@ test('WP4: Agent context carries the Master Strategy, the selected Direction and
   const none = await m.agentContext({ siteId: 5, dataLanguage: 'vi' });
   assert.doesNotMatch(none, /master_strategy/);
 });
+
+test('KF Skill Map UI: run status and zero-count classification buckets render below Radar', () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/renderer/views/FoundationView.jsx'), 'utf8');
+  assert.match(source, /SEO Skill Map: Unavailable/);
+  assert.match(source, /Partial Coverage/);
+  assert.match(source, /Coverage chính thức/);
+  for (const label of ['Matched', 'Other', 'Outside', 'Unclassified']) {
+    assert.match(source, new RegExp(`label="${label}"`));
+  }
+  assert.match(source, /skillMetrics && skillMetrics\.run_ref && skillMetrics\.node_coverage/);
+  assert.ok(source.indexOf('<ClassificationBuckets metrics={skillMetrics}') > source.indexOf('data-fnd="overview-radar"'));
+});
