@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
+import { ClassificationBuckets } from './ClassificationBuckets';
 
 /**
  * Keyword Foundation — Step 2 only (Keyword Audit / Coverage / Alignment).
@@ -147,28 +148,10 @@ function SkillMetricsStrip({ metrics, surveyPartial = false }) {
   );
 }
 
-function ClassificationBuckets({ metrics }) {
-  // Always rendered (also when metrics failed to load): the four buckets show 0 instead of disappearing.
-  const currentRun = !!(metrics && metrics.run_ref);
-  const cl = currentRun ? (metrics.classification || {}) : {};
-  const pct = (value) => (cl.denominator > 0 ? `${Math.round((value / cl.denominator) * 1000) / 10}%` : '—');
-  return (
-    <div className="card stack small" data-fnd="classification-buckets">
-      <b>Keyword Classification · run hiện tại{currentRun ? '' : ' · Unavailable'}</b>
-      <div className="row wrap gap">
-        <Stat label="Matched" value={cl.counts?.matched ?? 0} hint={pct(cl.counts?.matched || 0)} />
-        <Stat label="Other / Khác" value={cl.counts?.other ?? 0} hint={`${pct(cl.counts?.other || 0)} · ≠ Quarantine / ≠ Radar`} />
-        <Stat label="Outside / Ngoài ngành" value={cl.counts?.outside ?? 0} hint={pct(cl.counts?.outside || 0)} />
-        <Stat label="Unclassified / Chưa xác định" value={cl.counts?.unclassified ?? 0} hint={`${pct(cl.counts?.unclassified || 0)} · ≠ chưa evaluate`} />
-        <Stat label="Denominator" value={cl.denominator ?? 0} hint="evaluated + skill_mapping" />
-      </div>
-    </div>
-  );
-}
-
-function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
-  if (loading) return <div className="card skeleton" data-fnd="overview-loading">Đang tải Website Overview…</div>;
-  if (!overview) return <div className="banner warn small" data-fnd="overview-missing">Chưa tải được Website Overview.</div>;
+export function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
+  // Classification buckets never depend on the (heavy) Overview payload: they stay visible while it loads or fails.
+  if (loading) return <div className="stack"><div className="card skeleton" data-fnd="overview-loading">Đang tải Website Overview…</div><ClassificationBuckets metrics={skillMetrics} scope="website-overview" /></div>;
+  if (!overview) return <div className="stack"><div className="banner warn small" data-fnd="overview-missing">Chưa tải được Website Overview.</div><ClassificationBuckets metrics={skillMetrics} scope="website-overview" /></div>;
   const sc = overview.site_context || {};
   const roles = overview.inventory_roles || overview.role_breakdown || {};
   const dist = sc.content_distribution || {};
@@ -206,7 +189,7 @@ function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
           />
         </div>
       )}
-      <ClassificationBuckets metrics={skillMetrics} />
+      <ClassificationBuckets metrics={skillMetrics} scope="website-overview" />
       <div className="row wrap gap" data-fnd="overview-identity">
         <Stat label="Loại website" value={typeLabel} />
         <Stat label="Doanh nghiệp" value={sc.company} />

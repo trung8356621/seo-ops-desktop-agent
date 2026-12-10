@@ -1152,12 +1152,8 @@ test('KF Skill Map UI: run status and zero-count classification buckets render b
   assert.match(source, /SEO Skill Map: Unavailable/);
   assert.match(source, /Partial Coverage/);
   assert.match(source, /Coverage chính thức/);
-  for (const label of ['Matched', 'Other / Khác', 'Outside / Ngoài ngành', 'Unclassified / Chưa xác định']) {
-    assert.match(source, new RegExp(`label="${label}"`));
-  }
-  // Buckets never disappear when metrics failed to load (B-KF-08 UI): no early null return.
-  const buckets = source.slice(source.indexOf('function ClassificationBuckets'), source.indexOf('function WebsiteOverview'));
-  assert.doesNotMatch(buckets, /if \(!metrics\) return null/);
+  // Bucket labels/data live in the shared component; rendered parents are covered in classification-buckets.test.js.
+  assert.ok(source.includes("import { ClassificationBuckets } from './ClassificationBuckets';"));
   assert.match(source, /skillMetrics && skillMetrics\.run_ref && skillMetrics\.node_coverage/);
-  assert.ok(source.indexOf('<ClassificationBuckets metrics={skillMetrics}') > source.indexOf('data-fnd="overview-radar"'));
+  assert.ok(source.lastIndexOf('<ClassificationBuckets metrics={skillMetrics}') > source.indexOf('data-fnd="overview-radar"'));
 });

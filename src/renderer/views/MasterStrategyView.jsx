@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
+import { ClassificationBuckets } from './ClassificationBuckets';
 import { OrientationStep } from './OrientationStep';
 import { selectedRevisionHelpers } from './industry/branchActions';
 import {
@@ -157,7 +158,7 @@ function StrategyPreview({ body, title }) {
   );
 }
 
-function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
+export function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
   const fromDirs = strategicNodeIdsFromDirections(body?.directions || []);
   const strategicIds = fromDirs.length
     ? fromDirs
@@ -176,8 +177,10 @@ function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
     strategicIds,
     coverageNodes: hasActual ? nodeCov : null,
   });
-  if (axes.length < 3) return null;
+  const buckets = <ClassificationBuckets metrics={metrics} scope="master-strategy" />;
+  if (axes.length < 3) return buckets;
   return (
+    <div className="stack">
     <div className="card stack small" data-ms="skill-radar">
       <div className="row between wrap">
         <b>Strategic Skill Map</b>
@@ -187,6 +190,8 @@ function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
         Industry · Strategic{hasActual ? ' · Actual Coverage' : ' · Actual chưa khảo sát (≠ 0%)'}.
       </div>
       <RadarChart axes={axes} mode={hasActual ? 'auto' : 'knowledge'} />
+    </div>
+    {buckets}
     </div>
   );
 }
