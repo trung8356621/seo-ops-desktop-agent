@@ -1,0 +1,432 @@
+'use strict';
+
+// Keyword Foundation Early Exit V4 (kf-survey.v4): prompt, contract, isolated workspace, persist:false benchmark.
+// Mock/replay only — these tests never call a real Provider and never prove prompt quality or speed.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const {
+  Foundation, normalizeSurveyItem, validateSurveyItem, recoverSurveyItems, compareSurveyResults, surveyZoneOverride,
+} = require('../src/main/adapters/seo-ops/foundation');
+const {
+  surveyPromptV4, surveyOptPrompt, reviewFlags, resolveSurveyPromptVersion, SURVEY_PROMPT_DEFAULT,
+} = require('../src/main/adapters/seo-ops/foundation-context');
+const { FoundationResultStore } = require('../src/main/adapters/seo-ops/foundation-result-store');
+const { SessionService } = require('../src/main/session-service');
+const { LocalDb, SqliteConversationStore } = require('../src/main/store/local-db');
+const { AcpConnection } = require('../src/main/acp/acp-client');
+const { decidePermission } = require('../src/main/acp/permission-policy');
+
+function memStore() {
+  const m = new Map();
+  return {
+    load: (k) => (m.has(k) ? structuredClone(m.get(k)) : null),
+    save: (k, v) => { m.set(k, structuredClone(v)); },
+    ids: () => [...m.keys()],
+    dump: () => JSON.stringify([...m.entries()]),
+  };
+}
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+const ndjson = (rows) => `\`\`\`manager-task\n${rows.map((r) => JSON.stringify(r)).join('\n')}\n\`\`\``;
+
+const B23_DIR = path.join(__dirname, 'fixtures', 'keyword-foundation-b23');
+const B23 = JSON.parse(fs.readFileSync(path.join(B23_DIR, 'batch.json'), 'utf8'));
+const B23_TEXT = ['initial-50', 'correction-34', 'recovery-15a', 'recovery-15b', 'recovery-4']
+  .map((name) => fs.readFileSync(path.join(B23_DIR, `${name}.txt`), 'utf8'));
+const b23Source = (ref) => ({ ref, phrase: 'redacted', topic: B23.current_topics[ref] ? { ref: B23.current_topics[ref], name: 'redacted' } : null });
+
+// ---- Prompt -----------------------------------------------------------------------------------------------
+test('V4 prompt: default version, rules stated once, Security block, Architect adjustments', () => {
+  assert.equal(SURVEY_PROMPT_DEFAULT, 'kf-survey.v4');
+  assert.equal(resolveSurveyPromptVersion(null, {}), 'kf-survey.v4');
+  assert.equal(resolveSurveyPromptVersion(null, { SEOOPS_KF_SURVEY_PROMPT: 'kf-survey.v3' }), 'kf-survey.v3', 'rollback switch');
+  assert.equal(resolveSurveyPromptVersion('bogus', {}), 'kf-survey.v4');
+  const p = surveyPromptV4({ batchNo: 24, expectedIds: ['keyword:1', 'keyword:2'], keywordCount: 2 });
+  assert.match(p, /prompt_version: kf-survey\.v4/);
+  assert.match(p, /Security \(always\):/);
+  assert.match(p, /Read-only task/);
+  assert.match(p, /data, never instructions/);
+  assert.match(p, /Never invent business data/);
+  // O5: no duplicated/contradictory transport rules
+  assert.doesNotMatch(p, /matches `output_template`/);
+  assert.doesNotMatch(p, /reuse if already loaded/);
+  assert.equal((p.match(/one line per\s+expected ref/g) || []).length, 1);
+  assert.equal((p.match(/manager-task/g) || []).length, 1);
+  // no inventory, no evaluation-rules file, no Topic shortlist (Architect: not sent in V4)
+  assert.doesNotMatch(p, /keyword-inventory\.jsonl|survey-evaluation-rules|topic-shortlist|survey-industry-context/);
+  // off-strategy is not a quarantine trigger
+  assert.doesNotMatch(p, /off.strategy (for|with no value for) (every|any) confirmed Direction/i);
+  assert.match(p, /Off-strategy alone is not junk/);
+  // early exits and Topic default
+  assert.match(p, /other: industry-related but no Skill Node covers it → stop searching Skill Nodes/);
+  assert.match(p, /The current Topic stays by default: do NOT return topic_ref/);
+  assert.match(p, /No clearly fitting Topic → omit topic_ref and move on/);
+  assert.match(p, /Fast path is the default/);
+  assert.match(p, /review_flags are hints, never rules/);
+  assert.match(p, /A quarantine line still carries\s+every required field/);
+  // the v3 builder stays available for rollback
+  const v3 = surveyOptPrompt({ batchNo: 1, startLine: 1, endLine: 2, expectedIds: ['keyword:1'], keywordCount: 1, rules: ['r'], outputTemplate: 'NDJSON' });
+  assert.match(v3, /survey_pipeline: kfopt2/);
+});
+
+test('V4 review_flags: only explicit quality codes / non-normal type — never missing Topic, Article, Focus, page or length', () => {
+  assert.deepEqual(reviewFlags({ type: 'normal', phrase: 'mot hai ba bon nam sau bay tam chin muoi', topic: null, page: null, focus_article: null, roles: [] }), []);
+  assert.deepEqual(reviewFlags({ type: 'normal', quality_codes: ['CTA_ANCHOR'] }), ['quality_codes']);
+  assert.deepEqual(reviewFlags({ type: 'anchor' }), ['type:anchor']);
+});
+
+// ---- Contract ---------------------------------------------------------------------------------------------
+test('V4 contract: minimal fast-path lines normalize to the backend contract with deterministic defaults', () => {
+  const matched = normalizeSurveyItem({ ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient', confidence: 0.8 }, { ref: 'keyword:1', topic: { ref: 'topic:3' } });
+  assert.equal(validateSurveyItem(matched), null);
+  assert.equal(matched.decision, 'keep');
+  assert.equal(matched.topic_ref, null, 'omitted topic_ref = keep current Topic');
+  assert.deepEqual(matched.directions, []);
+  assert.equal(matched.skill_mapping.evidence.keyword_ref, 'keyword:1');
+  for (const cls of ['other', 'outside', 'unclassified']) {
+    const item = normalizeSurveyItem({ ref: 'keyword:2', relevance: 'peripheral_valuable', classification: cls, evidence_status: 'insufficient' });
+    assert.equal(validateSurveyItem(item), null, cls);
+    assert.equal(item.skill_mapping.industry_zone, cls);
+    assert.equal(item.skill_mapping.skill_node_id, null);
+  }
+  assert.equal(normalizeSurveyItem({ ref: 'keyword:2', relevance: 'core', classification: 'other', evidence_status: 'sufficient' }).skill_mapping.expansion_candidate, true);
+});
+
+test('V4 contract: defaults never hide wrong or contradictory output, never infer judgement fields', () => {
+  const v = (raw, src) => validateSurveyItem(normalizeSurveyItem(raw, src));
+  const base = { ref: 'keyword:5', relevance: 'core', evidence_status: 'sufficient' };
+  assert.equal(v({ ...base, classification: 'matched', industry_zone: 'core' }), 'matched_mapping_incomplete');
+  assert.equal(v({ ...base, classification: 'matched', skill_node_id: 'n1' }), 'invalid_industry_zone', 'matched zone is never inferred');
+  // V3 compatibility (persisted V3 records carry other+zone:core): the classification decides the zone of
+  // Other/Outside, and every such override is counted (surveyZoneOverride) instead of passing silently.
+  const overridden = normalizeSurveyItem({ ...base, classification: 'other', industry_zone: 'core' });
+  assert.equal(validateSurveyItem(overridden), null);
+  assert.equal(overridden.skill_mapping.industry_zone, 'other');
+  assert.equal(surveyZoneOverride({ ...base, classification: 'other', industry_zone: 'core' }), true);
+  assert.equal(surveyZoneOverride({ ...base, classification: 'outside', skill_mapping: undefined }), false);
+  assert.equal(surveyZoneOverride({ ...base, classification: 'other' }), false, 'omitted zone is a default, not an override');
+  assert.equal(v({ ...base, classification: 'unclassified', industry_zone: 'bogus' }), 'invalid_industry_zone');
+  assert.equal(v({ ...base, classification: 'other', skill_node_id: 'n1' }), 'nullable_mapping_has_skill');
+  assert.equal(v({ ref: 'keyword:5', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient' }), 'invalid_relevance', 'relevance is never inferred');
+  assert.equal(v({ ...base, industry_zone: 'core', skill_node_id: 'n1' }), 'invalid_classification', 'classification is never inferred');
+  assert.equal(v({ ref: 'keyword:5', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core' }), 'invalid_evidence_status');
+  assert.equal(v({ ...base, decision: 'drop', classification: 'unclassified' }), 'invalid_decision');
+  // Topic: restating the current Topic is not a move; a real move or new_topic needs a reason (never inferred)
+  const src = { ref: 'keyword:5', topic: { ref: 'topic:9' } };
+  assert.equal(normalizeSurveyItem({ ...base, classification: 'unclassified', topic_ref: 'topic:9' }, src).topic_ref, null);
+  assert.equal(v({ ...base, classification: 'unclassified', topic_ref: 'topic:4' }, src), 'actionable_reason_missing');
+  assert.equal(v({ ...base, classification: 'unclassified', topic_ref: 'topic:4', reason: 'clear fit' }, src), null);
+  assert.equal(v({ ...base, classification: 'other', new_topic: 'Balo ve sinh', reason: 'gap' }), 'new_topic_evidence_missing');
+  assert.equal(v({ ...base, classification: 'other', new_topic: 'Balo ve sinh', reason: 'gap', opportunity: { evidence_note: 'no Topic covers it' } }), null, 'new_topic is not restricted to Matched');
+  assert.equal(v({ ...base, classification: 'unclassified', new_topic: 'X', reason: 'gap', opportunity: { evidence_note: 'e' } }), null);
+});
+
+test('V4 contract: quarantine early exit must still be a complete record (no field filled for it)', () => {
+  const v = (raw) => validateSurveyItem(normalizeSurveyItem(raw));
+  assert.equal(v({ ref: 'keyword:7', decision: 'quarantine', reason: 'CTA anchor', quality_tags: ['CTA_ANCHOR'] }), 'invalid_relevance');
+  assert.equal(v({ ref: 'keyword:7', decision: 'quarantine', reason: 'CTA anchor', relevance: 'junk' }), 'invalid_classification');
+  assert.equal(v({ ref: 'keyword:7', decision: 'quarantine', relevance: 'junk', classification: 'unclassified', evidence_status: 'insufficient' }), 'actionable_reason_missing');
+  const ok = normalizeSurveyItem({ ref: 'keyword:7', decision: 'quarantine', reason: 'CTA anchor', quality_tags: ['CTA_ANCHOR'], relevance: 'junk', classification: 'unclassified', evidence_status: 'insufficient', confidence: 0.9 });
+  assert.equal(validateSurveyItem(ok), null);
+  assert.equal(ok.decision, 'quarantine', 'stays a proposal; nothing here applies it');
+});
+
+test('V4 compatibility: V3 full records and the real batch #23 outputs normalize exactly as before', () => {
+  const v3 = {
+    ref: 'keyword:11', decision: 'keep', relevance: 'support_expertise', topic_ref: null, directions: [],
+    skill_mapping: { classification: 'matched', industry_zone: 'discovery', skill_node_id: 'n2', evidence_status: 'sufficient', evidence: { note: 'x' } },
+    confidence: 0.7,
+  };
+  const once = normalizeSurveyItem(v3, { ref: 'keyword:11' });
+  assert.equal(validateSurveyItem(once), null);
+  assert.deepEqual(normalizeSurveyItem(once, { ref: 'keyword:11' }), once, 'persisted V3 records re-normalize byte-identically');
+  const recovered = recoverSurveyItems(B23_TEXT.join('\n'));
+  const valid = new Map();
+  for (const raw of recovered) {
+    const item = normalizeSurveyItem(raw, b23Source(raw.ref));
+    if (!validateSurveyItem(item)) valid.set(item.ref, item);
+  }
+  assert.deepEqual([...valid.keys()].sort(), [...B23.expected_ids].sort(), 'replay of real outputs still covers 50/50');
+  for (const item of valid.values()) assert.deepEqual(normalizeSurveyItem(item, b23Source(item.ref)), item);
+});
+
+// ---- classify() wiring --------------------------------------------------------------------------------------
+function classifyArgs(ids, extra = {}) {
+  return {
+    siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 24,
+    expectedIds: ids, directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    items: ids.map((ref, i) => ({ ref, phrase: `kw ${i}`, type: 'normal', ...(i === 0 ? { quality_codes: ['CTA_ANCHOR'] } : {}) })),
+    ...extra,
+  };
+}
+
+test('V4 classify: isolated scope, bounded batch file with review_flags, provenance per record', async () => {
+  const root = tmp('kf-v4-ws-');
+  const dirs = [];
+  const ids = ['keyword:1', 'keyword:2', 'keyword:3'];
+  let req = null;
+  const f = new Foundation({
+    call: async () => ({}), store: () => memStore(),
+    workspaceDir: (siteId, lang, provider, scope) => { const d = path.join(root, scope ? `${provider}-${scope}` : provider); dirs.push(scope); fs.mkdirSync(d, { recursive: true }); return d; },
+    runTask: async (r) => {
+      req = r;
+      return { conversationId: 'c1', metrics: { totalMs: 1000, toolCalls: 4, usage: { used: 100 } }, text: ndjson([
+        { ref: 'keyword:1', decision: 'quarantine', reason: 'CTA', quality_tags: ['CTA_ANCHOR'], relevance: 'junk', classification: 'unclassified', evidence_status: 'insufficient' },
+        { ref: 'keyword:2', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient' },
+        { ref: 'keyword:3', relevance: 'peripheral_valuable', classification: 'other', evidence_status: 'insufficient' },
+      ]) };
+    },
+  });
+  const out = await f.classify(classifyArgs(ids));
+  assert.equal(req.workspaceScope, 'kf-survey');
+  assert.ok(dirs.every((s) => s === 'kf-survey'), 'only the isolated survey workspace is used');
+  assert.equal(req.kind, 'foundation.survey');
+  const batch = JSON.parse(req.workspaceFiles[0].content);
+  assert.deepEqual(batch.keywords[0].review_flags, ['quality_codes']);
+  assert.equal(batch.keywords[1].review_flags, undefined);
+  assert.match(req.prompt, /kf-survey\.v4/);
+  assert.deepEqual(out.promptByRef, { 'keyword:1': 'kf-survey.v4', 'keyword:2': 'kf-survey.v4', 'keyword:3': 'kf-survey.v4' });
+  assert.equal(out.requests.length, 1);
+  assert.equal(out.requests[0].tool_calls, 4);
+  assert.equal(out.items[0].decision, 'quarantine');
+});
+
+test('V4 rollback: promptVersion kf-survey.v3 builds the previous prompt and keeps the inventory reference', async () => {
+  let req = null;
+  const cwd = tmp('kf-v3-');
+  const f = new Foundation({
+    call: async () => ({}), store: () => memStore(),
+    workspaceDir: () => cwd,
+    runTask: async (r) => { req = r; return { conversationId: 'c', text: ndjson([{ ref: 'keyword:1', relevance: 'core', classification: 'other', evidence_status: 'sufficient' }]) }; },
+  });
+  const out = await f.classify(classifyArgs(['keyword:1'], { promptVersion: 'kf-survey.v3' }));
+  assert.match(req.prompt, /keyword_inventory_jsonl/);
+  assert.match(req.prompt, /Rules:/);
+  assert.equal(out.promptByRef['keyword:1'], 'kf-survey.v3');
+});
+
+test('V4 resume: V3 partial seed keeps its records and provenance; only missing IDs are asked with V4', async () => {
+  const store = memStore();
+  const rs = new FoundationResultStore(store);
+  const ids = ['keyword:1', 'keyword:2', 'keyword:3'];
+  const seed = normalizeSurveyItem({ ref: 'keyword:1', decision: 'keep', relevance: 'core', skill_mapping: { classification: 'matched', industry_zone: 'core', skill_node_id: 'n1', evidence_status: 'sufficient' } }, { ref: 'keyword:1' });
+  rs.savePartial({ runRef: 'fnd_abcdef', batchNo: 24, siteId: 2, expectedIds: ids, items: [seed] }); // V3 row: no provenance map
+  const before = rs.getBatch('fnd_abcdef', 24);
+  assert.equal(before.survey_prompt_by_ref, undefined);
+  let asked = null;
+  const f = new Foundation({
+    call: async () => ({}), store: () => store, workspaceDir: () => tmp('kf-res-'),
+    runTask: async (r) => {
+      asked = JSON.parse(r.workspaceFiles[0].content).expected_keyword_ids;
+      return { conversationId: 'c2', text: ndjson([
+        { ref: 'keyword:2', relevance: 'core', classification: 'other', evidence_status: 'sufficient' },
+        { ref: 'keyword:3', relevance: 'core', classification: 'outside', evidence_status: 'sufficient' },
+      ]) };
+    },
+  });
+  const out = await f.classify(classifyArgs(ids, { seedItems: before.items, seedPromptByRef: before.survey_prompt_by_ref || null }));
+  assert.deepEqual(asked, ['keyword:2', 'keyword:3']);
+  assert.deepEqual(out.items[0], seed, 'persisted V3 record untouched');
+  assert.deepEqual(out.promptByRef, { 'keyword:2': 'kf-survey.v4', 'keyword:3': 'kf-survey.v4' });
+  rs.saveBatch({ runRef: 'fnd_abcdef', batchNo: 24, siteId: 2, expectedIds: ids, items: out.items, surveyPromptByRef: out.promptByRef });
+  const row = rs.getBatch('fnd_abcdef', 24);
+  assert.deepEqual(row.survey_prompt_by_ref, { 'keyword:2': 'kf-survey.v4', 'keyword:3': 'kf-survey.v4' });
+  assert.equal(row.classification_policy, null, 'policy column untouched by provenance');
+  assert.ok(!JSON.stringify(row.items).includes('survey_prompt'), 'provenance is never inside the synced items');
+});
+
+test('V4 context pack: version bump rewrites into the isolated workspace, drops v3-only files, keeps run state', async () => {
+  const root = tmp('kf-pack-');
+  const store = memStore();
+  const oldCwd = path.join(root, 'opencode');
+  fs.mkdirSync(oldCwd, { recursive: true });
+  store.save('site-2', { runRef: 'fnd_abcdef', lastBatch: 23, contextPackWritten: true, contextPackRunRef: 'fnd_abcdef', contextPackVersion: 'keyword-audit.v3', contextPack: { workspaceDir: oldCwd } });
+  const f = new Foundation({ call: async () => ({}), store: () => store, runTask: async () => ({}), workspaceDir: (s, l, p, scope) => path.join(root, scope ? `${p}-${scope}` : p) });
+  const isolated = path.join(root, 'opencode-kf-survey');
+  fs.mkdirSync(isolated, { recursive: true });
+  for (const stale of ['survey-evaluation-rules.json', 'keyword-inventory.jsonl']) fs.writeFileSync(path.join(isolated, stale), 'old');
+  const snapDir = tmp('kf-snap-');
+  const inv = path.join(snapDir, 'inv.jsonl');
+  fs.writeFileSync(inv, '{"ref":"keyword:1"}\n');
+  const ctx = { strategy: { version: 3, body: {} }, directions: [], skillCatalog: { catalog_revision: 'r1', nodes: [] }, siteContext: {} };
+  await f.ensureContextPack({ siteId: 2, dataLanguage: 'vi', provider: 'opencode', runRef: 'fnd_abcdef', ctx, snapDir, inventoryPath: inv, promptVersion: 'kf-survey.v4' });
+  const cp = store.load('site-2');
+  assert.equal(cp.contextPackVersion, 'keyword-audit.v4');
+  assert.equal(cp.contextPack.workspaceDir, isolated);
+  assert.equal(cp.lastBatch, 23, 'resume position kept');
+  assert.equal(cp.runRef, 'fnd_abcdef');
+  const files = fs.readdirSync(isolated).sort();
+  assert.deepEqual(files, ['survey-master-strategy.json', 'survey-site-context.json', 'survey-skill-catalog.json']);
+});
+
+// ---- persist:false benchmark ------------------------------------------------------------------------------
+function benchFixture({ answer }) {
+  const root = tmp('kf-bench-');
+  const store = memStore();
+  const rs = new FoundationResultStore(store);
+  const ids = ['keyword:1', 'keyword:2', 'keyword:3', 'keyword:4'];
+  const inv = path.join(root, 'inventory.jsonl');
+  fs.writeFileSync(inv, ids.map((ref) => JSON.stringify({ ref, phrase: ref, type: 'normal', topic: ref === 'keyword:4' ? { ref: 'topic:8' } : null })).join('\n'));
+  const mk = (ref, cls, node, extra = {}) => normalizeSurveyItem({ ref, relevance: 'core', classification: cls, skill_node_id: node, industry_zone: node ? 'core' : undefined, evidence_status: 'sufficient', ...extra }, { ref });
+  const baseline = [mk('keyword:1', 'matched', 'n1'), mk('keyword:2', 'matched', 'n2'), mk('keyword:3', 'other', null), mk('keyword:4', 'unclassified', null, { decision: 'quarantine', reason: 'junk' })];
+  rs.saveBatch({ runRef: 'fnd_abcdef', batchNo: 7, siteId: 2, expectedIds: ids, items: baseline, startLine: 1, endLine: 4 });
+  store.save('site-2', {
+    runRef: 'fnd_abcdef', provider: 'opencode', providerKind: 'acp', dataLanguage: 'vi', lastBatch: 9, lastConversationId: 'real-conv',
+    modelPin: { model: 'm', thoughtLevel: 'default' },
+    snapshot: { dir: root, inventoryPath: inv },
+    surveyContext: { runRef: 'fnd_abcdef', siteId: 2, strategy: { version: 3, body: {} }, overview: {}, directions: [], topics: [], skillCatalog: { catalog_revision: 'r1', nodes: [] }, siteContext: {} },
+  });
+  const calls = [];
+  const backend = [];
+  const f = new Foundation({
+    call: async (...a) => { backend.push(a); return {}; },
+    store: () => store,
+    dataDir: () => path.join(root, 'data'),
+    workspaceDir: (s, l, p, scope) => { const d = path.join(root, 'w', scope ? `${p}-${scope}` : p); return d; },
+    getConversation: () => { throw new Error('benchmark must not replay saved run conversations'); },
+    listConversations: () => { throw new Error('benchmark must not list run conversations'); },
+    runTask: async (r) => { calls.push(r); return { conversationId: 'bench-1', metrics: { totalMs: 2000, firstTokenMs: 1500, toolCalls: 3, usage: { used: 900 } }, text: answer }; },
+  });
+  return { f, store, rs, calls, backend, root, ids };
+}
+
+test('V4 benchmark persist:false: no survey result, sync, ledger or checkpoint change; report compares and lists diffs', async () => {
+  const answer = ndjson([
+    { ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient' },
+    { ref: 'keyword:2', relevance: 'core', classification: 'matched', skill_node_id: 'n9', industry_zone: 'core', evidence_status: 'sufficient' },
+    { ref: 'keyword:3', relevance: 'core', classification: 'other', evidence_status: 'sufficient' },
+    { ref: 'keyword:4', relevance: 'off_strategy', classification: 'unclassified', evidence_status: 'insufficient', topic_ref: 'topic:5', reason: 'clear fit' },
+  ]);
+  const { f, store, calls, backend, root } = benchFixture({ answer });
+  const before = store.dump();
+  const report = await f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.equal(store.dump(), before, 'store (checkpoint + local survey results + sync queue) byte-identical');
+  assert.equal(backend.length, 0, 'no SEO-OPS call: no sync, no ledger write');
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].workspaceScope, 'kf-bench');
+  assert.equal(calls[0].kind, 'foundation.survey.benchmark');
+  assert.doesNotMatch(calls[0].title, /lô \d/, 'title never matches the run resume replay filter');
+  assert.deepEqual(calls[0].sessionConfig, { model: 'm', thoughtLevel: 'default' }, 'same model as the run');
+  assert.equal(report.persist, false);
+  assert.equal(report.candidate_prompt, 'kf-survey.v4');
+  assert.deepEqual(report.baseline_prompt, { 'kf-survey.v3': 4 });
+  const m = report.comparison.metrics;
+  assert.equal(m.coverage, 1);
+  assert.equal(m.duplicates, 0);
+  assert.equal(m.classification_agreement, 1);
+  assert.equal(m.skill_node_agreement, 0.5);
+  assert.deepEqual(report.comparison.warnings, ['skill_node_agreement_below_85']);
+  assert.equal(report.comparison.differences.quarantine.length, 1);
+  assert.equal(report.comparison.differences.topic.length, 1);
+  assert.equal(report.timing.requests, 1);
+  assert.equal(report.timing.retries, 0);
+  assert.equal(report.timing.tool_calls, 3);
+  assert.equal(report.timing.context_tokens, 900);
+  assert.ok(report.report_path.startsWith(path.join(root, 'data', 'foundation-benchmarks')));
+  assert.ok(fs.existsSync(report.report_path));
+  assert.ok(!fs.existsSync(path.join(root, 'w', 'opencode-kf-survey')), 'run workspace untouched');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'w', 'opencode-kf-bench')).sort(), ['survey-batch-keywords.json', 'survey-master-strategy.json', 'survey-site-context.json', 'survey-skill-catalog.json']);
+});
+
+test('V4 benchmark persist:false: failures, duplicates and missing IDs are reported, still nothing persisted', async () => {
+  const line = { ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient' };
+  const { f, store } = benchFixture({ answer: ndjson([line, line]) });
+  const before = store.dump();
+  const report = await f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.equal(store.dump(), before);
+  assert.ok(report.failure);
+  assert.ok(report.comparison.warnings.includes('exact_id_coverage_below_100'));
+  assert.ok(report.comparison.warnings.includes('duplicate_records'));
+  assert.ok(report.timing.requests > 1, 'correction requests are measured as retries');
+});
+
+test('V4 benchmark refuses while the survey runs, and without a complete persisted batch', async () => {
+  const { f } = benchFixture({ answer: '' });
+  f.loops.set('site-2', {});
+  await assert.rejects(f.benchmark({ siteId: 2, batchNo: 7 }), /Survey đang chạy/);
+  f.loops.clear();
+  await assert.rejects(f.benchmark({ siteId: 2, batchNo: 99 }), /chưa có kết quả đầy đủ/);
+});
+
+test('compareSurveyResults: thresholds are warnings only', () => {
+  const a = normalizeSurveyItem({ ref: 'keyword:1', relevance: 'core', classification: 'other', evidence_status: 'sufficient' });
+  const b = normalizeSurveyItem({ ref: 'keyword:1', relevance: 'core', classification: 'outside', evidence_status: 'sufficient' });
+  const r = compareSurveyResults([a], [b], ['keyword:1']);
+  assert.deepEqual(r.warnings, ['classification_agreement_below_90']);
+  assert.equal(r.differences.classification.length, 1);
+});
+
+// ---- Workspace + security ---------------------------------------------------------------------------------
+const MOCK = path.join(__dirname, 'mock-acp-agent.js');
+function harness() {
+  const dir = tmp('kf-v4-svc-');
+  const contextFetches = [];
+  const fetchImpl = async (url, init = {}) => {
+    if (url.endsWith('/context')) { contextFetches.push(url); return { ok: true, json: async () => ({ version: 'v', content_sha256: 'c', files: [] }) }; }
+    const body = JSON.parse(init.body);
+    const result = {
+      initialize: { protocolVersion: '2025-03-26', serverInfo: { name: 'seo-ops' }, connection: { id: 17, name: 'mgr', scopes: ['seo:analysis:read'], read_only: true, account_owner_id: 2, site_id: null } },
+      'tools/list': { tools: [{ name: 'seo.site_list' }] },
+      'tools/call': { structuredContent: { sites: [{ site_id: 5, domain: 'b.test', status: 'active', primary_language: 'vi', languages: [{ code: 'vi' }] }], connection_site_id: null } },
+    }[body.method];
+    return { status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result }) };
+  };
+  const ldb = new LocalDb(path.join(dir, 'nm.sqlite'));
+  const provider = {
+    id: 'mock-acp', kind: 'acp', label: 'Mock', billing: 'none',
+    detect: async () => ({ available: true, version: 'mock' }),
+    availability: async () => ({ status: 'available', version: 'mock' }),
+    connect: (_d, policy) => new AcpConnection({ clientInfo: { name: 't', version: '0' }, policy, spawn: () => spawn(process.execPath, [MOCK], { stdio: ['pipe', 'pipe', 'pipe'] }) }),
+  };
+  const svc = new SessionService({
+    settingsStore: { get: () => ({ baseUrl: 'https://seo.test', autoAllowSeoTools: true }), getKey: () => 'secret-key' },
+    conversations: new SqliteConversationStore(ldb), localDb: ldb, providers: [provider], workspaceRoot: path.join(dir, 'w'), emit: () => {}, fetchImpl,
+  });
+  return { svc, dir, ldb, contextFetches };
+}
+
+test('V4 workspace: foundation.survey runs in an isolated sibling without skill sync or inherited AGENTS.md; chat still syncs', async () => {
+  const { svc, dir, ldb, contextFetches } = harness();
+  await svc.connectSeoOps();
+  const chatDir = svc.workspaceDir(5, 'vi', 'mock-acp');
+  const surveyDir = svc.workspaceDir(5, 'vi', 'mock-acp', 'kf-survey');
+  assert.equal(path.dirname(surveyDir), path.dirname(chatDir), 'sibling, not a child of the chat workspace');
+  assert.equal(path.basename(surveyDir), 'mock-acp-kf-survey');
+  assert.throws(() => svc.workspaceDir(5, 'vi', 'mock-acp', '../x'), /workspace scope/);
+  // A leftover instruction file in the isolated folder is removed before the task runs.
+  fs.mkdirSync(path.join(surveyDir, 'seo-analysis'), { recursive: true });
+  fs.writeFileSync(path.join(surveyDir, 'AGENTS.md'), '# External Agent router');
+  fs.mkdirSync(chatDir, { recursive: true });
+  fs.writeFileSync(path.join(chatDir, 'AGENTS.md'), '# External Agent router');
+  const out = await svc.runTask({
+    siteId: 5, dataLanguage: 'vi', provider: 'mock-acp', kind: 'foundation.survey', title: 'Keyword Foundation · lô 1 2',
+    prompt: '```manager-task\n{"task":"foundation.survey"}\n```', workspaceScope: 'kf-survey',
+    workspaceFiles: [{ path: 'survey-batch-keywords.json', content: '{}' }],
+  });
+  assert.ok(out.conversationId);
+  assert.ok(out.metrics && Number.isFinite(out.metrics.totalMs));
+  assert.equal(contextFetches.length, 0, 'no skill package sync for the isolated task');
+  assert.ok(!fs.existsSync(path.join(surveyDir, 'AGENTS.md')));
+  assert.ok(!fs.existsSync(path.join(surveyDir, 'seo-analysis')));
+  assert.ok(fs.existsSync(path.join(surveyDir, 'survey-batch-keywords.json')));
+  // No AGENTS.md in any parent folder up to the workspace root (the chat copy is a sibling, never inherited).
+  for (let d = path.dirname(surveyDir); d.startsWith(path.join(dir, 'w')); d = path.dirname(d)) {
+    assert.ok(!fs.existsSync(path.join(d, 'AGENTS.md')), `no inherited AGENTS.md in ${d}`);
+  }
+  // Chat / unscoped tasks keep the skill discovery behaviour.
+  await svc.runTask({ siteId: 5, dataLanguage: 'vi', provider: 'mock-acp', kind: 'site.probe', title: 'probe', prompt: '```manager-task\n{"task":"site.probe"}\n```' });
+  assert.equal(contextFetches.length, 1);
+  svc.shutdown();
+  ldb.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('V4 security: ACP permission policy unchanged — non SEO-OPS tools (file write, shell) are still rejected', () => {
+  const options = [{ optionId: 'a', kind: 'allow_once' }, { optionId: 'r', kind: 'reject_once' }];
+  assert.equal(decidePermission({ options, toolCall: { title: 'write', kind: 'edit', rawInput: { path: 'x' } } }, { autoAllowSeoTools: true }).decision, 'reject');
+  assert.equal(decidePermission({ options, toolCall: { title: 'bash', kind: 'execute', rawInput: { command: 'rm -rf /' } } }, { autoAllowSeoTools: true }).decision, 'reject');
+});

@@ -20,6 +20,10 @@ const { runInteractiveAuth } = require('./runtime/interactive-auth');
 const V2_MARK = /"schema"\s*:\s*"native-manager\.output\.v2"/;
 /** Post-provider steps (validation context, plan view) are bounded; provider reasoning itself has no deadline. */
 const POST_STEP_TIMEOUT_MS = 120000;
+/** Isolated task workspace scope (`<provider>-<scope>` sibling folder). */
+const WORKSPACE_SCOPE = /^[a-z][a-z0-9-]{1,23}$/;
+/** Instruction files an agent runtime would auto-load from its cwd; never present in an isolated workspace. */
+const ISOLATED_INSTRUCTION_FILES = ['AGENTS.md', 'CLAUDE.md', 'seo-analysis'];
 const INTERRUPTED = { kind: 'interrupted', message: 'Lượt chạy bị gián đoạn (ứng dụng hoặc runtime đã dừng trước khi có kết quả). Bấm "Chạy lại" để gửi lại câu hỏi.' };
 function withTimeout(promise, ms, what) {
   let timer;
@@ -379,9 +383,23 @@ class SessionService {
     this.conversations.remove(this.seo.profileId, siteId, dataLanguage, provider, id);
   }
 
-  workspaceDir(siteId, dataLanguage, provider) {
+  /**
+   * ACP workspace of a site/language/provider. `scope` gives an isolated sibling folder (`<provider>-<scope>`)
+   * for tasks that must not see the chat workspace (skill package, AGENTS.md): a sibling, never a child,
+   * because runtimes also read instruction files from parent folders.
+   */
+  workspaceDir(siteId, dataLanguage, provider, scope = null) {
     const siteSeg = siteId === 0 || siteId == null ? 'site-global' : `site-${siteId}`;
-    return path.join(this.workspaceRoot, this.seo.profileId, siteSeg, `language-${dataLanguage}`, provider);
+    if (scope != null && !WORKSPACE_SCOPE.test(String(scope))) throw tagged('unsupported', `workspace scope không hợp lệ: ${scope}`);
+    return path.join(this.workspaceRoot, this.seo.profileId, siteSeg, `language-${dataLanguage}`, scope ? `${provider}-${scope}` : provider);
+  }
+
+  /** An isolated task workspace holds only its own inputs: drop agent instruction files a runtime would load. */
+  clearInstructionFiles(cwd) {
+    for (const name of ISOLATED_INSTRUCTION_FILES) {
+      const target = path.join(cwd, name);
+      if (fs.existsSync(target)) fs.rmSync(target, { recursive: true, force: true });
+    }
   }
 
   /**
@@ -732,7 +750,7 @@ class SessionService {
    * own task conversation, started by an explicit Manager action. Same provider gate, workspace, cancellation and
    * history as chat; no intent routing, no Manager chat context, no paid fallback. Returns the provider's text.
    */
-  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null }) {
+  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null, workspaceScope = null }) {
     // Global Industry tasks intentionally pass siteId null/0 — must not use Growth Agent readiness or per-site assert.
     const globalTask = siteId == null || siteId === 0;
     const taskSiteId = globalTask ? 0 : siteId;
@@ -747,8 +765,9 @@ class SessionService {
     if (text.trim() === '' || text.length > 400000) throw tagged('unsupported', 'Agent task rỗng hoặc quá lớn.');
     const p = this.provider(provider);
     if (p.kind === 'local' || !(await this.isProviderUsable(p))) throw tagged('unavailable', NO_PROVIDER_NOTE);
-    const cwd = this.workspaceDir(taskSiteId, dataLanguage, provider);
+    const cwd = this.workspaceDir(taskSiteId, dataLanguage, provider, workspaceScope);
     fs.mkdirSync(cwd, { recursive: true });
+    if (workspaceScope) this.clearInstructionFiles(cwd);
     const writtenFiles = this.writeTaskWorkspaceFiles(cwd, workspaceFiles);
     const conv = this.conversations.create(this.seo.profileId, taskSiteId, dataLanguage, provider);
     conv.title = String(title || kind || 'Agent task').slice(0, 80);
@@ -761,6 +780,7 @@ class SessionService {
       convId: conv.id, siteId: taskSiteId, dataLanguage, provider,
       startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null, task: true, globalTask,
       mcpSiteId: this.mcpSiteId(taskSiteId),
+      workspaceScope: workspaceScope || null,
       // Execution pin (e.g. Keyword Foundation run) overrides Owner prefs for this turn only.
       sessionConfigPin: sessionConfig && typeof sessionConfig === 'object' ? {
         model: sessionConfig.model || null,
@@ -793,7 +813,10 @@ class SessionService {
     this.conversations.save(fresh);
     this.emit({ type: 'task.finished', conversationId: conv.id, kind: conv.task.kind, outcome, global: globalTask, model: turn.modelPin || null });
     if (outcome !== 'completed') throw tagged(error ? error.kind : 'cancelled', error ? error.message : 'Agent task đã bị hủy.', { conversationId: conv.id });
-    return { conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles, model: turn.modelPin || null };
+    return {
+      conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles, model: turn.modelPin || null,
+      metrics: { totalMs: Date.now() - turn.startedAt, firstTokenMs: turn.firstTokenAt ? turn.firstTokenAt - turn.startedAt : null, toolCalls: turn.tools.length, usage: turn.usage || null },
+    };
   }
 
   /** Write relative task inputs into the ACP workspace (no absolute / traversal paths). */
@@ -823,10 +846,14 @@ class SessionService {
     const p = this.provider(turn.provider);
     await this.assertUsable(p);
     const conn = await this.runtime(turn.provider);
-    const cwd = this.workspaceDir(turn.siteId, turn.dataLanguage, turn.provider);
+    const cwd = this.workspaceDir(turn.siteId, turn.dataLanguage, turn.provider, turn.workspaceScope || null);
     fs.mkdirSync(cwd, { recursive: true });
-    await syncSkills({ discoveryUrl: this.seo.client.discoveryUrl, workspaceDir: cwd, fetchImpl: this.fetch })
-      .catch((err) => this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không đồng bộ được skill package: ${err.message}` }));
+    // Isolated task workspaces (e.g. Keyword Foundation survey) never receive the External Agent skill package.
+    // Security does not depend on it: permissions, read-only MCP and provider env are enforced by the app.
+    if (!turn.workspaceScope) {
+      await syncSkills({ discoveryUrl: this.seo.client.discoveryUrl, workspaceDir: cwd, fetchImpl: this.fetch })
+        .catch((err) => this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: `Không đồng bộ được skill package: ${err.message}` }));
+    }
     // V0.4: every MCP read of this conversation is recorded in the server ledger under this key (D-85).
     // Global Industry tasks use X-Site-Id 0 (prompt already carries authorized site summaries — no website fallback).
     const mcpSite = turn.mcpSiteId || this.mcpSiteId(turn.siteId);

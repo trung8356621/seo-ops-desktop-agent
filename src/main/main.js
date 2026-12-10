@@ -258,7 +258,7 @@ app.whenReady().then(() => {
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
   manager.setProviderPrefs((providerId) => service.providerPrefs(providerId));
-  manager.workspaceDirForTask = (siteId, dataLanguage, provider) => service.workspaceDir(siteId, dataLanguage, provider);
+  manager.workspaceDirForTask = (siteId, dataLanguage, provider, scope = null) => service.workspaceDir(siteId, dataLanguage, provider, scope);
   manager.setConversationReader(({ conversationId, siteId = 0, dataLanguage = 'all', provider, findById = false }) => {
     if (!service || !service.seo || !conversationId) return null;
     if (findById && typeof service.conversations.findById === 'function') {
@@ -442,6 +442,8 @@ app.whenReady().then(() => {
     }).then(after(int(r.siteId)));
   });
   handle('fnd:pause', (siteId) => F().pause(int(siteId)));
+  // persist:false benchmark of one persisted batch (Owner-run, real Provider). Writes only its report file.
+  handle('fnd:benchmark', (siteId, batchNo) => F().benchmark({ siteId: int(siteId), batchNo: int(batchNo) }));
   handle('fnd:overview', (siteId) => F().overview(int(siteId)));
   handle('fnd:metrics', (siteId) => F().metrics(int(siteId)));
   handle('fnd:topicProposals', (siteId, runRef) => F().topicProposals(int(siteId), runRefArg(runRef)));

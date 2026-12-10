@@ -20,15 +20,30 @@ function syncQueueKey(runRef) {
   return `syncq.${safeRun(runRef)}`;
 }
 
+/**
+ * Local-only provenance: which survey prompt produced each record (`survey_prompt_by_ref`). Rows written before
+ * provenance existed have no map: their records are V3. Never part of the backend sync payload.
+ */
+function promptProvenance(expected, previous, next) {
+  const allowed = new Set(expected);
+  const merged = {};
+  for (const src of [previous, next]) {
+    if (!src || typeof src !== 'object') continue;
+    for (const [ref, version] of Object.entries(src)) if (allowed.has(String(ref)) && version) merged[String(ref)] = String(version).slice(0, 40);
+  }
+  return Object.keys(merged).length ? { survey_prompt_by_ref: merged } : {};
+}
+
 class FoundationResultStore {
   /** @param {{ load: Function, save: Function, remove?: Function, ids: Function }} store */
   constructor(store) {
     this.store = store;
   }
 
+
   savePartial({
     runRef, batchNo, siteId, expectedIds, items, provider, model, thinking,
-    catalogRevision, strategyVersion, classificationPolicy, conversationId, startLine, endLine,
+    catalogRevision, strategyVersion, classificationPolicy, conversationId, startLine, endLine, surveyPromptByRef = null,
   }) {
     const expected = [...new Set((expectedIds || []).map(String))];
     const allowed = new Set(expected);
@@ -49,6 +64,7 @@ class FoundationResultStore {
       conversation_id: conversationId || (previous && previous.conversation_id) || null,
       start_line: startLine ?? (previous && previous.start_line) ?? null,
       end_line: endLine ?? (previous && previous.end_line) ?? null,
+      ...promptProvenance(expected, previous && previous.survey_prompt_by_ref, surveyPromptByRef),
       sync_status: 'partial', sync_error: null,
       created_at: (previous && previous.created_at) || new Date().toISOString(), updated_at: new Date().toISOString(),
     };
@@ -62,7 +78,7 @@ class FoundationResultStore {
 
   saveBatch({
     runRef, batchNo, siteId, expectedIds, items, provider, model, thinking,
-    catalogRevision, strategyVersion, classificationPolicy, conversationId, startLine, endLine,
+    catalogRevision, strategyVersion, classificationPolicy, conversationId, startLine, endLine, surveyPromptByRef = null,
   }) {
     const expected = [...new Set((expectedIds || []).map(String))];
     const got = new Set((items || []).map((it) => String(it.ref)));
@@ -99,6 +115,7 @@ class FoundationResultStore {
       start_line: startLine ?? null,
       end_line: endLine ?? null,
       idempotency_key: idempotencyKey,
+      ...promptProvenance(expected, (this.getBatch(runRef, batchNo) || {}).survey_prompt_by_ref, surveyPromptByRef),
       sync_status: 'pending',
       sync_attempts: 0,
       sync_error: null,

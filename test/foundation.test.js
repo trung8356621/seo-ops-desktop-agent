@@ -618,7 +618,9 @@ test('KF Step2: non-contiguous ACP batch reads exact bounded projection and acce
   const bounded = JSON.parse(captured.workspaceFiles[0].content);
   assert.equal(bounded.keywords.length, 50);
   assert.deepEqual(bounded.expected_keyword_ids, ids);
-  assert.match(captured.prompt, /exact bounded Keyword projection/);
+  // kf-survey.v4: the bounded batch file is the only Keyword source; the full inventory is never referenced.
+  assert.match(captured.prompt, /the exact Keywords of this batch/);
+  assert.doesNotMatch(captured.prompt, /keyword-inventory\.jsonl/);
   assert.doesNotMatch(captured.prompt, /READ only lines 5\.\.985/);
 });
 

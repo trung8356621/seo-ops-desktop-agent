@@ -468,6 +468,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
               )}
               {!provider && <span className="muted small">Chọn Agent Provider ở thanh trên (cạnh Website).</span>}
             </div>
+            {!running && runRef && <SurveyBenchmark siteId={siteId} lastBatch={runner && runner.lastBatch} />}
             <div className="banner small" data-fnd="strategy-status">
               Strategy hiệu lực: {activeVer ? `v${activeVer}` : '—'}
               <button onClick={() => onGo('master-strategy')} data-act="go-strategy">Mở Master Strategy</button>
@@ -657,5 +658,44 @@ function Review({ siteId, runRef, directions, busy, act, refreshKey }) {
       </div>
       {pages > 1 && <div className="row"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button><span className="small">{page}/{pages}</span><button disabled={page >= pages} onClick={() => setPage(page + 1)}>›</button></div>}
     </div>
+  );
+}
+
+/**
+ * persist:false benchmark of one persisted batch: re-asks it with the current survey prompt and compares with the
+ * stored records. Writes no survey result, no sync, no ledger/checkpoint change — only a report file.
+ */
+export function SurveyBenchmark({ siteId, lastBatch }) {
+  const [batchNo, setBatchNo] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [report, setReport] = useState(null);
+  const [error, setError] = useState(null);
+  const run = async () => {
+    setBusy(true); setError(null); setReport(null);
+    try { setReport(await unwrap(api.foundation.benchmark(siteId, Number(batchNo)))); } catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  const m = report && report.comparison && report.comparison.metrics;
+  const pct = (v) => (v == null ? 'chưa có dữ liệu' : `${Math.round(v * 1000) / 10}%`);
+  const sec = (ms) => (ms == null ? '—' : `${Math.round(ms / 100) / 10}s`);
+  return (
+    <details className="small" data-fnd="survey-benchmark">
+      <summary>Benchmark prompt (persist:false)</summary>
+      <p className="muted small">Hỏi lại một lô đã lưu trong phiên riêng và so với kết quả đã persist. Không ghi kết quả khảo sát, không sync, không đổi ledger/checkpoint. Tốn quota Provider.</p>
+      <div className="row">
+        <input type="number" min="1" value={batchNo} placeholder={lastBatch ? `lô ≤ ${lastBatch}` : 'số lô'} onChange={(e) => setBatchNo(e.target.value)} data-fnd="benchmark-batch" />
+        <button disabled={busy || !(Number(batchNo) > 0)} onClick={run} data-act="fnd-benchmark">{busy ? 'Đang chạy…' : 'Chạy benchmark'}</button>
+      </div>
+      {error && <div className="banner danger small">{error}</div>}
+      {report && (
+        <div data-fnd="benchmark-report">
+          <div>Prompt: {report.candidate_prompt} · lô #{report.batch_no} · {report.failure ? `lỗi: ${report.failure.message}` : 'hoàn tất'}</div>
+          <div>Coverage {m ? `${m.covered}/${m.expected}` : '—'} · trùng {m ? m.duplicates : '—'} · Classification {pct(m && m.classification_agreement)} · Skill Node {pct(m && m.skill_node_agreement)}</div>
+          <div>Thời gian {sec(report.timing.total_ms)} · request {report.timing.requests} (retry {report.timing.retries}) · median {sec(report.timing.median_request_ms)} · tool {report.timing.tool_calls} · context tokens {report.timing.context_tokens ?? '—'}</div>
+          <div>Khác biệt: Quarantine {report.comparison.differences.quarantine.length} · Topic {report.comparison.differences.topic.length} · Classification {report.comparison.differences.classification.length}</div>
+          {report.comparison.warnings.length > 0 && <div className="banner warn small">Cảnh báo: {report.comparison.warnings.join(', ')}</div>}
+          <div className="muted small">Báo cáo đầy đủ: {report.report_path}</div>
+        </div>
+      )}
+    </details>
   );
 }

@@ -48,9 +48,9 @@ class ManagerService {
           const profile = this.profileId();
           return profile ? path.join(this.rootDir, this.adapter.id, profile, 'foundation-data') : null;
         },
-        workspaceDir: (siteId, dataLanguage, provider) => (
+        workspaceDir: (siteId, dataLanguage, provider, scope = null) => (
           typeof this.workspaceDirForTask === 'function'
-            ? this.workspaceDirForTask(siteId, dataLanguage, provider)
+            ? this.workspaceDirForTask(siteId, dataLanguage, provider, scope)
             : null
         ),
         providerCapabilities: (providerId) => (

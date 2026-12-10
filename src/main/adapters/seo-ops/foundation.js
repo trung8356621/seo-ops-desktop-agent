@@ -21,6 +21,7 @@ const {
 const { FoundationResultStore } = require('./foundation-result-store');
 const {
   INLINE_THRESHOLD_BYTES, writeSurveyContextPack, writeBatchKeywordsFile, surveyOptPrompt, FILES: CTX_FILES,
+  surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4,
 } = require('./foundation-context');
 
 const BATCH_SIZE = 50;
@@ -38,7 +39,11 @@ const SURVEY_INPUT_FILE = 'foundation-survey-input.json';
 const ACP_INLINE_PROMPT_SOFT_LIMIT = 120000;
 const ACP_SURVEY_INLINE_SOFT_LIMIT = 80000;
 const DEFAULT_INLINE_THRESHOLD = INLINE_THRESHOLD_BYTES;
-const SURVEY_CONTEXT_PACK_VERSION = 'keyword-audit.v3';
+/** Isolated ACP workspaces (sibling of the chat workspace): survey run and persist:false benchmark. */
+const SURVEY_WORKSPACE_SCOPE = 'kf-survey';
+const BENCHMARK_WORKSPACE_SCOPE = 'kf-bench';
+/** Owner warning thresholds for a persist:false benchmark against persisted results (not acceptance by replay). */
+const BENCHMARK_THRESHOLDS = { classification_agreement: 0.9, skill_node_agreement: 0.85, coverage: 1, duplicates: 0 };
 const ORIENT_PHASES = {
   preparing: 'Preparing',
   loading_context: 'Loading Context',
@@ -179,7 +184,9 @@ function normalizeSurveyItem(raw, source = null) {
   const mappingRaw = item.skill_mapping && typeof item.skill_mapping === 'object' ? item.skill_mapping : item;
   const classification = String(mappingRaw.classification || '').toLowerCase();
   let zone = String(mappingRaw.industry_zone || '').toLowerCase();
-  // Explicit Other/Outside is authoritative and must not be silently normalized back to a nearby zone.
+  // Explicit Other/Outside is authoritative: their zone is a function of the classification (V3-compatible —
+  // persisted V3 records carry other+zone:core). Such overrides are counted by surveyZoneOverride(), never silent.
+  // An omitted zone of unclassified defaults to unclassified; a matched zone is never inferred.
   if (['other', 'outside'].includes(classification)) zone = classification;
   else if (!zone && classification === 'unclassified') zone = classification;
   const nodeId = mappingRaw.skill_node_id == null || mappingRaw.skill_node_id === '' ? null : String(mappingRaw.skill_node_id);
@@ -234,6 +241,14 @@ function normalizeSurveyItem(raw, source = null) {
   };
 }
 
+/** True when a raw record states an Other/Outside classification with a different explicit industry_zone. */
+function surveyZoneOverride(raw) {
+  const m = raw && typeof raw === 'object' ? (raw.skill_mapping && typeof raw.skill_mapping === 'object' ? raw.skill_mapping : raw) : {};
+  const cls = String(m.classification || '').toLowerCase();
+  const zone = String(m.industry_zone || '').toLowerCase();
+  return ['other', 'outside'].includes(cls) && zone !== '' && zone !== cls;
+}
+
 function validateSurveyItem(item) {
   const mapping = item.skill_mapping || {};
   if (!/^keyword:[1-9]\d*$/.test(item.ref)) return 'invalid_ref';
@@ -254,6 +269,94 @@ function validateSurveyItem(item) {
   if (actionable && !String(item.reason || '').trim()) return 'actionable_reason_missing';
   if (item.new_topic && !String(item.opportunity && item.opportunity.evidence_note || '').trim()) return 'new_topic_evidence_missing';
   return null;
+}
+
+function summarizePromptProvenance(byRef, expectedIds) {
+  const counts = {};
+  for (const ref of expectedIds) {
+    const v = (byRef && byRef[ref]) || 'kf-survey.v3';
+    counts[v] = (counts[v] || 0) + 1;
+  }
+  return counts;
+}
+
+function median(values) {
+  const v = values.filter((x) => Number.isFinite(x)).sort((a, b) => a - b);
+  if (!v.length) return null;
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid] : Math.round((v[mid - 1] + v[mid]) / 2);
+}
+
+function summarizeBenchmarkRequests(requests) {
+  const tokens = (u) => {
+    if (!u || typeof u !== 'object') return null;
+    const n = Number(u.totalTokens ?? u.total_tokens ?? u.used ?? NaN);
+    return Number.isFinite(n) ? n : null;
+  };
+  return {
+    requests: requests.length,
+    retries: Math.max(0, requests.length - 1),
+    total_ms: requests.reduce((sum, r) => sum + (Number(r.total_ms) || 0), 0),
+    median_request_ms: median(requests.map((r) => Number(r.total_ms))),
+    first_token_ms: requests.length ? requests[0].first_token_ms : null,
+    tool_calls: requests.reduce((sum, r) => sum + (Number(r.tool_calls) || 0), 0),
+    context_tokens: requests.reduce((sum, r) => { const t = tokens(r.usage); return t == null ? sum : (sum || 0) + t; }, null),
+    per_request: requests,
+  };
+}
+
+/**
+ * Agreement between persisted (baseline) and candidate records of the same expected refs. Warnings use the
+ * Architect thresholds; every Quarantine and Topic difference is listed for Owner review — never auto-judged.
+ */
+function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplicateRecords = 0) {
+  const base = new Map((baselineItems || []).map((it) => [String(it.ref), it]));
+  const cand = new Map((candidateItems || []).map((it) => [String(it.ref), it]));
+  const covered = expectedIds.filter((ref) => cand.has(ref));
+  const extra = [...cand.keys()].filter((ref) => !expectedIds.includes(ref));
+  let classSame = 0; let nodeTotal = 0; let nodeSame = 0;
+  const classificationDiffs = []; const quarantineDiffs = []; const topicDiffs = [];
+  for (const ref of covered) {
+    const b = base.get(ref); const c = cand.get(ref);
+    if (!b) continue;
+    const bm = b.skill_mapping || {}; const cm = c.skill_mapping || {};
+    if (bm.classification === cm.classification) classSame += 1;
+    else classificationDiffs.push({ ref, baseline: bm.classification || null, candidate: cm.classification || null });
+    if (bm.classification === 'matched') {
+      nodeTotal += 1;
+      if (cm.classification === 'matched' && String(cm.skill_node_id) === String(bm.skill_node_id)) nodeSame += 1;
+    }
+    if ((b.decision === 'quarantine') !== (c.decision === 'quarantine')) {
+      quarantineDiffs.push({ ref, baseline: b.decision, candidate: c.decision, baseline_reason: b.reason || null, candidate_reason: c.reason || null });
+    }
+    if ((b.topic_ref || null) !== (c.topic_ref || null) || (b.new_topic || null) !== (c.new_topic || null)) {
+      topicDiffs.push({ ref, baseline: { topic_ref: b.topic_ref || null, new_topic: b.new_topic || null }, candidate: { topic_ref: c.topic_ref || null, new_topic: c.new_topic || null, reason: c.reason || null } });
+    }
+  }
+  const comparable = covered.filter((ref) => base.has(ref)).length;
+  const ratio = (a, n) => (n ? Math.round((a / n) * 1000) / 1000 : null);
+  const metrics = {
+    expected: expectedIds.length,
+    covered: covered.length,
+    coverage: ratio(covered.length, expectedIds.length),
+    extra_refs: extra.length,
+    duplicates: duplicateRecords,
+    classification_agreement: ratio(classSame, comparable),
+    skill_node_agreement: ratio(nodeSame, nodeTotal),
+    matched_baseline: nodeTotal,
+  };
+  const warnings = [];
+  if (metrics.coverage !== BENCHMARK_THRESHOLDS.coverage || extra.length) warnings.push('exact_id_coverage_below_100');
+  if (duplicateRecords > BENCHMARK_THRESHOLDS.duplicates) warnings.push('duplicate_records');
+  if (metrics.classification_agreement != null && metrics.classification_agreement < BENCHMARK_THRESHOLDS.classification_agreement) warnings.push('classification_agreement_below_90');
+  if (metrics.skill_node_agreement != null && metrics.skill_node_agreement < BENCHMARK_THRESHOLDS.skill_node_agreement) warnings.push('skill_node_agreement_below_85');
+  return {
+    thresholds: BENCHMARK_THRESHOLDS,
+    metrics,
+    warnings,
+    differences: { classification: classificationDiffs, quarantine: quarantineDiffs, topic: topicDiffs },
+    note: 'Agreement with persisted V3 records is a warning signal for Owner review, not proof of quality.',
+  };
 }
 
 function surveyBatchState(resultStore, runRef, checkpoint = {}) {
@@ -815,8 +918,9 @@ class Foundation {
     });
 
     // 3) Write fixed context pack once (Industry / Catalog / Strategy / Site / Rules).
+    const promptVersion = resolveSurveyPromptVersion();
     await this.ensureContextPack({
-      siteId, dataLanguage, provider, runRef, ctx, snapDir: snap.dir, inventoryPath: snap.inventoryPath,
+      siteId, dataLanguage, provider, runRef, ctx, snapDir: snap.dir, inventoryPath: snap.inventoryPath, promptVersion,
     });
     const syncArgs = {
       siteId, runRef, provider,
@@ -866,10 +970,12 @@ class Foundation {
           siteId, dataLanguage, provider, providerKind, items: b.items, directions, topics, strategy: s, siteContext, overview,
           batchNo: b.batch_no, skillCatalog, startLine, endLine, expectedIds, snapDir: snap.dir, inventoryPath: snap.inventoryPath,
           seedItems: partialBatch ? partialBatch.items : [],
-          onPartial: ({ items: validItems, conversationId }) => {
+          seedPromptByRef: partialBatch ? partialBatch.survey_prompt_by_ref || null : null,
+          promptVersion,
+          onPartial: ({ items: validItems, conversationId, promptByRef }) => {
             const current = this.checkpoint(siteId) || {};
             resultStore.savePartial({
-              runRef, batchNo: b.batch_no, siteId, expectedIds, items: validItems, provider,
+              runRef, batchNo: b.batch_no, siteId, expectedIds, items: validItems, provider, surveyPromptByRef: promptByRef,
               model: current.modelPin && current.modelPin.model,
               thinking: current.modelPin && current.modelPin.thoughtLevel,
               catalogRevision: skillCatalog.catalog_revision, strategyVersion: s.version || null,
@@ -911,6 +1017,7 @@ class Foundation {
         conversationId: proposals.conversationId,
         startLine,
         endLine,
+        surveyPromptByRef: proposals.promptByRef || null,
       });
       this.surveyProgress(siteId, 'evaluated_local', `Local persist — lô #${b.batch_no} (${proposals.items.length} JSON) · chờ sync…`, {
         lastConversationId: proposals.conversationId || null,
@@ -1081,14 +1188,40 @@ class Foundation {
     return this.waitForSyncDrain({ ...args, ctl: args.ctl || {} });
   }
 
-  async ensureContextPack({ siteId, dataLanguage, provider, runRef, ctx, snapDir, inventoryPath }) {
+  /** Survey ACP workspace: isolated sibling of the chat workspace (no skill package / AGENTS.md). */
+  surveyWorkspaceDir(siteId, dataLanguage, provider, scope = SURVEY_WORKSPACE_SCOPE, snapDir = null) {
+    if (this.workspaceDirFn) {
+      const dir = this.workspaceDirFn(siteId, dataLanguage, provider, scope);
+      if (dir) return dir;
+    }
+    return snapDir ? path.join(snapDir, scope === SURVEY_WORKSPACE_SCOPE ? 'workspace' : scope) : null;
+  }
+
+  async ensureContextPack({ siteId, dataLanguage, provider, runRef, ctx, snapDir, inventoryPath, promptVersion = resolveSurveyPromptVersion() }) {
     const cp = this.checkpoint(siteId) || {};
-    if (cp.contextPackWritten && cp.contextPackRunRef === runRef && cp.contextPackVersion === SURVEY_CONTEXT_PACK_VERSION) {
+    const packVersion = CONTEXT_PACK_BY_PROMPT[promptVersion];
+    const cwd = this.surveyWorkspaceDir(siteId, dataLanguage, provider, SURVEY_WORKSPACE_SCOPE, snapDir);
+    if (cp.contextPackWritten && cp.contextPackRunRef === runRef && cp.contextPackVersion === packVersion
+        && cp.contextPack && cp.contextPack.workspaceDir === cwd && fs.existsSync(cwd)) {
       return cp.contextPack || null;
     }
-    const cwd = this.workspaceDirFn
-      ? this.workspaceDirFn(siteId, dataLanguage, provider)
-      : path.join(snapDir, 'workspace');
+    const pack = this.writeContextPack({ siteId, ctx, cwd, durableDir: snapDir, inventoryPath, promptVersion });
+    this.saveCheckpoint(siteId, {
+      contextPackWritten: true,
+      contextPackRunRef: runRef,
+      contextPackVersion: packVersion,
+      surveyPromptVersion: promptVersion,
+      contextPack: { workspaceDir: cwd, files: pack.files, inlineThreshold: DEFAULT_INLINE_THRESHOLD },
+    });
+    return pack;
+  }
+
+  /**
+   * Write the fixed survey context into `cwd` (no checkpoint side effect). kf-survey.v4 states its rules in the
+   * prompt and reads the bounded batch file only: no evaluation-rules file, no inventory copy.
+   */
+  writeContextPack({ siteId, ctx, cwd, durableDir = null, inventoryPath = null, promptVersion }) {
+    const v4 = promptVersion === SURVEY_PROMPT_V4;
     fs.mkdirSync(cwd, { recursive: true });
     const industryContext = (ctx.siteContext && ctx.siteContext.industry) || (ctx.overview && ctx.overview.site_context && ctx.overview.site_context.industry) || null;
     const rules = {
@@ -1110,8 +1243,8 @@ class Foundation {
     };
     const pack = writeSurveyContextPack({
       workspaceDir: cwd,
-      durableDir: snapDir,
-      industryContext: { industry: industryContext, site_id: siteId },
+      durableDir,
+      industryContext: v4 ? null : { industry: industryContext, site_id: siteId },
       skillCatalog: {
         catalog_revision: ctx.skillCatalog.catalog_revision,
         nodes: (ctx.skillCatalog.nodes || []).slice(0, 80).map((n) => ({
@@ -1131,20 +1264,16 @@ class Foundation {
         directions: ctx.directions,
       } : null,
       siteContext: this.siteContextForClassify(ctx.siteContext),
-      rules,
-      inventoryPath,
+      rules: v4 ? null : rules,
+      inventoryPath: v4 ? null : inventoryPath,
       inlineThreshold: DEFAULT_INLINE_THRESHOLD,
     });
-    // Copy inventory into workspace once.
-    if (inventoryPath && fs.existsSync(inventoryPath)) {
+    if (v4) {
+      // A v3 pack may have left these in the same workspace; v4 must not read them.
+      for (const stale of [CTX_FILES.rules, CTX_FILES.inventory, CTX_FILES.industry]) fs.rmSync(path.join(cwd, stale), { force: true });
+    } else if (inventoryPath && fs.existsSync(inventoryPath)) {
       fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
     }
-    this.saveCheckpoint(siteId, {
-      contextPackWritten: true,
-      contextPackRunRef: runRef,
-      contextPackVersion: SURVEY_CONTEXT_PACK_VERSION,
-      contextPack: { workspaceDir: cwd, files: pack.files, inlineThreshold: DEFAULT_INLINE_THRESHOLD },
-    });
     return pack;
   }
 
@@ -1399,8 +1528,12 @@ class Foundation {
     siteId, dataLanguage, provider, providerKind = null, items, directions, topics, strategy, siteContext, overview, batchNo,
     skillCatalog = null, startLine = null, endLine = null, expectedIds = null, snapDir = null, inventoryPath = null,
     seedItems = [], onPartial = null,
+    promptVersion = resolveSurveyPromptVersion(), persist = true, workspaceScope = SURVEY_WORKSPACE_SCOPE, seedPromptByRef = null,
   }) {
     const kind = this.providerKind(provider, providerKind);
+    // persist:false (independent benchmark): no checkpoint, no partial/local results, no resume replay.
+    const progress = persist ? (...args) => this.surveyProgress(...args) : () => {};
+    const v4 = promptVersion === SURVEY_PROMPT_V4;
     const sc = this.siteContextForClassify(siteContext || (overview && overview.site_context));
     const catalog = skillCatalog || (strategy && strategy.body && strategy.body.skill_catalog) || null;
     const catalogNodes = catalog && Array.isArray(catalog.nodes) ? catalog.nodes : (catalog && catalog.active && catalog.active.nodes) || [];
@@ -1456,11 +1589,21 @@ class Foundation {
       'Return one fenced manager-task block containing NDJSON: exactly one complete compact JSON object per line, no array wrapper, no commas between lines. A line must contain one Keyword only. Do not restart or repeat the block. confidence 0..1. Never invent Coverage percentages.',
     ];
     const accepted = new Map();
+    // Provenance: which survey prompt produced each accepted record (seed records keep what they had).
+    const promptByRef = {};
     for (const item of seedItems || []) {
-      if (item && ids.includes(String(item.ref)) && !validateSurveyItem(item)) accepted.set(String(item.ref), item);
+      if (item && ids.includes(String(item.ref)) && !validateSurveyItem(item)) {
+        accepted.set(String(item.ref), item);
+        const prior = seedPromptByRef && seedPromptByRef[String(item.ref)];
+        if (prior) promptByRef[String(item.ref)] = prior;
+      }
     }
     let lastConversationId = null;
     let lastValidation = null;
+    const requests = [];
+    let duplicateRecords = 0;
+    let zoneOverrides = 0;
+    let currentPrompt = promptVersion;
     const acceptOutput = (text, targetIds) => {
       // NDJSON is many documents: never JSON.parse the whole payload first. Recover record by record
       // (NDJSON, fenced NDJSON, legacy line-per-item array); whole-document parsing is only a legacy
@@ -1485,25 +1628,39 @@ class Foundation {
       }
       const invalid = [];
       for (const [ref, variants] of byRef) {
+        if (variants.length > 1) duplicateRecords += variants.length - 1;
         // A repeated identical record counts once; conflicting duplicates are never arbitrated.
         if (new Set(variants.map((v) => JSON.stringify(v))).size !== 1) { invalid.push({ ref, reason: 'conflicting_duplicate' }); continue; }
         const normalized = normalizeSurveyItem(variants[0], mappedByRef.get(ref));
         const reason = validateSurveyItem(normalized);
         if (reason) { invalid.push({ ref, reason }); continue; }
+        if (surveyZoneOverride(variants[0])) zoneOverrides += 1;
         accepted.set(ref, normalized);
+        promptByRef[ref] = currentPrompt;
       }
       return { parseError: byRef.size ? null : parseError, invalid };
     };
     const persistAccepted = () => {
-      if (onPartial && accepted.size && accepted.size < ids.length) {
-        onPartial({ items: ids.map((ref) => accepted.get(String(ref))).filter(Boolean), conversationId: lastConversationId });
+      if (persist && onPartial && accepted.size && accepted.size < ids.length) {
+        onPartial({ items: ids.map((ref) => accepted.get(String(ref))).filter(Boolean), conversationId: lastConversationId, promptByRef: { ...promptByRef } });
       }
     };
+    const done = (extra = {}) => ({
+      items: ids.map((ref) => accepted.get(String(ref))),
+      conversationId: lastConversationId,
+      fileBacked: true,
+      promptVersion,
+      promptByRef: { ...promptByRef },
+      requests,
+      duplicateRecords,
+      zoneOverrides,
+      ...extra,
+    });
 
     // A paused/restarted run may already have a complete assistant answer that an older parser rejected.
     // Recover it read-only before spending another Provider turn.
     const resumeCp = this.checkpoint(siteId) || {};
-    if (this.getConversation && Number(resumeCp.lastBatch) === Number(batchNo)) {
+    if (persist && this.getConversation && Number(resumeCp.lastBatch) === Number(batchNo)) {
       const candidates = [];
       if (resumeCp.lastConversationId) candidates.push(resumeCp.lastConversationId);
       if (this.listConversations) {
@@ -1524,17 +1681,20 @@ class Foundation {
           : null;
         if (!assistant) continue;
         lastConversationId = conv.id || conversationId;
+        // A saved answer keeps the prompt that produced it: unknown here, so it is recorded as replayed.
+        currentPrompt = 'replay';
         const recovered = acceptOutput(String(assistant.text), ids.filter((ref) => !accepted.has(String(ref))));
         persistAccepted();
         const missing = ids.filter((ref) => !accepted.has(String(ref)));
         lastValidation = { missing, invalid: recovered.invalid, recovered: accepted.size, parseError: recovered.parseError };
         if (!missing.length) {
-          this.surveyProgress(siteId, 'survey', `Recovery — lô #${batchNo}: dùng đủ ${ids.length} record từ conversation đã lưu; không gọi Provider…`, {
+          progress(siteId, 'survey', `Recovery — lô #${batchNo}: dùng đủ ${ids.length} record từ conversation đã lưu; không gọi Provider…`, {
             lastBatch: batchNo, recoveredItems: ids.length, correctionItems: 0,
           });
-          return { items: ids.map((ref) => accepted.get(String(ref))), conversationId: lastConversationId, fileBacked: true, recovered: true };
+          return done({ recovered: true });
         }
       }
+      currentPrompt = promptVersion;
     }
 
     let phase = accepted.size ? 'subbatch' : 'initial';
@@ -1553,9 +1713,10 @@ class Foundation {
       let prompt;
       let workspaceFiles = [];
       const cp = this.checkpoint(siteId) || {};
-      const cwd = (cp.contextPack && cp.contextPack.workspaceDir)
-        || (this.workspaceDirFn ? this.workspaceDirFn(siteId, dataLanguage, provider) : null)
-        || (snapDir ? path.join(snapDir, 'workspace') : null);
+      // The batch file goes where the ACP session runs: the same isolated workspace runTask resolves.
+      const cwd = (this.workspaceDirFn ? this.surveyWorkspaceDir(siteId, dataLanguage, provider, workspaceScope, snapDir) : null)
+        || (persist && cp.contextPack && cp.contextPack.workspaceDir)
+        || this.surveyWorkspaceDir(siteId, dataLanguage, provider, workspaceScope, snapDir);
 
       if (cwd && fs.existsSync(cwd)) {
         const batchFile = writeBatchKeywordsFile(cwd, {
@@ -1563,22 +1724,31 @@ class Foundation {
           start_line: startLine,
           end_line: endLine,
           expected_keyword_ids: pendingIds,
-          keywords: pendingKeywords,
+          keywords: v4
+            ? pendingKeywords.map((k) => { const flags = reviewFlags(k); return flags.length ? { ...k, review_flags: flags } : k; })
+            : pendingKeywords,
         });
         workspaceFiles = [{ path: batchFile.path, content: batchFile.content }];
+        currentPrompt = promptVersion;
         // Fixed context is already materialized once by ensureContextPack. Re-attaching it to every
         // ACP request repeats tens of KB and defeats provider-side cache reuse.
-        if (inventoryPath && fs.existsSync(inventoryPath) && !fs.existsSync(path.join(cwd, CTX_FILES.inventory))) {
-          fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
+        if (v4) {
+          prompt = surveyPromptV4({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length });
+        } else {
+          if (inventoryPath && fs.existsSync(inventoryPath) && !fs.existsSync(path.join(cwd, CTX_FILES.inventory))) {
+            fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
+          }
+          prompt = surveyOptPrompt({
+            batchNo, startLine, endLine, expectedIds: pendingIds, keywordCount: pendingKeywords.length, rules, outputTemplate,
+          });
         }
-        prompt = surveyOptPrompt({
-          batchNo, startLine, endLine, expectedIds: pendingIds, keywordCount: pendingKeywords.length, rules, outputTemplate,
-        });
-        this.surveyProgress(siteId, 'survey', `File-backed Context — lô #${batchNo} · exact ${pendingIds.length} Keyword · bounded-batch…`, {
+        progress(siteId, 'survey', `File-backed Context — lô #${batchNo} · exact ${pendingIds.length} Keyword · ${promptVersion}…`, {
           fileBacked: true, lastBatch: batchNo, startLine, endLine,
         });
       } else {
         const attemptPayload = { ...payload, expected_keyword_ids: pendingIds, keywords: pendingKeywords };
+        // No workspace: the legacy inline prompt (v3 rules) is what the Agent sees — record it as such.
+        currentPrompt = 'kf-survey.v3-inline';
         prompt = taskPrompt('foundation.survey', attemptPayload, rules);
         const promptBytes = Buffer.byteLength(prompt, 'utf8');
         if (this.isNativeProvider(kind) && promptBytes > ACP_SURVEY_INLINE_SOFT_LIMIT) {
@@ -1587,23 +1757,35 @@ class Foundation {
           prompt = surveyFileBackedPrompt({
             batchNo, rules, inputFile: SURVEY_INPUT_FILE, keywordCount: pendingKeywords.length, outputTemplate,
           });
-          this.surveyProgress(siteId, 'survey', `Loading Context — prompt ${promptBytes}B → ./${SURVEY_INPUT_FILE} (tránh ACP truncate).`, {
+          progress(siteId, 'survey', `Loading Context — prompt ${promptBytes}B → ./${SURVEY_INPUT_FILE} (tránh ACP truncate).`, {
             promptBytes, fileBacked: true, lastBatch: batchNo,
           });
         }
       }
 
       const recoveryLabel = phase === 'initial' ? '' : phase === 'correction' ? ' · correction' : ' · recovery sub-batch';
-      this.surveyProgress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}${recoveryLabel} ${pendingIds.length} Keyword…`, { lastBatch: batchNo, correctionItems: pendingIds.length });
+      progress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}${recoveryLabel} ${pendingIds.length} Keyword…`, { lastBatch: batchNo, correctionItems: pendingIds.length });
       const sessionConfig = cp.modelPin ? { model: cp.modelPin.model || null, thoughtLevel: cp.modelPin.thoughtLevel || null } : null;
+      const startedAt = Date.now();
       const out = await this.runTask({
-        siteId, dataLanguage, provider, kind: 'foundation.survey',
-        title: `Keyword Foundation · lô ${batchNo}${recoveryLabel} ${pendingIds.length}`,
+        siteId, dataLanguage, provider, kind: persist ? 'foundation.survey' : 'foundation.survey.benchmark',
+        // Benchmark titles must never match the resume replay filter (`lô <n>`) of the real run.
+        title: persist
+          ? `Keyword Foundation · lô ${batchNo}${recoveryLabel} ${pendingIds.length}`
+          : `KF benchmark · batch ${batchNo}${recoveryLabel} ${pendingIds.length} · persist:false`,
         prompt,
         workspaceFiles: workspaceFiles.length ? workspaceFiles : null,
         sessionConfig,
+        workspaceScope,
       });
       lastConversationId = out.conversationId;
+      requests.push({
+        phase, ids: pendingIds.length, conversation_id: out.conversationId || null,
+        total_ms: out.metrics && out.metrics.totalMs != null ? out.metrics.totalMs : Date.now() - startedAt,
+        first_token_ms: out.metrics ? out.metrics.firstTokenMs : null,
+        tool_calls: out.metrics ? out.metrics.toolCalls : null,
+        usage: out.metrics ? out.metrics.usage : null,
+      });
       const actual = out && out.model;
       const nextPin = actual && (actual.model || actual.thoughtLevel)
         ? {
@@ -1614,15 +1796,13 @@ class Foundation {
           source: (cp.modelPin && cp.modelPin.source) || 'provider_reported',
         }
         : cp.modelPin;
-      this.saveCheckpoint(siteId, { lastConversationId: out.conversationId, ...(nextPin ? { modelPin: nextPin } : {}) });
+      if (persist) this.saveCheckpoint(siteId, { lastConversationId: out.conversationId, ...(nextPin ? { modelPin: nextPin } : {}) });
       const validation = acceptOutput(out.text, pendingIds);
       persistAccepted();
       const missing = ids.filter((ref) => !accepted.has(String(ref)));
-      if (!missing.length) {
-        return { items: ids.map((ref) => accepted.get(String(ref))), conversationId: lastConversationId, fileBacked: true };
-      }
+      if (!missing.length) return done();
       lastValidation = { missing, invalid: validation.invalid, recovered: accepted.size, parseError: validation.parseError };
-      this.surveyProgress(siteId, 'survey', `Recovery — đã persist ${accepted.size}/${ids.length} record hợp lệ; còn ${missing.length} Keyword…`, {
+      progress(siteId, 'survey', `Recovery — đã persist ${accepted.size}/${ids.length} record hợp lệ; còn ${missing.length} Keyword…`, {
         lastBatch: batchNo, recoveredItems: accepted.size, correctionItems: missing.length,
       });
       if (phase === 'initial') phase = 'correction';
@@ -1640,7 +1820,73 @@ class Foundation {
     throw tagged('unsupported', `Lô #${batchNo}: giữ an toàn ${lastValidation ? lastValidation.recovered : 0}/${ids.length}; còn ${lastValidation ? lastValidation.missing.length : ids.length} Keyword thiếu/không hợp lệ.${invalidDetail}${parseDetail}`, {
       conversationId: lastConversationId, retryableValidation: false,
       missingIds: lastValidation ? lastValidation.missing : ids,
+      invalidCounts, requests, duplicateRecords, zoneOverrides, partialItems: [...accepted.values()],
     });
+  }
+
+  /**
+   * Independent benchmark (persist:false): re-ask one already-persisted batch of the current run with a survey
+   * prompt version and compare against the persisted records. Never writes local survey results, never syncs,
+   * never touches the ledger, the checkpoint or the current run; uses its own isolated workspace. The only file
+   * written is the benchmark report under the Foundation data folder. Owner runs it on the real Provider.
+   */
+  async benchmark({ siteId, batchNo, promptVersion = SURVEY_PROMPT_V4 }) {
+    if (this.loops.has(this.key(siteId))) throw tagged('rejected', 'Survey đang chạy — tạm dừng trước khi chạy benchmark để không tranh Provider với run chính.');
+    const cp = this.checkpoint(siteId) || {};
+    const runRef = cp.runRef;
+    if (!runRef || !cp.surveyContext || cp.surveyContext.runRef !== runRef) throw tagged('unsupported', 'Chưa có Survey Context đã pin của run hiện tại — chạy survey trước.');
+    if (!cp.snapshot || !cp.snapshot.inventoryPath || !fs.existsSync(cp.snapshot.inventoryPath)) throw tagged('unsupported', 'Không tìm thấy Keyword Inventory snapshot của run hiện tại.');
+    const baseline = this.results().getBatch(runRef, Number(batchNo));
+    if (!baseline || !['pending', 'synced'].includes(baseline.sync_status)
+        || (baseline.items || []).length !== (baseline.expected_ids || []).length) {
+      throw tagged('unsupported', `Lô #${batchNo} chưa có kết quả đầy đủ đã persist để so sánh.`);
+    }
+    const { provider, dataLanguage } = cp;
+    const version = resolveSurveyPromptVersion(promptVersion);
+    const expectedIds = baseline.expected_ids.map(String);
+    const wanted = new Set(expectedIds);
+    const items = fs.readFileSync(cp.snapshot.inventoryPath, 'utf8').split('\n').filter(Boolean)
+      .map((line) => JSON.parse(line)).filter((row) => wanted.has(String(row.ref)));
+    const ctx = cp.surveyContext;
+    const cwd = this.surveyWorkspaceDir(siteId, dataLanguage, provider, BENCHMARK_WORKSPACE_SCOPE, cp.snapshot.dir || null);
+    this.writeContextPack({ siteId, ctx, cwd, durableDir: null, inventoryPath: cp.snapshot.inventoryPath, promptVersion: version });
+    const startedAt = new Date().toISOString();
+    let result = null;
+    let failure = null;
+    try {
+      result = await this.classify({
+        siteId, dataLanguage, provider, providerKind: cp.providerKind || null, items,
+        directions: ctx.directions || [], topics: ctx.topics || [], strategy: ctx.strategy, siteContext: ctx.siteContext, overview: ctx.overview,
+        batchNo: Number(batchNo), skillCatalog: ctx.skillCatalog, startLine: baseline.start_line, endLine: baseline.end_line, expectedIds,
+        snapDir: cp.snapshot.dir || null, inventoryPath: null, promptVersion: version, persist: false, workspaceScope: BENCHMARK_WORKSPACE_SCOPE,
+      });
+    } catch (err) {
+      failure = { message: err.message || String(err), invalid: err.invalidCounts || {} };
+      result = { items: err.partialItems || [], requests: err.requests || [], duplicateRecords: err.duplicateRecords || 0, zoneOverrides: err.zoneOverrides || 0 };
+    }
+    const report = {
+      schema: 'foundation.survey_benchmark.v1',
+      persist: false,
+      run_ref: runRef,
+      site_id: siteId,
+      batch_no: Number(batchNo),
+      provider,
+      model: cp.modelPin || null,
+      baseline_prompt: summarizePromptProvenance(baseline.survey_prompt_by_ref, expectedIds),
+      candidate_prompt: version,
+      started_at: startedAt,
+      finished_at: new Date().toISOString(),
+      failure,
+      timing: summarizeBenchmarkRequests(result.requests || []),
+      comparison: compareSurveyResults(baseline.items, result.items || [], expectedIds, result.duplicateRecords || 0),
+      // Other/Outside records whose explicit industry_zone was replaced by the classification (V3 rule).
+      zone_overrides: result.zoneOverrides || 0,
+    };
+    const dir = path.join(this.dataDir() || path.join(require('node:os').tmpdir(), 'seo-ops-foundation-data'), 'foundation-benchmarks');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${runRef}-b${Number(batchNo)}-${version}-${startedAt.replace(/[:.]/g, '-')}.json`);
+    fs.writeFileSync(file, JSON.stringify(report, null, 2), 'utf8');
+    return { ...report, report_path: file };
   }
 
   officialProfileFromContext(siteContext) {
@@ -2132,6 +2378,7 @@ module.exports = {
   recoverSurveyItems,
   normalizeSurveyItem,
   validateSurveyItem,
+  surveyZoneOverride,
   surveyBatchState,
   diagnoseOrientationOutput,
   similarity,
@@ -2149,4 +2396,9 @@ module.exports = {
   SURVEY_PIPELINE,
   CLASSIFICATION_POLICY,
   ORIENT_PHASES,
+  SURVEY_WORKSPACE_SCOPE,
+  BENCHMARK_WORKSPACE_SCOPE,
+  BENCHMARK_THRESHOLDS,
+  compareSurveyResults,
+  summarizeBenchmarkRequests,
 };
