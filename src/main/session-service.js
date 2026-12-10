@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
+const { spawn } = require('node:child_process');
 const { MODULES } = require('./core/plans/work-center');
 const path = require('node:path');
 const { createSeoOpsAdapter } = require('./adapters/seo-ops');
@@ -14,7 +15,7 @@ const { SEO_OPS_PRODUCT } = require('./seoops/product');
 const { SEO_OPS_OUTPUT_LABELS } = require('./seoops/output-labels');
 const OV2 = require('./core/output/output-v2');
 const { ledgerKeyOf } = require('./manager-service');
-const { catalogView, planConfigApply, pinFromCatalog, sanitizeProviderPrefs } = require('./provider-session-config');
+const { catalogView, planConfigApply, pinFromCatalog, sanitizeProviderPrefs, selectionError } = require('./provider-session-config');
 
 const V2_MARK = /"schema"\s*:\s*"native-manager\.output\.v2"/;
 /** Post-provider steps (validation context, plan view) are bounded; provider reasoning itself has no deadline. */
@@ -145,9 +146,9 @@ class SessionService {
       const a = await this.availabilityOf(p);
       const rt = this.runtimes.get(p.id);
       const prefs = this.normalizedPrefs(p, prefsAll[p.id]);
-      const freeOnly = prefs.freeOnly === true;
+      const billingMode = p.freeOnlyDefault ? prefs.billingMode : null;
       const catalog = rt && rt.lastConfigOptions
-        ? catalogView(rt.lastConfigOptions, { freeOnly: freeOnly && !!p.freeOnlyDefault })
+        ? catalogView(rt.lastConfigOptions, { billingMode })
         : (rt && rt.catalog ? rt.catalog : null);
       const pin = catalog ? pinFromCatalog(catalog) : null;
       out.push({
@@ -181,7 +182,10 @@ class SessionService {
     return {
       model: base.model || null,
       thoughtLevel: base.thoughtLevel || null,
-      freeOnly: freeOnlyDefault ? base.freeOnly !== false : base.freeOnly === true,
+      freeOnly: freeOnlyDefault ? (base.billingMode || (base.freeOnly !== false ? 'free' : 'payg')) === 'free' : base.freeOnly === true,
+      ...(freeOnlyDefault ? {
+        billingMode: ['free', 'go', 'payg'].includes(base.billingMode) ? base.billingMode : (base.freeOnly === false ? 'payg' : 'free'),
+      } : {}),
     };
   }
 
@@ -206,11 +210,37 @@ class SessionService {
       throw tagged('unsupported', 'Không dùng API Key / gateway — chỉ đăng nhập tài khoản chính thức của Provider.');
     }
     if (method.type === 'terminal') {
-      throw tagged('unsupported', 'Provider yêu cầu đăng nhập terminal (`opencode auth login`). Chạy trong terminal rồi quay lại Desktop.');
+      const rt = this.runtimes.get(providerId);
+      if (!p.terminalAuth || !rt || !rt.detected) {
+        throw tagged('terminal_auth_required', method.description || 'Provider yêu cầu đăng nhập trong terminal, sau đó Refresh Models để xác nhận.');
+      }
+      const spec = p.terminalAuth(rt.detected);
+      await runTerminalAuth(spec);
+      await this.stopRuntime(providerId);
+      const discovered = await this.discoverProviderModels(providerId);
+      return { ok: true, confirmed: true, methodId: method.id, name: method.name || method.id, models: discovered.models };
     }
     await conn.authenticate(method.id);
-    this.emit({ type: 'provider.status', provider: providerId, running: true, info: conn.info, auth: 'ok' });
-    return { ok: true, methodId: method.id, name: method.name || method.id };
+    const discovered = await this.discoverProviderModels(providerId);
+    this.emit({ type: 'provider.status', provider: providerId, running: true, info: conn.info, auth: 'confirmed' });
+    return { ok: true, confirmed: true, methodId: method.id, name: method.name || method.id, models: discovered.models };
+  }
+
+  /** Creates a dedicated ACP session and reads configOptions only; never calls session/prompt. */
+  async discoverProviderModels(providerId) {
+    const p = this.provider(providerId);
+    if (p.kind !== 'acp') throw tagged('unsupported', 'Provider này không hỗ trợ ACP model discovery.');
+    const conn = await this.runtime(providerId);
+    const created = await conn.newSession({ cwd: path.resolve(this.workspaceRoot), mcpServers: [] });
+    const sessionId = typeof created === 'string' ? created : created.sessionId;
+    const options = created && Array.isArray(created.configOptions) ? created.configOptions : [];
+    const catalog = this.rememberSessionCatalog(providerId, options);
+    const rt = this.runtimes.get(providerId);
+    if (rt) rt.discoverySessionId = sessionId;
+    if (!catalog || !catalog.model || !catalog.model.values.length) {
+      throw tagged('unsupported', 'Provider không trả về model catalog trong session/new.');
+    }
+    return { ok: true, sessionId, models: catalog.model.values.length, catalog };
   }
 
   setProviderPrefs(providerId, patch) {
@@ -234,13 +264,18 @@ class SessionService {
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'freeOnly')) {
       next.freeOnly = patch.freeOnly !== false;
     }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'billingMode') && p.freeOnlyDefault) {
+      if (!['free', 'go', 'payg'].includes(patch.billingMode)) throw tagged('unsupported', 'Chế độ billing OpenCode không hợp lệ.');
+      next.billingMode = patch.billingMode;
+      next.freeOnly = patch.billingMode === 'free';
+    }
     cur[id] = next;
     this.settingsStore.update({ providerModels: cur });
     const rt = this.runtimes.get(id);
     if (rt) {
       rt.prefsDirty = true;
       if (rt.lastConfigOptions) {
-        rt.catalog = catalogView(rt.lastConfigOptions, { freeOnly: !!(p.freeOnlyDefault && next.freeOnly) });
+        rt.catalog = catalogView(rt.lastConfigOptions, { billingMode: p.freeOnlyDefault ? next.billingMode : null });
       }
     }
     return next;
@@ -879,8 +914,7 @@ ${promptText}`;
     if (Array.isArray(configOptions)) {
       const p = this.providers.find((x) => x.id === providerId);
       const prefs = this.providerPrefs(providerId);
-      const freeOnly = !!(p && p.freeOnlyDefault && prefs.freeOnly);
-      rt.catalog = catalogView(configOptions, { freeOnly });
+      rt.catalog = catalogView(configOptions, { billingMode: p && p.freeOnlyDefault ? prefs.billingMode : null });
       rt.lastConfigOptions = configOptions;
     }
     return rt.catalog || null;
@@ -900,19 +934,23 @@ ${promptText}`;
       options = (rt && rt.lastConfigOptions) || [];
     }
     this.rememberSessionCatalog(turn.provider, options);
-    const steps = planConfigApply(options, prefs);
-    for (const step of steps) {
-      try {
+    const invalid = selectionError(options, { ...prefs, thoughtLevel: null });
+    if (invalid) throw tagged('unsupported', `${invalid} Refresh Models và chọn lại; Desktop không dùng model mặc định thay thế.`);
+    const applySteps = async (steps) => {
+      for (const step of steps) {
         options = await conn.setConfigOption(turn.sessionId, step.configId, step.value);
         this.rememberSessionCatalog(turn.provider, options);
-      } catch (err) {
-        this.emit({
-          type: 'notice', conversationId: turn.convId, level: 'warning',
-          message: `Không đặt được ${step.kind} (${step.value}): ${err.message}. Giữ cấu hình hiện tại của Provider.`,
-        });
-        break;
+        const pinNow = pinFromCatalog(this.runtimes.get(turn.provider).catalog);
+        const applied = step.kind === 'model' ? pinNow.model : pinNow.thoughtLevel;
+        if (applied !== step.value) {
+          throw tagged('provider_error', `Provider không xác nhận ${step.kind}=${step.value}; Desktop đã chặn prompt để tránh dùng model mặc định.`);
+        }
       }
-    }
+    };
+    await applySteps(planConfigApply(options, { ...prefs, thoughtLevel: null }));
+    const afterModelInvalid = selectionError(options, { ...prefs, model: null });
+    if (afterModelInvalid) throw tagged('unsupported', `${afterModelInvalid} Refresh Models và chọn lại; Desktop không dùng effort mặc định thay thế.`);
+    await applySteps(planConfigApply(options, { ...prefs, model: null }));
     const rt = this.runtimes.get(turn.provider);
     if (rt) rt.prefsDirty = false;
     const pin = pinFromCatalog(rt && rt.catalog);
@@ -986,6 +1024,20 @@ ${promptText}`;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function runTerminalAuth(spec) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(spec.command, spec.args || [], {
+      cwd: spec.cwd || process.cwd(), env: spec.env || process.env,
+      shell: false, windowsHide: false, detached: process.platform === 'win32', stdio: 'inherit',
+    });
+    child.once('error', (err) => reject(tagged('provider_error', `Không mở được terminal đăng nhập: ${err.message}`)));
+    child.once('exit', (code, signal) => {
+      if (code === 0) resolve();
+      else reject(tagged('auth_required', `Terminal đăng nhập kết thúc với ${code == null ? signal : `exit code ${code}`}; chưa xác nhận authentication.`));
+    });
+  });
 }
 
 function tagged(kind, message, extra = {}) {

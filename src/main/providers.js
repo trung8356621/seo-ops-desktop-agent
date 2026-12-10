@@ -30,6 +30,17 @@ function traceTo(runtimeDir) {
   };
 }
 
+function openCodeEnvironment(sourceEnv = process.env) {
+  const envOut = { ...filteredEnv(sourceEnv) };
+  for (const k of [
+    'OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
+    'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY',
+    'MISTRAL_API_KEY', 'XAI_API_KEY', 'DEEPSEEK_API_KEY', 'TOGETHER_API_KEY',
+    'OPENCODE_API_KEY',
+  ]) delete envOut[k];
+  return envOut;
+}
+
 /** Finds an executable on PATH without running it (used only to report "installed" for planned providers). */
 function onPath(names, env = process.env, platform = process.platform) {
   const dirs = String(env.PATH || env.Path || '').split(path.delimiter).filter(Boolean);
@@ -223,6 +234,9 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     authOptional: true,
     freeOnlyDefault: true,
     freeDataWarning: OPENCODE_FREE_DATA_WARNING,
+    terminalAuth(detected) {
+      return { command: detected.binary, args: ['auth', 'login'], env: openCodeEnvironment(env) };
+    },
     async detect() {
       const s = settings();
       const binary = resolveOpencodeBinary(s.opencodePath, { env, platform });
@@ -244,14 +258,8 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     connect(detected, policy) {
       const cwd = path.join(runtimeDir, 'opencode-home');
       fs.mkdirSync(cwd, { recursive: true });
-      const envOut = { ...filteredEnv() };
       // Never hand OpenCode another provider's paid credentials from the parent process.
-      for (const k of [
-        'OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
-        'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY',
-        'MISTRAL_API_KEY', 'XAI_API_KEY', 'DEEPSEEK_API_KEY', 'TOGETHER_API_KEY',
-        'OPENCODE_API_KEY',
-      ]) delete envOut[k];
+      const envOut = openCodeEnvironment(env);
       return new AcpProxyConnection({
         clientInfo: CLIENT_INFO,
         policy,

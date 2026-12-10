@@ -552,6 +552,7 @@ app.whenReady().then(() => {
   handle('providers:list', () => service.listProviders());
   handle('providers:start', (provider) => service.runtime(str(provider, 64)).then((c) => c.info));
   handle('providers:login', (provider) => service.loginProvider(str(provider, 64)));
+  handle('providers:discoverModels', (provider) => service.discoverProviderModels(str(provider, 64)));
   handle('providers:setModelPrefs', (provider, prefs) => service.setProviderPrefs(str(provider, 64), prefs || {}));
   handle('conv:list', (siteId, dataLanguage, provider) => service.listConversations(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:create', (siteId, dataLanguage, provider) => service.createConversation(int(siteId), str(dataLanguage, 16), str(provider, 64)));

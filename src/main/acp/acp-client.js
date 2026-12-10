@@ -78,7 +78,11 @@ class AcpConnection extends EventEmitter {
 
     const result = await peer.request('initialize', {
       protocolVersion: ACP_PROTOCOL_VERSION,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: {
+        fs: { readTextFile: false, writeTextFile: false }, terminal: false,
+        auth: { terminal: true },
+        _meta: { 'terminal-auth': true },
+      },
       clientInfo: this.clientInfo,
     }, { timeoutMs: this.initTimeoutMs });
     if (!result || result.protocolVersion !== ACP_PROTOCOL_VERSION) {
@@ -94,7 +98,10 @@ class AcpConnection extends EventEmitter {
       resume: !!(caps.sessionCapabilities && caps.sessionCapabilities.resume),
       close: !!(caps.sessionCapabilities && caps.sessionCapabilities.close),
       mcpHttp: !!(caps.mcpCapabilities && caps.mcpCapabilities.http),
-      authMethods: Array.isArray(result.authMethods) ? result.authMethods.map((m) => ({ id: m.id, name: m.name, type: m.type || 'agent' })) : [],
+      authMethods: Array.isArray(result.authMethods) ? result.authMethods.map((m) => ({
+        id: m.id, name: m.name, type: m.type || 'agent', description: m.description || null,
+        args: Array.isArray(m.args) ? m.args.map(String) : [],
+      })) : [],
     };
     return this.info;
   }

@@ -34,7 +34,9 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
     setNotice(null);
     try {
       const r = await unwrap(api.loginProvider(id));
-      setNotice(`Đã gửi đăng nhập ${r.name || r.methodId}. Hoàn tất trong trình duyệt/CLI nếu được hỏi.`);
+      setNotice(r.confirmed
+        ? `Đăng nhập ${r.name || r.methodId} đã được xác nhận bằng ACP session/new (${r.models} model).`
+        : 'Chưa xác nhận đăng nhập.');
     } catch (e) { setNotice(e.message); }
     await onRefreshProviders();
   };
@@ -125,13 +127,23 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
   const active = provider.activeModel;
   const [model, setModel] = useState(prefs.model || '');
   const [thought, setThought] = useState(prefs.thoughtLevel || '');
-  const [freeOnly, setFreeOnly] = useState(prefs.freeOnly !== false);
+  const [billingMode, setBillingMode] = useState(prefs.billingMode || 'free');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     setModel(prefs.model || '');
     setThought(prefs.thoughtLevel || '');
-    setFreeOnly(prefs.freeOnly !== false);
-  }, [provider.id, prefs.model, prefs.thoughtLevel, prefs.freeOnly]);
+    setBillingMode(prefs.billingMode || 'free');
+  }, [provider.id, prefs.model, prefs.thoughtLevel, prefs.freeOnly, prefs.billingMode]);
+
+  const discover = async () => {
+    setBusy(true); setNotice(null);
+    try {
+      const r = await unwrap(api.discoverProviderModels(provider.id));
+      await onSaved();
+      setNotice(`Đã discover ${r.models} model từ ACP session riêng; không gọi inference.`);
+    } catch (e) { setNotice(e.message); }
+    finally { setBusy(false); }
+  };
 
   const save = async () => {
     setBusy(true); setNotice(null);
@@ -139,7 +151,7 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
       await unwrap(api.setProviderModelPrefs(provider.id, {
         model: model || null,
         thoughtLevel: thought || null,
-        ...(provider.freeDataWarning != null || provider.id === 'opencode' ? { freeOnly } : {}),
+        ...(provider.id === 'opencode' ? { freeOnly: billingMode === 'free', billingMode } : {}),
       }));
       await onSaved();
       setNotice(`Đã lưu model/thinking cho ${provider.label}. Áp dụng từ lượt / run tiếp theo (không đổi run đang chạy).`);
@@ -153,12 +165,17 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
         <div className="muted small">Đang dùng: {[active.modelName || active.model, active.thoughtLevelName || active.thoughtLevel].filter(Boolean).join(' · ')}</div>
       )}
       {!models && !thoughts && (
-        <div className="muted small">Danh sách model/thinking sẽ hiện sau khi Provider được khởi động (session ACP). Không hardcode catalog.</div>
+        <div className="muted small">Chưa discover catalog ACP. Bấm Refresh Models; thao tác chỉ tạo session/new, không gửi prompt.</div>
       )}
+      <div className="row"><button onClick={discover} disabled={busy || !provider.usable} data-act="discover-models">Refresh Models / Discover Models</button></div>
       {provider.id === 'opencode' && (
-        <label className="check">
-          <input type="checkbox" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} data-free-only={provider.id} />
-          Chỉ hiện / chọn model miễn phí (mặc định). Không tự fallback model trả phí.
+        <label className="field">OpenCode billing mode
+          <select value={billingMode} onChange={(e) => setBillingMode(e.target.value)} data-billing-mode={provider.id}>
+            <option value="free">Free-only (mặc định)</option>
+            <option value="go">Go Subscription (Owner chủ động bật)</option>
+            <option value="payg">Pay-as-you-go (Owner chủ động bật)</option>
+          </select>
+          <span className="muted small">Không tự fallback giữa Free, Go và Pay-as-you-go.</span>
         </label>
       )}
       {models && (
@@ -167,7 +184,7 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
             <option value="">— Mặc định của Provider —</option>
             {(models.values || []).map((v) => (
               <option key={v.value} value={v.value}>
-                {v.name || v.value}{v.tier === 'free' ? ' · Free' : v.tier === 'paid' ? ' · Paid' : ''}
+                {v.name || v.value}{v.tier === 'free' ? ' · Free' : v.tier === 'go' ? ' · Go' : v.tier === 'payg' ? ' · Pay-as-you-go' : ''}
               </option>
             ))}
           </select>

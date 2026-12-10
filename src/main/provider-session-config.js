@@ -109,6 +109,8 @@ function classifyModelTier({ value, name, description } = {}) {
 
   if (!v) return 'unknown';
 
+  if (/^opencode-go\//i.test(v)) return 'go';
+
   const freeHint =
     /(^|[\s/_-])free([\s/_-]|$)/i.test(v)
     || /\bfree\b/i.test(label)
@@ -122,14 +124,14 @@ function classifyModelTier({ value, name, description } = {}) {
     /\bpaid\b/i.test(blob)
     || /\$[1-9]\d*(?:\.\d+)?/.test(blob)
     || /per\s*m(?:illion|tok)/i.test(blob)
-    || /\bopencode-go\b/i.test(v);
+    || /\bpay.?as.?you.?go\b/i.test(blob);
 
   if (freeHint && !paidHint) return 'free';
-  if (paidHint && !freeHint) return 'paid';
-  // OpenCode / OpenCode Go provider ids without free markers → treat as paid/unknown (never auto-select).
-  if (/^(anthropic|openai|google|google-vertex|openrouter|groq|mistral|xai|deepseek)\//i.test(v)) return 'paid';
+  if (paidHint && !freeHint) return 'payg';
+  // OpenCode Go is subscription-only; non-free `opencode/*` entries use Console credit (PAYG).
+  if (/^(anthropic|openai|google|google-vertex|openrouter|groq|mistral|xai|deepseek)\//i.test(v)) return 'payg';
   if (/^opencode\//i.test(v) && freeHint) return 'free';
-  if (/^opencode\//i.test(v) && !freeHint) return 'unknown';
+  if (/^opencode\//i.test(v) && !freeHint) return 'payg';
   return 'unknown';
 }
 
@@ -144,17 +146,19 @@ function annotateModelValues(values) {
   });
 }
 
-function catalogView(configOptions, { freeOnly = false } = {}) {
+function catalogView(configOptions, { billingMode = null, freeOnly = false } = {}) {
   const { options, model, thought } = pickModelThought(configOptions);
   let modelValues = model ? annotateModelValues(model.options) : [];
-  if (freeOnly && model) {
-    modelValues = modelValues.filter((v) => v.tier === 'free');
+  const mode = billingMode || (freeOnly ? 'free' : null);
+  if (mode && model) {
+    modelValues = modelValues.filter((v) => v.tier === mode);
   }
   const current = model ? currentSelection(model) : null;
-  const currentAllowed = !freeOnly || !current || modelValues.some((v) => v.value === current.value);
+  const currentAllowed = !mode || !current || modelValues.some((v) => v.value === current.value);
   return {
     available: options.length > 0,
-    freeOnly: !!freeOnly,
+    billingMode: mode,
+    freeOnly: mode === 'free',
     model: model ? {
       id: model.id,
       name: model.name,
@@ -188,11 +192,12 @@ function planConfigApply(configOptions, prefs = {}) {
   const steps = [];
   const wantModel = prefs && typeof prefs.model === 'string' ? prefs.model.trim() : '';
   const wantThought = prefs && typeof prefs.thoughtLevel === 'string' ? prefs.thoughtLevel.trim() : '';
-  const freeOnly = !!(prefs && prefs.freeOnly);
+  const billingMode = prefs && prefs.billingMode
+    ? prefs.billingMode : (prefs && prefs.freeOnly ? 'free' : null);
 
   if (model && wantModel) {
     const hit = model.options.find((o) => o.value === wantModel);
-    const allowed = hit && (!freeOnly || classifyModelTier(hit) === 'free');
+    const allowed = hit && (!billingMode || classifyModelTier(hit) === billingMode);
     if (allowed && model.currentValue !== wantModel) {
       steps.push({ configId: model.id, value: wantModel, kind: 'model' });
     }
@@ -217,6 +222,7 @@ function sanitizeProviderPrefs(input) {
     if (Object.prototype.hasOwnProperty.call(v, 'freeOnly')) {
       entry.freeOnly = v.freeOnly !== false;
     }
+    if (['free', 'go', 'payg'].includes(v.billingMode)) entry.billingMode = v.billingMode;
     out[id] = entry;
   }
   return out;
@@ -231,6 +237,23 @@ function pinFromCatalog(catalog) {
   };
 }
 
+function selectionError(configOptions, prefs = {}) {
+  const { model, thought } = pickModelThought(configOptions);
+  const wantModel = typeof prefs.model === 'string' ? prefs.model.trim() : '';
+  const wantThought = typeof prefs.thoughtLevel === 'string' ? prefs.thoughtLevel.trim() : '';
+  const mode = prefs.billingMode || (prefs.freeOnly ? 'free' : null);
+  if (wantModel) {
+    const hit = model && model.options.find((o) => o.value === wantModel);
+    if (!hit) return `Model đã chọn không có trong catalog hiện tại: ${wantModel}`;
+    const tier = classifyModelTier(hit);
+    if (mode && tier !== mode) return `Model ${wantModel} thuộc nhóm ${tier}, không thuộc chế độ ${mode}.`;
+  }
+  if (wantThought && (!thought || !thought.options.some((o) => o.value === wantThought))) {
+    return `Thinking/effort đã chọn không khả dụng cho model hiện tại: ${wantThought}`;
+  }
+  return null;
+}
+
 module.exports = {
   normalizeConfigOptions,
   flattenSelectOptions,
@@ -242,4 +265,5 @@ module.exports = {
   currentSelection,
   classifyModelTier,
   annotateModelValues,
+  selectionError,
 };

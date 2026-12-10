@@ -296,4 +296,8 @@ test('OpenCode: discovery prefers native .exe; security opt-in; connect strips f
   assert.equal(conn.runtimeSpec.env.OPENAI_API_KEY, undefined);
   assert.equal(conn.runtimeSpec.env.ANTHROPIC_API_KEY, undefined);
   assert.equal(conn.runtimeSpec.env.OPENROUTER_API_KEY, undefined);
+  const terminal = oc.terminalAuth(detected);
+  assert.deepEqual(terminal.args, ['auth', 'login']);
+  assert.equal(terminal.env.OPENAI_API_KEY, undefined);
+  assert.equal(terminal.env.ANTHROPIC_API_KEY, undefined);
 });

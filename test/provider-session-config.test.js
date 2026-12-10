@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  catalogView, planConfigApply, sanitizeProviderPrefs, pinFromCatalog, classifyModelTier,
+  catalogView, planConfigApply, sanitizeProviderPrefs, pinFromCatalog, classifyModelTier, selectionError,
 } = require('../src/main/provider-session-config');
 const { SettingsStore } = require('../src/main/store/settings-store');
 const { validateSettingsPatch } = require('../src/main/store/settings-validation');
@@ -140,6 +140,8 @@ test('loginProvider uses ChatGPT auth on mock ACP and refuses when busy prefs ru
   // mock-acp is AVAILABLE without risk opt-in
   const r = await svc.loginProvider('mock-acp');
   assert.equal(r.ok, true);
+  assert.equal(r.confirmed, true);
+  assert.ok(r.models >= 1, 'authentication is confirmed by a no-prompt discovery session');
   assert.ok(r.methodId === 'oauth-personal' || r.methodId === 'chat-gpt');
   await svc.stopRuntime('mock-acp');
 });
@@ -147,8 +149,9 @@ test('loginProvider uses ChatGPT auth on mock ACP and refuses when busy prefs ru
 test('OpenCode free-only: classify tiers and refuse paid model when freeOnly prefs set', () => {
   assert.equal(classifyModelTier({ value: 'opencode/deepseek-v4.1-flash-free', name: 'DeepSeek V4.1 Flash Free' }), 'free');
   assert.equal(classifyModelTier({ value: 'opencode/big-pickle', name: 'Big Pickle' }), 'free');
-  assert.equal(classifyModelTier({ value: 'anthropic/claude-sonnet-5-5', name: 'Anthropic / Claude Sonnet 5.5' }), 'paid');
-  assert.equal(classifyModelTier({ value: 'openai/gpt-5.4', name: 'OpenAI / GPT' }), 'paid');
+  assert.equal(classifyModelTier({ value: 'anthropic/claude-sonnet-5-5', name: 'Anthropic / Claude Sonnet 5.5' }), 'payg');
+  assert.equal(classifyModelTier({ value: 'openai/gpt-5.4', name: 'OpenAI / GPT' }), 'payg');
+  assert.equal(classifyModelTier({ value: 'opencode-go/kimi-k3', name: 'OpenCode Go / Kimi K3' }), 'go');
 
   const openCodeOptions = [
     {
@@ -189,4 +192,24 @@ test('OpenCode free-only: classify tiers and refuse paid model when freeOnly pre
     sanitizeProviderPrefs({ opencode: { model: 'opencode/big-pickle', freeOnly: true } }).opencode,
     { model: 'opencode/big-pickle', thoughtLevel: null, freeOnly: true },
   );
+  assert.deepEqual(
+    sanitizeProviderPrefs({ opencode: { model: 'opencode-go/kimi-k3', billingMode: 'go' } }).opencode,
+    { model: 'opencode-go/kimi-k3', thoughtLevel: null, billingMode: 'go' },
+  );
+});
+
+test('selected model/tier must exist; unavailable values are explicit errors', () => {
+  const options = [{
+    id: 'model', category: 'model', type: 'select', currentValue: 'opencode/big-pickle',
+    options: [
+      { value: 'opencode/big-pickle', name: 'Big Pickle' },
+      { value: 'opencode-go/kimi-k3', name: 'OpenCode Go / Kimi K3' },
+      { value: 'openai/gpt-5.4', name: 'OpenAI / GPT' },
+    ],
+  }];
+  assert.equal(selectionError(options, { model: 'missing/model', billingMode: 'free' }), 'Model đã chọn không có trong catalog hiện tại: missing/model');
+  assert.match(selectionError(options, { model: 'opencode-go/kimi-k3', billingMode: 'free' }), /không thuộc chế độ free/);
+  assert.equal(selectionError(options, { model: 'opencode-go/kimi-k3', billingMode: 'go' }), null);
+  assert.equal(catalogView(options, { billingMode: 'go' }).model.values[0].value, 'opencode-go/kimi-k3');
+  assert.equal(catalogView(options, { billingMode: 'payg' }).model.values[0].value, 'openai/gpt-5.4');
 });
