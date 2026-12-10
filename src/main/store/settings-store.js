@@ -5,6 +5,8 @@ const path = require('node:path');
 
 const { sanitizeProviderPrefs } = require('../provider-session-config');
 
+const ALLOWED_FOUNDATION_BATCH = Object.freeze([50, 100, 200]);
+
 const DEFAULTS = Object.freeze({
   baseUrl: '',
   agyPath: '',
@@ -14,6 +16,8 @@ const DEFAULTS = Object.freeze({
   riskAcceptance: {},
   /** Per-provider Owner choices for ACP model / thought level (discovered values only; never a hardcoded catalog). */
   providerModels: {},
+  /** Keyword Foundation Opt V2 reasoning batch size (pinned at run start). */
+  foundationReasoningBatchSize: 50,
 });
 
 /**
@@ -81,7 +85,11 @@ function pick(obj) {
   if (obj.providerModels !== undefined) {
     out.providerModels = sanitizeProviderPrefs(obj.providerModels);
   }
+  if (obj.foundationReasoningBatchSize !== undefined) {
+    const n = Number(obj.foundationReasoningBatchSize);
+    if (ALLOWED_FOUNDATION_BATCH.includes(n)) out.foundationReasoningBatchSize = n;
+  }
   return out;
 }
 
-module.exports = { SettingsStore, DEFAULTS };
+module.exports = { SettingsStore, DEFAULTS, ALLOWED_FOUNDATION_BATCH };

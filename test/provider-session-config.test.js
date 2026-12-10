@@ -57,6 +57,18 @@ test('planConfigApply: empty prefs leave Provider default; ordered model then th
   assert.deepEqual(planConfigApply(SAMPLE, { model: 'not-a-real-model' }), [], 'unknown value ignored');
 });
 
+test('foundationReasoningBatchSize accepts 50/100/200 only', () => {
+  assert.equal(validateSettingsPatch({ foundationReasoningBatchSize: 100 }).foundationReasoningBatchSize, 100);
+  assert.equal(validateSettingsPatch({ foundationReasoningBatchSize: 200 }).foundationReasoningBatchSize, 200);
+  assert.throws(() => validateSettingsPatch({ foundationReasoningBatchSize: 75 }));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'batch-'));
+  const store = new SettingsStore(dir, { isEncryptionAvailable: () => false });
+  store.update({ foundationReasoningBatchSize: 200 });
+  assert.equal(store.get().foundationReasoningBatchSize, 200);
+  store.update({ foundationReasoningBatchSize: 33 });
+  assert.equal(store.get().foundationReasoningBatchSize, 200, 'invalid batch ignored');
+});
+
 test('providerModels prefs are sanitised and writable via settings validation', () => {
   assert.deepEqual(sanitizeProviderPrefs({
     'google-antigravity': { model: 'gemini-4-neon-low', thoughtLevel: 'low', extra: 1 },

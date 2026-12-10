@@ -16,7 +16,11 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
   const set = (name, value) => { setForm({ ...form, [name]: value }); if (fieldErrors[name]) setFieldErrors({ ...fieldErrors, [name]: undefined }); };
   const save = async () => {
     setError(null); setFieldErrors({});
-    const patch = { baseUrl: form.baseUrl, agyPath: form.agyPath, codexPath: form.codexPath || '', sandbox: form.sandbox, autoAllowSeoTools: form.autoAllowSeoTools };
+    const patch = {
+      baseUrl: form.baseUrl, agyPath: form.agyPath, codexPath: form.codexPath || '',
+      sandbox: form.sandbox, autoAllowSeoTools: form.autoAllowSeoTools,
+      foundationReasoningBatchSize: Number(form.foundationReasoningBatchSize) || 50,
+    };
     if (form.key.trim()) patch.key = form.key;
     try { const s = await unwrap(api.saveSettings(patch)); setForm({ ...s, key: '' }); await onSaved(s); } catch (e) {
       if (e.fields) { setFieldErrors(e.fields); if (e.fields.form) setError(e.fields.form); } else setError(e.message);
@@ -81,7 +85,19 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
         <label className="field">Đường dẫn codex (để trống = adapter kèm Codex bundled)<input value={form.codexPath || ''} onChange={(e) => set('codexPath', e.target.value)} />{fe('codexPath')}</label>
         <label className="check"><input type="checkbox" checked={form.sandbox} onChange={(e) => set('sandbox', e.target.checked)} /> Bật sandbox của runtime (--sandbox)</label>
         <label className="check"><input type="checkbox" checked={form.autoAllowSeoTools} onChange={(e) => set('autoAllowSeoTools', e.target.checked)} /> Tự cho phép tool SEO-OPS chỉ đọc. Mọi thao tác khác luôn bị chặn.</label>
-        <p className="muted small">Không có paid fallback, không OpenAI API Key, không có Answer Model phía server. Codex dùng đăng nhập ChatGPT chính thức.</p>
+        <label className="field">Keyword Foundation · Reasoning Batch Size
+          <select
+            value={form.foundationReasoningBatchSize || 50}
+            onChange={(e) => set('foundationReasoningBatchSize', Number(e.target.value))}
+            data-settings="foundation-batch"
+          >
+            <option value={50}>50</option>
+            <option value={100}>100</option>
+            <option value={200}>200</option>
+          </select>
+        </label>
+        {fe('foundationReasoningBatchSize')}
+        <p className="muted small">Batch Size pin khi bắt đầu / restart Keyword Audit; resume giữ batch của run. Không có paid fallback; Codex dùng đăng nhập ChatGPT chính thức.</p>
       </section>
       {session.connected && session.gaps && session.gaps.length > 0 && (
         <section className="card">

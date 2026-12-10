@@ -448,6 +448,7 @@ class Foundation {
         thoughtLevel: prefs.thoughtLevel || null,
         source: (prefs.model || prefs.thoughtLevel) ? 'prefs_at_start' : 'provider_default_at_start',
       };
+    const coverageAtStart = st.coverage || (sameRun && prev.coverage) || prev.coverage || null;
     this.saveCheckpoint(siteId, {
       status: 'running',
       runRef: st.run_ref,
@@ -470,21 +471,28 @@ class Foundation {
       }].slice(-40),
       auditStrategyVersion: st.strategy_init && st.strategy_init.confirmed_version,
       modelPin,
+      // Preserve server/ledger coverage across prepare failures (never paint 0/0 from a wipe).
+      ...(coverageAtStart ? { coverage: coverageAtStart } : {}),
       // Restart clears pinned survey context; resume keeps snapshot for the same run_ref.
       ...(restart ? { surveyContext: null, pinned_catalog_revision: null, snapshot: null, contextPackWritten: false } : {}),
       ...(sameRun && prev.surveyContext ? { surveyContext: prev.surveyContext } : {}),
       ...(sameRun && prev.snapshot ? { snapshot: prev.snapshot } : {}),
       ...(sameRun && prev.batches != null ? { batches: prev.batches } : {}),
       ...(sameRun && prev.lastBatch != null ? { lastBatch: prev.lastBatch } : {}),
-      ...(sameRun && prev.coverage ? { coverage: prev.coverage } : {}),
     });
     const ctl = { stop: false };
     ctl.promise = this.loop(siteId, dataLanguage, provider, st.run_ref, ctl, kind, reasoningBatchSize)
-      .catch((err) => this.saveCheckpoint(siteId, {
-        status: 'error', error: err.message, phase: 'error',
-        message: err.message,
-        live: false,
-      }))
+      .catch((err) => {
+        const cur = this.checkpoint(siteId) || {};
+        this.saveCheckpoint(siteId, {
+          status: 'error', error: err.message, phase: 'error',
+          message: err.message,
+          live: false,
+          // Keep last known coverage / provider pin — prep failure must not zero the ledger UI.
+          ...(cur.coverage ? { coverage: cur.coverage } : {}),
+          ...(cur.provider ? { provider: cur.provider, providerKind: cur.providerKind, modelPin: cur.modelPin } : {}),
+        });
+      })
       .finally(() => { this.loops.delete(key); this.forget(siteId); this.saveCheckpoint(siteId, { live: false }); });
     this.loops.set(key, ctl);
     return this.runnerState(siteId);

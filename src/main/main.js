@@ -427,11 +427,20 @@ app.whenReady().then(() => {
   const after = (siteId) => (r) => { manager.forgetFoundation(siteId); return r; };
   handle('fnd:status', (siteId) => F().status(int(siteId), { fresh: true }));
   handle('fnd:runner', (siteId) => F().runner(int(siteId)));
-  handle('fnd:run', (r) => F().run({
-    siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage),
-    provider: str(r && r.provider, 64), providerKind: str(r && r.providerKind, 32) || null,
-    restart: !!(r && r.restart === true),
-  }).then(after(int(r.siteId))));
+  handle('fnd:run', (r) => {
+    const settings = settingsStore.publicView();
+    const batchFromSettings = settings && settings.foundationReasoningBatchSize;
+    const batchSize = [50, 100, 200].includes(Number(r && r.batchSize))
+      ? Number(r.batchSize)
+      : ([50, 100, 200].includes(Number(batchFromSettings)) ? Number(batchFromSettings) : 50);
+    return F().run({
+      siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage),
+      provider: str(r && r.provider, 64), providerKind: str(r && r.providerKind, 32) || null,
+      restart: !!(r && r.restart === true),
+      batchSize,
+      acceptClassificationMix: !!(r && r.acceptClassificationMix === true),
+    }).then(after(int(r.siteId)));
+  });
   handle('fnd:pause', (siteId) => F().pause(int(siteId)));
   handle('fnd:overview', (siteId) => F().overview(int(siteId)));
   handle('fnd:metrics', (siteId) => F().metrics(int(siteId)));

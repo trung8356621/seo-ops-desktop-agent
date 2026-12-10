@@ -247,12 +247,11 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
   return (
     <div className="agent">
       <aside className="agent-side">
-        <label className="field">AI Provider
-          <select value={provider} onChange={(e) => setProvider(e.target.value)}>
-            {provider === '' && <option value="">— Chưa có provider khả dụng —</option>}
-            {providers.map((p) => <option key={p.id} value={p.id} disabled={!p.usable}>{p.label} · {STATUS_TEXT[p.status] || p.status}</option>)}
-          </select>
-        </label>
+        <div className="field" data-agent="provider-exec">
+          <div className="small"><b>Provider đang dùng</b></div>
+          <div>{providerInfo ? `${providerInfo.label} · ${STATUS_TEXT[providerInfo.status] || providerInfo.status}` : (provider || '— chưa chọn —')}</div>
+          <div className="muted small">Chọn tại thanh trên (cạnh Website / Ngôn ngữ). Model/Thinking tại Settings.</div>
+        </div>
         {providerInfo && <div className="muted small">{providerInfo.kind === 'acp' ? `Runtime: ${providerInfo.running ? 'đang chạy' : 'chưa chạy'} · ` : ''}{providerInfo.billing}</div>}
         {providerInfo && providerInfo.activeModel && (providerInfo.activeModel.model || providerInfo.activeModel.thoughtLevel) && (
           <div className="muted small" data-active-model>

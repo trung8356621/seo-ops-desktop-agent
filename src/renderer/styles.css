@@ -43,8 +43,9 @@ h2 { font-size: 18px; margin: 0; } h3 { font-size: 15px; margin: 0 0 8px; } h4 {
 .nav .ico { width: 18px; text-align: center; opacity: .9; }
 .workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .topbar { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding: 10px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.scope { display: flex; gap: 12px; }
-.scope label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); gap: 2px; min-width: 210px; }
+.scope { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; }
+.scope label { display: flex; flex-direction: column; font-size: 11px; color: var(--muted); gap: 2px; min-width: 180px; }
+.scope label[data-scope="provider"] { min-width: 220px; }
 .who { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .content { flex: 1; overflow: auto; padding: 18px 20px 28px; }
 

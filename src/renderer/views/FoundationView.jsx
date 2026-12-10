@@ -317,7 +317,14 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
     return <div className="stack" data-view="foundation"><h3>Keyword Foundation</h3>{msg ? <div className="banner danger small">{msg}</div> : <div className="muted">Đang tải…</div>}</div>;
   }
 
-  const cov = status.coverage || {};
+  // Prefer current coverage; fall back to legacy_run / runner so prep failures never paint a false 0/0.
+  const cov = status.coverage
+    || (status.legacy_run && status.legacy_run.coverage)
+    || (runner && runner.coverage)
+    || {};
+  const displayRunRef = runRef || (status.legacy_run && status.legacy_run.run_ref) || (runner && runner.runRef) || null;
+  const execProvider = (runner && runner.provider) || provider;
+  const execProviderKind = (runner && runner.providerKind) || providerKind;
   const [stLabel, stCls] = STATE[status.state] || [status.state, ''];
   const running = runner && runner.live;
   const directions = new Map(((strategy && (strategy.draft || strategy.active) && (strategy.draft || strategy.active).body.directions) || []).map((d) => [d.id, d.name]));
@@ -405,11 +412,15 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
 
           <div className="card stack" data-fnd="runner">
             <div className="row between">
-              <b>Bước 2 · Keyword Audit ({provider || 'chưa chọn provider'} · {providerKind})</b>
+              <b>Bước 2 · Keyword Audit ({execProvider || 'chưa chọn provider'} · {execProviderKind})</b>
               <span className="pill" data-fnd="run-status">{RUN[(runner && runner.status) || 'idle'] || runner.status}{runner && runner.phase ? ` · ${PHASE[runner.phase] || runner.phase}` : ''}</span>
               {runner && runner.modelPin && (runner.modelPin.modelName || runner.modelPin.model) && (
                 <span className="muted small" data-fnd-model> · {runner.modelPin.modelName || runner.modelPin.model}{runner.modelPin.thoughtLevelName || runner.modelPin.thoughtLevel ? ` · ${runner.modelPin.thoughtLevelName || runner.modelPin.thoughtLevel}` : ''}</span>
               )}
+            </div>
+            <div className="muted small">
+              Provider thực thi: {execProvider || '—'}{runner && runner.reasoningBatchSize ? ` · batch ${runner.reasoningBatchSize}` : ''}
+              {displayRunRef ? ` · run ${displayRunRef}` : ''}. Chọn Provider ở thanh trên; Model/Thinking + Batch Size tại Settings. Không đổi Provider của run đang chạy.
             </div>
             <div className="muted small">Agent tự khảo sát toàn bộ inventory theo batch — không cần Manager duyệt từng lô. Retrieved ≠ Evaluated. Manager Review chỉ sau full survey + synthesis.</div>
             {runner && runner.reconnecting ? <div className="banner warn small" data-fnd="reconnecting">Đang thử kết nối lại SEO-OPS…</div> : null}
@@ -455,7 +466,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
                   data-act="fnd-restart"
                 >Khảo sát lại toàn bộ</button>
               )}
-              {!provider && <span className="muted small">Chọn provider trong Agent hoặc Settings.</span>}
+              {!provider && <span className="muted small">Chọn Agent Provider ở thanh trên (cạnh Website).</span>}
             </div>
             <div className="banner small" data-fnd="strategy-status">
               Strategy hiệu lực: {activeVer ? `v${activeVer}` : '—'}

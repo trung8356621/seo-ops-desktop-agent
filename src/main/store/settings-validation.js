@@ -89,6 +89,12 @@ function validateSettingsPatch(patch) {
     }
   }
 
+  if (patch.foundationReasoningBatchSize !== undefined) {
+    const n = Number(patch.foundationReasoningBatchSize);
+    if (![50, 100, 200].includes(n)) fields.foundationReasoningBatchSize = 'Batch Size Keyword Foundation phải là 50, 100 hoặc 200.';
+    else out.foundationReasoningBatchSize = n;
+  }
+
   if (Object.keys(fields).length) throw new SettingsValidationError(fields);
   return out;
 }

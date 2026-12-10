@@ -29,6 +29,7 @@ test('kfopt2: export 1153 keywords chunked without duplicates', async () => {
   let pages = 0;
   const call = async (action, method, data) => {
     assert.equal(action, 'inventory-export');
+    assert.equal(method, 'GET', 'inventory-export must use GET (PHP route is read-only)');
     pages += 1;
     const after = data.after_id != null ? Number(data.after_id) : 0;
     const limit = data.limit || DEFAULT_EXPORT_CHUNK;
@@ -187,4 +188,55 @@ test('kfopt2: power-loss recovery syncs local JSON without Provider re-run', asy
   assert.ok(proposeCalls >= 1);
   assert.equal([...ledger.values()].filter((v) => v === 'evaluated').length, 50);
   assert.equal(f.runnerState(9).status, 'done');
+});
+
+test('kfopt2: preparation failure keeps prior coverage (no 0/0 wipe)', async () => {
+  const prior = { inventory_total: 880, retrieved: 800, evaluated: 750, pending: 130, percent: 85 };
+  const call = async (_wf, action) => {
+    if (action === 'status' || action === 'start') {
+      return {
+        state: 'surveying', run_ref: 'fnd_keep', coverage: prior,
+        strategy_init: { can_start_keyword_audit: true, confirmed_version: 1, state: 'confirmed' },
+        industry_init: { step0_ready: true, catalog_ready: true }, methodology_version: 'foundation.v06.twostage',
+      };
+    }
+    if (action === 'overview') return { inventory_total: 880, topics: [], site_context: { company: 'x' }, methodology_version: 'foundation.v06.twostage' };
+    if (action === 'site-context') return { company: 'x' };
+    if (action === 'strategy') return { active: { version: 1, body: { business_profile: 'x', directions: [{ id: 'd1', name: 'A', status: 'active' }], focus: '', content_scope: '', restrictions: '', core_topics: [] } }, draft: null };
+    if (action === 'inventory-export') {
+      const err = new Error('Use GET.');
+      err.kind = 'rejected';
+      err.status = 405;
+      throw err;
+    }
+    throw new Error(action);
+  };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kf-cov-'));
+  const store = new JsonStore(dir);
+  store.save('site-2', {
+    status: 'interrupted', runRef: 'fnd_keep', phase: 'survey', kind: 'foundation.survey',
+    classification_policy: CLASSIFICATION_POLICY, survey_pipeline: 'kfopt2',
+    coverage: prior, batches: 15, provider: 'openai-codex', providerKind: 'acp',
+  });
+  const f = new Foundation({
+    call, runTask: async () => { throw new Error('Provider must not run'); },
+    store: () => store,
+    dataDir: () => path.join(dir, 'data'),
+  });
+  await f.run({ siteId: 2, dataLanguage: 'vi', provider: 'openai-codex', providerKind: 'acp' });
+  const wait = async (fn, ms = 5000) => {
+    const t = Date.now();
+    while (!fn()) {
+      if (Date.now() - t > ms) throw new Error('timeout');
+      await new Promise((r) => setTimeout(r, 20));
+    }
+  };
+  await wait(() => f.runnerState(2).status === 'error');
+  const cp = f.checkpoint(2);
+  assert.equal(cp.status, 'error');
+  assert.match(cp.error || '', /Use GET/);
+  assert.equal(cp.coverage.evaluated, 750);
+  assert.equal(cp.coverage.retrieved, 800);
+  assert.equal(cp.provider, 'openai-codex');
+  assert.equal(cp.runRef, 'fnd_keep');
 });

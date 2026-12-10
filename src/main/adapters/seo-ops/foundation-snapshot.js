@@ -90,7 +90,8 @@ async function exportInventorySnapshot(opts) {
   let inventoryTotal = null;
   let done = false;
   while (!done) {
-    const page = await call('inventory-export', 'POST', {
+    // Backend route foundation.inventory-export is GET-only (read-only snapshot). POST → 405 "Use GET."
+    const page = await call('inventory-export', 'GET', {
       site_id: siteId,
       run_ref: runRef,
       limit: exportChunk,

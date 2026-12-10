@@ -258,6 +258,20 @@ export default function App() {
                 </label>
               </>
             )}
+            <label>Agent Provider
+              <select
+                value={provider}
+                onChange={(e) => setProvider(e.target.value)}
+                disabled={!session.connected || providers.length === 0}
+                data-scope="provider"
+                title="Ưu tiên Provider toàn cục — pin khi bắt đầu run/turn mới; không đổi run đang chạy"
+              >
+                {provider === '' && <option value="">— Chưa có provider khả dụng —</option>}
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id} disabled={!p.usable}>{p.label} · {p.status}</option>
+                ))}
+              </select>
+            </label>
           </div>
           <div className="who">
             {session.connected ? (
