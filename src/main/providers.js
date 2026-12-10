@@ -3,12 +3,18 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('./acp/acp-proxy');
-const { resolveAgyBinary, readVersion, agyAcpArgs } = require('./runtime/process-manager');
+const {
+  resolveAgyBinary, readVersion, agyAcpArgs,
+  resolveCodexBinary, resolveCodexAcpEntry,
+} = require('./runtime/process-manager');
 const { prepareAgyEnvironment } = require('./runtime/agy-environment');
 const { filteredEnv } = require('./runtime/env');
 const { STATUS, securityGate, applyRiskAcceptance } = require('./provider-status');
 
 const CLIENT_INFO = { name: 'seo-ops-desktop-agent', title: 'SEO-OPS Desktop Agent', version: '0.2.0' };
+
+/** Official Codex ACP ChatGPT auth method id (`api-key` / gateway are never selected). */
+const CODEX_CHATGPT_AUTH = 'chat-gpt';
 
 /** Local diagnostics: capabilities, tool-call titles and permission decisions. Never prompts, answers or keys. */
 function traceTo(runtimeDir) {
@@ -51,6 +57,20 @@ const AGY_SECURITY = Object.freeze({
   findingIds: {
     'win32-10': 'agy-1.5.24-win32-10-B17-B18',
     default: 'agy-unverified-filesystem',
+  },
+});
+
+/**
+ * Codex ACP adapter — filesystem isolation not decoy-verified yet. Owner may opt in for personal ChatGPT
+ * subscription testing (same pattern as Antigravity). Not a customer-release approval.
+ */
+const CODEX_SECURITY = Object.freeze({
+  verifiedPlatforms: [],
+  findings: {
+    default: 'SECURITY_BLOCKED: Codex ACP chưa qua kiểm thử decoy đọc file trên nền tảng này; chỉ bật cho thử nghiệm cá nhân với tài khoản ChatGPT của bạn.',
+  },
+  findingIds: {
+    default: 'codex-acp-unverified-filesystem',
   },
 });
 
@@ -107,11 +127,69 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     },
   });
 
-  // Planned native providers: upstream ACP adapters (library first, see T3-Code-Research), no own OAuth.
+  // Planned: Claude still needs Anthropic Commercial ToS (B-03).
   providers.push(planned('anthropic-claude-code', 'Claude Code (planned)', ['claude'],
     'POLICY_BLOCKED: cần chủ sản phẩm chấp nhận Commercial ToS của Anthropic và có câu trả lời cho các câu hỏi chính sách (B-03); sau đó phải qua kiểm thử decoy bảo mật.', env, platform));
-  providers.push(planned('openai-codex', 'OpenAI Codex (planned)', ['codex'],
-    'POLICY_BLOCKED: đăng nhập ChatGPT cho ứng dụng thương mại/đóng chưa được OpenAI chấp thuận (B-01, B-02); sau đó phải qua kiểm thử decoy bảo mật.', env, platform));
+
+  // OpenAI Codex — Owner-approved personal ChatGPT path (2026-12-10). ACP adapter + ChatGPT login only.
+  // Model/thinking reuse settings.providerModels['openai-codex'] via ACP configOptions (no hardcoded catalog).
+  providers.push({
+    id: 'openai-codex',
+    kind: 'acp',
+    label: 'OpenAI Codex (ChatGPT)',
+    billing: 'Tài khoản ChatGPT cá nhân (subscription quota). Đăng nhập chính thức qua Codex — không dùng OpenAI API Key, không paid fallback.',
+    preferredAuthMethodId: CODEX_CHATGPT_AUTH,
+    async detect() {
+      const adapter = resolveCodexAcpEntry();
+      if (!adapter) return { available: false, reason: 'codex_acp_missing' };
+      const s = settings();
+      const codex = resolveCodexBinary(s.codexPath, { env, platform });
+      const version = codex ? await readVersion(codex) : `codex-acp@${readPkgVersion('@agentclientprotocol/codex-acp') || 'bundled'}`;
+      return { available: true, adapter, codex, version };
+    },
+    async availability() {
+      const d = await this.detect();
+      if (!d.available) {
+        return { status: STATUS.NOT_INSTALLED, reason: 'Thiếu @agentclientprotocol/codex-acp (cài dependency Desktop).' };
+      }
+      const gate = applyRiskAcceptance(
+        securityGate(CODEX_SECURITY, platform, release),
+        (settings().riskAcceptance || {})['openai-codex'],
+      );
+      if (gate) return { ...gate, version: d.version, installed: true };
+      return { status: STATUS.INSTALLED, version: d.version, installed: true };
+    },
+    connect(detected, policy) {
+      const cwd = path.join(runtimeDir, 'codex-home');
+      const logs = path.join(runtimeDir, 'codex-logs');
+      fs.mkdirSync(cwd, { recursive: true });
+      fs.mkdirSync(logs, { recursive: true });
+      const envOut = {
+        ...filteredEnv(),
+        ELECTRON_RUN_AS_NODE: '1',
+        // Read-only agent mode for SEO-OPS MCP (shell/write still denied by Desktop permission policy).
+        INITIAL_AGENT_MODE: 'read-only',
+        APP_SERVER_LOGS: logs,
+      };
+      // Prefer Owner's installed Codex CLI when present; otherwise the adapter uses its bundled Codex.
+      if (detected.codex) envOut.CODEX_PATH = detected.codex;
+      // Never enable API-key / gateway auth paths.
+      delete envOut.CODEX_API_KEY;
+      delete envOut.OPENAI_API_KEY;
+      delete envOut.DEFAULT_AUTH_REQUEST;
+      return new AcpProxyConnection({
+        clientInfo: CLIENT_INFO,
+        policy,
+        trace: traceTo(runtimeDir),
+        runtime: {
+          command: process.execPath,
+          args: [detected.adapter],
+          cwd,
+          env: envOut,
+        },
+      });
+    },
+  });
 
   if (devMock) {
     providers.push({
@@ -119,6 +197,7 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
       kind: 'acp',
       label: 'Mock ACP (dev — không phải AI thật)',
       billing: 'Không có (giả lập).',
+      preferredAuthMethodId: 'oauth-personal',
       async detect() { return { available: true, binary: process.execPath, version: 'mock' }; },
       async availability() { return { status: STATUS.AVAILABLE, version: 'mock' }; },
       connect(_detected, policy) {
@@ -153,4 +232,15 @@ function planned(id, label, binaries, reason, env, platform) {
   };
 }
 
-module.exports = { buildProviders, CLIENT_INFO, AGY_SECURITY, onPath };
+function readPkgVersion(name) {
+  try {
+    // providers.js lives in src/main → repo root is ../..
+    return JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'node_modules', ...name.split('/'), 'package.json'), 'utf8')).version;
+  } catch {
+    return null;
+  }
+}
+
+module.exports = {
+  buildProviders, CLIENT_INFO, AGY_SECURITY, CODEX_SECURITY, CODEX_CHATGPT_AUTH, onPath,
+};

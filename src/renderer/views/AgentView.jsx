@@ -32,8 +32,8 @@ const RETRYABLE = new Set(['failed', 'failed_validation', 'interrupted', 'cancel
  */
 const UI = { convByScope: new Map(), scroll: new Map() };
 
-const emptyLive = (extra = {}) => ({ text: '', tools: [], blocked: [], approvals: [], status: 'running', phase: 'routing', preliminary: null, startedAt: Date.now(), ...extra });
-const liveFromSnapshot = (s) => emptyLive({ text: s.text || '', tools: s.tools || [], blocked: s.blocked || [], approvals: s.approvals || [], phase: s.phase, preliminary: s.preliminary, notices: s.notices || [], startedAt: s.startedAt, providerPrompts: s.providerPrompts });
+const emptyLive = (extra = {}) => ({ text: '', tools: [], blocked: [], approvals: [], status: 'running', phase: 'routing', preliminary: null, startedAt: Date.now(), model: null, ...extra });
+const liveFromSnapshot = (s) => emptyLive({ text: s.text || '', tools: s.tools || [], blocked: s.blocked || [], approvals: s.approvals || [], phase: s.phase, preliminary: s.preliminary, notices: s.notices || [], startedAt: s.startedAt, providerPrompts: s.providerPrompts, model: s.model || null });
 
 /** Agent area: conversation, data analysis and planning. Conversations are per site + data language + provider. */
 export function AgentView({ seo, siteId, dataLanguage, providers, provider, setProvider, onOpenPlan, siteLabel, openRequest = null }) {
@@ -116,6 +116,10 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
     if (!current || ev.conversationId !== current.id) return;
     if (ev.type === 'notice') { setNotice(ev.message); return; }
     if (ev.type === 'turn.finished') { reloadCurrent(current.id).catch(() => {}); return; }
+    if (ev.type === 'turn.model') {
+      setLive((l) => (l ? { ...l, model: ev.model } : emptyLive({ model: ev.model })));
+      return;
+    }
     setLive((l) => {
       const base = l || emptyLive();
       switch (ev.type) {
@@ -250,6 +254,15 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
           </select>
         </label>
         {providerInfo && <div className="muted small">{providerInfo.kind === 'acp' ? `Runtime: ${providerInfo.running ? 'đang chạy' : 'chưa chạy'} · ` : ''}{providerInfo.billing}</div>}
+        {providerInfo && providerInfo.activeModel && (providerInfo.activeModel.model || providerInfo.activeModel.thoughtLevel) && (
+          <div className="muted small" data-active-model>
+            Model: {providerInfo.activeModel.modelName || providerInfo.activeModel.model || '—'}
+            {providerInfo.activeModel.thoughtLevel ? ` · Thinking: ${providerInfo.activeModel.thoughtLevelName || providerInfo.activeModel.thoughtLevel}` : ''}
+          </div>
+        )}
+        {providerInfo && providerInfo.prefs && (providerInfo.prefs.model || providerInfo.prefs.thoughtLevel) && !(providerInfo.activeModel && providerInfo.activeModel.model) && (
+          <div className="muted small">Ưu tiên đã lưu: {[providerInfo.prefs.model, providerInfo.prefs.thoughtLevel].filter(Boolean).join(' · ')} (áp dụng khi mở session)</div>
+        )}
         <div className="row between"><b className="small">Hội thoại</b><button onClick={newConversation} disabled={!seo.connected || !siteId || !provider}>+ Mới</button></div>
         <ul className="convs">
           {conversations.map((c) => <li key={c.id} className={conv && conv.id === c.id ? 'active' : ''} onClick={() => openConversation(c.id)}>{c.running && <span className="run-dot" title="Đang chạy">●</span>}{c.title}</li>)}
@@ -360,6 +373,9 @@ function Message({ m, onOpenPlan, onRetry }) {
         <div className="meta">
           {m.outcome && m.outcome !== 'completed' && <span className={`tag ${m.outcome}`}>{OUTCOME_TEXT[m.outcome] || m.outcome}</span>}
           {onRetry && <button className="small" onClick={onRetry} data-retry>Chạy lại</button>}
+          {m.metrics && m.metrics.model && (m.metrics.model.model || m.metrics.model.thoughtLevel) && (
+            <span className="tag" data-msg-model>{[m.metrics.model.modelName || m.metrics.model.model, m.metrics.model.thoughtLevelName || m.metrics.model.thoughtLevel].filter(Boolean).join(' · ')}</span>
+          )}
           {m.metrics && m.metrics.totalMs != null && <span>{m.metrics.ttftMs != null ? `TTFT ${(m.metrics.ttftMs / 1000).toFixed(1)}s · ` : ''}Tổng {(m.metrics.totalMs / 1000).toFixed(1)}s · {m.metrics.toolCalls} tool{m.metrics.blocked && m.metrics.blocked.length ? ` · chặn ${m.metrics.blocked.length}` : ''}{m.metrics.providerPrompts ? ` · ${m.metrics.providerPrompts} lần gọi provider` : ''}</span>}
           {m.metrics && m.metrics.readMode && <span className="tag warn">Chế độ đọc · chưa áp dụng thay đổi</span>}
           {m.metrics && m.metrics.routing && <span className="tag route" title={m.metrics.routing.skill || ''}>route: {[m.metrics.routing.capability || m.metrics.routing.outcome, POLICY_TEXT[m.metrics.routing.providerCalled === false ? 'answer_from_routing' : m.metrics.routing.policy] || m.metrics.routing.policy].filter(Boolean).join(' · ')}</span>}
@@ -378,9 +394,12 @@ function Elapsed({ since }) {
 
 function LiveTurn({ live, onApprove, onOpenPlan }) {
   const { prose, structuredChars } = userFacingText(live.text);
+  const modelLabel = live.model && (live.model.modelName || live.model.model)
+    ? [live.model.modelName || live.model.model, live.model.thoughtLevelName || live.model.thoughtLevel].filter(Boolean).join(' · ')
+    : null;
   return (
     <div className="msg assistant live" data-live-phase={live.phase}>
-      <div className="phase-bar"><span className="spinner" /> <b>{PHASE_TEXT[live.phase] || 'Đang xử lý…'}</b> <Elapsed since={live.startedAt} /></div>
+      <div className="phase-bar"><span className="spinner" /> <b>{PHASE_TEXT[live.phase] || 'Đang xử lý…'}</b> <Elapsed since={live.startedAt} />{modelLabel && <span className="muted small" data-live-model> · {modelLabel}</span>}</div>
       <Notices list={live.notices} />
       <Preliminary blocks={live.preliminary} onOpenPlan={onOpenPlan} />
       <ToolActivity tools={live.tools} blocked={live.blocked} live />

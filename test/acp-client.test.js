@@ -34,7 +34,10 @@ test('initialize, new session, streamed prompt, policy decisions', async () => {
   assert.equal(info.protocolVersion, 1);
   assert.equal(info.mcpHttp, true);
   assert.equal(info.resume, true);
-  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const created = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  assert.equal(typeof created.sessionId, 'string');
+  assert.ok(Array.isArray(created.configOptions) && created.configOptions.length >= 1);
+  const sid = created.sessionId;
   const stop = await conn.prompt(sid, 'hello');
   assert.equal(stop, 'end_turn');
   const text = events.filter((e) => e.type === 'message.delta').map((e) => e.text).join('');
@@ -50,7 +53,7 @@ test('follow-up keeps the same provider session', async () => {
   const conn = connection();
   const events = collect(conn);
   await conn.start();
-  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const { sessionId: sid } = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
   await conn.prompt(sid, 'first');
   events.length = 0;
   await conn.prompt(sid, 'second');
@@ -63,7 +66,7 @@ test('cancel stops a running turn with run.cancelled', async () => {
   const conn = connection();
   const events = collect(conn);
   await conn.start();
-  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const { sessionId: sid } = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
   const p = conn.prompt(sid, 'slow please');
   await new Promise((r) => {
     const t = setInterval(() => { if (events.some((e) => e.type === 'message.delta')) { clearInterval(t); r(); } }, 5);
@@ -78,7 +81,7 @@ test('ask mode: user approval resolves pending permission; cancel answers pendin
   const conn = connection({}, { autoAllowSeoTools: false });
   const events = collect(conn);
   await conn.start();
-  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const { sessionId: sid } = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
   const p = conn.prompt(sid, 'hello');
   await new Promise((r) => {
     const t = setInterval(() => { if (events.some((e) => e.type === 'approval.required')) { clearInterval(t); r(); } }, 5);
@@ -94,10 +97,36 @@ test('ask mode: user approval resolves pending permission; cancel answers pendin
 test('resume re-opens a stored session; unknown session is reported', async () => {
   const conn = connection();
   await conn.start();
-  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const { sessionId: sid } = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
   conn.sessions.delete(sid); // simulate a client restart that forgot the session
-  assert.equal(await conn.openSession({ sessionId: sid, cwd: process.cwd(), mcpServers: mcp }), 'resumed');
+  const opened = await conn.openSession({ sessionId: sid, cwd: process.cwd(), mcpServers: mcp });
+  assert.equal(opened.status, 'resumed');
+  assert.ok(Array.isArray(opened.configOptions));
   await assert.rejects(conn.openSession({ sessionId: 'nope', cwd: process.cwd(), mcpServers: mcp }));
+  conn.stop();
+});
+
+test('session config options: discover model/thought and set_config_option', async () => {
+  const conn = connection();
+  const events = collect(conn);
+  await conn.start();
+  const created = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const model = created.configOptions.find((o) => o.category === 'model');
+  const thought = created.configOptions.find((o) => o.category === 'thought_level');
+  assert.ok(model && model.currentValue === 'mock-model-high');
+  assert.ok(thought && thought.currentValue === 'medium');
+  const next = await conn.setConfigOption(created.sessionId, 'model', 'mock-model-low');
+  assert.equal(next.find((o) => o.id === 'model').currentValue, 'mock-model-low');
+  assert.ok(events.some((e) => e.type === 'config.updated'));
+  conn.stop();
+});
+
+test('authenticate accepts ChatGPT method and rejects api-key', async () => {
+  const conn = connection();
+  const info = await conn.start();
+  assert.ok(info.authMethods.some((m) => m.id === 'chat-gpt'));
+  await conn.authenticate('chat-gpt');
+  await assert.rejects(conn.authenticate('api-key'), (e) => e.kind === 'unsupported' || e.kind === 'provider_error');
   conn.stop();
 });
 
@@ -119,7 +148,7 @@ test('runtime exit fails the running turn as offline', async () => {
   const conn = connection();
   const events = collect(conn);
   await conn.start();
-  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const { sessionId: sid } = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
   const p = conn.prompt(sid, 'slow please');
   await new Promise((r) => {
     const t = setInterval(() => { if (events.some((e) => e.type === 'message.delta')) { clearInterval(t); r(); } }, 5);
@@ -133,7 +162,7 @@ test('cancel while an approval is pending answers it with cancelled', async () =
   const conn = connection({}, { autoAllowSeoTools: false });
   const events = collect(conn);
   await conn.start();
-  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const { sessionId: sid } = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
   const p = conn.prompt(sid, 'hello');
   await new Promise((r) => {
     const t = setInterval(() => { if (events.some((e) => e.type === 'approval.required')) { clearInterval(t); r(); } }, 5);
@@ -194,7 +223,7 @@ test('prepared context blocks route/context refetch, exact duplicates and bare r
 test('prompt timeout cancels and removes the stuck session so a new turn can recover', async () => {
   const conn = new AcpConnection({ spawn: () => spawnMock(), clientInfo: { name: 't', version: '0' }, policy: () => ({ autoAllowSeoTools: true }), promptTimeoutMs: 50 });
   await conn.start();
-  const sid = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const { sessionId: sid } = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
   await assert.rejects(conn.prompt(sid, 'slow please'), (e) => e.kind === 'timeout');
   assert.equal(conn.sessions.has(sid), false);
   conn.stop();

@@ -174,19 +174,21 @@ class Foundation {
    *           store: () => { load, save, ids }, emit?: (event) => void,
    *           getConversation?: Function, listConversations?: Function }} deps
    */
-  constructor({ call, runTask, store, emit = () => {}, getConversation = null, listConversations = null }) {
+  constructor({ call, runTask, store, emit = () => {}, getConversation = null, listConversations = null, providerPrefs = null }) {
     this.callWf = call;
     this.runTask = runTask;
     this.store = store;
     this.emit = emit;
     this.getConversation = typeof getConversation === 'function' ? getConversation : null;
     this.listConversations = typeof listConversations === 'function' ? listConversations : null;
+    this.providerPrefs = typeof providerPrefs === 'function' ? providerPrefs : null;
     this.loops = new Map(); // key → { stop: boolean, promise }
     this.statusCache = new Map(); // siteId → { at, value }
     this.orientBusy = new Set(); // siteId — duplicate Generate suppression
   }
 
   setEmitter(fn) { this.emit = typeof fn === 'function' ? fn : () => {}; }
+  setProviderPrefs(fn) { this.providerPrefs = typeof fn === 'function' ? fn : null; }
 
   call(action, method, data) { return this.callWf('foundation', action, method, data); }
 
@@ -385,6 +387,16 @@ class Foundation {
     );
     this.forget(siteId);
     const sameRun = !restart && prev.runRef === st.run_ref;
+    // Model/thinking pin is fixed for the whole Keyword Foundation run (resume keeps the original pin).
+    // New run snapshots Owner prefs once; empty prefs keep Provider default (do not interrupt live defaults).
+    const prefs = this.providerPrefs ? (this.providerPrefs(provider) || {}) : {};
+    const modelPin = sameRun && prev.modelPin
+      ? prev.modelPin
+      : {
+        model: prefs.model || null,
+        thoughtLevel: prefs.thoughtLevel || null,
+        source: (prefs.model || prefs.thoughtLevel) ? 'prefs_at_start' : 'provider_default_at_start',
+      };
     this.saveCheckpoint(siteId, {
       status: 'running',
       runRef: st.run_ref,
@@ -401,6 +413,7 @@ class Foundation {
         message: sameRun ? 'Resume — không reset ledger / không Generate lại Provider cho batch đã có output.' : 'Preparing Keyword Audit…',
       }].slice(-40),
       auditStrategyVersion: st.strategy_init && st.strategy_init.confirmed_version,
+      modelPin,
       // Restart clears pinned survey context; resume keeps snapshot for the same run_ref.
       ...(restart ? { surveyContext: null, pinned_catalog_revision: null } : {}),
       ...(sameRun && prev.surveyContext ? { surveyContext: prev.surveyContext } : {}),
@@ -893,13 +906,27 @@ class Foundation {
         });
       }
       this.surveyProgress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}…`, { lastBatch: batchNo });
+      const cp = this.checkpoint(siteId) || {};
+      const sessionConfig = cp.modelPin ? { model: cp.modelPin.model || null, thoughtLevel: cp.modelPin.thoughtLevel || null } : null;
       const out = await this.runTask({
         siteId, dataLanguage, provider, kind: 'foundation.survey',
         title: `Keyword Foundation · lô ${batchNo}`,
         prompt,
         workspaceFiles,
+        sessionConfig,
       });
-      this.saveCheckpoint(siteId, { lastConversationId: out.conversationId });
+      // Persist actual Provider-reported model after first successful apply (pin stays for later batches).
+      const actual = out && out.model;
+      const nextPin = actual && (actual.model || actual.thoughtLevel)
+        ? {
+          model: actual.model || (sessionConfig && sessionConfig.model) || null,
+          thoughtLevel: actual.thoughtLevel || (sessionConfig && sessionConfig.thoughtLevel) || null,
+          modelName: actual.modelName || null,
+          thoughtLevelName: actual.thoughtLevelName || null,
+          source: (cp.modelPin && cp.modelPin.source) || 'provider_reported',
+        }
+        : cp.modelPin;
+      this.saveCheckpoint(siteId, { lastConversationId: out.conversationId, ...(nextPin ? { modelPin: nextPin } : {}) });
       let parsed;
       try {
         parsed = parseOrientationResult(out.text);

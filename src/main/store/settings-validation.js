@@ -1,6 +1,7 @@
 'use strict';
 
 const path = require('node:path');
+const { sanitizeProviderPrefs } = require('../provider-session-config');
 
 /**
  * SEO-OPS External Agent key format, mirrored from the server
@@ -64,10 +65,28 @@ function validateSettingsPatch(patch) {
     else out.agyPath = v;
   }
 
+  if (patch.codexPath !== undefined) {
+    const v = typeof patch.codexPath === 'string' ? patch.codexPath.trim() : null;
+    if (v === null) fields.codexPath = 'Đường dẫn không hợp lệ.';
+    else if (v === '') out.codexPath = '';
+    else if (v.length > 1024) fields.codexPath = 'Đường dẫn quá dài.';
+    else if (!path.isAbsolute(v)) fields.codexPath = 'Cần đường dẫn tuyệt đối tới codex, hoặc để trống để dùng Codex kèm adapter.';
+    else if (!/^codex(\.exe|\.cmd)?$/i.test(path.basename(v))) fields.codexPath = 'File phải là codex / codex.exe / codex.cmd.';
+    else out.codexPath = v;
+  }
+
   for (const b of ['sandbox', 'autoAllowSeoTools']) {
     if (patch[b] === undefined) continue;
     if (typeof patch[b] !== 'boolean') fields[b] = 'Giá trị phải là bật/tắt.';
     else out[b] = patch[b];
+  }
+
+  if (patch.providerModels !== undefined) {
+    if (!patch.providerModels || typeof patch.providerModels !== 'object' || Array.isArray(patch.providerModels)) {
+      fields.providerModels = 'Cấu hình model theo provider không hợp lệ.';
+    } else {
+      out.providerModels = sanitizeProviderPrefs(patch.providerModels);
+    }
   }
 
   if (Object.keys(fields).length) throw new SettingsValidationError(fields);

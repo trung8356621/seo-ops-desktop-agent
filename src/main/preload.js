@@ -17,6 +17,8 @@ contextBridge.exposeInMainWorld('agent', {
   seoState: () => call('seoops:state'),
   listProviders: () => call('providers:list'),
   startProvider: (provider) => call('providers:start', provider),
+  loginProvider: (provider) => call('providers:login', provider),
+  setProviderModelPrefs: (provider, prefs) => call('providers:setModelPrefs', provider, prefs),
   listConversations: (siteId, dataLanguage, provider) => call('conv:list', siteId, dataLanguage, provider),
   createConversation: (siteId, dataLanguage, provider) => call('conv:create', siteId, dataLanguage, provider),
   getConversation: (siteId, dataLanguage, provider, id) => call('conv:get', siteId, dataLanguage, provider, id),

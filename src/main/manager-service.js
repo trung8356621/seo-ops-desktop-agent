@@ -43,8 +43,10 @@ class ManagerService {
         emit: (ev) => this.emit && this.emit(ev),
         getConversation: (req) => (typeof this.conversationReader === 'function' ? this.conversationReader(req) : null),
         listConversations: (req) => (typeof this.conversationLister === 'function' ? this.conversationLister(req) : []),
+        providerPrefs: (providerId) => (typeof this.providerPrefs === 'function' ? this.providerPrefs(providerId) : null),
       })
       : null;
+    this.providerPrefs = null;
     this.industry = this.planning && typeof adapter.createIndustry === 'function'
       ? adapter.createIndustry({
         call: (...a) => this.planning.call(...a),
@@ -106,6 +108,12 @@ class ManagerService {
   }
 
   setTaskRunner(fn) { this.taskRunner = fn; }
+  setProviderPrefs(fn) {
+    this.providerPrefs = typeof fn === 'function' ? fn : null;
+    if (this.foundation && typeof this.foundation.setProviderPrefs === 'function') {
+      this.foundation.setProviderPrefs((providerId) => (this.providerPrefs ? this.providerPrefs(providerId) : null));
+    }
+  }
 
   setConversationReader(fn) { this.conversationReader = typeof fn === 'function' ? fn : null; }
 

@@ -61,7 +61,12 @@ export default function App() {
   const refreshProviders = useCallback(async () => {
     const list = await unwrap(api.listProviders());
     setProviders(list);
-    setProvider((cur) => (cur && list.some((p) => p.id === cur && p.usable) ? cur : (list.find((p) => p.usable && p.kind === 'acp') || list.find((p) => p.usable) || {}).id || ''));
+    // Keep the current Provider when still listed (even if temporarily unusable) so a live Keyword Foundation
+    // / Agent turn is never auto-switched to another Provider.
+    setProvider((cur) => {
+      if (cur && list.some((p) => p.id === cur)) return cur;
+      return (list.find((p) => p.usable && p.kind === 'acp') || list.find((p) => p.usable) || {}).id || '';
+    });
   }, []);
 
   const pendingLanguage = useRef(null);

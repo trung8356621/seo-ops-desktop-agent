@@ -25,7 +25,8 @@ function proxy(env = {}, options = {}) {
 
 async function session(conn) {
   await conn.start();
-  return conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const created = await conn.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  return typeof created === 'string' ? created : created.sessionId;
 }
 
 test('isolated proxy completes a normal ACP turn and streams events', async () => {
@@ -90,7 +91,9 @@ test('after a dead provider a fresh proxy creates a session and accepts saved co
   const recovered = proxy();
   await recovered.start();
   await assert.rejects(recovered.openSession({ sessionId: oldSession, cwd: process.cwd(), mcpServers: mcp }), /Resource not found/);
-  const newSession = await recovered.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const created = await recovered.newSession({ cwd: process.cwd(), mcpServers: mcp });
+  const newSession = typeof created === 'string' ? created : created.sessionId;
+  assert.ok(Array.isArray(created.configOptions));
   assert.equal(await recovered.prompt(newSession, 'saved conversation context: recommendation #2'), 'end_turn');
   assert.ok(recovered.running);
   recovered.stop();

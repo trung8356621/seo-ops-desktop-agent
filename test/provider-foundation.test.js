@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { STATUS, isUsable, platformClass, securityGate } = require('../src/main/provider-status');
-const { buildProviders, AGY_SECURITY } = require('../src/main/providers');
+const { buildProviders, AGY_SECURITY, CODEX_SECURITY, CODEX_CHATGPT_AUTH } = require('../src/main/providers');
 const { SessionService } = require('../src/main/session-service');
 const { ConversationStore } = require('../src/main/store/conversation-store');
 
@@ -44,7 +44,7 @@ function fakeAgy(dir) {
   return bin;
 }
 
-test('registry: SEO-OPS data first, Antigravity kept but blocked, Claude/Codex policy-blocked, no OAuth entry', async () => {
+test('registry: SEO-OPS data first, Antigravity blocked, Claude planned, Codex ACP present but security-gated', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reg-'));
   const agy = fakeAgy(dir);
   const providers = buildProviders({ settings: () => ({ agyPath: agy, sandbox: true }), runtimeDir: dir, devMock: false, platform: 'win32', release: '10.0.19045', env: { PATH: '' } });
@@ -53,9 +53,11 @@ test('registry: SEO-OPS data first, Antigravity kept but blocked, Claude/Codex p
   assert.equal(byId['seo-ops-data'].status, STATUS.AVAILABLE);
   assert.equal(byId['google-antigravity'].status, STATUS.SECURITY_BLOCKED);
   assert.equal(byId['anthropic-claude-code'].status, STATUS.POLICY_BLOCKED);
-  assert.equal(byId['openai-codex'].status, STATUS.POLICY_BLOCKED);
-  assert.equal(typeof providers.find((p) => p.id === 'google-antigravity').connect, 'function', 'adapter kept');
-  assert.equal(providers.find((p) => p.id === 'openai-codex').connect, undefined, 'planned providers have no adapter');
+  assert.equal(byId['openai-codex'].status, STATUS.SECURITY_BLOCKED);
+  assert.equal(byId['openai-codex'].optIn, true);
+  assert.equal(typeof providers.find((p) => p.id === 'google-antigravity').connect, 'function', 'agy adapter kept');
+  assert.equal(typeof providers.find((p) => p.id === 'openai-codex').connect, 'function', 'codex ACP adapter wired');
+  assert.equal(providers.find((p) => p.id === 'openai-codex').preferredAuthMethodId, 'chat-gpt');
 });
 
 test('Antigravity not installed reports NOT_INSTALLED before the security gate', async () => {
@@ -169,12 +171,12 @@ test('blocked native provider cannot start or send (security gate enforced in th
   const providers = buildProviders({ settings: settingsStore.get, runtimeDir: dir, devMock: false, platform: 'win32', release: '10.0.19045', env: { PATH: '' } });
   const svc = new SessionService({ settingsStore, conversations: new ConversationStore(path.join(dir, 'h')), providers, workspaceRoot: path.join(dir, 'w'), emit: () => {}, fetchImpl: seoMcpFake() });
   await assert.rejects(svc.runtime('google-antigravity'), (e) => e.kind === STATUS.SECURITY_BLOCKED);
-  await assert.rejects(svc.runtime('openai-codex'), (e) => e.kind === 'unsupported');
+  await assert.rejects(svc.runtime('openai-codex'), (e) => e.kind === STATUS.SECURITY_BLOCKED);
   await svc.connectSeoOps();
   const conv = svc.createConversation(5, 'google-antigravity');
   const r = await svc.send({ siteId: 5, provider: 'google-antigravity', conversationId: conv.id, text: 'x' });
   assert.equal(r.error.kind, STATUS.SECURITY_BLOCKED);
-  assert.equal(svc.runtimes.size, 0, 'agy was never spawned');
+  assert.equal(svc.runtimes.size, 0, 'agy/codex were never spawned');
 });
 
 // ---------------------------------------------------------------------------------------------------------
@@ -216,4 +218,31 @@ test('opt-in cannot be set through settings:save; stored acceptance is sanitised
   assert.deepEqual(store.get().riskAcceptance, {});
   store.update({ riskAcceptance: { 'google-antigravity': { findingId: 'f', at: '2026' }, 'Bad Id!': { findingId: 'x' }, other: 'junk' } });
   assert.deepEqual(store.get().riskAcceptance, { 'google-antigravity': { findingId: 'f', at: '2026' } });
+});
+
+test('Codex: security opt-in unlocks ACP adapter; connect uses ChatGPT auth id and strips API keys', async () => {
+  assert.equal(CODEX_CHATGPT_AUTH, 'chat-gpt');
+  const gate = securityGate(CODEX_SECURITY, 'win32', '10.0.19045');
+  assert.equal(gate.status, STATUS.SECURITY_BLOCKED);
+  assert.equal(gate.findingId, 'codex-acp-unverified-filesystem');
+  const ok = applyRiskAcceptance(gate, { findingId: gate.findingId });
+  assert.equal(ok.status, STATUS.INSTALLED);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-reg-'));
+  let ra = { 'openai-codex': { findingId: 'codex-acp-unverified-filesystem' } };
+  const providers = buildProviders({
+    settings: () => ({ agyPath: path.join(dir, 'none'), codexPath: '', riskAcceptance: ra }),
+    runtimeDir: dir, devMock: false, platform: 'win32', release: '10.0.19045', env: { PATH: '', OPENAI_API_KEY: 'sk-test', CODEX_API_KEY: 'ck-test' },
+  });
+  const codex = providers.find((p) => p.id === 'openai-codex');
+  const a = await codex.availability();
+  assert.equal(a.status, STATUS.INSTALLED);
+  assert.equal(isUsable(a.status), true);
+  const detected = await codex.detect();
+  assert.ok(detected.adapter && detected.adapter.includes('codex-acp'));
+  const conn = codex.connect(detected, () => ({ autoAllowSeoTools: true }));
+  assert.equal(conn.runtimeSpec.env.INITIAL_AGENT_MODE, 'read-only');
+  assert.equal(conn.runtimeSpec.env.OPENAI_API_KEY, undefined);
+  assert.equal(conn.runtimeSpec.env.CODEX_API_KEY, undefined);
+  assert.match(conn.runtimeSpec.args[0], /codex-acp/);
 });

@@ -3,12 +3,17 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { sanitizeProviderPrefs } = require('../provider-session-config');
+
 const DEFAULTS = Object.freeze({
   baseUrl: '',
   agyPath: '',
+  codexPath: '',
   sandbox: true,
   autoAllowSeoTools: true,
   riskAcceptance: {},
+  /** Per-provider Owner choices for ACP model / thought level (discovered values only; never a hardcoded catalog). */
+  providerModels: {},
 });
 
 /**
@@ -60,6 +65,7 @@ function pick(obj) {
   if (!obj || typeof obj !== 'object') return out;
   if (typeof obj.baseUrl === 'string') out.baseUrl = obj.baseUrl.trim();
   if (typeof obj.agyPath === 'string') out.agyPath = obj.agyPath.trim();
+  if (typeof obj.codexPath === 'string') out.codexPath = obj.codexPath.trim();
   if (typeof obj.sandbox === 'boolean') out.sandbox = obj.sandbox;
   if (typeof obj.autoAllowSeoTools === 'boolean') out.autoAllowSeoTools = obj.autoAllowSeoTools;
   if (obj.riskAcceptance && typeof obj.riskAcceptance === 'object' && !Array.isArray(obj.riskAcceptance)) {
@@ -71,6 +77,9 @@ function pick(obj) {
       }
     }
     out.riskAcceptance = ra;
+  }
+  if (obj.providerModels !== undefined) {
+    out.providerModels = sanitizeProviderPrefs(obj.providerModels);
   }
   return out;
 }

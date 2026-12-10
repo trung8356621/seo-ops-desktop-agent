@@ -68,4 +68,40 @@ function spawnRuntime(binary, args, { cwd }) {
   });
 }
 
-module.exports = { resolveAgyBinary, readVersion, agyAcpArgs, spawnRuntime };
+/**
+ * Finds an official `codex` CLI binary: settings override, PATH, then common install locations.
+ * Optional — `@agentclientprotocol/codex-acp` ships a bundled Codex; CODEX_PATH overrides it.
+ */
+function resolveCodexBinary(configuredPath, { env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+  const names = platform === 'win32' ? ['codex.exe', 'codex.cmd', 'codex'] : ['codex'];
+  const candidates = [];
+  if (configuredPath) candidates.push(configuredPath);
+  for (const dir of String(env.PATH || env.Path || '').split(path.delimiter)) {
+    if (dir) for (const n of names) candidates.push(path.join(dir, n));
+  }
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const roaming = env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    candidates.push(path.join(local, 'Programs', 'codex', 'codex.exe'));
+    candidates.push(path.join(roaming, 'npm', 'codex.cmd'));
+    candidates.push(path.join(roaming, 'npm', 'codex.exe'));
+  } else {
+    candidates.push(path.join(os.homedir(), '.local', 'bin', 'codex'));
+    candidates.push('/usr/local/bin/codex');
+  }
+  return candidates.find((c) => {
+    try { return exists(c); } catch { return false; }
+  }) || null;
+}
+
+/** Absolute path to the pinned `@agentclientprotocol/codex-acp` entry script (ACP stdio adapter). */
+function resolveCodexAcpEntry({ exists = fs.existsSync } = {}) {
+  // runtime/ → main/ → src/ → repo root
+  const entry = path.join(__dirname, '..', '..', '..', 'node_modules', '@agentclientprotocol', 'codex-acp', 'dist', 'index.js');
+  try { return exists(entry) ? entry : null; } catch { return null; }
+}
+
+module.exports = {
+  resolveAgyBinary, readVersion, agyAcpArgs, spawnRuntime,
+  resolveCodexBinary, resolveCodexAcpEntry,
+};

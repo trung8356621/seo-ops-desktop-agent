@@ -16,7 +16,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
   const set = (name, value) => { setForm({ ...form, [name]: value }); if (fieldErrors[name]) setFieldErrors({ ...fieldErrors, [name]: undefined }); };
   const save = async () => {
     setError(null); setFieldErrors({});
-    const patch = { baseUrl: form.baseUrl, agyPath: form.agyPath, sandbox: form.sandbox, autoAllowSeoTools: form.autoAllowSeoTools };
+    const patch = { baseUrl: form.baseUrl, agyPath: form.agyPath, codexPath: form.codexPath || '', sandbox: form.sandbox, autoAllowSeoTools: form.autoAllowSeoTools };
     if (form.key.trim()) patch.key = form.key;
     try { const s = await unwrap(api.saveSettings(patch)); setForm({ ...s, key: '' }); await onSaved(s); } catch (e) {
       if (e.fields) { setFieldErrors(e.fields); if (e.fields.form) setError(e.fields.form); } else setError(e.message);
@@ -25,6 +25,14 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
   const fe = (name) => (fieldErrors[name] ? <span className="field-error" role="alert">{fieldErrors[name]}</span> : null);
   const acceptRisk = async (id) => { setNotice(null); try { await unwrap(api.acceptProviderRisk(id)); } catch (e) { setNotice(e.message); } await onRefreshProviders(); };
   const revokeRisk = async (id) => { await unwrap(api.revokeProviderRisk(id)).catch(() => {}); await onRefreshProviders(); };
+  const loginProvider = async (id) => {
+    setNotice(null);
+    try {
+      const r = await unwrap(api.loginProvider(id));
+      setNotice(`Đã gửi đăng nhập ${r.name || r.methodId}. Hoàn tất trong trình duyệt/Codex nếu được hỏi.`);
+    } catch (e) { setNotice(e.message); }
+    await onRefreshProviders();
+  };
 
   return (
     <div className="settings">
@@ -59,20 +67,82 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
               {p.riskAccepted && p.warning && <div className="banner warn small">⚠ {p.warning} Shell và thao tác ghi vẫn bị từ chối.</div>}
               {!p.usable && p.optIn && <button onClick={() => acceptRisk(p.id)}>Bật cho thử nghiệm cá nhân…</button>}
               {p.riskAccepted && <button onClick={() => revokeRisk(p.id)}>Tắt</button>}
+              {p.kind === 'acp' && p.usable && (
+                <div className="row">
+                  <button onClick={() => loginProvider(p.id)} data-act="provider-login">Đăng nhập Provider…</button>
+                </div>
+              )}
+              {p.kind === 'acp' && <ProviderModelPrefs provider={p} onSaved={onRefreshProviders} setNotice={setNotice} />}
             </li>
           ))}
         </ul>
         {notice && <div className="banner warn small">{notice}</div>}
-        <label className="field">Đường dẫn agy (để trống để tự tìm)<input value={form.agyPath} onChange={(e) => set('agyPath', e.target.value)} />{fe('agyPath')}</label>
+        <label className="field">Đường dẫn agy (để trống để tự tìm)<input value={form.agyPath || ''} onChange={(e) => set('agyPath', e.target.value)} />{fe('agyPath')}</label>
+        <label className="field">Đường dẫn codex (để trống = adapter kèm Codex bundled)<input value={form.codexPath || ''} onChange={(e) => set('codexPath', e.target.value)} />{fe('codexPath')}</label>
         <label className="check"><input type="checkbox" checked={form.sandbox} onChange={(e) => set('sandbox', e.target.checked)} /> Bật sandbox của runtime (--sandbox)</label>
         <label className="check"><input type="checkbox" checked={form.autoAllowSeoTools} onChange={(e) => set('autoAllowSeoTools', e.target.checked)} /> Tự cho phép tool SEO-OPS chỉ đọc. Mọi thao tác khác luôn bị chặn.</label>
-        <p className="muted small">Không có paid fallback, không có Answer Model phía server.</p>
+        <p className="muted small">Không có paid fallback, không OpenAI API Key, không có Answer Model phía server. Codex dùng đăng nhập ChatGPT chính thức.</p>
       </section>
       {session.connected && session.gaps && session.gaps.length > 0 && (
         <section className="card">
           <h3>Capability gaps</h3>
           <ul>{session.gaps.map((g) => <li key={g.id}><b>{g.area}</b> — {g.reason}</li>)}</ul>
         </section>
+      )}
+    </div>
+  );
+}
+
+/** Model / Thinking selectors — options come from the Provider after a session has been opened; never hardcoded. */
+function ProviderModelPrefs({ provider, onSaved, setNotice }) {
+  const prefs = provider.prefs || { model: null, thoughtLevel: null };
+  const models = provider.models;
+  const thoughts = provider.thoughtLevels;
+  const active = provider.activeModel;
+  const [model, setModel] = useState(prefs.model || '');
+  const [thought, setThought] = useState(prefs.thoughtLevel || '');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setModel(prefs.model || ''); setThought(prefs.thoughtLevel || ''); }, [provider.id, prefs.model, prefs.thoughtLevel]);
+
+  const save = async () => {
+    setBusy(true); setNotice(null);
+    try {
+      await unwrap(api.setProviderModelPrefs(provider.id, {
+        model: model || null,
+        thoughtLevel: thought || null,
+      }));
+      await onSaved();
+      setNotice(`Đã lưu model/thinking cho ${provider.label}. Áp dụng từ lượt / run tiếp theo (không đổi run đang chạy).`);
+    } catch (e) { setNotice(e.message); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <div className="provider-models" data-provider-models={provider.id}>
+      {active && (active.model || active.thoughtLevel) && (
+        <div className="muted small">Đang dùng: {[active.modelName || active.model, active.thoughtLevelName || active.thoughtLevel].filter(Boolean).join(' · ')}</div>
+      )}
+      {!models && !thoughts && (
+        <div className="muted small">Danh sách model/thinking sẽ hiện sau khi Provider được khởi động (session ACP). Không hardcode catalog.</div>
+      )}
+      {models && (
+        <label className="field">Model
+          <select value={model} onChange={(e) => setModel(e.target.value)} data-model-select={provider.id}>
+            <option value="">— Mặc định của Provider —</option>
+            {(models.values || []).map((v) => <option key={v.value} value={v.value}>{v.name || v.value}</option>)}
+          </select>
+        </label>
+      )}
+      {thoughts && (
+        <label className="field">Thinking / Reasoning
+          <select value={thought} onChange={(e) => setThought(e.target.value)} data-thought-select={provider.id}>
+            <option value="">— Mặc định của Provider —</option>
+            {(thoughts.values || []).map((v) => <option key={v.value} value={v.value}>{v.name || v.value}</option>)}
+          </select>
+        </label>
+      )}
+      {(models || thoughts) && (
+        <div className="row"><button onClick={save} disabled={busy || !provider.usable} data-act="save-model-prefs">Lưu cho provider này</button></div>
       )}
     </div>
   );

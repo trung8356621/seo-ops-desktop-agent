@@ -36,7 +36,7 @@ async function invoke(method, args) {
   }
   if (!connection) throw tagged('offline', 'ACP proxy is not started.');
   if (method === 'stop') { connection.stop(); return true; }
-  if (!['newSession', 'openSession', 'prompt', 'cancel', 'prepareSessionContext', 'resolvePermission'].includes(method)) {
+  if (!['newSession', 'openSession', 'prompt', 'cancel', 'prepareSessionContext', 'resolvePermission', 'setConfigOption', 'sessionConfigOptions', 'authenticate'].includes(method)) {
     throw tagged('unsupported', `Unsupported ACP proxy method: ${method}`);
   }
   return connection[method](...args);

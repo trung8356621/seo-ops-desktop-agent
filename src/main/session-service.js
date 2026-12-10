@@ -14,6 +14,7 @@ const { SEO_OPS_PRODUCT } = require('./seoops/product');
 const { SEO_OPS_OUTPUT_LABELS } = require('./seoops/output-labels');
 const OV2 = require('./core/output/output-v2');
 const { ledgerKeyOf } = require('./manager-service');
+const { catalogView, planConfigApply, pinFromCatalog, sanitizeProviderPrefs } = require('./provider-session-config');
 
 const V2_MARK = /"schema"\s*:\s*"native-manager\.output\.v2"/;
 /** Post-provider steps (validation context, plan view) are bounded; provider reasoning itself has no deadline. */
@@ -138,10 +139,13 @@ class SessionService {
   // --- Providers -------------------------------------------------------------------------------------
 
   async listProviders() {
+    const prefsAll = sanitizeProviderPrefs((this.settingsStore.get() || {}).providerModels || {});
     const out = [];
     for (const p of this.providers) {
       const a = await this.availabilityOf(p);
       const rt = this.runtimes.get(p.id);
+      const catalog = rt && rt.catalog ? rt.catalog : null;
+      const pin = catalog ? pinFromCatalog(catalog) : null;
       out.push({
         id: p.id, kind: p.kind, label: p.label, billing: p.billing,
         status: a.status, usable: isUsable(a.status), available: isUsable(a.status),
@@ -149,9 +153,68 @@ class SessionService {
         optIn: !!a.optIn, riskAccepted: !!a.riskAccepted, warning: a.warning || null, findingId: a.findingId || null,
         running: !!(rt && rt.conn.running),
         info: rt && rt.conn.info ? rt.conn.info : null,
+        prefs: prefsAll[p.id] || { model: null, thoughtLevel: null },
+        models: catalog && catalog.model ? catalog.model : null,
+        thoughtLevels: catalog && catalog.thoughtLevel ? catalog.thoughtLevel : null,
+        activeModel: pin,
       });
     }
     return out;
+  }
+
+  /** Owner prefs for ACP model / thought level — per provider, discovered values only. */
+  providerPrefs(providerId) {
+    const all = sanitizeProviderPrefs((this.settingsStore.get() || {}).providerModels || {});
+    return all[providerId] || { model: null, thoughtLevel: null };
+  }
+
+  /**
+   * Starts the native ACP runtime (if needed) and runs Provider-owned ChatGPT/Google login.
+   * API-key auth methods are refused — Desktop never selects paid API paths.
+   */
+  async loginProvider(providerId) {
+    const p = this.provider(providerId);
+    if (p.kind !== 'acp') throw tagged('unsupported', 'Provider này không hỗ trợ đăng nhập native.');
+    await this.assertUsable(p);
+    const conn = await this.runtime(providerId);
+    const methods = (conn.info && conn.info.authMethods) || [];
+    const preferred = p.preferredAuthMethodId || null;
+    const chatGpt = methods.find((m) => m.id === preferred)
+      || methods.find((m) => /chat.?gpt|oauth-personal|chatgpt/i.test(m.id) || /chatgpt|google/i.test(m.name || ''));
+    if (!chatGpt) {
+      throw tagged('unsupported', 'Provider không quảng bá phương thức đăng nhập ChatGPT/Google (chỉ có API key thì bị từ chối).');
+    }
+    if (/api[_-]?key|gateway/i.test(chatGpt.id)) {
+      throw tagged('unsupported', 'Không dùng API Key / gateway — chỉ đăng nhập ChatGPT chính thức.');
+    }
+    await conn.authenticate(chatGpt.id);
+    this.emit({ type: 'provider.status', provider: providerId, running: true, info: conn.info, auth: 'ok' });
+    return { ok: true, methodId: chatGpt.id, name: chatGpt.name || chatGpt.id };
+  }
+
+  setProviderPrefs(providerId, patch) {
+    const id = String(providerId || '').trim();
+    if (!/^[a-z0-9-]{1,64}$/.test(id)) throw tagged('unsupported', 'Provider id không hợp lệ.');
+    const p = this.providers.find((x) => x.id === id);
+    if (!p) throw tagged('unsupported', 'Provider không tồn tại.');
+    // Never rewrite prefs for a provider that currently owns a live turn (chat or task).
+    for (const t of this.activeTurns.values()) {
+      if (t.provider === id) throw tagged('busy', 'Provider đang chạy — không đổi model/thinking giữa chừng.');
+    }
+    const cur = sanitizeProviderPrefs((this.settingsStore.get() || {}).providerModels || {});
+    const next = { ...(cur[id] || { model: null, thoughtLevel: null }) };
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'model')) {
+      next.model = typeof patch.model === 'string' && patch.model.trim() ? patch.model.trim().slice(0, 128) : null;
+    }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'thoughtLevel')) {
+      next.thoughtLevel = typeof patch.thoughtLevel === 'string' && patch.thoughtLevel.trim()
+        ? patch.thoughtLevel.trim().slice(0, 64) : null;
+    }
+    cur[id] = next;
+    this.settingsStore.update({ providerModels: cur });
+    const rt = this.runtimes.get(id);
+    if (rt) rt.prefsDirty = true;
+    return next;
   }
 
   async availabilityOf(p) {
@@ -221,8 +284,11 @@ class SessionService {
   activeTurn(conversationId) {
     const t = this.activeTurns.get(conversationId);
     if (!t) return null;
-    return { conversationId, phase: t.phase || 'routing', startedAt: t.startedAt, text: t.text, tools: t.tools, blocked: t.blocked, approvals: t.approvals || [],
-      preliminary: t.preliminary || null, routing: t.routing || null, providerPrompts: t.providerPrompts || 0, notices: t.notices || [] };
+    return {
+      conversationId, phase: t.phase || 'routing', startedAt: t.startedAt, text: t.text, tools: t.tools, blocked: t.blocked, approvals: t.approvals || [],
+      preliminary: t.preliminary || null, routing: t.routing || null, providerPrompts: t.providerPrompts || 0, notices: t.notices || [],
+      model: t.modelPin || null,
+    };
   }
 
   setPhase(turn, phase, extra = {}) {
@@ -361,6 +427,7 @@ class SessionService {
         ...(turn.readMode ? { readMode: turn.readMode } : {}),
         ...(turn.typedOutput ? { typedOutput: turn.typedOutput } : {}),
         ...(turn.promptBytes ? { promptBytes: turn.promptBytes } : {}),
+        ...(turn.modelPin ? { model: turn.modelPin } : {}),
         ...(turn.planV2 ? { planV2: { ok: turn.planV2.ok, planId: turn.planV2.planId || null, attempts: turn.planV2.attempts, ledger: turn.planV2.ledger || null, merged: turn.planV2.merged || false } } : {}),
       },
       ...(turn.blocks ? { blocks: turn.blocks } : {}),
@@ -601,7 +668,7 @@ class SessionService {
    * own task conversation, started by an explicit Manager action. Same provider gate, workspace, cancellation and
    * history as chat; no intent routing, no Manager chat context, no paid fallback. Returns the provider's text.
    */
-  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null }) {
+  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null }) {
     // Global Industry tasks intentionally pass siteId null/0 — must not use Growth Agent readiness or per-site assert.
     const globalTask = siteId == null || siteId === 0;
     const taskSiteId = globalTask ? 0 : siteId;
@@ -630,6 +697,11 @@ class SessionService {
       convId: conv.id, siteId: taskSiteId, dataLanguage, provider,
       startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null, task: true, globalTask,
       mcpSiteId: this.mcpSiteId(taskSiteId),
+      // Execution pin (e.g. Keyword Foundation run) overrides Owner prefs for this turn only.
+      sessionConfigPin: sessionConfig && typeof sessionConfig === 'object' ? {
+        model: sessionConfig.model || null,
+        thoughtLevel: sessionConfig.thoughtLevel || null,
+      } : null,
     };
     this.activeTurns.set(conv.id, turn);
     conv.messages.push({ role: 'user', text, at: new Date().toISOString() });
@@ -647,11 +719,17 @@ class SessionService {
     }
     const fresh = this.conversations.get(this.seo.profileId, taskSiteId, dataLanguage, provider, conv.id) || conv;
     fresh.providerSessionId = conv.providerSessionId;
-    fresh.messages.push({ role: 'assistant', text: turn.text, outcome, error, at: new Date().toISOString(), metrics: { totalMs: Date.now() - turn.startedAt, toolCalls: turn.tools.length, tools: turn.tools, blocked: turn.blocked, usage: turn.usage } });
+    fresh.messages.push({
+      role: 'assistant', text: turn.text, outcome, error, at: new Date().toISOString(),
+      metrics: {
+        totalMs: Date.now() - turn.startedAt, toolCalls: turn.tools.length, tools: turn.tools, blocked: turn.blocked, usage: turn.usage,
+        ...(turn.modelPin ? { model: turn.modelPin } : {}),
+      },
+    });
     this.conversations.save(fresh);
-    this.emit({ type: 'task.finished', conversationId: conv.id, kind: conv.task.kind, outcome, global: globalTask });
+    this.emit({ type: 'task.finished', conversationId: conv.id, kind: conv.task.kind, outcome, global: globalTask, model: turn.modelPin || null });
     if (outcome !== 'completed') throw tagged(error ? error.kind : 'cancelled', error ? error.message : 'Agent task đã bị hủy.', { conversationId: conv.id });
-    return { conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles };
+    return { conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles, model: turn.modelPin || null };
   }
 
   /** Write relative task inputs into the ACP workspace (no absolute / traversal paths). */
@@ -692,6 +770,8 @@ class SessionService {
     turn.prepared = plan.context && plan.context.prepared ? plan.context.prepared : null;
     const hadSession = conv.providerSessionId || null;
     turn.sessionId = await this.ensureSession(conn, conv, { cwd, mcpServers });
+    // Discover + optionally apply Owner prefs / execution pin before the prompt. Never mid-prompt.
+    turn.modelPin = await this.applySessionModelConfig(conn, turn);
     // V0.5 WP10: the provider session is gone (new session for a conversation with history) → rebuild context.
     turn.reconstruct = !turn.task && conv.messages.filter((m) => m.role === 'assistant').length > 0 && (!hadSession || hadSession !== turn.sessionId);
     if (turn.cancelRequested) return 'cancelled';
@@ -746,7 +826,8 @@ ${promptText}`;
   async ensureSession(conn, conv, { cwd, mcpServers }) {
     if (conv.providerSessionId) {
       try {
-        await conn.openSession({ sessionId: conv.providerSessionId, cwd, mcpServers });
+        const opened = await conn.openSession({ sessionId: conv.providerSessionId, cwd, mcpServers });
+        this.rememberSessionCatalog(conv.provider, opened && opened.configOptions);
         this.sessionToConv.set(conv.providerSessionId, { convId: conv.id, provider: conv.provider });
         return conv.providerSessionId;
       } catch (err) {
@@ -754,11 +835,59 @@ ${promptText}`;
         this.emit({ type: 'notice', conversationId: conv.id, level: 'warning', message: 'Không mở lại được phiên cũ của runtime; bắt đầu phiên mới (lịch sử local vẫn giữ).' });
       }
     }
-    const sessionId = await conn.newSession({ cwd, mcpServers });
+    const created = await conn.newSession({ cwd, mcpServers });
+    const sessionId = typeof created === 'string' ? created : created.sessionId;
+    this.rememberSessionCatalog(conv.provider, created && created.configOptions);
     conv.providerSessionId = sessionId;
     this.conversations.save(conv);
     this.sessionToConv.set(sessionId, { convId: conv.id, provider: conv.provider });
     return sessionId;
+  }
+
+  rememberSessionCatalog(providerId, configOptions) {
+    const rt = this.runtimes.get(providerId);
+    if (!rt) return null;
+    if (Array.isArray(configOptions)) {
+      rt.catalog = catalogView(configOptions);
+      rt.lastConfigOptions = configOptions;
+    }
+    return rt.catalog || null;
+  }
+
+  /**
+   * Applies Owner prefs (or an execution pin) via session/set_config_option, then returns the actual
+   * model/thought values the Provider reports. Empty prefs leave Provider defaults untouched.
+   */
+  async applySessionModelConfig(conn, turn) {
+    const prefs = turn.sessionConfigPin || this.providerPrefs(turn.provider);
+    let options = typeof conn.sessionConfigOptions === 'function'
+      ? await Promise.resolve(conn.sessionConfigOptions(turn.sessionId)).catch(() => [])
+      : [];
+    if (!Array.isArray(options) || !options.length) {
+      const rt = this.runtimes.get(turn.provider);
+      options = (rt && rt.lastConfigOptions) || [];
+    }
+    this.rememberSessionCatalog(turn.provider, options);
+    const steps = planConfigApply(options, prefs);
+    for (const step of steps) {
+      try {
+        options = await conn.setConfigOption(turn.sessionId, step.configId, step.value);
+        this.rememberSessionCatalog(turn.provider, options);
+      } catch (err) {
+        this.emit({
+          type: 'notice', conversationId: turn.convId, level: 'warning',
+          message: `Không đặt được ${step.kind} (${step.value}): ${err.message}. Giữ cấu hình hiện tại của Provider.`,
+        });
+        break;
+      }
+    }
+    const rt = this.runtimes.get(turn.provider);
+    if (rt) rt.prefsDirty = false;
+    const pin = pinFromCatalog(rt && rt.catalog);
+    if (pin.model || pin.thoughtLevel) {
+      this.emit({ type: 'turn.model', conversationId: turn.convId, model: pin });
+    }
+    return pin;
   }
 
   cancel(conversationId) {
@@ -798,6 +927,9 @@ ${promptText}`;
         turn.usage = { used: event.used, size: event.size, cost: event.cost };
       } else if (event.type === 'approval.required') {
         turn.approvals.push(event);
+      } else if (event.type === 'config.updated') {
+        this.rememberSessionCatalog(ref.provider, event.configOptions);
+        // Do not rewrite turn.modelPin mid-prompt — Activity keeps the pin from turn start.
       } else if (event.type === 'run.failed') {
         turn.failedEmitted = true;
       }

@@ -20,6 +20,30 @@ function askClient(method, params) {
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Discovered options only — mirrors Google ACP (model) and Codex (model + thought_level). */
+function defaultConfigOptions() {
+  return [
+    {
+      id: 'model', name: 'Model', category: 'model', type: 'select',
+      currentValue: 'mock-model-high',
+      options: [
+        { value: 'mock-model-low', name: 'Mock Model (Low)' },
+        { value: 'mock-model-high', name: 'Mock Model (High)' },
+        { value: 'mock-model-max', name: 'Mock Model (Max)' },
+      ],
+    },
+    {
+      id: 'reasoning_effort', name: 'Reasoning effort', category: 'thought_level', type: 'select',
+      currentValue: 'medium',
+      options: [
+        { value: 'low', name: 'Low' },
+        { value: 'medium', name: 'Medium' },
+        { value: 'high', name: 'High' },
+      ],
+    },
+  ];
+}
+
 async function onRequest(msg) {
   const { id, method, params } = msg;
   const reply = (result) => send({ jsonrpc: '2.0', id, result });
@@ -34,17 +58,42 @@ async function onRequest(msg) {
           mcpCapabilities: { http: process.env.MOCK_NO_HTTP !== '1', sse: false },
           sessionCapabilities: { resume: {}, close: {} },
         },
-        authMethods: [{ id: 'oauth-personal', name: 'Log in with Google' }],
+        authMethods: [
+          { id: 'oauth-personal', name: 'Log in with Google' },
+          { id: 'chat-gpt', name: 'ChatGPT' },
+          { id: 'api-key', name: 'API Key' },
+        ],
       });
+    case 'authenticate': {
+      const methodId = params && params.methodId;
+      if (methodId === 'api-key' || methodId === 'gateway') return fail(-32602, 'API key auth disabled in mock');
+      if (methodId !== 'oauth-personal' && methodId !== 'chat-gpt') return fail(-32602, `Unknown auth method ${methodId}`);
+      return reply({});
+    }
     case 'session/new': {
       if (process.env.MOCK_REQUIRE_AUTH === '1') return fail(-32000, 'Authentication required');
       const sessionId = `mock-${Math.random().toString(36).slice(2, 10)}`;
-      sessions.set(sessionId, { turns: [], mcpServers: params.mcpServers, cwd: params.cwd, cancelled: false });
-      return reply({ sessionId });
+      const configOptions = defaultConfigOptions();
+      sessions.set(sessionId, { turns: [], mcpServers: params.mcpServers, cwd: params.cwd, cancelled: false, configOptions });
+      return reply({ sessionId, configOptions });
     }
     case 'session/resume': {
-      if (!sessions.has(params.sessionId)) return fail(-32002, 'Resource not found');
-      return reply({});
+      const s = sessions.get(params.sessionId);
+      if (!s) return fail(-32002, 'Resource not found');
+      return reply({ configOptions: s.configOptions || defaultConfigOptions() });
+    }
+    case 'session/set_config_option': {
+      const s = sessions.get(params.sessionId);
+      if (!s) return fail(-32002, 'Resource not found');
+      const opts = (s.configOptions || defaultConfigOptions()).map((o) => ({ ...o, options: o.options.map((v) => ({ ...v })) }));
+      const hit = opts.find((o) => o.id === params.configId);
+      if (!hit) return fail(-32602, `Unknown configId ${params.configId}`);
+      const value = params.type === 'boolean' ? params.value : String(params.value);
+      if (hit.type === 'select' && !hit.options.some((v) => v.value === value)) return fail(-32602, `Invalid value ${value}`);
+      hit.currentValue = value;
+      s.configOptions = opts;
+      update(params.sessionId, { sessionUpdate: 'config_option_update', configOptions: opts });
+      return reply({ configOptions: opts });
     }
     case 'session/load': {
       const s = sessions.get(params.sessionId);

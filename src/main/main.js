@@ -257,6 +257,7 @@ app.whenReady().then(() => {
   handle('content:cancel', () => manager.contentCancel());
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
+  manager.setProviderPrefs((providerId) => service.providerPrefs(providerId));
   manager.setConversationReader(({ conversationId, siteId = 0, dataLanguage = 'all', provider, findById = false }) => {
     if (!service || !service.seo || !conversationId) return null;
     if (findById && typeof service.conversations.findById === 'function') {
@@ -540,6 +541,8 @@ app.whenReady().then(() => {
   handle('seoops:state', () => service.seoView());
   handle('providers:list', () => service.listProviders());
   handle('providers:start', (provider) => service.runtime(str(provider, 64)).then((c) => c.info));
+  handle('providers:login', (provider) => service.loginProvider(str(provider, 64)));
+  handle('providers:setModelPrefs', (provider, prefs) => service.setProviderPrefs(str(provider, 64), prefs || {}));
   handle('conv:list', (siteId, dataLanguage, provider) => service.listConversations(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:create', (siteId, dataLanguage, provider) => service.createConversation(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:get', (siteId, dataLanguage, provider, id) => service.getConversation(int(siteId), str(dataLanguage, 16), str(provider, 64), str(id, 64)));

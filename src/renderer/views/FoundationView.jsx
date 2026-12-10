@@ -383,6 +383,9 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
             <div className="row between">
               <b>Bước 2 · Keyword Audit ({provider || 'chưa chọn provider'} · {providerKind})</b>
               <span className="pill" data-fnd="run-status">{RUN[(runner && runner.status) || 'idle'] || runner.status}{runner && runner.phase ? ` · ${PHASE[runner.phase] || runner.phase}` : ''}</span>
+              {runner && runner.modelPin && (runner.modelPin.modelName || runner.modelPin.model) && (
+                <span className="muted small" data-fnd-model> · {runner.modelPin.modelName || runner.modelPin.model}{runner.modelPin.thoughtLevelName || runner.modelPin.thoughtLevel ? ` · ${runner.modelPin.thoughtLevelName || runner.modelPin.thoughtLevel}` : ''}</span>
+              )}
             </div>
             <div className="muted small">Agent tự khảo sát toàn bộ inventory theo batch — không cần Manager duyệt từng lô. Retrieved ≠ Evaluated. Manager Review chỉ sau full survey + synthesis.</div>
             {runner && runner.reconnecting ? <div className="banner warn small" data-fnd="reconnecting">Đang thử kết nối lại SEO-OPS…</div> : null}

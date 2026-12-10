@@ -99,45 +99,105 @@ class AcpConnection extends EventEmitter {
     return this.info;
   }
 
-  /** @returns {Promise<string>} sessionId */
+  /** @returns {Promise<{sessionId: string, configOptions: Array, modes: object|null}>} */
   async newSession({ cwd, mcpServers }) {
     this.assertRunning();
     this.assertHttpMcp(mcpServers);
     try {
       const result = await this.peer.request('session/new', { cwd, mcpServers });
-      this.trackSession(result.sessionId);
-      return result.sessionId;
+      const s = this.trackSession(result.sessionId);
+      s.configOptions = Array.isArray(result.configOptions) ? result.configOptions : [];
+      s.modes = result.modes || null;
+      return { sessionId: result.sessionId, configOptions: s.configOptions, modes: s.modes };
     } catch (err) {
       throw classify(err);
     }
   }
 
-  /** Re-opens a stored provider session (resume preferred: no history replay). */
+  /**
+   * Re-opens a stored provider session (resume preferred: no history replay).
+   * @returns {Promise<{status: string, configOptions: Array, modes: object|null}>}
+   */
   async openSession({ sessionId, cwd, mcpServers }) {
     this.assertRunning();
     this.assertHttpMcp(mcpServers);
-    if (this.sessions.has(sessionId)) return 'active';
+    if (this.sessions.has(sessionId)) {
+      const s = this.sessions.get(sessionId);
+      return { status: 'active', configOptions: s.configOptions || [], modes: s.modes || null };
+    }
     try {
       if (this.info.resume) {
-        await this.peer.request('session/resume', { sessionId, cwd, mcpServers });
-        this.trackSession(sessionId);
-        return 'resumed';
+        const result = await this.peer.request('session/resume', { sessionId, cwd, mcpServers }) || {};
+        const s = this.trackSession(sessionId);
+        s.configOptions = Array.isArray(result.configOptions) ? result.configOptions : (s.configOptions || []);
+        s.modes = result.modes || s.modes || null;
+        return { status: 'resumed', configOptions: s.configOptions, modes: s.modes };
       }
       if (this.info.loadSession) {
         const s = this.trackSession(sessionId);
         s.replaying = true;
         try {
-          await this.peer.request('session/load', { sessionId, cwd, mcpServers });
+          const result = await this.peer.request('session/load', { sessionId, cwd, mcpServers }) || {};
+          s.configOptions = Array.isArray(result.configOptions) ? result.configOptions : (s.configOptions || []);
+          s.modes = result.modes || s.modes || null;
         } finally {
           s.replaying = false;
         }
-        return 'loaded';
+        return { status: 'loaded', configOptions: s.configOptions || [], modes: s.modes || null };
       }
     } catch (err) {
       this.sessions.delete(sessionId);
       throw classify(err);
     }
     throw new ProviderError('unsupported', 'Agent cannot resume or load sessions.');
+  }
+
+  /**
+   * Sets one ACP session config option (model / thought_level / …). Value shape follows ACP v1:
+   * select → `{ sessionId, configId, value }`; boolean → `{ sessionId, configId, type: 'boolean', value }`.
+   */
+  async setConfigOption(sessionId, configId, value) {
+    this.assertRunning();
+    const s = this.sessions.get(sessionId);
+    if (!s) throw new ProviderError('unsupported', 'Unknown session.');
+    const params = typeof value === 'boolean'
+      ? { sessionId, configId, type: 'boolean', value }
+      : { sessionId, configId, value: String(value) };
+    try {
+      const result = await this.peer.request('session/set_config_option', params);
+      if (result && Array.isArray(result.configOptions)) s.configOptions = result.configOptions;
+      return s.configOptions || [];
+    } catch (err) {
+      throw classify(err);
+    }
+  }
+
+  sessionConfigOptions(sessionId) {
+    const s = this.sessions.get(sessionId);
+    return s && Array.isArray(s.configOptions) ? s.configOptions : [];
+  }
+
+  /**
+   * ACP `authenticate` with a method advertised at initialize (e.g. Codex `chat-gpt`).
+   * Never used for API-key methods — callers must pick ChatGPT / provider-owned login only.
+   */
+  async authenticate(methodId) {
+    this.assertRunning();
+    const id = String(methodId || '').trim();
+    if (!id) throw new ProviderError('unsupported', 'Thiếu auth method id.');
+    // Desktop never selects paid API / gateway auth — only Provider-owned ChatGPT/Google login.
+    if (/api[_-]?key|gateway/i.test(id)) {
+      throw new ProviderError('unsupported', 'Không dùng API Key / gateway — chỉ đăng nhập ChatGPT/Google chính thức.');
+    }
+    const allowed = (this.info && this.info.authMethods) || [];
+    if (allowed.length && !allowed.some((m) => m.id === id)) {
+      throw new ProviderError('unsupported', `Auth method không được Provider quảng bá: ${id}`);
+    }
+    try {
+      return await this.peer.request('authenticate', { methodId: id }, { timeoutMs: Math.max(this.initTimeoutMs, 120000) });
+    } catch (err) {
+      throw classify(err);
+    }
   }
 
   /** Sends one user prompt; resolves with the stop reason. Events stream through 'session-event'. */
@@ -219,7 +279,11 @@ class AcpConnection extends EventEmitter {
   // --- internals -------------------------------------------------------------------------------------
 
   trackSession(sessionId) {
-    const s = { running: false, cancelled: false, replaying: false, seenReadCalls: new Set(), preparedResources: new Set() };
+    const s = {
+      running: false, cancelled: false, replaying: false,
+      seenReadCalls: new Set(), preparedResources: new Set(),
+      configOptions: [], modes: null,
+    };
     this.sessions.set(sessionId, s);
     return s;
   }
@@ -264,6 +328,12 @@ class AcpConnection extends EventEmitter {
         break;
       case 'usage_update':
         this.emitSession(sessionId, { type: 'usage.updated', used: u.used, size: u.size, cost: u.cost || null });
+        break;
+      case 'config_option_update':
+        if (Array.isArray(u.configOptions)) {
+          s.configOptions = u.configOptions;
+          this.emitSession(sessionId, { type: 'config.updated', configOptions: u.configOptions });
+        }
         break;
       default:
         break;
