@@ -95,6 +95,12 @@ class FoundationResultStore {
     return q.synced || [];
   }
 
+  nextBatchNo(runRef, floor = 0) {
+    const q = this.store.load(syncQueueKey(runRef)) || { pending: [], synced: [] };
+    const known = [...(q.pending || []), ...(q.synced || [])].map(Number).filter(Number.isFinite);
+    return Math.max(Number(floor) || 0, 0, ...known) + 1;
+  }
+
   markSynced(runRef, batchNo, serverCoverage = null) {
     const row = this.getBatch(runRef, batchNo);
     if (!row) return null;
@@ -130,6 +136,11 @@ class FoundationResultStore {
     return {
       pending_count: pending.length,
       synced_count: synced.length,
+      pending_items: pending.reduce((n, row) => n + (Array.isArray(row.items) ? row.items.length : 0), 0),
+      synced_items: synced.reduce((n, batchNo) => {
+        const row = this.getBatch(runRef, batchNo);
+        return n + (row && Array.isArray(row.items) ? row.items.length : 0);
+      }, 0),
       pending_batches: pending.map((p) => p.batch_no),
       evaluated_local: pending.reduce((n, p) => n + (p.items ? p.items.length : 0), 0)
         + synced.reduce((n, batchNo) => {

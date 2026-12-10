@@ -28,6 +28,8 @@ const ALLOWED_BATCH_SIZES = [50, 100, 200];
 const MAX_TASK_RETRIES = 1;
 /** Transient SEO-OPS transport failures (timeout/offline/502–504) — limited backoff, reads + idempotent posts only. */
 const MAX_HTTP_RETRIES = 3;
+const SYNC_PASS_BATCHES = 4;
+const SYNC_BACKOFF_MAX_MS = 30000;
 const HTTP_RETRY_KINDS = new Set(['timeout', 'offline']);
 /** ACP/Native truncates inline prompts ~192KB mid-JSON — keep large Orientation payloads on disk. */
 const ORIENTATION_INPUT_FILE = 'foundation-orientations-input.json';
@@ -190,7 +192,7 @@ class Foundation {
    */
   constructor({
     call, runTask, store, emit = () => {}, getConversation = null, listConversations = null,
-    providerPrefs = null, dataDir = null, workspaceDir = null, providerCapabilities = null,
+    providerPrefs = null, dataDir = null, workspaceDir = null, providerCapabilities = null, syncDelay = null,
   }) {
     this.callWf = call;
     this.runTask = runTask;
@@ -202,10 +204,12 @@ class Foundation {
     this.dataDir = typeof dataDir === 'function' ? dataDir : () => null;
     this.workspaceDirFn = typeof workspaceDir === 'function' ? workspaceDir : null;
     this.providerCapabilities = typeof providerCapabilities === 'function' ? providerCapabilities : null;
+    this.syncDelay = typeof syncDelay === 'function' ? syncDelay : (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     this.loops = new Map(); // key → { stop: boolean, promise }
     this.statusCache = new Map(); // siteId → { at, value }
     this.orientBusy = new Set(); // siteId — duplicate Generate suppression
     this._refIndexCache = new Map();
+    this.syncWorkers = new Map(); // site/run → one background PostgreSQL sync worker
   }
 
   setEmitter(fn) { this.emit = typeof fn === 'function' ? fn : () => {}; }
@@ -586,9 +590,6 @@ class Foundation {
     const resultStore = this.results();
     const recovered = resultStore.recover(runRef);
 
-    // 0) Flush any local JSON results that never reached PostgreSQL (power-loss / network) — never re-call Provider.
-    await this.flushPendingSync({ siteId, runRef, provider, skillCatalogRevision: null, strategyVersion: null, ctl });
-
     // 1) Context once per run_ref (reuse pin on resume) — do not reload Overview between batches.
     const ctx = await this.loadSurveyContext(siteId, runRef);
     const { overview, siteContext, directions, topics } = ctx;
@@ -621,6 +622,7 @@ class Foundation {
       { siteId, label: 'inventory-export', phase: 'export' },
     );
     this._refIndexCache.set(runRef, buildRefLineIndex(snap.inventoryPath));
+    const inventoryRows = fs.readFileSync(snap.inventoryPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     this.saveCheckpoint(siteId, {
       snapshot: {
         dir: snap.dir,
@@ -633,9 +635,10 @@ class Foundation {
       progress: {
         exported: snap.exported_count || snap.inventory_total,
         evaluated_local: recovered.evaluated_local,
-        synced: recovered.synced_count,
-        pending_sync: recovered.pending_count,
-        remaining: status.coverage ? status.coverage.pending : null,
+        synced: recovered.synced_items,
+        pending_sync: recovered.pending_items,
+        pending_sync_batches: recovered.pending_count,
+        remaining: Math.max(0, (snap.inventory_total || 0) - recovered.evaluated_local),
       },
     });
 
@@ -643,6 +646,13 @@ class Foundation {
     await this.ensureContextPack({
       siteId, dataLanguage, provider, runRef, ctx, snapDir: snap.dir, inventoryPath: snap.inventoryPath,
     });
+    const syncArgs = {
+      siteId, runRef, provider,
+      skillCatalogRevision: skillCatalog.catalog_revision,
+      strategyVersion: s.version || null,
+      ctl,
+    };
+    this.ensureSyncWorker(syncArgs);
 
     // 4) Reasoning batches — ledger decides next unevaluated set; local results skip Provider re-run.
     this.surveyProgress(siteId, 'survey', `Survey — reasoning batch=${reasoningBatchSize} (pipeline ${SURVEY_PIPELINE})…`, {
@@ -656,46 +666,12 @@ class Foundation {
         this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', message: 'Paused — local JSON + ledger được giữ.' });
         return;
       }
-      // Sync pending before asking for more work so coverage stays accurate.
-      await this.flushPendingSync({
-        siteId, runRef, provider,
-        skillCatalogRevision: skillCatalog.catalog_revision,
-        strategyVersion: s.version || null,
-        ctl,
-      });
-
-      const b = await this.withHttpRetry(
-        () => this.call('batch', 'POST', { site_id: siteId, run_ref: runRef, size: reasoningBatchSize }),
-        { siteId, label: 'POST foundation/batch', phase: 'survey' },
-      );
-      if (!b.items || b.items.length === 0) {
-        if (!b.done) {
-          this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', coverage: b.coverage, message: 'Paused — chưa hết inventory.' });
-          return;
-        }
-        break;
-      }
-
-      // If this batch already has a valid local result (crash after Provider, before sync), reuse it.
-      const local = resultStore.getBatch(runRef, b.batch_no);
-      if (local && local.sync_status === 'pending' && Array.isArray(local.items) && local.items.length) {
-        this.surveyProgress(siteId, 'sync', `Recover — dùng JSON local lô #${b.batch_no}, không gọi lại Provider…`, {
-          lastBatch: b.batch_no, pending_sync: 1,
-        });
-        await this.flushPendingSync({
-          siteId, runRef, provider,
-          skillCatalogRevision: skillCatalog.catalog_revision,
-          strategyVersion: s.version || null,
-          ctl,
-          onlyBatch: b.batch_no,
-        });
-        batches += 1;
-        continue;
-      }
-      if (local && local.sync_status === 'synced') {
-        batches += 1;
-        continue;
-      }
+      if (ctl.syncFatal) throw ctl.syncFatal;
+      const evaluatedRefs = resultStore.evaluatedRefs(runRef);
+      const items = inventoryRows.filter((row) => row && row.ref && !evaluatedRefs.has(String(row.ref))).slice(0, reasoningBatchSize);
+      if (!items.length) break;
+      const batchNo = resultStore.nextBatchNo(runRef, Math.max(batches, Number((this.checkpoint(siteId) || {}).lastBatch) || 0));
+      const b = { items, batch_no: batchNo, coverage: (this.checkpoint(siteId) || {}).coverage || status.coverage || null };
 
       const expectedIds = b.items.map((k) => k.ref);
       const refIndex = this._refIndexCache.get(runRef) || buildRefLineIndex(snap.inventoryPath);
@@ -744,16 +720,9 @@ class Foundation {
       });
       this.surveyProgress(siteId, 'evaluated_local', `Local persist — lô #${b.batch_no} (${proposals.items.length} JSON) · chờ sync…`, {
         lastConversationId: proposals.conversationId || null,
-        pending_sync: 1,
+        ...this.localProgress(runRef, snap.inventory_total),
       });
-
-      await this.flushPendingSync({
-        siteId, runRef, provider,
-        skillCatalogRevision: skillCatalog.catalog_revision,
-        strategyVersion: s.version || null,
-        ctl,
-        onlyBatch: b.batch_no,
-      });
+      this.ensureSyncWorker(syncArgs);
       batches += 1;
       const after = this.checkpoint(siteId) || {};
       this.saveCheckpoint(siteId, {
@@ -765,20 +734,15 @@ class Foundation {
         message: `Survey — xong lô #${b.batch_no}`,
         progress: {
           ...(after.progress || {}),
-          evaluated_local: resultStore.recover(runRef).evaluated_local,
-          synced: resultStore.listSynced(runRef).length,
-          pending_sync: resultStore.listPending(runRef).length,
+          ...this.localProgress(runRef, snap.inventory_total),
         },
       });
     }
 
-    // Final sync drain
-    await this.flushPendingSync({
-      siteId, runRef, provider,
-      skillCatalogRevision: skillCatalog.catalog_revision,
-      strategyVersion: s.version || null,
-      ctl,
-    });
+    // Reasoning is complete. Manager Review still waits for the independent worker to drain.
+    this.saveCheckpoint(siteId, { phase: 'sync', message: 'Sync — reasoning hoàn tất; đang đồng bộ JSON local còn lại…' });
+    await this.waitForSyncDrain(syncArgs);
+    if (ctl.syncFatal) throw ctl.syncFatal;
     if (resultStore.listPending(runRef).length) {
       throw tagged('offline', 'Còn JSON Result local chưa sync — không vào Manager Review. Retry Sync không gọi lại Provider.');
     }
@@ -809,31 +773,56 @@ class Foundation {
       progress: {
         exported: snap.inventory_total,
         evaluated_local: snap.inventory_total,
-        synced: resultStore.listSynced(runRef).length,
+        synced: snap.inventory_total,
         pending_sync: 0,
         remaining: 0,
       },
     });
   }
 
-  /**
-   * Sync pending local results to PostgreSQL (idempotent propose + auto_retrieve).
-   * Never invokes the Provider.
-   */
-  async flushPendingSync({
-    siteId, runRef, provider, skillCatalogRevision, strategyVersion, ctl = null, onlyBatch = null,
-  }) {
+  localProgress(runRef, inventoryTotal = null) {
     const resultStore = this.results();
-    let pending = resultStore.listPending(runRef);
-    if (onlyBatch != null) pending = pending.filter((p) => p.batch_no === onlyBatch);
-    for (const row of pending) {
-      if (ctl && ctl.stop) return;
-      this.surveyProgress(siteId, 'sync', `Sync — lô #${row.batch_no} → PostgreSQL (${row.items.length} KW)…`, {
-        pending_sync: pending.length, lastBatch: row.batch_no,
-      });
-      try {
-        const res = await this.withHttpRetry(
-          () => this.call('propose', 'POST', {
+    const recovered = resultStore.recover(runRef);
+    return {
+      evaluated_local: recovered.evaluated_local,
+      synced: recovered.synced_items,
+      pending_sync: recovered.pending_items,
+      pending_sync_batches: recovered.pending_count,
+      ...(inventoryTotal != null ? { remaining: Math.max(0, Number(inventoryTotal) - recovered.evaluated_local) } : {}),
+    };
+  }
+
+  syncWorkerKey(siteId, runRef) { return `${siteId}:${runRef}`; }
+
+  ensureSyncWorker(args) {
+    const key = this.syncWorkerKey(args.siteId, args.runRef);
+    const active = this.syncWorkers.get(key);
+    if (active) return active;
+    const worker = this.runSyncWorker(args).finally(() => {
+      if (this.syncWorkers.get(key) === worker) this.syncWorkers.delete(key);
+      if (!args.ctl.syncFatal && this.results().listPending(args.runRef).length) this.ensureSyncWorker(args);
+    });
+    this.syncWorkers.set(key, worker);
+    return worker;
+  }
+
+  async waitForSyncDrain(args) {
+    while (this.results().listPending(args.runRef).length) {
+      await this.ensureSyncWorker(args);
+      if (args.ctl.syncFatal) throw args.ctl.syncFatal;
+    }
+  }
+
+  async runSyncWorker({ siteId, runRef, provider, skillCatalogRevision, strategyVersion, ctl }) {
+    const resultStore = this.results();
+    let failures = 0;
+    while (!ctl.syncFatal) {
+      const pending = resultStore.listPending(runRef).slice(0, SYNC_PASS_BATCHES);
+      if (!pending.length) return;
+      let retry = false;
+      for (const row of pending) {
+        try {
+          const res = await this.call('propose', 'POST', {
             site_id: siteId,
             run_ref: runRef,
             items: row.items,
@@ -847,30 +836,53 @@ class Foundation {
               auto_retrieve: true,
               batch_no: row.batch_no,
             },
-          }),
-          { siteId, label: `POST foundation/propose sync #${row.batch_no}`, phase: 'sync' },
-        );
-        resultStore.markSynced(runRef, row.batch_no, res.coverage || null);
-        this.saveCheckpoint(siteId, {
-          coverage: res.coverage,
-          lastCounts: res.counts,
-          lastBatch: row.batch_no,
-          progress: {
-            ...((this.checkpoint(siteId) || {}).progress || {}),
-            synced: resultStore.listSynced(runRef).length,
-            pending_sync: resultStore.listPending(runRef).length,
-            remaining: res.coverage ? res.coverage.pending : null,
-          },
-        });
-      } catch (err) {
-        resultStore.markSyncError(runRef, row.batch_no, err);
-        if (!this.isTransientHttp(err)) throw err;
-        // Transient: leave pending for later retry — local JSON kept.
-        this.surveyProgress(siteId, 'sync', `Sync pending — lô #${row.batch_no}: ${err.message || err}`, {
-          pending_sync: resultStore.listPending(runRef).length,
-        });
+          });
+          failures = 0;
+          resultStore.markSynced(runRef, row.batch_no, res.coverage || null);
+          this.saveCheckpoint(siteId, {
+            coverage: res.coverage,
+            lastCounts: res.counts,
+            lastBatch: row.batch_no,
+            progress: {
+              ...((this.checkpoint(siteId) || {}).progress || {}),
+              ...this.localProgress(runRef, (this.checkpoint(siteId) || {}).snapshot?.inventory_total),
+            },
+          });
+        } catch (err) {
+          resultStore.markSyncError(runRef, row.batch_no, err);
+          if (!this.isTransientHttp(err)) {
+            ctl.syncFatal = tagged(err.kind || 'rejected', `Sync bị từ chối tại lô #${row.batch_no}: ${err.message || err}. JSON local được giữ; không gọi lại Provider.`, {
+              status: err.status,
+            });
+            this.saveCheckpoint(siteId, {
+              status: 'error', phase: 'error', error: ctl.syncFatal.message, message: ctl.syncFatal.message,
+              progress: {
+                ...((this.checkpoint(siteId) || {}).progress || {}),
+                ...this.localProgress(runRef, (this.checkpoint(siteId) || {}).snapshot?.inventory_total),
+              },
+            });
+            return;
+          }
+          failures += 1;
+          retry = true;
+          this.saveCheckpoint(siteId, {
+            syncError: String(err.message || err).slice(0, 500),
+            progress: {
+              ...((this.checkpoint(siteId) || {}).progress || {}),
+              ...this.localProgress(runRef, (this.checkpoint(siteId) || {}).snapshot?.inventory_total),
+            },
+          });
+          await this.syncDelay(Math.min(SYNC_BACKOFF_MAX_MS, 1000 * (2 ** Math.min(failures - 1, 5))));
+          break;
+        }
       }
+      if (!retry) await Promise.resolve();
     }
+  }
+
+  /** Compatibility hook for recovery/tests: drain through the same single worker. */
+  async flushPendingSync(args) {
+    return this.waitForSyncDrain({ ...args, ctl: args.ctl || {} });
   }
 
   async ensureContextPack({ siteId, dataLanguage, provider, runRef, ctx, snapDir, inventoryPath }) {

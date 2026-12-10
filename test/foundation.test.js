@@ -467,8 +467,9 @@ test('WP1: pause stops after the current batch; restart recovery marks interrupt
   const be = fakeBackend({ keywords: 200 });
   const tasks = fakeTasks();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-'));
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-data-'));
   const store = new JsonStore(dir);
-  const f = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => store });
+  const f = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => store, dataDir: () => dataDir });
   await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
   f.pause(5);
   await wait(() => !f.runnerState(5).live);
@@ -478,7 +479,7 @@ test('WP1: pause stops after the current batch; restart recovery marks interrupt
 
   // Simulate a crash mid-run: checkpoint says running, a new process recovers it as interrupted.
   store.save('site-5', { ...store.load('site-5'), status: 'running' });
-  const f2 = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => new JsonStore(dir) });
+  const f2 = new Foundation({ call: be.call, runTask: tasks.runTask, store: () => new JsonStore(dir), dataDir: () => dataDir });
   assert.equal(f2.recoverInterrupted(), 1);
   assert.equal(f2.runnerState(5).status, 'interrupted');
   await f2.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
@@ -507,6 +508,72 @@ test('WP1: provider execution errors do not create correction loops; checkpoint 
   assert.equal(f2.runnerState(5).status, 'error');
   assert.match(f2.runnerState(5).error, /provider hiccup/);
   assert.equal(be2.state.proposals.length, 0);
+});
+
+test('KF deferred sync: a blocked PostgreSQL request does not block the next reasoning batch', async () => {
+  const be = fakeBackend({ keywords: 100 });
+  const tasks = fakeTasks();
+  let releaseSync;
+  const syncGate = new Promise((resolve) => { releaseSync = resolve; });
+  let syncStarted = false;
+  let activeSync = 0;
+  let maxActiveSync = 0;
+  const call = async (wf, action, method, data) => {
+    if (action === 'propose') {
+      activeSync += 1;
+      maxActiveSync = Math.max(maxActiveSync, activeSync);
+      if (!syncStarted) {
+        syncStarted = true;
+        await syncGate;
+      }
+      try { return await be.call(wf, action, method, data); } finally { activeSync -= 1; }
+    }
+    return be.call(wf, action, method, data);
+  };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-deferred-'));
+  const f = new Foundation({
+    call, runTask: tasks.runTask, store: () => new JsonStore(root),
+    dataDir: () => path.join(root, 'data'),
+  });
+  await f.run({ siteId: 31, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => syncStarted && tasks.calls.filter((x) => x.kind === 'foundation.survey').length === 2);
+  const during = f.runnerState(31);
+  assert.equal(during.progress.evaluated_local, 100);
+  assert.equal(during.progress.pending_sync, 100);
+  assert.notEqual(during.phase, 'review', 'Manager Review stays closed while sync is pending');
+  releaseSync();
+  await wait(() => f.runnerState(31).status === 'done');
+  assert.equal(maxActiveSync, 1, 'only one sync request runs at a time');
+  assert.deepEqual(f.runnerState(31).progress, {
+    ...f.runnerState(31).progress, evaluated_local: 100, synced: 100, pending_sync: 0, remaining: 0,
+  });
+});
+
+test('KF deferred sync: authorization/revision rejection keeps local JSON and stops before review', async () => {
+  const be = fakeBackend({ keywords: 10 });
+  const tasks = fakeTasks();
+  let proposeCalls = 0;
+  const call = async (wf, action, method, data) => {
+    if (action === 'propose') {
+      proposeCalls += 1;
+      throw Object.assign(new Error('revision conflict'), { kind: 'rejected', status: 409 });
+    }
+    return be.call(wf, action, method, data);
+  };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-sync-fatal-'));
+  const f = new Foundation({
+    call, runTask: tasks.runTask, store: () => new JsonStore(root),
+    dataDir: () => path.join(root, 'data'),
+  });
+  await f.run({ siteId: 32, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => f.runnerState(32).status === 'error');
+  const cp = f.runnerState(32);
+  assert.equal(proposeCalls, 1);
+  assert.equal(tasks.calls.filter((x) => x.kind === 'foundation.survey').length, 1);
+  assert.equal(cp.progress.evaluated_local, 10);
+  assert.equal(cp.progress.pending_sync, 10);
+  assert.match(cp.error, /Sync bị từ chối.*revision conflict.*không gọi lại Provider/i);
+  assert.notEqual(cp.phase, 'review');
 });
 
 test('KF Step2: non-contiguous ACP batch reads exact bounded projection and accepts Other/null Topic without retry', async () => {
@@ -705,7 +772,7 @@ test('KF Step2: retrieved-only batch (evaluated=0) never enters review phase; em
   assert.equal(cp.status, 'error');
   assert.equal(cp.phase, 'error');
   assert.match(cp.error || cp.message || '', /evaluated=0|không trả đánh giá|bỏ sót|Survey|0\/50/i);
-  assert.equal([...be.state.ledger.values()].filter((v) => v === 'retrieved').length, 50);
+  assert.equal([...be.state.ledger.values()].filter((v) => v === 'retrieved').length, 0, 'local-first scheduler does not reserve server rows before validation');
   assert.equal(be.state.proposals.length, 0);
   assert.notEqual(cp.phase, 'review');
 });
@@ -756,13 +823,14 @@ test('KF Step2: transient offline on overview retries then succeeds; checkpoint 
   assert.equal(be.state.proposals.length, 50);
 });
 
-test('KF Step2: pending inventory after empty loop blocks Manager Review', async () => {
+test('KF Step2: server pending coverage after local evaluation blocks Manager Review', async () => {
   const be = fakeBackend({ keywords: 10 });
-  // Force batch to report done while ledger still has pending (simulate partial server state).
+  // Simulate a server that accepts the idempotent payload but still reports incomplete coverage.
   const orig = be.call;
   be.call = async (wf, action, method, data) => {
-    if (action === 'batch') {
-      return { items: [], done: true, coverage: { inventory_total: 10, retrieved: 10, evaluated: 0, proposed: 0, pending: 10 } };
+    if (action === 'propose') {
+      const res = await orig(wf, action, method, data);
+      return { ...res, coverage: { inventory_total: 10, retrieved: 10, evaluated: 0, proposed: 0, pending: 10 } };
     }
     if (action === 'status') {
       const st = await orig(wf, action, method, data);
@@ -773,7 +841,7 @@ test('KF Step2: pending inventory after empty loop blocks Manager Review', async
   const store = memStore();
   const f = new Foundation({
     call: be.call,
-    runTask: async () => ({ conversationId: 'x', text: '{"items":[]}' }),
+    runTask: fakeTasks().runTask,
     store: () => store,
   });
   await f.run({ siteId: 11, dataLanguage: 'vi', provider: 'mock', providerKind: 'api' });
