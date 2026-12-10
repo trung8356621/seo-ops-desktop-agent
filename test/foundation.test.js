@@ -15,6 +15,10 @@ const { JsonStore } = require('../src/main/core/store/json-store');
 const { SessionService } = require('../src/main/session-service');
 const { ConversationStore } = require('../src/main/store/conversation-store');
 
+// B-KF-12: matched skill_node_id must exist in the run's pinned catalog — tests carry the ids they use.
+const TEST_NODE_IDS = ['node-core', 'node-1', ...'abcdefgh'.split('').map((c) => `node-${c}`), ...Array.from({ length: 20 }, (_, i) => `n${i}`)];
+const TEST_CATALOG = { catalog_revision: 1, nodes: TEST_NODE_IDS.map((id) => ({ id, name: id, topics: [] })) };
+
 function memStore() {
   const m = new Map();
   return {
@@ -101,7 +105,7 @@ function fakeBackend({ keywords = 120, withStrategy = true, orientationConfirmed
     confirmed_version: state.orientationConfirmed ? 1 : null,
     can_start_orientations: true,
     can_start_keyword_audit: !!(state.orientationConfirmed && withStrategy),
-    skill_catalog: { semantic_ready: true, confirmed: true, available: true },
+    skill_catalog: { semantic_ready: true, confirmed: true, available: true, active: TEST_CATALOG },
     draft: state.orientationDraft,
   });
   const call = async (wf, action, method, data) => {
@@ -418,7 +422,7 @@ test('RC2/two-stage: classify prompt carries site_context, strategy revision, Di
   await f.classify({
     siteId: 1, dataLanguage: 'vi', provider: 'mock', batchNo: 1,
     directions: [{ id: 'dir_1', name: 'Thời trang', goal: 'Traffic', content_ideas: ['phối đồ vintage'] }],
-    topics: [], strategy: { version: 3, body: { business_profile: 'ACME', focus: '', content_scope: '', restrictions: '', core_topics: [] } },
+    topics: [], skillCatalog: TEST_CATALOG, strategy: { version: 3, body: { business_profile: 'ACME', focus: '', content_scope: '', restrictions: '', core_topics: [] } },
     siteContext: { company: 'ACME', website_type: 'corporate', short_description: 'd', important_pages: [{ title: 'Giới thiệu' }] },
     items: [{ ref: 'keyword:1', phrase: 'balo', roles: ['focus'], target_url: 'https://x.test/gioi-thieu' }],
   });
@@ -609,7 +613,7 @@ test('KF Step2: non-contiguous ACP batch reads exact bounded projection and acce
   const result = await f.classify({
     siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 7,
     startLine: 5, endLine: 985, expectedIds: ids, directions: [], topics: [],
-    strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: TEST_CATALOG,
     items: ids.map((ref) => ({ ref, phrase: `kw ${ref}` })),
   });
   assert.equal(calls, 1, 'valid Other/null Topic must not trigger correction');
@@ -641,7 +645,7 @@ test('KF Step2: invalid JSON retries once, but projected context removes duplica
   });
   await f.classify({
     siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 1,
-    directions: [], topics: [], strategy: { version: 1, body: {} }, skillCatalog: { nodes: [] },
+    directions: [], topics: [], strategy: { version: 1, body: {} }, skillCatalog: TEST_CATALOG,
     siteContext: {
       seo_targets: { total: 1, source: 'duplicate-meta', items: [{ ref: 'page:1', title: 'Target' }] },
       domain_link_list: { total: 1, items: [{ link: 'https://x.test', keyword: 'duplicate' }] },
@@ -697,7 +701,7 @@ test('KF compact JSON: safe recovery retains complete records and correction req
   });
   const result = await f.classify({
     siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 22,
-    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: TEST_CATALOG,
     expectedIds: expected, items: expected.map((ref) => ({ ref, phrase: `phrase ${ref}` })),
   });
   assert.equal(calls.length, 2);
@@ -729,7 +733,7 @@ test('KF compact JSON: resume reuses a complete saved assistant block without an
   });
   const result = await f.classify({
     siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 22,
-    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: TEST_CATALOG,
     expectedIds: expected, items: expected.map((ref) => ({ ref, phrase: `phrase ${ref}` })),
   });
   assert.equal(providerCalls, 0);
@@ -794,7 +798,7 @@ test('KF recovery V2: persists 16 partial NDJSON records, then uses bounded reco
   });
   const result = await f.classify({
     siteId: 2, dataLanguage: 'vi', provider: 'mock', batchNo: 23,
-    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: TEST_CATALOG,
     expectedIds: expected, items: expected.map((ref) => ({ ref, phrase: `phrase ${ref}` })),
     onPartial: ({ items }) => persisted.push(items.map((x) => x.ref)),
   });
@@ -828,7 +832,7 @@ test('KF recovery V2: restart seeds durable partial records and never requests t
   });
   const result = await f.classify({
     siteId: 2, dataLanguage: 'vi', provider: 'mock', batchNo: 23,
-    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: TEST_CATALOG,
     expectedIds: expected, items: expected.slice(16).map((ref) => ({ ref, phrase: `phrase ${ref}` })), seedItems,
   });
   assert.equal(requested.length, 34);
@@ -877,7 +881,7 @@ test('B-KF-08: conflicting duplicates are rejected, identical repeats count once
   const f = new Foundation({ call: async () => ({}), store: () => memStore(), runTask: async () => ({ conversationId: 'x', text }) });
   await assert.rejects(f.classify({
     siteId: 2, dataLanguage: 'vi', provider: 'mock', batchNo: 1,
-    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: TEST_CATALOG,
     expectedIds: ['keyword:1', 'keyword:2'], items: [{ ref: 'keyword:1' }, { ref: 'keyword:2' }],
   }), (err) => err.missingIds.length === 1 && err.missingIds[0] === 'keyword:2' && /conflicting_duplicate/.test(err.message));
 });
@@ -910,7 +914,7 @@ test('B-KF-08: resume recovers batch #23 to 50/50 from saved outputs with zero P
   assert.equal(missing.length, 32);
   const result = await f.classify({
     siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 23,
-    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: TEST_CATALOG,
     expectedIds: B23.expected_ids, items: missing.map(b23Source), seedItems,
     onPartial: ({ items }) => persisted.push(items.length),
   });

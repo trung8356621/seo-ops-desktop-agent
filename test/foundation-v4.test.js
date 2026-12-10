@@ -21,6 +21,8 @@ const { LocalDb, SqliteConversationStore } = require('../src/main/store/local-db
 const { AcpConnection } = require('../src/main/acp/acp-client');
 const { decidePermission } = require('../src/main/acp/permission-policy');
 
+const V4_CATALOG = { catalog_revision: 'r1', nodes: ['n1', 'n2', 'n9'].map((id) => ({ id, name: `Node ${id}`, topics: [] })) };
+
 function memStore() {
   const m = new Map();
   return {
@@ -158,7 +160,7 @@ test('V4 compatibility: V3 full records and the real batch #23 outputs normalize
 function classifyArgs(ids, extra = {}) {
   return {
     siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 24,
-    expectedIds: ids, directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    expectedIds: ids, directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: V4_CATALOG,
     items: ids.map((ref, i) => ({ ref, phrase: `kw ${i}`, type: 'normal', ...(i === 0 ? { quality_codes: ['CTA_ANCHOR'] } : {}) })),
     ...extra,
   };
@@ -278,7 +280,7 @@ function benchFixture({ answer }) {
     runRef: 'fnd_abcdef', provider: 'opencode', providerKind: 'acp', dataLanguage: 'vi', lastBatch: 9, lastConversationId: 'real-conv',
     modelPin: { model: 'm', thoughtLevel: 'default' },
     snapshot: { dir: root, inventoryPath: inv },
-    surveyContext: { runRef: 'fnd_abcdef', siteId: 2, strategy: { version: 3, body: {} }, overview: {}, directions: [], topics: [], skillCatalog: { catalog_revision: 'r1', nodes: [] }, siteContext: {} },
+    surveyContext: { runRef: 'fnd_abcdef', siteId: 2, strategy: { version: 3, body: {} }, overview: {}, directions: [], topics: [], skillCatalog: V4_CATALOG, siteContext: {} },
   });
   const calls = [];
   const backend = [];
@@ -450,4 +452,100 @@ test('compareSurveyResults: Topic is compared on its effective value; Skill Node
   assert.equal(r2.differences.topic[0].candidate.effective_topic, 'topic:7');
   assert.equal(r2.metrics.skill_node_agreement, 1);
   assert.equal(r2.metrics.candidate_nodes_not_in_catalog, 0);
+});
+
+// ---- B-KF-12: Skill Node ID integrity --------------------------------------------------------------------
+test('B-KF-12 prompt: exactly one exact-id rule, Early Exit otherwise unchanged', () => {
+  const p = surveyPromptV4({ batchNo: 1, expectedIds: ['keyword:1'], keywordCount: 1 });
+  const rule = 'skill_node_id must be copied exactly from the id field in survey-skill-catalog.json. Never derive, shorten, translate or generate an ID from the node name.';
+  assert.equal(p.split(rule).length - 1, 1);
+  assert.match(p, /other: industry-related but no Skill Node covers it → stop searching Skill Nodes/);
+});
+
+test('B-KF-12 validator: exact catalog membership; shortened / other-revision ids fail; nullable classes pass', () => {
+  const ids = new Set(['qua-tang-doanh-nghiep-su-kien-va-nhan-dien-thuong-hieu', 'vat-lieu']);
+  const v = (raw) => validateSurveyItem(normalizeSurveyItem(raw), { catalogNodeIds: ids });
+  const base = { ref: 'keyword:1', relevance: 'core', evidence_status: 'sufficient', industry_zone: 'core', classification: 'matched' };
+  assert.equal(v({ ...base, skill_node_id: 'qua-tang-doanh-nghiep-su-kien-va-nhan-dien-thuong-hieu' }), null);
+  assert.equal(v({ ...base, skill_node_id: 'qua-tang-doanh-nghiep-su-kien-va-nhan-dien' }), 'skill_node_not_in_catalog', 'shortened id');
+  assert.equal(v({ ...base, skill_node_id: 'QUA-TANG-DOANH-NGHIEP-SU-KIEN-VA-NHAN-DIEN-THUONG-HIEU' }), 'skill_node_not_in_catalog', 'no case folding');
+  assert.equal(v({ ...base, skill_node_id: 'node-from-revision-2' }), 'skill_node_not_in_catalog', 'id of another revision');
+  for (const cls of ['other', 'outside', 'unclassified']) {
+    assert.equal(v({ ref: 'keyword:2', relevance: 'core', evidence_status: 'insufficient', classification: cls }), null, cls);
+  }
+  // Historical records (seed / hydration) keep the original check: no catalog option → no membership check.
+  assert.equal(validateSurveyItem(normalizeSurveyItem({ ...base, skill_node_id: 'qua-tang-doanh-nghiep-su-kien-va-nhan-dien' })), null);
+});
+
+test('B-KF-12 replay: saved benchmark #7-shaped output — all 50 non-catalog ids rejected, only they are retried, nothing invalid persisted', async () => {
+  const good = 'qua-tang-doanh-nghiep-su-kien-va-nhan-dien-thuong-hieu';
+  const bad = 'qua-tang-doanh-nghiep-su-kien-va-nhan-dien';
+  const ids = Array.from({ length: 50 }, (_, i) => `keyword:${9000 + i}`);
+  const line = (ref, node) => ({ ref, relevance: 'core', classification: 'matched', skill_node_id: node, industry_zone: 'core', evidence_status: 'insufficient', confidence: 0.7 });
+  const store = memStore();
+  const rs = new FoundationResultStore(store);
+  const asked = [];
+  const partialItems = [];
+  const f = new Foundation({
+    call: async () => ({}), store: () => store, workspaceDir: () => tmp('kf-b12-'),
+    runTask: async (r) => {
+      const want = JSON.parse(r.workspaceFiles[0].content).expected_keyword_ids;
+      asked.push(want.length);
+      // First answer: benchmark #7 shape (all shortened). Corrections: half fixed, rest still wrong.
+      return { conversationId: `c${asked.length}`, text: ndjson(want.map((ref, i) => line(ref, asked.length === 1 ? bad : (i % 2 ? good : bad)))) };
+    },
+  });
+  const catalog = { catalog_revision: 1, nodes: [{ id: good, name: 'Quà tặng Doanh nghiệp, Sự kiện & Nhận diện', topics: [] }] };
+  await assert.rejects(
+    f.classify({
+      siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 7, expectedIds: ids,
+      directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: catalog,
+      items: ids.map((ref) => ({ ref, phrase: ref, type: 'normal' })),
+      onPartial: ({ items }) => {
+        partialItems.push(...items);
+        rs.savePartial({ runRef: 'fnd_abcdef', batchNo: 7, siteId: 2, expectedIds: ids, items });
+      },
+    }),
+    (err) => {
+      assert.match(err.message, /skill_node_not_in_catalog×\d+/);
+      return true;
+    },
+  );
+  assert.equal(asked[0], 50, 'first request: all 50');
+  assert.equal(asked[1], 50, 'correction asks again exactly the 50 rejected ids');
+  assert.ok(asked.slice(2).every((n) => n <= 15), 'then bounded recovery sub-batches of rejected ids only');
+  assert.ok(partialItems.length > 0);
+  assert.ok(partialItems.every((it) => it.skill_mapping.skill_node_id === good), 'no invalid id ever reaches local results');
+  const q = store.load('syncq.fnd_abcdef');
+  assert.ok(q, 'sync queue row exists');
+  assert.deepEqual(q.pending, [], 'Deferred Sync queue receives no batch');
+  assert.deepEqual(q.partial, [7], 'only a partial (never synced) row');
+  const row = rs.getBatch('fnd_abcdef', 7);
+  assert.equal(row.sync_status, 'partial');
+  assert.ok(row.items.every((it) => it.skill_mapping.skill_node_id === good));
+});
+
+test('B-KF-12: unavailable catalog or revision mismatch fails clearly without calling the Provider', async () => {
+  let calls = 0;
+  const store = memStore();
+  const f = new Foundation({ call: async () => ({}), store: () => store, workspaceDir: () => tmp('kf-b12u-'), runTask: async () => { calls += 1; return { conversationId: 'x', text: '' }; } });
+  const args = (skillCatalog) => ({ siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 1, expectedIds: ['keyword:1'], directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog, items: [{ ref: 'keyword:1', phrase: 'x' }] });
+  await assert.rejects(f.classify(args({ catalog_revision: 1, nodes: [] })), (e) => e.kind === 'unavailable' && /Skill Catalog/.test(e.message));
+  await assert.rejects(f.classify(args(null)), (e) => e.kind === 'unavailable');
+  store.save('site-2', { pinned_catalog_revision: 1 });
+  await assert.rejects(f.classify(args({ catalog_revision: 2, nodes: [{ id: 'n1' }] })), (e) => e.kind === 'rejected' && /revision 2/.test(e.message));
+  assert.equal(calls, 0);
+});
+
+test('B-KF-12: resume hydration of historical (V3) partial records with a non-catalog id is not broken', async () => {
+  const ids = ['keyword:1', 'keyword:2'];
+  const legacy = normalizeSurveyItem({ ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'legacy-short-id', industry_zone: 'core', evidence_status: 'sufficient' });
+  let asked = null;
+  const f = new Foundation({
+    call: async () => ({}), store: () => memStore(), workspaceDir: () => tmp('kf-b12h-'),
+    runTask: async (r) => { asked = JSON.parse(r.workspaceFiles[0].content).expected_keyword_ids; return { conversationId: 'c', text: ndjson([{ ref: 'keyword:2', relevance: 'core', classification: 'other', evidence_status: 'sufficient' }]) }; },
+  });
+  const out = await f.classify(classifyArgs(ids, { seedItems: [legacy] }));
+  assert.deepEqual(asked, ['keyword:2']);
+  assert.deepEqual(out.items[0], legacy, 'historical record kept as persisted (audit reports it; never auto-corrected)');
 });

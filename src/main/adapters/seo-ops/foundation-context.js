@@ -172,6 +172,7 @@ function surveyPromptV4({ batchNo, expectedIds, keywordCount }) {
     '   - outside: outside the industry scope (a signal, not quarantine).',
     '   - unclassified: evidence is insufficient to decide.',
     '   Never pick the nearest Skill Node to fill the field. other/outside/unclassified say nothing about the Topic.',
+    `   skill_node_id must be copied exactly from the id field in ${FILES.skillCatalog}. Never derive, shorten, translate or generate an ID from the node name.`,
     '3. Topic — independent from Skill. The current Topic stays by default: do NOT return topic_ref for it.',
     '   Return topic_ref only for a clear change, or a clear mapping for a Keyword without a Topic (short reason).',
     '   No clearly fitting Topic → omit topic_ref and move on. Do not scan every Topic to prove a negative.',

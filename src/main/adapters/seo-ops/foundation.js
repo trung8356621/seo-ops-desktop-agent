@@ -249,7 +249,13 @@ function surveyZoneOverride(raw) {
   return ['other', 'outside'].includes(cls) && zone !== '' && zone !== cls;
 }
 
-function validateSurveyItem(item) {
+/**
+ * @param {object} item normalized survey record
+ * @param {{catalogNodeIds?: Set<string>|null}} [opts] exact Skill Node ids of the pinned catalog revision. When
+ *   given, a matched skill_node_id must be one of them (exact membership: no prefix/fuzzy match, no correction,
+ *   no fallback to Other). Omitted for historical records (seed/hydration), which keep their original check.
+ */
+function validateSurveyItem(item, { catalogNodeIds = null } = {}) {
   const mapping = item.skill_mapping || {};
   if (!/^keyword:[1-9]\d*$/.test(item.ref)) return 'invalid_ref';
   if (!['keep', 'quarantine'].includes(item.decision)) return 'invalid_decision';
@@ -265,6 +271,7 @@ function validateSurveyItem(item) {
   if (mapping.classification === 'other' && mapping.industry_zone !== 'other') return 'other_zone_mismatch';
   if (mapping.classification === 'outside' && mapping.industry_zone !== 'outside') return 'outside_zone_mismatch';
   if (['other', 'outside', 'unclassified'].includes(mapping.classification) && mapping.skill_node_id != null) return 'nullable_mapping_has_skill';
+  if (catalogNodeIds && mapping.classification === 'matched' && !catalogNodeIds.has(String(mapping.skill_node_id))) return 'skill_node_not_in_catalog';
   const actionable = item.decision === 'quarantine' || item.topic_ref != null || !!item.new_topic;
   if (actionable && !String(item.reason || '').trim()) return 'actionable_reason_missing';
   if (item.new_topic && !String(item.opportunity && item.opportunity.evidence_note || '').trim()) return 'new_topic_evidence_missing';
@@ -1208,6 +1215,24 @@ class Foundation {
     return this.waitForSyncDrain({ ...args, ctl: args.ctl || {} });
   }
 
+  /**
+   * Exact Skill Node ids of the catalog revision pinned for this run. Throws (no Provider call) when the catalog
+   * is unavailable or its revision differs from the run pin.
+   */
+  pinnedCatalogNodeIds(siteId, nodes, catalog) {
+    const ids = (Array.isArray(nodes) ? nodes : []).map((n) => (n && n.id != null ? String(n.id) : '')).filter(Boolean);
+    if (!ids.length) {
+      throw tagged('unavailable', 'Skill Catalog của run chưa có (không có Skill Node) — không thể kiểm skill_node_id; không gọi Provider.', { catalogUnavailable: true });
+    }
+    const revision = catalog && (catalog.catalog_revision ?? (catalog.active && catalog.active.catalog_revision));
+    const cp = this.checkpoint(siteId) || {};
+    const pinned = cp.pinned_catalog_revision ?? null;
+    if (pinned != null && revision != null && String(pinned) !== String(revision)) {
+      throw tagged('rejected', `Skill Catalog revision ${revision} khác revision đã pin của run (${pinned}) — không gọi Provider.`, { catalogUnavailable: true });
+    }
+    return new Set(ids);
+  }
+
   /** Survey ACP workspace: isolated sibling of the chat workspace (no skill package / AGENTS.md). */
   surveyWorkspaceDir(siteId, dataLanguage, provider, scope = SURVEY_WORKSPACE_SCOPE, snapDir = null) {
     if (this.workspaceDirFn) {
@@ -1557,6 +1582,9 @@ class Foundation {
     const sc = this.siteContextForClassify(siteContext || (overview && overview.site_context));
     const catalog = skillCatalog || (strategy && strategy.body && strategy.body.skill_catalog) || null;
     const catalogNodes = catalog && Array.isArray(catalog.nodes) ? catalog.nodes : (catalog && catalog.active && catalog.active.nodes) || [];
+    // B-KF-12: new Provider output is checked against the exact Skill Node ids of the run's pinned catalog
+    // revision. Without that catalog there is nothing to check against: fail clearly, never call the Provider.
+    const catalogNodeIds = this.pinnedCatalogNodeIds(siteId, catalogNodes, catalog);
     const outputTemplate = 'NDJSON: one compact JSON object per line, no array wrapper. Example: {"ref":"keyword:1","decision":"keep|quarantine","relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","classification":"matched|other|outside|unclassified","industry_zone":"core|discovery|breakout|other|outside|unclassified","skill_node_id":null,"evidence_status":"sufficient|insufficient|unavailable","topic_ref":null,"confidence":0.0}';
     const ids = expectedIds || items.map((k) => k.ref);
     const mappedByRef = new Map(items.map((k) => [String(k.ref), this.mapKeywordForClassify(k)]));
@@ -1652,7 +1680,7 @@ class Foundation {
         // A repeated identical record counts once; conflicting duplicates are never arbitrated.
         if (new Set(variants.map((v) => JSON.stringify(v))).size !== 1) { invalid.push({ ref, reason: 'conflicting_duplicate' }); continue; }
         const normalized = normalizeSurveyItem(variants[0], mappedByRef.get(ref));
-        const reason = validateSurveyItem(normalized);
+        const reason = validateSurveyItem(normalized, { catalogNodeIds });
         if (reason) { invalid.push({ ref, reason }); continue; }
         if (surveyZoneOverride(variants[0])) zoneOverrides += 1;
         accepted.set(ref, normalized);
