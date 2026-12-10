@@ -21,7 +21,7 @@ const {
 const { FoundationResultStore } = require('./foundation-result-store');
 const {
   INLINE_THRESHOLD_BYTES, writeSurveyContextPack, writeBatchKeywordsFile, surveyOptPrompt, FILES: CTX_FILES,
-  surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4,
+  surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V4_FAMILY, SURVEY_PROMPT_DEFAULT,
 } = require('./foundation-context');
 
 const BATCH_SIZE = 50;
@@ -178,7 +178,11 @@ const SURVEY_RELEVANCE = new Set(['core', 'support_expertise', 'support_traffic'
 const SURVEY_EVIDENCE = new Set(['sufficient', 'insufficient', 'unavailable']);
 
 /** Normalize compact transport JSON into the existing backend proposal contract. */
-function normalizeSurveyItem(raw, source = null) {
+/**
+ * otherImpliesExpansion: historical behaviour (V3/V4 output, persisted rows, recovery) marks every Other as an
+ * expansion candidate. kf-survey.v4.1 output passes false: expansion_candidate only when the Agent sets it.
+ */
+function normalizeSurveyItem(raw, source = null, { otherImpliesExpansion = true } = {}) {
   const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
   const ref = String(item.ref || '');
   const mappingRaw = item.skill_mapping && typeof item.skill_mapping === 'object' ? item.skill_mapping : item;
@@ -218,7 +222,7 @@ function normalizeSurveyItem(raw, source = null) {
     ...(mappingRaw.mapping_confidence != null ? { mapping_confidence: Number(mappingRaw.mapping_confidence) } : {}),
     ...(Array.isArray(mappingRaw.secondary_node_ids) && mappingRaw.secondary_node_ids.length ? { secondary_node_ids: mappingRaw.secondary_node_ids } : {}),
     ...(mappingRaw.topic_idea_ref ? { topic_idea_ref: String(mappingRaw.topic_idea_ref) } : {}),
-    ...(mappingRaw.expansion_candidate || classification === 'other' ? { expansion_candidate: true } : {}),
+    ...(mappingRaw.expansion_candidate === true || (otherImpliesExpansion && (mappingRaw.expansion_candidate || classification === 'other')) ? { expansion_candidate: true } : {}),
     evidence,
   };
   // Restating the Keyword's current Topic is not a Topic move (backend propose() drops it the same way:
@@ -330,8 +334,9 @@ function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplic
   const cand = new Map((candidateItems || []).map((it) => [String(it.ref), it]));
   const covered = expectedIds.filter((ref) => cand.has(ref));
   const extra = [...cand.keys()].filter((ref) => !expectedIds.includes(ref));
-  let classSame = 0; let nodeTotal = 0; let nodeSame = 0;
+  let classSame = 0; let nodeTotal = 0; let nodeSame = 0; let coMatched = 0;
   const classificationDiffs = []; const quarantineDiffs = []; const topicDiffs = [];
+  const topicMappingDiffs = []; const newTopicDiffs = [];
   for (const ref of covered) {
     const b = base.get(ref); const c = cand.get(ref);
     if (!b) continue;
@@ -340,6 +345,7 @@ function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplic
     else classificationDiffs.push({ ref, baseline: bm.classification || null, candidate: cm.classification || null });
     if (bm.classification === 'matched') {
       nodeTotal += 1;
+      if (cm.classification === 'matched') coMatched += 1;
       if (cm.classification === 'matched' && String(cm.skill_node_id) === String(bm.skill_node_id)) nodeSame += 1;
     }
     if (catalog && cm.classification === 'matched' && cm.skill_node_id && !catalog.has(String(cm.skill_node_id))) {
@@ -349,6 +355,8 @@ function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplic
       quarantineDiffs.push({ ref, baseline: b.decision, candidate: c.decision, baseline_reason: b.reason || null, candidate_reason: c.reason || null });
     }
     const bTopic = effectiveTopic(b, ref); const cTopic = effectiveTopic(c, ref);
+    if (bTopic !== cTopic) topicMappingDiffs.push({ ref, current_topic: currentTopic(ref), baseline: bTopic, candidate: cTopic, candidate_reason: c.reason || null });
+    if (blank(b.new_topic) !== blank(c.new_topic)) newTopicDiffs.push({ ref, current_topic: currentTopic(ref), baseline: blank(b.new_topic), candidate: blank(c.new_topic), candidate_reason: c.reason || null });
     if (bTopic !== cTopic || blank(b.new_topic) !== blank(c.new_topic)) {
       topicDiffs.push({
         ref, current_topic: currentTopic(ref),
@@ -366,9 +374,15 @@ function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplic
     extra_refs: extra.length,
     duplicates: duplicateRecords,
     classification_agreement: ratio(classSame, comparable),
+    // Over every baseline Matched (a Matched → Other change counts as disagreement).
     skill_node_agreement: ratio(nodeSame, nodeTotal),
     matched_baseline: nodeTotal,
+    // Over the Keywords both sides classify as Matched: is the same node chosen when both map?
+    skill_node_agreement_co_matched: ratio(nodeSame, coMatched),
+    co_matched: coMatched,
     topic_agreement: ratio(comparable - topicDiffs.length, comparable),
+    topic_mapping_agreement: ratio(comparable - topicMappingDiffs.length, comparable),
+    new_topic_agreement: ratio(comparable - newTopicDiffs.length, comparable),
     candidate_nodes_not_in_catalog: catalog ? notInCatalog.length : null,
   };
   const warnings = [];
@@ -381,7 +395,7 @@ function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplic
     thresholds: BENCHMARK_THRESHOLDS,
     metrics,
     warnings,
-    differences: { classification: classificationDiffs, quarantine: quarantineDiffs, topic: topicDiffs, skill_node_not_in_catalog: notInCatalog },
+    differences: { classification: classificationDiffs, quarantine: quarantineDiffs, topic: topicDiffs, topic_mapping: topicMappingDiffs, new_topic: newTopicDiffs, skill_node_not_in_catalog: notInCatalog },
     note: 'Agreement with persisted V3 records is a warning signal for Owner review, not proof of quality.',
   };
 }
@@ -1266,7 +1280,7 @@ class Foundation {
    * prompt and reads the bounded batch file only: no evaluation-rules file, no inventory copy.
    */
   writeContextPack({ siteId, ctx, cwd, durableDir = null, inventoryPath = null, promptVersion }) {
-    const v4 = promptVersion === SURVEY_PROMPT_V4;
+    const v4 = SURVEY_PROMPT_V4_FAMILY.includes(promptVersion);
     fs.mkdirSync(cwd, { recursive: true });
     const industryContext = (ctx.siteContext && ctx.siteContext.industry) || (ctx.overview && ctx.overview.site_context && ctx.overview.site_context.industry) || null;
     const rules = {
@@ -1578,7 +1592,7 @@ class Foundation {
     const kind = this.providerKind(provider, providerKind);
     // persist:false (independent benchmark): no checkpoint, no partial/local results, no resume replay.
     const progress = persist ? (...args) => this.surveyProgress(...args) : () => {};
-    const v4 = promptVersion === SURVEY_PROMPT_V4;
+    const v4 = SURVEY_PROMPT_V4_FAMILY.includes(promptVersion);
     const sc = this.siteContextForClassify(siteContext || (overview && overview.site_context));
     const catalog = skillCatalog || (strategy && strategy.body && strategy.body.skill_catalog) || null;
     const catalogNodes = catalog && Array.isArray(catalog.nodes) ? catalog.nodes : (catalog && catalog.active && catalog.active.nodes) || [];
@@ -1652,6 +1666,8 @@ class Foundation {
     let duplicateRecords = 0;
     let zoneOverrides = 0;
     let currentPrompt = promptVersion;
+    // Prompt that produced the output being accepted (a replayed answer may name it in its saved request).
+    let outputPrompt = promptVersion;
     const acceptOutput = (text, targetIds) => {
       // NDJSON is many documents: never JSON.parse the whole payload first. Recover record by record
       // (NDJSON, fenced NDJSON, legacy line-per-item array); whole-document parsing is only a legacy
@@ -1679,7 +1695,7 @@ class Foundation {
         if (variants.length > 1) duplicateRecords += variants.length - 1;
         // A repeated identical record counts once; conflicting duplicates are never arbitrated.
         if (new Set(variants.map((v) => JSON.stringify(v))).size !== 1) { invalid.push({ ref, reason: 'conflicting_duplicate' }); continue; }
-        const normalized = normalizeSurveyItem(variants[0], mappedByRef.get(ref));
+        const normalized = normalizeSurveyItem(variants[0], mappedByRef.get(ref), { otherImpliesExpansion: outputPrompt !== SURVEY_PROMPT_V41 });
         const reason = validateSurveyItem(normalized, { catalogNodeIds });
         if (reason) { invalid.push({ ref, reason }); continue; }
         if (surveyZoneOverride(variants[0])) zoneOverrides += 1;
@@ -1731,6 +1747,9 @@ class Foundation {
         lastConversationId = conv.id || conversationId;
         // A saved answer keeps the prompt that produced it: unknown here, so it is recorded as replayed.
         currentPrompt = 'replay';
+        const request = [...conv.messages].reverse().find((message) => message && message.role === 'user' && message.text);
+        const named = request && /prompt_version: (kf-survey\.[\w.]+)/.exec(String(request.text));
+        outputPrompt = named ? named[1] : 'replay';
         const recovered = acceptOutput(String(assistant.text), ids.filter((ref) => !accepted.has(String(ref))));
         persistAccepted();
         const missing = ids.filter((ref) => !accepted.has(String(ref)));
@@ -1743,6 +1762,7 @@ class Foundation {
         }
       }
       currentPrompt = promptVersion;
+      outputPrompt = promptVersion;
     }
 
     let phase = accepted.size ? 'subbatch' : 'initial';
@@ -1778,10 +1798,11 @@ class Foundation {
         });
         workspaceFiles = [{ path: batchFile.path, content: batchFile.content }];
         currentPrompt = promptVersion;
+        outputPrompt = promptVersion;
         // Fixed context is already materialized once by ensureContextPack. Re-attaching it to every
         // ACP request repeats tens of KB and defeats provider-side cache reuse.
         if (v4) {
-          prompt = surveyPromptV4({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length });
+          prompt = surveyPromptV4({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, version: promptVersion });
         } else {
           if (inventoryPath && fs.existsSync(inventoryPath) && !fs.existsSync(path.join(cwd, CTX_FILES.inventory))) {
             fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
@@ -1797,6 +1818,7 @@ class Foundation {
         const attemptPayload = { ...payload, expected_keyword_ids: pendingIds, keywords: pendingKeywords };
         // No workspace: the legacy inline prompt (v3 rules) is what the Agent sees — record it as such.
         currentPrompt = 'kf-survey.v3-inline';
+        outputPrompt = currentPrompt;
         prompt = taskPrompt('foundation.survey', attemptPayload, rules);
         const promptBytes = Buffer.byteLength(prompt, 'utf8');
         if (this.isNativeProvider(kind) && promptBytes > ACP_SURVEY_INLINE_SOFT_LIMIT) {
@@ -1878,7 +1900,7 @@ class Foundation {
    * never touches the ledger, the checkpoint or the current run; uses its own isolated workspace. The only file
    * written is the benchmark report under the Foundation data folder. Owner runs it on the real Provider.
    */
-  async benchmark({ siteId, batchNo, promptVersion = SURVEY_PROMPT_V4 }) {
+  async benchmark({ siteId, batchNo, promptVersion = SURVEY_PROMPT_DEFAULT }) {
     if (this.loops.has(this.key(siteId))) throw tagged('rejected', 'Survey đang chạy — tạm dừng trước khi chạy benchmark để không tranh Provider với run chính.');
     const cp = this.checkpoint(siteId) || {};
     const runRef = cp.runRef;
@@ -1932,6 +1954,14 @@ class Foundation {
       }),
       // Other/Outside records whose explicit industry_zone was replaced by the classification (V3 rule).
       zone_overrides: result.zoneOverrides || 0,
+      // Compact candidate records (no prose) so Owner/Architect acceptance cases can be checked offline.
+      candidate_records: (result.items || []).filter(Boolean).map((it) => ({
+        ref: it.ref, decision: it.decision, relevance: it.relevance || null,
+        classification: (it.skill_mapping && it.skill_mapping.classification) || null,
+        skill_node_id: (it.skill_mapping && it.skill_mapping.skill_node_id) || null,
+        topic_ref: it.topic_ref || null, new_topic: it.new_topic || null,
+        expansion_candidate: !!(it.skill_mapping && it.skill_mapping.expansion_candidate),
+      })),
     };
     const dir = path.join(this.dataDir() || path.join(require('node:os').tmpdir(), 'seo-ops-foundation-data'), 'foundation-benchmarks');
     fs.mkdirSync(dir, { recursive: true });

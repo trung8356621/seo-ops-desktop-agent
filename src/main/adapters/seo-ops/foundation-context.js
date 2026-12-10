@@ -127,26 +127,76 @@ function surveyOptPrompt({
 /**
  * Survey prompt versions. kf-survey.v3 = rules list + evaluation-rules file + inventory copy (rollback).
  * kf-survey.v4 = Early Exit decision flow, compact NDJSON, rules stated once, no inventory/rules file.
+ * kf-survey.v4.1 = v4 + targeted corrections from business audit #22 (Skill scope, Topic for Keywords without a
+ * Topic, New Topic signal, explicit expansion_candidate). Same context pack, same Early Exit and output contract.
  * Rollback: set SURVEY_PROMPT_DEFAULT to 'kf-survey.v3' (or env SEOOPS_KF_SURVEY_PROMPT=kf-survey.v3).
  * Changing the version never touches persisted results; it only changes what the next request asks.
  */
 const SURVEY_PROMPT_V3 = 'kf-survey.v3';
 const SURVEY_PROMPT_V4 = 'kf-survey.v4';
-const SURVEY_PROMPT_DEFAULT = SURVEY_PROMPT_V4;
-const SURVEY_PROMPT_VERSIONS = [SURVEY_PROMPT_V3, SURVEY_PROMPT_V4];
+const SURVEY_PROMPT_V41 = 'kf-survey.v4.1';
+const SURVEY_PROMPT_DEFAULT = SURVEY_PROMPT_V41;
+const SURVEY_PROMPT_VERSIONS = [SURVEY_PROMPT_V3, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41];
+/** Prompt versions that use the v4 Early Exit flow (bounded batch file, NDJSON, no rules/inventory file). */
+const SURVEY_PROMPT_V4_FAMILY = [SURVEY_PROMPT_V4, SURVEY_PROMPT_V41];
 /** Context pack written for each prompt version (resume rewrites the pack when the version changes). */
-const CONTEXT_PACK_BY_PROMPT = { [SURVEY_PROMPT_V3]: 'keyword-audit.v3', [SURVEY_PROMPT_V4]: 'keyword-audit.v4' };
+const CONTEXT_PACK_BY_PROMPT = { [SURVEY_PROMPT_V3]: 'keyword-audit.v3', [SURVEY_PROMPT_V4]: 'keyword-audit.v4', [SURVEY_PROMPT_V41]: 'keyword-audit.v4' };
 
 function resolveSurveyPromptVersion(requested = null, env = process.env) {
   const pick = requested || (env && env.SEOOPS_KF_SURVEY_PROMPT) || SURVEY_PROMPT_DEFAULT;
   return SURVEY_PROMPT_VERSIONS.includes(pick) ? pick : SURVEY_PROMPT_DEFAULT;
 }
 
-/** kf-survey.v4 — fast path by default, deep path only when the Keyword itself needs it. */
-function surveyPromptV4({ batchNo, expectedIds, keywordCount }) {
+/**
+ * v4.1 replaces only the Skill / Topic / New Topic steps, the fast-path sentence and the optional field list.
+ * Everything else (security, quality step, fields, output contract) is shared with v4 word for word.
+ */
+const V4_STEPS = [
+  '2. Skill — classification:',
+  '   - matched: an existing Skill Node clearly covers it → skill_node_id + industry_zone (core|discovery|breakout).',
+  '   - other: industry-related but no Skill Node covers it → stop searching Skill Nodes.',
+  '   - outside: outside the industry scope (a signal, not quarantine).',
+  '   - unclassified: evidence is insufficient to decide.',
+  '   Never pick the nearest Skill Node to fill the field. other/outside/unclassified say nothing about the Topic.',
+  `   skill_node_id must be copied exactly from the id field in ${FILES.skillCatalog}. Never derive, shorten, translate or generate an ID from the node name.`,
+  '3. Topic — independent from Skill. The current Topic stays by default: do NOT return topic_ref for it.',
+  '   Return topic_ref only for a clear change, or a clear mapping for a Keyword without a Topic (short reason).',
+  '   No clearly fitting Topic → omit topic_ref and move on. Do not scan every Topic to prove a negative.',
+  '4. New Topic — only when the Keyword clearly shows an uncovered subject: new_topic (short name) + reason +',
+  '   opportunity.evidence_note (one sentence). Not required analysis; deeper opportunity work belongs to Synthesis.',
+  '',
+  'Fast path is the default: a normal Keyword needs steps 1–2 only. Use deeper analysis only when the Keyword',
+  'itself is ambiguous. review_flags are hints, never rules.',
+];
+const V41_STEPS = [
+  '2. Skill — classification. A Skill Node is a broad knowledge scope; its ideas are examples, not a closed list.',
+  '   A Keyword does not need to repeat a node name or one idea: judge its intent, product and subject.',
+  '   - matched: the Keyword clearly falls within a Skill Node\'s scope → skill_node_id + industry_zone (core|discovery|breakout).',
+  '   - other: industry-related but no Skill Node scope fits. Not a default exit for a Keyword the Catalog covers;',
+  '     you do not need to prove that every other node fails.',
+  '   - outside: outside the industry scope (a signal, not quarantine).',
+  '   - unclassified: evidence is insufficient to decide.',
+  '   Never pick the nearest Skill Node to fill the field. other/outside/unclassified say nothing about the Topic.',
+  `   skill_node_id must be copied exactly from the id field in ${FILES.skillCatalog}. Never derive, shorten, translate or generate an ID from the node name.`,
+  '   A valid brand or navigation anchor stays keep: no forced Skill Node, no quarantine, no expansion by default.',
+  '3. Topic — independent from Skill. The current Topic stays by default: do NOT return topic_ref for it.',
+  '   Keyword without a Topic: do not skip this step — if an existing Topic clearly fits, return topic_ref (short reason).',
+  '   Do not scan every Topic or look for the nearest one. No clear mapping → omit topic_ref and move on.',
+  '4. New Topic — a short signal when there is a clear gap, including when the site already has Topics of the same',
+  '   kind but none for this subject: new_topic (short name) + reason + opportunity.evidence_note (one sentence).',
+  '   No deep opportunity analysis per Keyword; never create Topics.',
+  '',
+  'Fast path is the default: a Keyword with a current Topic needs steps 1–2 only; a Keyword without a Topic also',
+  'gets the quick step 3–4 check. Use deeper analysis only when the Keyword itself is ambiguous. review_flags are',
+  'hints, never rules.',
+];
+
+/** kf-survey.v4 / v4.1 — fast path by default, deep path only when the Keyword itself needs it. */
+function surveyPromptV4({ batchNo, expectedIds, keywordCount, version = SURVEY_PROMPT_V4 }) {
+  const v41 = version === SURVEY_PROMPT_V41;
   return [
     'Native Manager Agent task: foundation.survey.',
-    `survey_pipeline: kfopt2 · prompt_version: ${SURVEY_PROMPT_V4}`,
+    `survey_pipeline: kfopt2 · prompt_version: ${v41 ? SURVEY_PROMPT_V41 : SURVEY_PROMPT_V4}`,
     `batch_no: ${batchNo} · keyword_count: ${keywordCount}`,
     `expected_keyword_ids: ${JSON.stringify(expectedIds)}`,
     '',
@@ -166,21 +216,7 @@ function surveyPromptV4({ batchNo, expectedIds, keywordCount }) {
     '   → decision "quarantine" + short reason + quality_tags. Off-strategy alone is not junk: keep it with',
     '   relevance off_strategy. Quarantine is only a proposal for Manager review. A quarantine line still carries',
     '   every required field below; then stop.',
-    '2. Skill — classification:',
-    '   - matched: an existing Skill Node clearly covers it → skill_node_id + industry_zone (core|discovery|breakout).',
-    '   - other: industry-related but no Skill Node covers it → stop searching Skill Nodes.',
-    '   - outside: outside the industry scope (a signal, not quarantine).',
-    '   - unclassified: evidence is insufficient to decide.',
-    '   Never pick the nearest Skill Node to fill the field. other/outside/unclassified say nothing about the Topic.',
-    `   skill_node_id must be copied exactly from the id field in ${FILES.skillCatalog}. Never derive, shorten, translate or generate an ID from the node name.`,
-    '3. Topic — independent from Skill. The current Topic stays by default: do NOT return topic_ref for it.',
-    '   Return topic_ref only for a clear change, or a clear mapping for a Keyword without a Topic (short reason).',
-    '   No clearly fitting Topic → omit topic_ref and move on. Do not scan every Topic to prove a negative.',
-    '4. New Topic — only when the Keyword clearly shows an uncovered subject: new_topic (short name) + reason +',
-    '   opportunity.evidence_note (one sentence). Not required analysis; deeper opportunity work belongs to Synthesis.',
-    '',
-    'Fast path is the default: a normal Keyword needs steps 1–2 only. Use deeper analysis only when the Keyword',
-    'itself is ambiguous. review_flags are hints, never rules.',
+    ...(v41 ? V41_STEPS : V4_STEPS),
     '',
     'Fields:',
     '- relevance: core | support_expertise | support_traffic | peripheral_valuable | off_strategy | junk',
@@ -190,6 +226,7 @@ function surveyPromptV4({ batchNo, expectedIds, keywordCount }) {
     '- Required on every line: ref, relevance, classification, evidence_status; matched also skill_node_id + industry_zone.',
     '- Optional, only when a step applies: decision ("quarantine"), reason, quality_tags, topic_ref, new_topic,',
     '  opportunity{evidence_note}, evidence{article_ref|topic_ref|seo_target_ref|note}. Omit everything else.',
+    ...(v41 ? ['- expansion_candidate: true only when you see a valuable Knowledge Expansion opportunity; other alone is not expansion.'] : []),
     '',
     'Output: exactly one fenced ```manager-task block with NDJSON — one complete JSON object per line, one line per',
     'expected ref (never drop, add or swap refs), no array wrapper, no commas between lines, no prose, never repeat',
@@ -224,6 +261,8 @@ module.exports = {
   resolveSurveyPromptVersion,
   SURVEY_PROMPT_V3,
   SURVEY_PROMPT_V4,
+  SURVEY_PROMPT_V41,
+  SURVEY_PROMPT_V4_FAMILY,
   SURVEY_PROMPT_DEFAULT,
   SURVEY_PROMPT_VERSIONS,
   CONTEXT_PACK_BY_PROMPT,

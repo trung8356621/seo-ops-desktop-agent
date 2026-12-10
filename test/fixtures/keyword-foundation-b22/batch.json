@@ -1,0 +1,1514 @@
+{
+ "note": "Batch #22 Owner benchmark 2026-12-10 (V4, persist:false) vs persisted V3. Sanitized: prose redacted, new_topic text replaced by a length token, skill slugs renamed. Structure unchanged.",
+ "expected_ids": [
+  "keyword:10",
+  "keyword:16",
+  "keyword:18",
+  "keyword:136",
+  "keyword:142",
+  "keyword:152",
+  "keyword:154",
+  "keyword:155",
+  "keyword:172",
+  "keyword:180",
+  "keyword:192",
+  "keyword:204",
+  "keyword:215",
+  "keyword:224",
+  "keyword:230",
+  "keyword:236",
+  "keyword:263",
+  "keyword:284",
+  "keyword:296",
+  "keyword:300",
+  "keyword:301",
+  "keyword:302",
+  "keyword:304",
+  "keyword:308",
+  "keyword:310",
+  "keyword:321",
+  "keyword:330",
+  "keyword:335",
+  "keyword:341",
+  "keyword:346",
+  "keyword:392",
+  "keyword:396",
+  "keyword:410",
+  "keyword:416",
+  "keyword:421",
+  "keyword:429",
+  "keyword:461",
+  "keyword:473",
+  "keyword:478",
+  "keyword:511",
+  "keyword:519",
+  "keyword:738",
+  "keyword:783",
+  "keyword:785",
+  "keyword:815",
+  "keyword:822",
+  "keyword:825",
+  "keyword:840",
+  "keyword:841",
+  "keyword:930"
+ ],
+ "catalog_node_ids": [
+  "node-a",
+  "node-b",
+  "node-c",
+  "node-d",
+  "node-e",
+  "node-f",
+  "node-g",
+  "node-h",
+  "node-i"
+ ],
+ "current_topics": {
+  "keyword:10": "topic:96",
+  "keyword:16": null,
+  "keyword:18": null,
+  "keyword:136": "topic:107",
+  "keyword:142": null,
+  "keyword:152": null,
+  "keyword:154": null,
+  "keyword:155": null,
+  "keyword:172": "topic:93",
+  "keyword:180": null,
+  "keyword:192": "topic:95",
+  "keyword:204": null,
+  "keyword:215": "topic:96",
+  "keyword:224": null,
+  "keyword:230": "topic:87",
+  "keyword:236": "topic:96",
+  "keyword:263": "topic:96",
+  "keyword:284": "topic:96",
+  "keyword:296": null,
+  "keyword:300": "topic:101",
+  "keyword:301": "topic:98",
+  "keyword:302": "topic:103",
+  "keyword:304": "topic:103",
+  "keyword:308": "topic:72",
+  "keyword:310": "topic:96",
+  "keyword:321": "topic:71",
+  "keyword:330": null,
+  "keyword:335": null,
+  "keyword:341": null,
+  "keyword:346": null,
+  "keyword:392": null,
+  "keyword:396": null,
+  "keyword:410": null,
+  "keyword:416": "topic:68",
+  "keyword:421": "topic:68",
+  "keyword:429": "topic:57",
+  "keyword:461": "topic:64",
+  "keyword:473": null,
+  "keyword:478": null,
+  "keyword:511": "topic:58",
+  "keyword:519": null,
+  "keyword:738": null,
+  "keyword:783": null,
+  "keyword:785": "topic:74",
+  "keyword:815": null,
+  "keyword:822": "topic:72",
+  "keyword:825": "topic:90",
+  "keyword:840": "topic:58",
+  "keyword:841": "topic:68",
+  "keyword:930": "topic:96"
+ },
+ "baseline_items": [
+  {
+   "ref": "keyword:10",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.55,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:10",
+     "topic_ref": "topic:96",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.75
+  },
+  {
+   "ref": "keyword:16",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.7,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:16",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.7
+  },
+  {
+   "ref": "keyword:18",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.72,
+    "topic_idea_ref": "phu-lieu-khoa-keo-khoa-gai-va-day-dai",
+    "evidence": {
+     "keyword_ref": "keyword:18",
+     "article_ref": "article:1365",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.8
+  },
+  {
+   "ref": "keyword:136",
+   "decision": "keep",
+   "topic_ref": "topic:107",
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:136",
+     "topic_ref": "topic:107",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.68
+  },
+  {
+   "ref": "keyword:142",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "insufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.55,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:142",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "new_topic": "nt:10",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "opportunity": {
+    "topic": "nt:10",
+    "skill_node_id": "node-a",
+    "direction_id": "dir_01m9cz3bh888aefex87khrns9k",
+    "idea": "redacted",
+    "gap": "redacted",
+    "evidence_note": "redacted"
+   },
+   "confidence": 0.62
+  },
+  {
+   "ref": "keyword:152",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "insufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.55,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:152",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "new_topic": "nt:8",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "opportunity": {
+    "topic": "nt:8",
+    "skill_node_id": "node-a",
+    "direction_id": "dir_01m9cz3bh888aefex87khrns9k",
+    "idea": "redacted",
+    "gap": "redacted",
+    "evidence_note": "redacted"
+   },
+   "confidence": 0.62
+  },
+  {
+   "ref": "keyword:154",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "insufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.5,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:154",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "new_topic": "nt:6",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "opportunity": {
+    "topic": "nt:6",
+    "skill_node_id": "node-a",
+    "direction_id": "dir_01m9cz3bh888aefex87khrns9k",
+    "idea": "redacted",
+    "gap": "redacted",
+    "evidence_note": "redacted"
+   },
+   "confidence": 0.55
+  },
+  {
+   "ref": "keyword:155",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "insufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.5,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:155",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "new_topic": "nt:9",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "opportunity": {
+    "topic": "nt:9",
+    "skill_node_id": "node-a",
+    "direction_id": "dir_01m9cz3bh888aefex87khrns9k",
+    "idea": "redacted",
+    "gap": "redacted",
+    "evidence_note": "redacted"
+   },
+   "confidence": 0.55
+  },
+  {
+   "ref": "keyword:172",
+   "decision": "keep",
+   "topic_ref": "topic:93",
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "other",
+    "classification": "other",
+    "skill_node_id": null,
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.5,
+    "expansion_candidate": true,
+    "evidence": {
+     "keyword_ref": "keyword:172",
+     "topic_ref": "topic:93",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.6
+  },
+  {
+   "ref": "keyword:180",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "other",
+    "classification": "other",
+    "skill_node_id": null,
+    "evidence_status": "insufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.4,
+    "expansion_candidate": true,
+    "evidence": {
+     "keyword_ref": "keyword:180",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.5
+  },
+  {
+   "ref": "keyword:192",
+   "decision": "keep",
+   "topic_ref": "topic:95",
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "other",
+    "classification": "other",
+    "skill_node_id": null,
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.5,
+    "expansion_candidate": true,
+    "evidence": {
+     "keyword_ref": "keyword:192",
+     "topic_ref": "topic:95",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.6
+  },
+  {
+   "ref": "keyword:204",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "other",
+    "classification": "other",
+    "skill_node_id": null,
+    "evidence_status": "insufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.4,
+    "expansion_candidate": true,
+    "evidence": {
+     "keyword_ref": "keyword:204",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.5
+  },
+  {
+   "ref": "keyword:215",
+   "decision": "keep",
+   "topic_ref": "topic:96",
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.65,
+    "topic_idea_ref": "huong-dan-doc-thong-so-kich-thuoc-va-dung-tich-lit",
+    "evidence": {
+     "keyword_ref": "keyword:215",
+     "topic_ref": "topic:96",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.7
+  },
+  {
+   "ref": "keyword:224",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "insufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.45,
+    "topic_idea_ref": "phan-loai-balo-tui-xach-tui-vai-theo-cong-nang",
+    "evidence": {
+     "keyword_ref": "keyword:224",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.55
+  },
+  {
+   "ref": "keyword:230",
+   "decision": "keep",
+   "topic_ref": "topic:87",
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.7,
+    "topic_idea_ref": "huong-dan-doc-thong-so-kich-thuoc-va-dung-tich-lit",
+    "evidence": {
+     "keyword_ref": "keyword:230",
+     "topic_ref": "topic:87",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.72
+  },
+  {
+   "ref": "keyword:236",
+   "decision": "keep",
+   "topic_ref": "topic:96",
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "other",
+    "classification": "other",
+    "skill_node_id": null,
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.4,
+    "expansion_candidate": true,
+    "evidence": {
+     "keyword_ref": "keyword:236",
+     "topic_ref": "topic:96",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.55
+  },
+  {
+   "ref": "keyword:263",
+   "decision": "keep",
+   "topic_ref": "topic:96",
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "other",
+    "classification": "other",
+    "skill_node_id": null,
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.35,
+    "expansion_candidate": true,
+    "evidence": {
+     "keyword_ref": "keyword:263",
+     "topic_ref": "topic:96",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.5
+  },
+  {
+   "ref": "keyword:284",
+   "decision": "keep",
+   "topic_ref": "topic:96",
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-i",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "gia-co-quai-deo-va-thay-the-phu-kien-keo-dai-tuoi-tho",
+    "evidence": {
+     "keyword_ref": "keyword:284",
+     "topic_ref": "topic:96",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.68
+  },
+  {
+   "ref": "keyword:296",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:296",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "new_topic": "nt:6",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "opportunity": {
+    "topic": "nt:6",
+    "skill_node_id": "node-a",
+    "direction_id": "dir_01m9cz3bh888aefex87khrns9k",
+    "idea": "redacted",
+    "gap": "redacted",
+    "evidence_note": "redacted"
+   },
+   "confidence": 0.66
+  },
+  {
+   "ref": "keyword:300",
+   "decision": "keep",
+   "topic_ref": "topic:101",
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.8,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:300",
+     "topic_ref": "topic:101",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.8
+  },
+  {
+   "ref": "keyword:301",
+   "decision": "keep",
+   "topic_ref": "topic:98",
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.8,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:301",
+     "topic_ref": "topic:98",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.8
+  },
+  {
+   "ref": "keyword:302",
+   "decision": "keep",
+   "topic_ref": "topic:103",
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:302",
+     "topic_ref": "topic:103",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.68
+  },
+  {
+   "ref": "keyword:304",
+   "decision": "keep",
+   "topic_ref": "topic:103",
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:304",
+     "topic_ref": "topic:103",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.65
+  },
+  {
+   "ref": "keyword:308",
+   "decision": "keep",
+   "topic_ref": "topic:72",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.5,
+    "topic_idea_ref": "phan-loai-balo-tui-xach-tui-vai-theo-cong-nang",
+    "evidence": {
+     "keyword_ref": "keyword:308",
+     "topic_ref": "topic:72",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.65
+  },
+  {
+   "ref": "keyword:310",
+   "decision": "keep",
+   "topic_ref": "topic:96",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:310",
+     "article_ref": "article:12245",
+     "topic_ref": "topic:96",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.75
+  },
+  {
+   "ref": "keyword:321",
+   "decision": "keep",
+   "topic_ref": "topic:71",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-c",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.7,
+    "topic_idea_ref": "thiet-ke-balo-tui-qua-tang-dep-nhu-hang-ban-le",
+    "evidence": {
+     "keyword_ref": "keyword:321",
+     "topic_ref": "topic:71",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.78
+  },
+  {
+   "ref": "keyword:330",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:330",
+     "article_ref": "article:12253",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.75
+  },
+  {
+   "ref": "keyword:335",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.5,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:335",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.65
+  },
+  {
+   "ref": "keyword:341",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:341",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.68
+  },
+  {
+   "ref": "keyword:346",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.5,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:346",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.65
+  },
+  {
+   "ref": "keyword:392",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.5,
+    "topic_idea_ref": "quy-trinh-dat-may-va-danh-muc-kiem-tra-mau-thu",
+    "evidence": {
+     "keyword_ref": "keyword:392",
+     "article_ref": "article:11785",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.68
+  },
+  {
+   "ref": "keyword:396",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "yeu-to-quyet-dinh-cau-truc-gia-gia-cong",
+    "evidence": {
+     "keyword_ref": "keyword:396",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.68
+  },
+  {
+   "ref": "keyword:410",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.65,
+    "topic_idea_ref": "phan-biet-cac-nhom-vai-may-balo-va-tui-vai",
+    "evidence": {
+     "keyword_ref": "keyword:410",
+     "article_ref": "article:12350",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.72
+  },
+  {
+   "ref": "keyword:416",
+   "decision": "keep",
+   "topic_ref": "topic:68",
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.45,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:416",
+     "topic_ref": "topic:68",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.6
+  },
+  {
+   "ref": "keyword:421",
+   "decision": "keep",
+   "topic_ref": "topic:68",
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.45,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:421",
+     "topic_ref": "topic:68",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.6
+  },
+  {
+   "ref": "keyword:429",
+   "decision": "keep",
+   "topic_ref": "topic:57",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.65,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:429",
+     "article_ref": "article:12212",
+     "topic_ref": "topic:57",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.8
+  },
+  {
+   "ref": "keyword:461",
+   "decision": "keep",
+   "topic_ref": "topic:64",
+   "directions": [],
+   "relevance": "peripheral_valuable",
+   "skill_mapping": {
+    "industry_zone": "other",
+    "classification": "other",
+    "skill_node_id": null,
+    "evidence_status": "sufficient",
+    "strategy_fit": "partial",
+    "mapping_confidence": 0.4,
+    "expansion_candidate": true,
+    "evidence": {
+     "keyword_ref": "keyword:461",
+     "topic_ref": "topic:64",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.6
+  },
+  {
+   "ref": "keyword:473",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-g",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "vach-chia-chong-soc-eva-pe-cho-balo-may-anh",
+    "evidence": {
+     "keyword_ref": "keyword:473",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.65
+  },
+  {
+   "ref": "keyword:478",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "support_expertise",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-a",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.7,
+    "topic_idea_ref": "so-sanh-in-lua-in-pet-in-chuyen-nhiet-va-theu-vi-tinh",
+    "evidence": {
+     "keyword_ref": "keyword:478",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.72
+  },
+  {
+   "ref": "keyword:511",
+   "decision": "keep",
+   "topic_ref": "topic:58",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-d",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.55,
+    "topic_idea_ref": "thiet-ke-bao-bi-tui-vai-nang-tam-trai-nghiem-diem-ban",
+    "evidence": {
+     "keyword_ref": "keyword:511",
+     "topic_ref": "topic:58",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.7
+  },
+  {
+   "ref": "keyword:519",
+   "decision": "keep",
+   "topic_ref": "topic:51",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-c",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.7,
+    "topic_idea_ref": "thiet-ke-balo-tui-qua-tang-dep-nhu-hang-ban-le",
+    "evidence": {
+     "keyword_ref": "keyword:519",
+     "topic_ref": "topic:51",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.8
+  },
+  {
+   "ref": "keyword:738",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "topic_idea_ref": "yeu-to-quyet-dinh-cau-truc-gia-gia-cong",
+    "evidence": {
+     "keyword_ref": "keyword:738",
+     "article_ref": "article:12251",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.65
+  },
+  {
+   "ref": "keyword:783",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-e",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.7,
+    "topic_idea_ref": "balo-dong-phuc-kenh-truyen-thong-tu-nhien-cho-trung-tam",
+    "evidence": {
+     "keyword_ref": "keyword:783",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "opportunity": {
+    "cannibalization_risk": true
+   },
+   "confidence": 0.7
+  },
+  {
+   "ref": "keyword:785",
+   "decision": "keep",
+   "topic_ref": "topic:74",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-e",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.75,
+    "topic_idea_ref": "balo-dong-phuc-kenh-truyen-thong-tu-nhien-cho-trung-tam",
+    "evidence": {
+     "keyword_ref": "keyword:785",
+     "topic_ref": "topic:74",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.75
+  },
+  {
+   "ref": "keyword:815",
+   "decision": "keep",
+   "topic_ref": null,
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-e",
+    "evidence_status": "insufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.55,
+    "topic_idea_ref": "balo-dong-phuc-kenh-truyen-thong-tu-nhien-cho-trung-tam",
+    "evidence": {
+     "keyword_ref": "keyword:815",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.55
+  },
+  {
+   "ref": "keyword:822",
+   "decision": "keep",
+   "topic_ref": "topic:72",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.55,
+    "topic_idea_ref": "phan-biet-xuong-may-truc-tiep-va-don-vi-trung-gian",
+    "evidence": {
+     "keyword_ref": "keyword:822",
+     "topic_ref": "topic:72",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.65
+  },
+  {
+   "ref": "keyword:825",
+   "decision": "keep",
+   "topic_ref": "topic:90",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-f",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.7,
+    "topic_idea_ref": "so-sanh-balo-cong-so-cap-xach-laptop-va-tui-deo-cheo",
+    "evidence": {
+     "keyword_ref": "keyword:825",
+     "topic_ref": "topic:90",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.7
+  },
+  {
+   "ref": "keyword:840",
+   "decision": "keep",
+   "topic_ref": "topic:58",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-d",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.6,
+    "evidence": {
+     "keyword_ref": "keyword:840",
+     "article_ref": "article:12249",
+     "topic_ref": "topic:58",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.7
+  },
+  {
+   "ref": "keyword:841",
+   "decision": "keep",
+   "topic_ref": "topic:68",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-g",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.45,
+    "evidence": {
+     "keyword_ref": "keyword:841",
+     "topic_ref": "topic:68",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.6
+  },
+  {
+   "ref": "keyword:930",
+   "decision": "keep",
+   "topic_ref": "topic:96",
+   "directions": [],
+   "relevance": "core",
+   "skill_mapping": {
+    "industry_zone": "core",
+    "classification": "matched",
+    "skill_node_id": "node-b",
+    "evidence_status": "sufficient",
+    "strategy_fit": "aligned",
+    "mapping_confidence": 0.65,
+    "evidence": {
+     "keyword_ref": "keyword:930",
+     "article_ref": "article:12247",
+     "topic_ref": "topic:96",
+     "note": "redacted"
+    }
+   },
+   "reason": "redacted",
+   "semantic_tags": [
+    "redacted",
+    "redacted"
+   ],
+   "confidence": 0.7
+  }
+ ],
+ "report_metrics": {
+  "expected": 50,
+  "covered": 50,
+  "coverage": 1,
+  "extra_refs": 0,
+  "duplicates": 0,
+  "classification_agreement": 0.78,
+  "skill_node_agreement": 0.744,
+  "matched_baseline": 43,
+  "topic_agreement": 0.86,
+  "candidate_nodes_not_in_catalog": 0
+ }
+}

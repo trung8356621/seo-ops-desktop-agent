@@ -43,10 +43,11 @@ const b23Source = (ref) => ({ ref, phrase: 'redacted', topic: B23.current_topics
 
 // ---- Prompt -----------------------------------------------------------------------------------------------
 test('V4 prompt: default version, rules stated once, Security block, Architect adjustments', () => {
-  assert.equal(SURVEY_PROMPT_DEFAULT, 'kf-survey.v4');
-  assert.equal(resolveSurveyPromptVersion(null, {}), 'kf-survey.v4');
+  assert.equal(SURVEY_PROMPT_DEFAULT, 'kf-survey.v4.1');
+  assert.equal(resolveSurveyPromptVersion(null, {}), 'kf-survey.v4.1');
+  assert.equal(resolveSurveyPromptVersion(null, { SEOOPS_KF_SURVEY_PROMPT: 'kf-survey.v4' }), 'kf-survey.v4', 'rollback to v4');
   assert.equal(resolveSurveyPromptVersion(null, { SEOOPS_KF_SURVEY_PROMPT: 'kf-survey.v3' }), 'kf-survey.v3', 'rollback switch');
-  assert.equal(resolveSurveyPromptVersion('bogus', {}), 'kf-survey.v4');
+  assert.equal(resolveSurveyPromptVersion('bogus', {}), 'kf-survey.v4.1');
   const p = surveyPromptV4({ batchNo: 24, expectedIds: ['keyword:1', 'keyword:2'], keywordCount: 2 });
   assert.match(p, /prompt_version: kf-survey\.v4/);
   assert.match(p, /Security \(always\):/);
@@ -191,7 +192,7 @@ test('V4 classify: isolated scope, bounded batch file with review_flags, provena
   assert.deepEqual(batch.keywords[0].review_flags, ['quality_codes']);
   assert.equal(batch.keywords[1].review_flags, undefined);
   assert.match(req.prompt, /kf-survey\.v4/);
-  assert.deepEqual(out.promptByRef, { 'keyword:1': 'kf-survey.v4', 'keyword:2': 'kf-survey.v4', 'keyword:3': 'kf-survey.v4' });
+  assert.deepEqual(out.promptByRef, { 'keyword:1': 'kf-survey.v4.1', 'keyword:2': 'kf-survey.v4.1', 'keyword:3': 'kf-survey.v4.1' });
   assert.equal(out.requests.length, 1);
   assert.equal(out.requests[0].tool_calls, 4);
   assert.equal(out.items[0].decision, 'quarantine');
@@ -233,10 +234,10 @@ test('V4 resume: V3 partial seed keeps its records and provenance; only missing 
   const out = await f.classify(classifyArgs(ids, { seedItems: before.items, seedPromptByRef: before.survey_prompt_by_ref || null }));
   assert.deepEqual(asked, ['keyword:2', 'keyword:3']);
   assert.deepEqual(out.items[0], seed, 'persisted V3 record untouched');
-  assert.deepEqual(out.promptByRef, { 'keyword:2': 'kf-survey.v4', 'keyword:3': 'kf-survey.v4' });
+  assert.deepEqual(out.promptByRef, { 'keyword:2': 'kf-survey.v4.1', 'keyword:3': 'kf-survey.v4.1' });
   rs.saveBatch({ runRef: 'fnd_abcdef', batchNo: 24, siteId: 2, expectedIds: ids, items: out.items, surveyPromptByRef: out.promptByRef });
   const row = rs.getBatch('fnd_abcdef', 24);
-  assert.deepEqual(row.survey_prompt_by_ref, { 'keyword:2': 'kf-survey.v4', 'keyword:3': 'kf-survey.v4' });
+  assert.deepEqual(row.survey_prompt_by_ref, { 'keyword:2': 'kf-survey.v4.1', 'keyword:3': 'kf-survey.v4.1' });
   assert.equal(row.classification_policy, null, 'policy column untouched by provenance');
   assert.ok(!JSON.stringify(row.items).includes('survey_prompt'), 'provenance is never inside the synced items');
 });
@@ -314,7 +315,7 @@ test('V4 benchmark persist:false: no survey result, sync, ledger or checkpoint c
   assert.doesNotMatch(calls[0].title, /lô \d/, 'title never matches the run resume replay filter');
   assert.deepEqual(calls[0].sessionConfig, { model: 'm', thoughtLevel: 'default' }, 'same model as the run');
   assert.equal(report.persist, false);
-  assert.equal(report.candidate_prompt, 'kf-survey.v4');
+  assert.equal(report.candidate_prompt, 'kf-survey.v4.1');
   assert.deepEqual(report.baseline_prompt, { 'kf-survey.v3': 4 });
   const m = report.comparison.metrics;
   assert.equal(m.coverage, 1);
@@ -548,4 +549,136 @@ test('B-KF-12: resume hydration of historical (V3) partial records with a non-ca
   const out = await f.classify(classifyArgs(ids, { seedItems: [legacy] }));
   assert.deepEqual(asked, ['keyword:2']);
   assert.deepEqual(out.items[0], legacy, 'historical record kept as persisted (audit reports it; never auto-corrected)');
+});
+
+// ---- V4.1 targeted correction (business audit #22) -------------------------------------------------------
+const B22_DIR = path.join(__dirname, 'fixtures', 'keyword-foundation-b22');
+const B22 = JSON.parse(fs.readFileSync(path.join(B22_DIR, 'batch.json'), 'utf8'));
+const B22_TEXT = fs.readFileSync(path.join(B22_DIR, 'v4-output.txt'), 'utf8');
+
+test('V4.1 prompt: Skill scope, Topic for Keywords without a Topic, New Topic signal, explicit expansion — v4 text unchanged', () => {
+  const args = { batchNo: 22, expectedIds: ['keyword:1'], keywordCount: 1 };
+  const v4 = surveyPromptV4(args);
+  const v41 = surveyPromptV4({ ...args, version: 'kf-survey.v4.1' });
+  assert.match(v41, /prompt_version: kf-survey\.v4\.1/);
+  assert.match(v41, /broad knowledge scope; its ideas are examples, not a closed list/);
+  assert.match(v41, /does not need to repeat a node name or one idea: judge its intent, product and subject/);
+  assert.match(v41, /Not a default exit for a Keyword the Catalog covers/);
+  assert.match(v41, /do not need to prove that every other node fails/);
+  assert.match(v41, /Keyword without a Topic: do not skip this step/);
+  assert.match(v41, /Do not scan every Topic or look for the nearest one\. No clear mapping → omit topic_ref and move on/);
+  assert.match(v41, /already has Topics of the same\s+kind but none for this subject/);
+  assert.match(v41, /never create Topics/);
+  assert.match(v41, /expansion_candidate: true only when you see a valuable Knowledge Expansion opportunity; other alone is not expansion/);
+  assert.match(v41, /brand or navigation anchor stays keep: no forced Skill Node, no quarantine, no expansion by default/);
+  // Early Exit, B-KF-12 rule, output contract and Never-nearest rule are kept, each stated once.
+  const rule = 'skill_node_id must be copied exactly from the id field in survey-skill-catalog.json.';
+  assert.equal(v41.split(rule).length - 1, 1);
+  assert.equal(v41.split('Never pick the nearest Skill Node').length - 1, 1);
+  assert.equal((v41.match(/manager-task/g) || []).length, 1);
+  assert.match(v41, /Fast path is the default/);
+  // No audit Keyword, phrase or ref is hardcoded into the prompt.
+  for (const banned of ['Hợp Phát', 'tencel', 'ví vải', 'quà tặng', 'keyword:519', 'topic:51']) assert.ok(!v41.includes(banned), banned);
+  // v4 stays byte-for-byte what V4 benchmark #7/#22 used (rollback).
+  assert.match(v4, /prompt_version: kf-survey\.v4\n/);
+  assert.doesNotMatch(v4, /expansion_candidate|broad knowledge scope|same\s+kind/);
+  assert.match(v4, /Fast path is the default: a normal Keyword needs steps 1–2 only/);
+  assert.ok(v41.length - v4.length < 1400, `v4.1 adds a bounded amount of text (${v41.length - v4.length} chars)`);
+});
+
+test('V4.1 normalizer: Other is not an expansion candidate unless the Agent says so; history keeps the old default', () => {
+  const other = { ref: 'keyword:2', relevance: 'core', classification: 'other', evidence_status: 'sufficient' };
+  const v41 = (raw) => normalizeSurveyItem(raw, null, { otherImpliesExpansion: false }).skill_mapping;
+  assert.equal(v41(other).expansion_candidate, undefined);
+  assert.equal(v41({ ...other, expansion_candidate: true }).expansion_candidate, true);
+  assert.equal(v41({ ...other, expansion_candidate: 'yes' }).expansion_candidate, undefined, 'only an explicit true');
+  assert.equal(v41({ ...other, classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', expansion_candidate: true }).expansion_candidate, true);
+  // Historical / V3 / V4 behaviour (persisted rows, recovery) is unchanged.
+  assert.equal(normalizeSurveyItem(other).skill_mapping.expansion_candidate, true);
+  assert.equal(validateSurveyItem(normalizeSurveyItem(other, null, { otherImpliesExpansion: false }), { catalogNodeIds: new Set(['n1']) }), null);
+});
+
+test('V4.1 classify: new output keeps Other without default expansion; v4 output still gets it; provenance records v4.1', async () => {
+  const ids = ['keyword:1', 'keyword:2', 'keyword:3'];
+  const lines = [
+    { ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient', confidence: 0.8 },
+    { ref: 'keyword:2', relevance: 'core', classification: 'other', evidence_status: 'sufficient', confidence: 0.7 },
+    { ref: 'keyword:3', relevance: 'support_expertise', classification: 'other', evidence_status: 'insufficient', confidence: 0.6, expansion_candidate: true, new_topic: 'X', reason: 'gap', opportunity: { evidence_note: 'one sentence' } },
+  ];
+  const run = async (promptVersion) => {
+    let prompt = null;
+    const f = new Foundation({ call: async () => ({}), store: () => memStore(), workspaceDir: () => tmp('kf-v41-'), runTask: async (r) => { prompt = r.prompt; return { conversationId: 'c', text: ndjson(lines) }; } });
+    return { out: await f.classify(classifyArgs(ids, { promptVersion })), prompt };
+  };
+  const a = await run('kf-survey.v4.1');
+  assert.match(a.prompt, /prompt_version: kf-survey\.v4\.1/);
+  assert.equal(a.out.items[1].skill_mapping.expansion_candidate, undefined);
+  assert.equal(a.out.items[1].decision, 'keep');
+  assert.equal(a.out.items[2].skill_mapping.expansion_candidate, true);
+  assert.equal(a.out.promptByRef['keyword:2'], 'kf-survey.v4.1');
+  const b = await run('kf-survey.v4');
+  assert.match(b.prompt, /prompt_version: kf-survey\.v4\n/);
+  assert.equal(b.out.items[1].skill_mapping.expansion_candidate, true, 'v4 rollback keeps the old default');
+});
+
+test('V4.1 replay #22: comparator reports co-matched Skill Node agreement and splits Topic mapping from New Topic', () => {
+  const source = (ref) => ({ ref, phrase: 'redacted', topic: B22.current_topics[ref] ? { ref: B22.current_topics[ref], name: 'redacted' } : null });
+  const cand = recoverSurveyItems(B22_TEXT).map((raw) => normalizeSurveyItem(raw, source(String(raw.ref))));
+  const catalog = new Set(B22.catalog_node_ids);
+  for (const it of cand) assert.equal(validateSurveyItem(it, { catalogNodeIds: catalog }), null, it.ref);
+  const cmp = compareSurveyResults(B22.baseline_items, cand, B22.expected_ids, 0, { currentTopicByRef: B22.current_topics, catalogNodeIds: B22.catalog_node_ids });
+  const m = cmp.metrics;
+  // Unchanged metrics equal the Owner's report.
+  for (const k of ['coverage', 'classification_agreement', 'skill_node_agreement', 'matched_baseline', 'topic_agreement', 'candidate_nodes_not_in_catalog']) assert.equal(m[k], B22.report_metrics[k], k);
+  assert.equal(m.co_matched, 32);
+  assert.equal(m.skill_node_agreement_co_matched, 1);
+  assert.deepEqual(cmp.differences.topic_mapping.map((d) => d.ref), ['keyword:519']);
+  assert.deepEqual(cmp.differences.topic_mapping[0], { ref: 'keyword:519', current_topic: null, baseline: 'topic:51', candidate: null, candidate_reason: null });
+  assert.deepEqual(cmp.differences.new_topic.map((d) => d.ref).sort(), ['keyword:142', 'keyword:152', 'keyword:154', 'keyword:155', 'keyword:224', 'keyword:296']);
+  assert.equal(cmp.differences.topic.length, 7, 'combined list kept for older readers');
+  assert.equal(m.topic_mapping_agreement, 0.98);
+  assert.equal(m.new_topic_agreement, 0.88);
+  assert.equal(cmp.differences.classification.length, 11);
+  assert.ok(cmp.differences.classification.every((d) => d.baseline === 'matched' && d.candidate === 'other'));
+});
+
+test('V4.1 benchmark report carries compact candidate records (no prose) for offline acceptance checks', async () => {
+  const answer = ndjson([
+    { ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient', reason: 'prose' },
+    { ref: 'keyword:2', relevance: 'core', classification: 'matched', skill_node_id: 'n2', industry_zone: 'core', evidence_status: 'sufficient' },
+    { ref: 'keyword:3', relevance: 'core', classification: 'other', evidence_status: 'sufficient', new_topic: 'T', reason: 'gap', opportunity: { evidence_note: 'x' } },
+    { ref: 'keyword:4', relevance: 'core', classification: 'unclassified', evidence_status: 'insufficient', topic_ref: 'topic:5', reason: 'fit' },
+  ]);
+  const { f } = benchFixture({ answer });
+  const report = await f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.deepEqual(report.candidate_records.find((r) => r.ref === 'keyword:3'), { ref: 'keyword:3', decision: 'keep', relevance: 'core', classification: 'other', skill_node_id: null, topic_ref: null, new_topic: 'T', expansion_candidate: false });
+  assert.equal(report.comparison.metrics.co_matched, 2);
+  assert.equal(report.comparison.metrics.skill_node_agreement_co_matched, 1);
+  assert.ok(Array.isArray(report.candidate_records));
+  assert.equal(report.candidate_records.length, report.comparison.metrics.covered);
+  for (const r of report.candidate_records) {
+    assert.deepEqual(Object.keys(r).sort(), ['classification', 'decision', 'expansion_candidate', 'new_topic', 'ref', 'relevance', 'skill_node_id', 'topic_ref']);
+  }
+});
+
+test('V4.1 resume replay: a saved v4.1 answer keeps Other without default expansion; an unnamed/older answer keeps the old default', async () => {
+  const replay = async (requestText) => {
+    const store = memStore();
+    store.save('site-2', { lastBatch: 5, lastConversationId: 'saved-1' });
+    let asked = 0;
+    const f = new Foundation({
+      call: async () => ({}), store: () => store, workspaceDir: () => tmp('kf-v41r-'),
+      getConversation: () => ({ id: 'saved-1', messages: [
+        { role: 'user', text: requestText },
+        { role: 'assistant', text: ndjson([{ ref: 'keyword:1', relevance: 'core', classification: 'other', evidence_status: 'sufficient' }]) },
+      ] }),
+      runTask: async () => { asked += 1; return { conversationId: 'x', text: '' }; },
+    });
+    const out = await f.classify(classifyArgs(['keyword:1'], { batchNo: 5 }));
+    assert.equal(asked, 0, 'recovered from the saved answer, no Provider call');
+    return out.items[0].skill_mapping.expansion_candidate;
+  };
+  assert.equal(await replay('Native Manager Agent task: foundation.survey.\nsurvey_pipeline: kfopt2 · prompt_version: kf-survey.v4.1\n'), undefined);
+  assert.equal(await replay('survey_pipeline: kfopt2 · prompt_version: kf-survey.v4\n'), true);
+  assert.equal(await replay('older request without a version line'), true);
 });

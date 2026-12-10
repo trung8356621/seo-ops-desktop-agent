@@ -689,9 +689,9 @@ export function SurveyBenchmark({ siteId, lastBatch }) {
       {report && (
         <div data-fnd="benchmark-report">
           <div>Prompt: {report.candidate_prompt} · lô #{report.batch_no} · {report.failure ? `lỗi: ${report.failure.message}` : 'hoàn tất'}</div>
-          <div>Coverage {m ? `${m.covered}/${m.expected}` : '—'} · trùng {m ? m.duplicates : '—'} · Classification {pct(m && m.classification_agreement)} · Skill Node {pct(m && m.skill_node_agreement)}</div>
+          <div>Coverage {m ? `${m.covered}/${m.expected}` : '—'} · trùng {m ? m.duplicates : '—'} · Classification {pct(m && m.classification_agreement)} · Skill Node {pct(m && m.skill_node_agreement)} (trên Matched của baseline) · {pct(m && m.skill_node_agreement_co_matched)} (cặp cùng Matched{m && m.co_matched != null ? `, ${m.co_matched}` : ''})</div>
           <div>Thời gian {sec(report.timing.total_ms)} · request {report.timing.requests} (retry {report.timing.retries}) · median {sec(report.timing.median_request_ms)} · tool {report.timing.tool_calls} · context tokens {report.timing.context_tokens ?? '—'}</div>
-          <div>Khác biệt: Quarantine {report.comparison.differences.quarantine.length} · Topic (hiệu lực) {report.comparison.differences.topic.length} · Classification {report.comparison.differences.classification.length} · Skill Node ngoài catalog {m && m.candidate_nodes_not_in_catalog != null ? m.candidate_nodes_not_in_catalog : '—'}</div>
+          <div>Khác biệt: Quarantine {report.comparison.differences.quarantine.length} · Topic mapping (hiệu lực) {(report.comparison.differences.topic_mapping || report.comparison.differences.topic).length} · New Topic {(report.comparison.differences.new_topic || []).length} · Classification {report.comparison.differences.classification.length} · Skill Node ngoài catalog {m && m.candidate_nodes_not_in_catalog != null ? m.candidate_nodes_not_in_catalog : '—'}</div>
           {report.comparison.warnings.length > 0 && <div className="banner warn small">Cảnh báo: {report.comparison.warnings.join(', ')}</div>}
           <div className="muted small">Báo cáo đầy đủ: {report.report_path}</div>
         </div>
