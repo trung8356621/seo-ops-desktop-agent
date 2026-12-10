@@ -124,13 +124,19 @@ function recoverSurveyItems(text) {
   if (!bodies.length) bodies.push(raw);
   const recovered = [];
   for (const body of bodies) {
+    // One body is scanned by two strategies (NDJSON lines, legacy items array). A line-per-item array is
+    // seen by both: key by the object's start offset so one physical record is collected exactly once.
+    const seenOffsets = new Set();
     // Preferred transport: one complete JSON object per line. A malformed line cannot poison siblings.
-    for (const line of body.split(/\r?\n/)) {
+    let lineStart = 0;
+    for (const line of body.split('\n')) {
+      const offset = lineStart + (line.length - line.trimStart().length);
+      lineStart += line.length + 1;
       const trimmed = line.trim().replace(/,$/, '');
       if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue;
       try {
         const item = JSON.parse(trimmed);
-        if (item && item.ref) recovered.push(item);
+        if (item && item.ref) { recovered.push(item); seenOffsets.add(offset); }
       } catch { /* malformed NDJSON line is independently ignored */ }
     }
     const marker = body.search(/"items"\s*:\s*\[/);
@@ -150,6 +156,7 @@ function recoverSurveyItems(text) {
       if (ch !== '}' || depth <= 0) continue;
       depth -= 1;
       if (depth !== 0 || objectStart < 0) continue;
+      if (seenOffsets.has(objectStart)) { objectStart = -1; continue; }
       try {
         const item = JSON.parse(body.slice(objectStart, i + 1));
         if (item && typeof item === 'object' && !Array.isArray(item)) recovered.push(item);
@@ -207,10 +214,14 @@ function normalizeSurveyItem(raw, source = null) {
     ...(mappingRaw.expansion_candidate || classification === 'other' ? { expansion_candidate: true } : {}),
     evidence,
   };
+  // Restating the Keyword's current Topic is not a Topic move (backend propose() drops it the same way:
+  // "already there: not a change"), so it must not demand a move reason.
+  const currentTopic = source && source.topic ? String(source.topic.ref || source.topic) : null;
+  const topicRef = item.topic_ref ? String(item.topic_ref) : null;
   return {
     ref,
     decision: item.decision == null || item.decision === '' ? 'keep' : String(item.decision),
-    topic_ref: item.topic_ref || null,
+    topic_ref: topicRef && topicRef !== currentTopic ? topicRef : null,
     directions: [],
     relevance: item.relevance || null,
     skill_mapping: skillMapping,
@@ -1451,31 +1462,37 @@ class Foundation {
     let lastConversationId = null;
     let lastValidation = null;
     const acceptOutput = (text, targetIds) => {
-      let rawItems = [];
+      // NDJSON is many documents: never JSON.parse the whole payload first. Recover record by record
+      // (NDJSON, fenced NDJSON, legacy line-per-item array); whole-document parsing is only a legacy
+      // fallback (e.g. a pretty-printed single object) when no record could be recovered.
+      let rawItems = recoverSurveyItems(text);
       let parseError = null;
-      try {
-        const parsed = parseOrientationResult(text);
-        rawItems = Array.isArray(parsed.items) ? parsed.items : [];
-      } catch (err) {
-        parseError = err;
-        rawItems = recoverSurveyItems(text);
+      if (!rawItems.length) {
+        try {
+          const parsed = parseOrientationResult(text);
+          rawItems = Array.isArray(parsed.items) ? parsed.items : (parsed && parsed.ref ? [parsed] : []);
+        } catch (err) {
+          parseError = err;
+        }
       }
       const pending = new Set(targetIds.map(String));
-      const counts = new Map();
+      const byRef = new Map();
       for (const raw of rawItems) {
         const ref = raw && String(raw.ref || '');
-        if (pending.has(ref)) counts.set(ref, (counts.get(ref) || 0) + 1);
+        if (!pending.has(ref)) continue;
+        if (!byRef.has(ref)) byRef.set(ref, []);
+        byRef.get(ref).push(raw);
       }
       const invalid = [];
-      for (const raw of rawItems) {
-        const ref = raw && String(raw.ref || '');
-        if (!pending.has(ref) || counts.get(ref) !== 1) continue;
-        const normalized = normalizeSurveyItem(raw, mappedByRef.get(ref));
+      for (const [ref, variants] of byRef) {
+        // A repeated identical record counts once; conflicting duplicates are never arbitrated.
+        if (new Set(variants.map((v) => JSON.stringify(v))).size !== 1) { invalid.push({ ref, reason: 'conflicting_duplicate' }); continue; }
+        const normalized = normalizeSurveyItem(variants[0], mappedByRef.get(ref));
         const reason = validateSurveyItem(normalized);
         if (reason) { invalid.push({ ref, reason }); continue; }
         accepted.set(ref, normalized);
       }
-      return { parseError, invalid };
+      return { parseError: byRef.size ? null : parseError, invalid };
     };
     const persistAccepted = () => {
       if (onPartial && accepted.size && accepted.size < ids.length) {
@@ -1492,10 +1509,12 @@ class Foundation {
       if (this.listConversations) {
         const listed = this.listConversations({ siteId, dataLanguage, provider }) || [];
         const rows = Array.isArray(listed) ? listed : (listed.items || []);
-        for (const row of rows.slice(0, 10)) {
-          if (!row || !row.id || candidates.includes(row.id)) continue;
-          const title = String(row.title || '');
-          if ((row.task && row.task.kind === 'foundation.survey') || title.includes(`lô ${batchNo}`)) candidates.push(row.id);
+        // Filter before bounding: unrelated newer conversations must not push this batch's saved
+        // responses (initial, correction, recovery sub-batches) out of the replay window.
+        const sameBatch = new RegExp(`lô ${Number(batchNo)}(?!\\d)`);
+        const matching = rows.filter((row) => row && row.id && sameBatch.test(String(row.title || '')));
+        for (const row of matching.slice(0, 10)) {
+          if (!candidates.includes(row.id)) candidates.push(row.id);
         }
       }
       for (const conversationId of candidates) {
@@ -1610,10 +1629,15 @@ class Foundation {
       else if (phase === 'correction') phase = 'subbatch';
       if (phase === 'subbatch' && !subbatches.length && requestNo > 1) break;
     }
-    const parseDetail = lastValidation && lastValidation.parseError
-      ? ` JSON lỗi: ${lastValidation.parseError.message || lastValidation.parseError}`
+    const invalidCounts = {};
+    for (const x of (lastValidation && lastValidation.invalid) || []) invalidCounts[x.reason] = (invalidCounts[x.reason] || 0) + 1;
+    const invalidDetail = Object.keys(invalidCounts).length
+      ? ` Record bị loại: ${Object.entries(invalidCounts).map(([r, n]) => `${r}×${n}`).join(', ')}.`
       : '';
-    throw tagged('unsupported', `Lô #${batchNo}: giữ an toàn ${lastValidation ? lastValidation.recovered : 0}/${ids.length}; còn ${lastValidation ? lastValidation.missing.length : ids.length} Keyword thiếu/không hợp lệ.${parseDetail}`, {
+    const parseDetail = lastValidation && lastValidation.parseError
+      ? ` Không đọc được record nào: ${lastValidation.parseError.message || lastValidation.parseError}`
+      : '';
+    throw tagged('unsupported', `Lô #${batchNo}: giữ an toàn ${lastValidation ? lastValidation.recovered : 0}/${ids.length}; còn ${lastValidation ? lastValidation.missing.length : ids.length} Keyword thiếu/không hợp lệ.${invalidDetail}${parseDetail}`, {
       conversationId: lastConversationId, retryableValidation: false,
       missingIds: lastValidation ? lastValidation.missing : ids,
     });

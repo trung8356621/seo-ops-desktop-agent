@@ -148,8 +148,8 @@ function SkillMetricsStrip({ metrics, surveyPartial = false }) {
 }
 
 function ClassificationBuckets({ metrics }) {
-  if (!metrics) return null;
-  const currentRun = !!metrics.run_ref;
+  // Always rendered (also when metrics failed to load): the four buckets show 0 instead of disappearing.
+  const currentRun = !!(metrics && metrics.run_ref);
   const cl = currentRun ? (metrics.classification || {}) : {};
   const pct = (value) => (cl.denominator > 0 ? `${Math.round((value / cl.denominator) * 1000) / 10}%` : '—');
   return (
@@ -157,9 +157,9 @@ function ClassificationBuckets({ metrics }) {
       <b>Keyword Classification · run hiện tại{currentRun ? '' : ' · Unavailable'}</b>
       <div className="row wrap gap">
         <Stat label="Matched" value={cl.counts?.matched ?? 0} hint={pct(cl.counts?.matched || 0)} />
-        <Stat label="Other" value={cl.counts?.other ?? 0} hint={`${pct(cl.counts?.other || 0)} · ≠ Quarantine / ≠ Radar`} />
-        <Stat label="Outside" value={cl.counts?.outside ?? 0} hint={pct(cl.counts?.outside || 0)} />
-        <Stat label="Unclassified" value={cl.counts?.unclassified ?? 0} hint={`${pct(cl.counts?.unclassified || 0)} · ≠ chưa evaluate`} />
+        <Stat label="Other / Khác" value={cl.counts?.other ?? 0} hint={`${pct(cl.counts?.other || 0)} · ≠ Quarantine / ≠ Radar`} />
+        <Stat label="Outside / Ngoài ngành" value={cl.counts?.outside ?? 0} hint={pct(cl.counts?.outside || 0)} />
+        <Stat label="Unclassified / Chưa xác định" value={cl.counts?.unclassified ?? 0} hint={`${pct(cl.counts?.unclassified || 0)} · ≠ chưa evaluate`} />
         <Stat label="Denominator" value={cl.denominator ?? 0} hint="evaluated + skill_mapping" />
       </div>
     </div>

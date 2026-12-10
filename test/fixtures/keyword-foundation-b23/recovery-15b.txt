@@ -1,0 +1,17 @@
+I'll read the batch keywords and skill catalog first.```manager-task
+{"ref":"keyword:1341","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-b","evidence_status":"sufficient","topic_ref":"topic:79","confidence":0.82}
+{"ref":"keyword:1342","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-a","evidence_status":"sufficient","topic_ref":"topic:79","confidence":0.85}
+{"ref":"keyword:1343","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:79","confidence":0.78}
+{"ref":"keyword:1348","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:56","confidence":0.85}
+{"ref":"keyword:1349","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:56","confidence":0.8}
+{"ref":"keyword:1351","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-h","evidence_status":"sufficient","topic_ref":"topic:56","confidence":0.78}
+{"ref":"keyword:1352","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:57","confidence":0.72}
+{"ref":"keyword:1361","decision":"keep","relevance":"support_traffic","classification":"other","industry_zone":"other","skill_node_id":null,"evidence_status":"insufficient","topic_ref":"topic:96","confidence":0.55}
+{"ref":"keyword:1365","decision":"keep","relevance":"support_expertise","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:104","confidence":0.85}
+{"ref":"keyword:1367","decision":"keep","relevance":"support_expertise","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:100","confidence":0.85}
+{"ref":"keyword:1370","decision":"keep","relevance":"support_expertise","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:108","confidence":0.68}
+{"ref":"keyword:1373","decision":"keep","relevance":"support_expertise","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:99","confidence":0.82}
+{"ref":"keyword:1374","decision":"keep","relevance":"support_expertise","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:102","confidence":0.8}
+{"ref":"keyword:1376","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-b","evidence_status":"sufficient","topic_ref":"topic:79","confidence":0.78}
+{"ref":"keyword:1377","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-b","evidence_status":"sufficient","topic_ref":"topic:79","confidence":0.78}
+```

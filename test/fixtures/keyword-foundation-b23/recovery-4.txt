@@ -1,0 +1,6 @@
+I'll start by reading the batch keywords and the fixed context files.```manager-task
+{"ref":"keyword:1378","decision":"keep","relevance":"support_expertise","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"sufficient","topic_ref":"topic:96","confidence":0.72,"note":"redacted"}
+{"ref":"keyword:1379","decision":"keep","relevance":"support_expertise","classification":"matched","industry_zone":"core","skill_node_id":"node-a","evidence_status":"sufficient","topic_ref":"topic:89","confidence":0.7,"note":"redacted"}
+{"ref":"keyword:1380","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-c","evidence_status":"insufficient","topic_ref":null,"confidence":0.75,"note":"redacted"}
+{"ref":"keyword:1381","decision":"keep","relevance":"support_expertise","classification":"other","industry_zone":"other","skill_node_id":null,"evidence_status":"insufficient","topic_ref":null,"expansion_candidate":true,"confidence":0.62,"note":"redacted"}
+```

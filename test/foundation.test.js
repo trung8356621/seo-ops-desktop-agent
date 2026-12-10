@@ -834,6 +834,92 @@ test('KF recovery V2: restart seeds durable partial records and never requests t
   assert.deepEqual(result.items.map((x) => x.ref), expected);
 });
 
+// ---- B-KF-08: replay of the real batch #23 Owner E2E outputs (sanitized) -------------------------------
+const B23_DIR = path.join(__dirname, 'fixtures', 'keyword-foundation-b23');
+const B23 = JSON.parse(fs.readFileSync(path.join(B23_DIR, 'batch.json'), 'utf8'));
+const B23_OUTPUTS = ['initial-50', 'correction-34', 'recovery-15a', 'recovery-15b', 'recovery-4']
+  .map((name) => ({ name, text: fs.readFileSync(path.join(B23_DIR, `${name}.txt`), 'utf8') }));
+const b23Source = (ref) => ({ ref, phrase: 'redacted', topic: B23.current_topics[ref] ? { ref: B23.current_topics[ref], name: 'redacted' } : null });
+
+test('B-KF-08: real batch #23 NDJSON replays line by line; the whole payload is never parsed as one JSON', () => {
+  for (const { name, text } of B23_OUTPUTS.filter((o) => o.name.startsWith('recovery'))) {
+    assert.throws(() => JSON.parse(text.slice(text.indexOf('\n') + 1).replace(/```\s*$/, '')), /non-whitespace|Unexpected/, `${name} is multi-document NDJSON`);
+    const items = recoverSurveyItems(text);
+    assert.equal(items.length, new Set(items.map((x) => x.ref)).size, `${name}: no double collection`);
+    assert.ok(items.length === 15 || items.length === 4, name);
+  }
+  // Correction answered a line-per-item legacy array: NDJSON pass and array scan must not both count it.
+  const correction = recoverSurveyItems(B23_OUTPUTS[1].text);
+  assert.equal(correction.length, new Set(correction.map((x) => x.ref)).size, 'correction records collected once');
+  assert.ok(correction.length >= 10);
+  // Malformed lines ("ref":"keyword":1336) are ignored without losing siblings.
+  assert.ok(correction.every((x) => /^keyword:\d+$/.test(String(x.ref))));
+});
+
+test('B-KF-08: restating the current Topic is not a Topic move; a real move still requires a reason', () => {
+  const ref = 'keyword:1378';
+  const raw = recoverSurveyItems(B23_OUTPUTS[4].text).find((x) => x.ref === ref);
+  assert.equal(raw.topic_ref, B23.current_topics[ref]);
+  const same = normalizeSurveyItem(raw, b23Source(ref));
+  assert.equal(same.topic_ref, null, 'unchanged Topic is dropped exactly like backend propose()');
+  assert.equal(validateSurveyItem(same), null);
+  const moved = normalizeSurveyItem({ ...raw, topic_ref: 'topic:999999' }, b23Source(ref));
+  assert.equal(moved.topic_ref, 'topic:999999');
+  assert.equal(validateSurveyItem(moved), 'actionable_reason_missing');
+  assert.equal(validateSurveyItem(normalizeSurveyItem({ ...raw, topic_ref: 'topic:999999', reason: 'move' }, b23Source(ref))), null);
+});
+
+test('B-KF-08: conflicting duplicates are rejected, identical repeats count once', async () => {
+  const rec = (ref, extra = {}) => JSON.stringify({ ref, decision: 'keep', relevance: 'core', classification: 'unclassified', industry_zone: 'unclassified', skill_node_id: null, evidence_status: 'insufficient', topic_ref: null, ...extra });
+  const text = `\`\`\`manager-task\n${rec('keyword:1')}\n${rec('keyword:1')}\n${rec('keyword:2')}\n${rec('keyword:2', { relevance: 'junk' })}\n\`\`\``;
+  const f = new Foundation({ call: async () => ({}), store: () => memStore(), runTask: async () => ({ conversationId: 'x', text }) });
+  await assert.rejects(f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'mock', batchNo: 1,
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    expectedIds: ['keyword:1', 'keyword:2'], items: [{ ref: 'keyword:1' }, { ref: 'keyword:2' }],
+  }), (err) => err.missingIds.length === 1 && err.missingIds[0] === 'keyword:2' && /conflicting_duplicate/.test(err.message));
+});
+
+test('B-KF-08: resume recovers batch #23 to 50/50 from saved outputs with zero Provider calls', async () => {
+  const store = memStore();
+  store.save('site-2', { lastBatch: 23, lastConversationId: 'b23-recovery-4' });
+  const convs = B23_OUTPUTS.map((o, i) => ({ id: `b23-${o.name}`, title: `Keyword Foundation · lô 23 · ${o.name}`, text: o.text, order: i }));
+  let providerCalls = 0;
+  const persisted = [];
+  const persistedIds = new Set(B23.persisted_partial_refs);
+  const seedItems = B23.persisted_partial_refs.map((ref) => normalizeSurveyItem(
+    recoverSurveyItems(B23_OUTPUTS.map((o) => o.text).join('\n')).find((x) => x.ref === ref), b23Source(ref),
+  ));
+  assert.ok(seedItems.every((x) => !validateSurveyItem(x)), 'durable 18 stay valid on re-validation');
+  const f = new Foundation({
+    call: async () => ({}), store: () => store,
+    runTask: async () => { providerCalls += 1; throw new Error('Provider must not run'); },
+    getConversation: ({ conversationId }) => {
+      const c = convs.find((x) => x.id === conversationId);
+      return c ? { id: c.id, messages: [{ role: 'user', text: 'prompt' }, { role: 'assistant', text: c.text }] } : null;
+    },
+    // newest first, with unrelated newer conversations in front (must not push batch #23 out of the window)
+    listConversations: () => [
+      ...Array.from({ length: 12 }, (_, i) => ({ id: `other-${i}`, title: `Keyword Foundation · lô 230 · ${i}` })),
+      ...[...convs].reverse(),
+    ],
+  });
+  const missing = B23.expected_ids.filter((ref) => !persistedIds.has(ref));
+  assert.equal(missing.length, 32);
+  const result = await f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 23,
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    expectedIds: B23.expected_ids, items: missing.map(b23Source), seedItems,
+    onPartial: ({ items }) => persisted.push(items.length),
+  });
+  assert.equal(providerCalls, 0);
+  assert.equal(result.recovered, true);
+  assert.deepEqual(result.items.map((x) => x.ref), B23.expected_ids);
+  assert.equal(new Set(result.items.map((x) => x.ref)).size, 50);
+  assert.ok(result.items.every((x) => !validateSurveyItem(x)));
+  assert.ok(persisted.every((n, i) => i === 0 || n >= persisted[i - 1]), 'partial count only grows');
+});
+
 test('WP6: generated directions are duplicate-checked; trend sources without url+date are dropped', async () => {
   assert.ok(similarity('Balo mua sỉ doanh nghiệp', 'Mua sỉ balo cho doanh nghiệp') >= 0.5);
   assert.ok(similarity('Balo du lịch', 'Túi xách công sở') < 0.2);
@@ -1066,9 +1152,12 @@ test('KF Skill Map UI: run status and zero-count classification buckets render b
   assert.match(source, /SEO Skill Map: Unavailable/);
   assert.match(source, /Partial Coverage/);
   assert.match(source, /Coverage chính thức/);
-  for (const label of ['Matched', 'Other', 'Outside', 'Unclassified']) {
+  for (const label of ['Matched', 'Other / Khác', 'Outside / Ngoài ngành', 'Unclassified / Chưa xác định']) {
     assert.match(source, new RegExp(`label="${label}"`));
   }
+  // Buckets never disappear when metrics failed to load (B-KF-08 UI): no early null return.
+  const buckets = source.slice(source.indexOf('function ClassificationBuckets'), source.indexOf('function WebsiteOverview'));
+  assert.doesNotMatch(buckets, /if \(!metrics\) return null/);
   assert.match(source, /skillMetrics && skillMetrics\.run_ref && skillMetrics\.node_coverage/);
   assert.ok(source.indexOf('<ClassificationBuckets metrics={skillMetrics}') > source.indexOf('data-fnd="overview-radar"'));
 });
