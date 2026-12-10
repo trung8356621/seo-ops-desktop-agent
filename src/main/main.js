@@ -258,6 +258,7 @@ app.whenReady().then(() => {
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
   manager.setProviderPrefs((providerId) => service.providerPrefs(providerId));
+  manager.workspaceDirForTask = (siteId, dataLanguage, provider) => service.workspaceDir(siteId, dataLanguage, provider);
   manager.setConversationReader(({ conversationId, siteId = 0, dataLanguage = 'all', provider, findById = false }) => {
     if (!service || !service.seo || !conversationId) return null;
     if (findById && typeof service.conversations.findById === 'function') {

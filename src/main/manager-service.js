@@ -44,8 +44,22 @@ class ManagerService {
         getConversation: (req) => (typeof this.conversationReader === 'function' ? this.conversationReader(req) : null),
         listConversations: (req) => (typeof this.conversationLister === 'function' ? this.conversationLister(req) : []),
         providerPrefs: (providerId) => (typeof this.providerPrefs === 'function' ? this.providerPrefs(providerId) : null),
+        dataDir: () => {
+          const profile = this.profileId();
+          return profile ? path.join(this.rootDir, this.adapter.id, profile, 'foundation-data') : null;
+        },
+        workspaceDir: (siteId, dataLanguage, provider) => (
+          typeof this.workspaceDirForTask === 'function'
+            ? this.workspaceDirForTask(siteId, dataLanguage, provider)
+            : null
+        ),
+        providerCapabilities: (providerId) => (
+          typeof this.providerCapabilities === 'function' ? this.providerCapabilities(providerId) : null
+        ),
       })
       : null;
+    this.workspaceDirForTask = null;
+    this.providerCapabilities = null;
     this.providerPrefs = null;
     this.industry = this.planning && typeof adapter.createIndustry === 'function'
       ? adapter.createIndustry({

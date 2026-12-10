@@ -82,14 +82,18 @@ test('B-125: Keyword / Article / Topic suggestions come from the website (no loc
 function fakeBackend({ keywords = 120, withStrategy = true, orientationConfirmed = true } = {}) {
   const dirs = [{ id: 'dir_aaaaaa', name: 'Mua sỉ', goal: 'g', objective: 'Conversion', content_ideas: ['a', 'b', 'c', 'd', 'e'], status: 'active' }];
   const state = {
-    ledger: new Map(), started: 0,
+    ledger: new Map(), started: 0, batchSeq: 0,
     strategy: withStrategy ? { version: 1, status: 'active', body: { business_profile: 'x', focus: '', content_scope: '', restrictions: '', core_topics: [], directions: dirs } } : null,
     saved: [], proposals: [], orientationDraft: null, orientationConfirmed,
   };
   const all = Array.from({ length: keywords }, (_, i) => ({ ref: `keyword:${i + 1}`, phrase: `balo ${i + 1}`, topic: null }));
   const cov = () => {
     const done = [...state.ledger.values()].filter((v) => v === 'evaluated' || v === 'proposed').length;
-    return { inventory_total: keywords, evaluated: done, pending: keywords - done, percent: Math.round((done * 1000) / keywords) / 10 };
+    const retrieved = [...state.ledger.values()].filter((v) => v === 'retrieved').length;
+    return {
+      inventory_total: keywords, evaluated: done, pending: keywords - done, retrieved: done + retrieved,
+      percent: Math.round((done * 1000) / keywords) / 10,
+    };
   };
   const strategyInit = () => ({
     state: state.orientationConfirmed ? 'confirmed' : (state.orientationDraft ? 'awaiting_confirm' : 'not_started'),
@@ -122,20 +126,47 @@ function fakeBackend({ keywords = 120, withStrategy = true, orientationConfirmed
       case 'start':
         if (!state.orientationConfirmed) throw Object.assign(new Error('STRATEGY_ORIENTATION_REQUIRED'), { kind: 'rejected', status: 423 });
         state.started++;
-        return { run_ref: 'fnd_run000001', strategy_init: strategyInit() };
+        return { run_ref: 'fnd_run000001', strategy_init: strategyInit(), coverage: cov() };
       case 'overview': return { inventory_total: keywords, topics: [{ ref: 'topic:1', name: 'Balo' }], site_context: { company: 'Shop balo', website_type: 'ecommerce', short_description: 'Bán balo' }, methodology_version: 'foundation.v06.twostage' };
+      case 'site-context': return { company: 'Shop balo', website_type: 'ecommerce', short_description: 'Bán balo', seo_targets: { total: 0, items: [] } };
       case 'synthesize': return { summary: 'Tổng hợp khảo sát', foundation_summary: 'Bằng chứng từ khóa', growth_opportunities: [{ topic: 'Balo', ideas: [{ idea: 'Hướng dẫn chọn balo' }] }], topic_proposal_groups: [] };
       case 'strategy': return { active: state.strategy && state.strategy.status === 'active' ? state.strategy : null, draft: state.strategy && state.strategy.status === 'draft' ? state.strategy : null, history: [] };
       case 'strategy-save': state.saved.push(data); state.strategy = { version: (state.strategy && state.strategy.version || 0) + 1, status: 'draft', body: { ...data.body, directions: (data.body.directions || []).map((d, i) => ({ id: `dir_new00${i}`, ...d })) } }; return { draft: state.strategy };
       case 'orientation-save': state.orientationDraft = { directions: data.directions || [] }; state.orientationConfirmed = false; return { strategy_init: strategyInit() };
       case 'orientation-confirm': state.orientationConfirmed = true; state.strategy = { version: 1, status: 'active', body: { business_profile: 'x', directions: (data.directions || dirs).map((d, i) => ({ id: `dir_${i}`, ...d, status: 'active' })) } }; return { strategy_init: strategyInit(), strategy: { active: state.strategy } };
+      case 'inventory-export': {
+        const after = data.after_id != null ? Number(data.after_id) : 0;
+        const limit = Math.max(1, Math.min(500, Number(data.limit) || 500));
+        const page = all.filter((k) => Number(k.ref.split(':')[1]) > after).slice(0, limit);
+        const last = page.length ? Number(page[page.length - 1].ref.split(':')[1]) : after;
+        return {
+          items: page, count: page.length, inventory_total: keywords, after_id: after || null,
+          next_after_id: page.length < limit ? null : last, done: page.length < limit, export_chunk: limit,
+        };
+      }
+      case 'retrieve': {
+        for (const raw of data.keyword_ids || data.refs || []) {
+          const ref = String(raw).startsWith('keyword:') ? String(raw) : `keyword:${raw}`;
+          if (!state.ledger.has(ref) || state.ledger.get(ref) === 'retrieved') state.ledger.set(ref, 'retrieved');
+        }
+        return { retrieved: (data.keyword_ids || data.refs || []).length, coverage: cov() };
+      }
       case 'batch': {
         const items = all.filter((k) => !state.ledger.has(k.ref) || state.ledger.get(k.ref) === 'retrieved').slice(0, data.size);
+        state.batchSeq += items.length ? 1 : 0;
         for (const k of items) state.ledger.set(k.ref, 'retrieved');
-        return { items, batch_no: items.length ? 1 : null, coverage: cov(), done: items.length === 0 && cov().pending === 0 };
+        return { items, batch_no: items.length ? state.batchSeq : null, coverage: cov(), done: items.length === 0 && cov().pending === 0 };
       }
       case 'propose': {
-        for (const it of data.items) { assert.ok(state.ledger.has(it.ref)); state.ledger.set(it.ref, it.decision === 'quarantine' ? 'proposed' : 'evaluated'); state.proposals.push(it); }
+        const auto = !!(data.meta && data.meta.auto_retrieve);
+        for (const it of data.items) {
+          if (!state.ledger.has(it.ref)) {
+            if (!auto) throw new Error(`not_retrieved ${it.ref}`);
+            state.ledger.set(it.ref, 'retrieved');
+          }
+          state.ledger.set(it.ref, it.decision === 'quarantine' ? 'proposed' : 'evaluated');
+          state.proposals.push(it);
+        }
         return { counts: {}, coverage: cov() };
       }
       default: throw new Error(`unexpected ${action}`);
@@ -148,12 +179,33 @@ function fakeBackend({ keywords = 120, withStrategy = true, orientationConfirmed
 function fakeTasks({ failFirst = 0 } = {}) {
   const calls = [];
   let fails = failFirst;
+  const keywordsFromReq = (req) => {
+    if (Array.isArray(req.workspaceFiles)) {
+      for (const f of req.workspaceFiles) {
+        try {
+          const parsed = JSON.parse(f.content);
+          if (Array.isArray(parsed.keywords) && parsed.keywords.length) return parsed.keywords;
+          if (Array.isArray(parsed.expected_keyword_ids) && parsed.expected_keyword_ids.length) {
+            return parsed.expected_keyword_ids.map((ref) => ({ ref }));
+          }
+        } catch { /* continue */ }
+      }
+    }
+    const jsonLine = String(req.prompt || '').split('\n').find((l) => l.startsWith('{'));
+    if (jsonLine) {
+      const payload = JSON.parse(jsonLine);
+      if (Array.isArray(payload.keywords)) return payload.keywords;
+    }
+    const m = String(req.prompt || '').match(/expected_keyword_ids:\s*(\[[\s\S]*?\])/);
+    if (m) return JSON.parse(m[1]).map((ref) => ({ ref }));
+    throw new Error('fakeTasks: cannot resolve keywords from prompt/workspace');
+  };
   const runTask = async (req) => {
     calls.push(req);
     if (fails > 0) { fails--; throw Object.assign(new Error('provider hiccup'), { kind: 'provider_error' }); }
-    const payload = JSON.parse(req.prompt.split('\n').find((l) => l.startsWith('{')));
     if (req.kind === 'foundation.strategy') return { conversationId: 'c-s', text: '```manager-task\n{"business_profile":"Shop balo","directions":[{"name":"Mua sỉ","goal":"B2B"},{"name":"Du lịch","goal":"B2C"}]}\n```' };
-    const items = payload.keywords.map((k, i) => ({ ref: k.ref, decision: i % 10 === 0 ? 'quarantine' : 'keep', reason: 'r', directions: [] }));
+    const keywords = keywordsFromReq(req);
+    const items = keywords.map((k, i) => ({ ref: k.ref, decision: i % 10 === 0 ? 'quarantine' : 'keep', reason: 'r', directions: [] }));
     items.push({ ref: 'keyword:99999', decision: 'quarantine' });
     return { conversationId: `c-${calls.length}`, text: `\`\`\`manager-task\n${JSON.stringify({ items })}\n\`\`\`` };
   };
@@ -174,7 +226,12 @@ test('WP1: runner surveys every keyword per batch, drops invented refs, checkpoi
   assert.equal([...be.state.ledger.values()].filter((v) => v === 'retrieved').length, 0, 'every handed-out keyword evaluated');
   assert.equal(be.state.proposals.length, 120, 'invented refs never reach the backend');
   assert.equal(tasks.calls.filter((c) => c.kind === 'foundation.survey').length, 3, '50-keyword batches');
-  assert.ok(tasks.calls.every((c) => JSON.parse(c.prompt.split('\n').find((l) => l.startsWith('{'))).keywords.length <= 50));
+  assert.ok(tasks.calls.every((c) => {
+    const m = String(c.prompt || '').match(/keyword_count:\s*(\d+)/);
+    if (m) return Number(m[1]) <= 50;
+    const line = String(c.prompt || '').split('\n').find((l) => l.startsWith('{'));
+    return line ? JSON.parse(line).keywords.length <= 50 : true;
+  }));
   const cp = f.runnerState(5);
   assert.equal(cp.phase, 'review');
   assert.equal(cp.runRef, 'fnd_run000001');
@@ -574,7 +631,7 @@ test('KF Step2: retrieved-only batch (evaluated=0) never enters review phase; em
   const cp = f.runnerState(9);
   assert.equal(cp.status, 'error');
   assert.equal(cp.phase, 'error');
-  assert.match(cp.error || cp.message || '', /evaluated=0|không trả đánh giá|Survey/i);
+  assert.match(cp.error || cp.message || '', /evaluated=0|không trả đánh giá|bỏ sót|Survey|0\/50/i);
   assert.equal([...be.state.ledger.values()].filter((v) => v === 'retrieved').length, 50);
   assert.equal(be.state.proposals.length, 0);
   assert.notEqual(cp.phase, 'review');

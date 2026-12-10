@@ -12,7 +12,19 @@
  *     (the ledger on the server is authoritative; the checkpoint only says where the loop was).
  */
 
+const fs = require('node:fs');
+const path = require('node:path');
+const {
+  DEFAULT_EXPORT_CHUNK, SURVEY_PIPELINE, CLASSIFICATION_POLICY,
+  exportInventorySnapshot, buildRefLineIndex, linesForRefs, snapshotDir,
+} = require('./foundation-snapshot');
+const { FoundationResultStore } = require('./foundation-result-store');
+const {
+  INLINE_THRESHOLD_BYTES, writeSurveyContextPack, writeBatchKeywordsFile, surveyOptPrompt, FILES: CTX_FILES,
+} = require('./foundation-context');
+
 const BATCH_SIZE = 50;
+const ALLOWED_BATCH_SIZES = [50, 100, 200];
 const MAX_TASK_RETRIES = 1;
 /** Transient SEO-OPS transport failures (timeout/offline/502–504) — limited backoff, reads + idempotent posts only. */
 const MAX_HTTP_RETRIES = 3;
@@ -23,6 +35,7 @@ const SURVEY_INPUT_FILE = 'foundation-survey-input.json';
 /** Survey path observed ACP truncate near ~104KB content — keep under Industry soft limit. */
 const ACP_INLINE_PROMPT_SOFT_LIMIT = 120000;
 const ACP_SURVEY_INLINE_SOFT_LIMIT = 80000;
+const DEFAULT_INLINE_THRESHOLD = INLINE_THRESHOLD_BYTES;
 const ORIENT_PHASES = {
   preparing: 'Preparing',
   loading_context: 'Loading Context',
@@ -174,7 +187,10 @@ class Foundation {
    *           store: () => { load, save, ids }, emit?: (event) => void,
    *           getConversation?: Function, listConversations?: Function }} deps
    */
-  constructor({ call, runTask, store, emit = () => {}, getConversation = null, listConversations = null, providerPrefs = null }) {
+  constructor({
+    call, runTask, store, emit = () => {}, getConversation = null, listConversations = null,
+    providerPrefs = null, dataDir = null, workspaceDir = null, providerCapabilities = null,
+  }) {
     this.callWf = call;
     this.runTask = runTask;
     this.store = store;
@@ -182,9 +198,13 @@ class Foundation {
     this.getConversation = typeof getConversation === 'function' ? getConversation : null;
     this.listConversations = typeof listConversations === 'function' ? listConversations : null;
     this.providerPrefs = typeof providerPrefs === 'function' ? providerPrefs : null;
+    this.dataDir = typeof dataDir === 'function' ? dataDir : () => null;
+    this.workspaceDirFn = typeof workspaceDir === 'function' ? workspaceDir : null;
+    this.providerCapabilities = typeof providerCapabilities === 'function' ? providerCapabilities : null;
     this.loops = new Map(); // key → { stop: boolean, promise }
     this.statusCache = new Map(); // siteId → { at, value }
     this.orientBusy = new Set(); // siteId — duplicate Generate suppression
+    this._refIndexCache = new Map();
   }
 
   setEmitter(fn) { this.emit = typeof fn === 'function' ? fn : () => {}; }
@@ -192,12 +212,27 @@ class Foundation {
 
   call(action, method, data) { return this.callWf('foundation', action, method, data); }
 
+  results() { return new FoundationResultStore(this.store()); }
+
+  resolveBatchSize(requested) {
+    const n = Number(requested);
+    return ALLOWED_BATCH_SIZES.includes(n) ? n : BATCH_SIZE;
+  }
+
   providerKind(providerId, explicitKind = null) {
     if (explicitKind) return String(explicitKind);
     return 'acp';
   }
   isNativeProvider(kind) { return kind === 'acp'; }
   isApiProvider(kind) { return kind === 'api' || kind === 'seo-ops-api' || kind === 'cloud_api'; }
+
+  supportsRangeRead(provider, providerKind) {
+    if (this.providerCapabilities) {
+      const caps = this.providerCapabilities(provider) || {};
+      if (typeof caps.rangeRead === 'boolean') return caps.rangeRead;
+    }
+    return this.isNativeProvider(providerKind);
+  }
 
   orientKey(siteId) { return `orient-site-${siteId}`; }
   orientationCheckpoint(siteId) { return this.store().load(this.orientKey(siteId)); }
@@ -366,7 +401,7 @@ class Foundation {
   }
 
   /** Starts (or resumes) Keyword Audit (Step 2). Backend rejects if Step 1 orientations are not confirmed. */
-  async run({ siteId, dataLanguage, provider, providerKind = null, restart = false }) {
+  async run({ siteId, dataLanguage, provider, providerKind = null, restart = false, batchSize = BATCH_SIZE, acceptClassificationMix = false }) {
     const key = this.key(siteId);
     if (this.loops.has(key)) {
       return this.runnerState(siteId); // duplicate suppression — live loop already owns this site
@@ -387,6 +422,22 @@ class Foundation {
     );
     this.forget(siteId);
     const sameRun = !restart && prev.runRef === st.run_ref;
+    const reasoningBatchSize = this.resolveBatchSize(sameRun && prev.reasoningBatchSize ? prev.reasoningBatchSize : batchSize);
+    // Classification policy V2 (nullable skill_node + Other) — do not silently mix with prior methodology mid-run.
+    const evaluatedServer = st.coverage && Number(st.coverage.evaluated) > 0;
+    if (sameRun && evaluatedServer && prev.classification_policy && prev.classification_policy !== CLASSIFICATION_POLICY && !acceptClassificationMix) {
+      this.saveCheckpoint(siteId, {
+        status: 'paused',
+        phase: 'compat',
+        runRef: st.run_ref,
+        incompatible_classification: true,
+        classification_policy: prev.classification_policy,
+        target_classification_policy: CLASSIFICATION_POLICY,
+        message: `Run ${st.run_ref} dùng classification ${prev.classification_policy} — không tương thích skillmap.nullable.v2. Giữ baseline; Owner tạo run V2 (restart) hoặc acceptClassificationMix.`,
+        live: false,
+      });
+      return this.runnerState(siteId);
+    }
     // Model/thinking pin is fixed for the whole Keyword Foundation run (resume keeps the original pin).
     // New run snapshots Owner prefs once; empty prefs keep Provider default (do not interrupt live defaults).
     const prefs = this.providerPrefs ? (this.providerPrefs(provider) || {}) : {};
@@ -404,10 +455,15 @@ class Foundation {
       providerKind: kind,
       dataLanguage,
       kind: 'foundation.survey',
+      survey_pipeline: SURVEY_PIPELINE,
+      classification_policy: CLASSIFICATION_POLICY,
+      reasoningBatchSize,
+      exportChunk: DEFAULT_EXPORT_CHUNK,
+      inlineThreshold: DEFAULT_INLINE_THRESHOLD,
       startedAt: sameRun ? (prev.startedAt || new Date().toISOString()) : new Date().toISOString(),
       error: null,
       phase: 'starting',
-      message: sameRun ? 'Resume Keyword Audit — giữ ledger + context pin nếu còn hợp lệ…' : 'Preparing Keyword Audit…',
+      message: sameRun ? 'Resume Keyword Audit — giữ ledger + local results + context pin…' : 'Preparing Keyword Audit (kfopt2)…',
       activity: [...(prev.activity || []), {
         at: new Date().toISOString(), phase: 'starting',
         message: sameRun ? 'Resume — không reset ledger / không Generate lại Provider cho batch đã có output.' : 'Preparing Keyword Audit…',
@@ -415,14 +471,15 @@ class Foundation {
       auditStrategyVersion: st.strategy_init && st.strategy_init.confirmed_version,
       modelPin,
       // Restart clears pinned survey context; resume keeps snapshot for the same run_ref.
-      ...(restart ? { surveyContext: null, pinned_catalog_revision: null } : {}),
+      ...(restart ? { surveyContext: null, pinned_catalog_revision: null, snapshot: null, contextPackWritten: false } : {}),
       ...(sameRun && prev.surveyContext ? { surveyContext: prev.surveyContext } : {}),
+      ...(sameRun && prev.snapshot ? { snapshot: prev.snapshot } : {}),
       ...(sameRun && prev.batches != null ? { batches: prev.batches } : {}),
       ...(sameRun && prev.lastBatch != null ? { lastBatch: prev.lastBatch } : {}),
       ...(sameRun && prev.coverage ? { coverage: prev.coverage } : {}),
     });
     const ctl = { stop: false };
-    ctl.promise = this.loop(siteId, dataLanguage, provider, st.run_ref, ctl, kind)
+    ctl.promise = this.loop(siteId, dataLanguage, provider, st.run_ref, ctl, kind, reasoningBatchSize)
       .catch((err) => this.saveCheckpoint(siteId, {
         status: 'error', error: err.message, phase: 'error',
         message: err.message,
@@ -512,11 +569,17 @@ class Foundation {
     });
   }
 
-  async loop(siteId, dataLanguage, provider, runRef, ctl, providerKind = 'acp') {
+  async loop(siteId, dataLanguage, provider, runRef, ctl, providerKind = 'acp', reasoningBatchSize = BATCH_SIZE) {
     const status = await this.withHttpRetry(
       () => this.status(siteId, { fresh: true }),
       { siteId, label: 'GET foundation/status', phase: 'starting' },
     );
+    const resultStore = this.results();
+    const recovered = resultStore.recover(runRef);
+
+    // 0) Flush any local JSON results that never reached PostgreSQL (power-loss / network) — never re-call Provider.
+    await this.flushPendingSync({ siteId, runRef, provider, skillCatalogRevision: null, strategyVersion: null, ctl });
+
     // 1) Context once per run_ref (reuse pin on resume) — do not reload Overview between batches.
     const ctx = await this.loadSurveyContext(siteId, runRef);
     const { overview, siteContext, directions, topics } = ctx;
@@ -524,16 +587,76 @@ class Foundation {
     const skillCatalog = ctx.skillCatalog;
     this._pinnedCatalogRevision = skillCatalog.catalog_revision || this._pinnedCatalogRevision || null;
 
-    // 2) Survey every keyword in batches — retrieved alone is NOT complete. Ledger is authoritative for resume.
-    this.surveyProgress(siteId, 'survey', 'Survey — đánh giá từng batch Keyword (resume theo ledger)…', {
-      inventoryTotal: status.coverage ? status.coverage.inventory_total : overview.inventory_total,
+    // 2) Inventory snapshot export (chunked DB reads) — independent of reasoning batch size.
+    const dataRoot = this.dataDir() || path.join(require('node:os').tmpdir(), 'seo-ops-foundation-data');
+    this.surveyProgress(siteId, 'export', 'Export — Keyword Inventory snapshot (JSONL)…', {
+      exported: recovered.evaluated_local || 0,
+      pending_sync: recovered.pending_count,
+      remaining: status.coverage ? status.coverage.pending : null,
+    });
+    const snap = await this.withHttpRetry(
+      () => exportInventorySnapshot({
+        call: (action, method, data) => this.call(action, method, data),
+        siteId,
+        runRef,
+        dataDir: dataRoot,
+        exportChunk: DEFAULT_EXPORT_CHUNK,
+        strategyRevision: s.version || null,
+        catalogRevision: skillCatalog.catalog_revision,
+        methodologyVersion: overview.methodology_version || null,
+        onProgress: (m) => this.surveyProgress(siteId, 'export', `Export — ${m.exported_count}/${m.inventory_total || '?'} Keyword…`, {
+          exported: m.exported_count,
+          inventoryTotal: m.inventory_total,
+        }),
+      }),
+      { siteId, label: 'inventory-export', phase: 'export' },
+    );
+    this._refIndexCache.set(runRef, buildRefLineIndex(snap.inventoryPath));
+    this.saveCheckpoint(siteId, {
+      snapshot: {
+        dir: snap.dir,
+        inventoryPath: snap.inventoryPath,
+        manifestPath: snap.manifestPath,
+        inventory_total: snap.inventory_total,
+        inventory_identity_hash: snap.inventory_identity_hash,
+        reused: !!snap.reused,
+      },
+      progress: {
+        exported: snap.exported_count || snap.inventory_total,
+        evaluated_local: recovered.evaluated_local,
+        synced: recovered.synced_count,
+        pending_sync: recovered.pending_count,
+        remaining: status.coverage ? status.coverage.pending : null,
+      },
+    });
+
+    // 3) Write fixed context pack once (Industry / Catalog / Strategy / Site / Rules).
+    await this.ensureContextPack({
+      siteId, dataLanguage, provider, runRef, ctx, snapDir: snap.dir, inventoryPath: snap.inventoryPath,
+    });
+
+    // 4) Reasoning batches — ledger decides next unevaluated set; local results skip Provider re-run.
+    this.surveyProgress(siteId, 'survey', `Survey — reasoning batch=${reasoningBatchSize} (pipeline ${SURVEY_PIPELINE})…`, {
+      inventoryTotal: snap.inventory_total,
       contextReused: !!ctx.reused,
+      reasoningBatchSize,
     });
     let batches = (this.checkpoint(siteId) || {}).batches || 0;
     for (;;) {
-      if (ctl.stop) { this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', message: 'Paused — batch hiện tại sẽ không mất ledger.' }); return; }
+      if (ctl.stop) {
+        this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', message: 'Paused — local JSON + ledger được giữ.' });
+        return;
+      }
+      // Sync pending before asking for more work so coverage stays accurate.
+      await this.flushPendingSync({
+        siteId, runRef, provider,
+        skillCatalogRevision: skillCatalog.catalog_revision,
+        strategyVersion: s.version || null,
+        ctl,
+      });
+
       const b = await this.withHttpRetry(
-        () => this.call('batch', 'POST', { site_id: siteId, run_ref: runRef, size: BATCH_SIZE }),
+        () => this.call('batch', 'POST', { site_id: siteId, run_ref: runRef, size: reasoningBatchSize }),
         { siteId, label: 'POST foundation/batch', phase: 'survey' },
       );
       if (!b.items || b.items.length === 0) {
@@ -543,17 +666,41 @@ class Foundation {
         }
         break;
       }
-      const retrievedGap = b.coverage && typeof b.coverage.retrieved === 'number' && typeof b.coverage.evaluated === 'number'
-        ? Math.max(0, b.coverage.retrieved - b.coverage.evaluated)
-        : null;
-      this.surveyProgress(siteId, 'survey', `Survey — lô #${b.batch_no}: retrieved ${b.items.length} Keyword (chưa evaluate)${retrievedGap != null ? ` · gap ${retrievedGap}` : ''}…`, {
-        lastBatch: b.batch_no, coverage: b.coverage, lastConversationId: null, reconnecting: false,
+
+      // If this batch already has a valid local result (crash after Provider, before sync), reuse it.
+      const local = resultStore.getBatch(runRef, b.batch_no);
+      if (local && local.sync_status === 'pending' && Array.isArray(local.items) && local.items.length) {
+        this.surveyProgress(siteId, 'sync', `Recover — dùng JSON local lô #${b.batch_no}, không gọi lại Provider…`, {
+          lastBatch: b.batch_no, pending_sync: 1,
+        });
+        await this.flushPendingSync({
+          siteId, runRef, provider,
+          skillCatalogRevision: skillCatalog.catalog_revision,
+          strategyVersion: s.version || null,
+          ctl,
+          onlyBatch: b.batch_no,
+        });
+        batches += 1;
+        continue;
+      }
+      if (local && local.sync_status === 'synced') {
+        batches += 1;
+        continue;
+      }
+
+      const expectedIds = b.items.map((k) => k.ref);
+      const refIndex = this._refIndexCache.get(runRef) || buildRefLineIndex(snap.inventoryPath);
+      const { startLine, endLine } = linesForRefs(refIndex, expectedIds);
+      this.surveyProgress(siteId, 'survey', `Survey — lô #${b.batch_no}: ${b.items.length} KW · lines ${startLine || '?'}-${endLine || '?'}…`, {
+        lastBatch: b.batch_no, coverage: b.coverage, startLine, endLine, reconnecting: false,
+        model: (this.checkpoint(siteId) || {}).modelPin || null,
       });
+
       let proposals;
       try {
         proposals = await this.classify({
           siteId, dataLanguage, provider, providerKind, items: b.items, directions, topics, strategy: s, siteContext, overview,
-          batchNo: b.batch_no, skillCatalog,
+          batchNo: b.batch_no, skillCatalog, startLine, endLine, expectedIds, snapDir: snap.dir, inventoryPath: snap.inventoryPath,
         });
       } catch (err) {
         this.saveCheckpoint(siteId, {
@@ -567,34 +714,67 @@ class Foundation {
         });
         throw err;
       }
-      this.surveyProgress(siteId, 'survey', `Persisting — đề xuất lô #${b.batch_no} (${proposals.items.length} evaluated)…`, {
-        lastConversationId: proposals.conversationId || null,
+
+      // Persist valid JSON locally BEFORE server sync (survives power loss).
+      const cp = this.checkpoint(siteId) || {};
+      resultStore.saveBatch({
+        runRef,
+        batchNo: b.batch_no,
+        siteId,
+        expectedIds,
+        items: proposals.items,
+        provider,
+        model: cp.modelPin && cp.modelPin.model,
+        thinking: cp.modelPin && cp.modelPin.thoughtLevel,
+        catalogRevision: skillCatalog.catalog_revision,
+        strategyVersion: s.version || null,
+        classificationPolicy: CLASSIFICATION_POLICY,
+        conversationId: proposals.conversationId,
+        startLine,
+        endLine,
       });
-      const res = await this.withHttpRetry(
-        () => this.call('propose', 'POST', {
-          site_id: siteId,
-          run_ref: runRef,
-          items: proposals.items,
-          meta: {
-            provider,
-            skill: 'foundation.survey.v1',
-            catalog_revision: skillCatalog.catalog_revision,
-            strategy_version: s.version || null,
-          },
-        }),
-        { siteId, label: `POST foundation/propose lô #${b.batch_no}`, phase: 'survey' },
-      );
+      this.surveyProgress(siteId, 'evaluated_local', `Local persist — lô #${b.batch_no} (${proposals.items.length} JSON) · chờ sync…`, {
+        lastConversationId: proposals.conversationId || null,
+        pending_sync: 1,
+      });
+
+      await this.flushPendingSync({
+        siteId, runRef, provider,
+        skillCatalogRevision: skillCatalog.catalog_revision,
+        strategyVersion: s.version || null,
+        ctl,
+        onlyBatch: b.batch_no,
+      });
       batches += 1;
+      const after = this.checkpoint(siteId) || {};
       this.saveCheckpoint(siteId, {
-        batches, lastBatch: b.batch_no, coverage: res.coverage, lastCounts: res.counts, error: null,
+        batches, lastBatch: b.batch_no, error: null,
         pinned_catalog_revision: skillCatalog.catalog_revision,
         pinned_strategy_version: s.version || null,
         lastConversationId: proposals.conversationId || null,
         reconnecting: false,
-        message: `Survey — xong lô #${b.batch_no}: evaluated ${res.coverage && res.coverage.evaluated}/${res.coverage && res.coverage.inventory_total}`,
+        message: `Survey — xong lô #${b.batch_no}`,
+        progress: {
+          ...(after.progress || {}),
+          evaluated_local: resultStore.recover(runRef).evaluated_local,
+          synced: resultStore.listSynced(runRef).length,
+          pending_sync: resultStore.listPending(runRef).length,
+        },
       });
     }
-    // 3) Synthesize only after full inventory evaluated — then Manager Review.
+
+    // Final sync drain
+    await this.flushPendingSync({
+      siteId, runRef, provider,
+      skillCatalogRevision: skillCatalog.catalog_revision,
+      strategyVersion: s.version || null,
+      ctl,
+    });
+    if (resultStore.listPending(runRef).length) {
+      throw tagged('offline', 'Còn JSON Result local chưa sync — không vào Manager Review. Retry Sync không gọi lại Provider.');
+    }
+
+    // 5) Synthesize only after full inventory evaluated + synced — then Manager Review.
     this.surveyProgress(siteId, 'synthesize', 'Synthesize — tổng hợp bằng chứng sau full survey…');
     let synthesis = null;
     try {
@@ -616,8 +796,134 @@ class Foundation {
     }
     this.saveCheckpoint(siteId, {
       status: 'done', phase: 'review', coverage: cov, error: null,
-      message: 'Review — full survey + synthesis xong. Chờ Manager duyệt đề xuất.',
+      message: 'Review — full survey + sync + synthesis xong. Chờ Manager duyệt đề xuất.',
+      progress: {
+        exported: snap.inventory_total,
+        evaluated_local: snap.inventory_total,
+        synced: resultStore.listSynced(runRef).length,
+        pending_sync: 0,
+        remaining: 0,
+      },
     });
+  }
+
+  /**
+   * Sync pending local results to PostgreSQL (idempotent propose + auto_retrieve).
+   * Never invokes the Provider.
+   */
+  async flushPendingSync({
+    siteId, runRef, provider, skillCatalogRevision, strategyVersion, ctl = null, onlyBatch = null,
+  }) {
+    const resultStore = this.results();
+    let pending = resultStore.listPending(runRef);
+    if (onlyBatch != null) pending = pending.filter((p) => p.batch_no === onlyBatch);
+    for (const row of pending) {
+      if (ctl && ctl.stop) return;
+      this.surveyProgress(siteId, 'sync', `Sync — lô #${row.batch_no} → PostgreSQL (${row.items.length} KW)…`, {
+        pending_sync: pending.length, lastBatch: row.batch_no,
+      });
+      try {
+        const res = await this.withHttpRetry(
+          () => this.call('propose', 'POST', {
+            site_id: siteId,
+            run_ref: runRef,
+            items: row.items,
+            meta: {
+              provider,
+              skill: 'foundation.survey.v2',
+              catalog_revision: skillCatalogRevision ?? row.catalog_revision,
+              strategy_version: strategyVersion ?? row.strategy_version,
+              classification_policy: row.classification_policy || CLASSIFICATION_POLICY,
+              idempotency_key: row.idempotency_key,
+              auto_retrieve: true,
+              batch_no: row.batch_no,
+            },
+          }),
+          { siteId, label: `POST foundation/propose sync #${row.batch_no}`, phase: 'sync' },
+        );
+        resultStore.markSynced(runRef, row.batch_no, res.coverage || null);
+        this.saveCheckpoint(siteId, {
+          coverage: res.coverage,
+          lastCounts: res.counts,
+          lastBatch: row.batch_no,
+          progress: {
+            ...((this.checkpoint(siteId) || {}).progress || {}),
+            synced: resultStore.listSynced(runRef).length,
+            pending_sync: resultStore.listPending(runRef).length,
+            remaining: res.coverage ? res.coverage.pending : null,
+          },
+        });
+      } catch (err) {
+        resultStore.markSyncError(runRef, row.batch_no, err);
+        if (!this.isTransientHttp(err)) throw err;
+        // Transient: leave pending for later retry — local JSON kept.
+        this.surveyProgress(siteId, 'sync', `Sync pending — lô #${row.batch_no}: ${err.message || err}`, {
+          pending_sync: resultStore.listPending(runRef).length,
+        });
+      }
+    }
+  }
+
+  async ensureContextPack({ siteId, dataLanguage, provider, runRef, ctx, snapDir, inventoryPath }) {
+    const cp = this.checkpoint(siteId) || {};
+    if (cp.contextPackWritten && cp.contextPackRunRef === runRef) return cp.contextPack || null;
+    const cwd = this.workspaceDirFn
+      ? this.workspaceDirFn(siteId, dataLanguage, provider)
+      : path.join(snapDir, 'workspace');
+    fs.mkdirSync(cwd, { recursive: true });
+    const industryContext = (ctx.siteContext && ctx.siteContext.industry) || (ctx.overview && ctx.overview.site_context && ctx.overview.site_context.industry) || null;
+    const rules = {
+      classification_policy: CLASSIFICATION_POLICY,
+      survey_pipeline: SURVEY_PIPELINE,
+      relevance: ['core', 'support_expertise', 'support_traffic', 'peripheral_valuable', 'off_strategy', 'junk'],
+      skill_mapping_zones: ['core', 'discovery', 'breakout', 'other', 'outside', 'unclassified'],
+      notes: [
+        'Matched = belongs to an existing Skill Node (skill_node_id required).',
+        'Other = industry-related but Catalog uncovered — skill_node_id MUST be null; may set expansion_candidate; Other ≠ Quarantine.',
+        'Outside = outside industry scope — signal only; do not auto-quarantine; skill_node_id null.',
+        'Unclassified = insufficient evidence — not the same as not-yet-evaluated.',
+        'Never invent Skill Nodes. Never pick nearest node just to fill schema.',
+        'Do not change Industry Context or Master Strategy.',
+      ],
+      quality_codes: QUALITY_CODES,
+    };
+    const pack = writeSurveyContextPack({
+      workspaceDir: cwd,
+      durableDir: snapDir,
+      industryContext: { industry: industryContext, site_id: siteId },
+      skillCatalog: {
+        catalog_revision: ctx.skillCatalog.catalog_revision,
+        nodes: (ctx.skillCatalog.nodes || []).slice(0, 80).map((n) => ({
+          id: n.id, name: n.name,
+          ideas: (n.topics || []).flatMap((t) => (t.ideas || []).map((i) => ({ id: i.id, name: i.name, topic_id: t.id }))).slice(0, 40),
+        })),
+      },
+      strategy: ctx.strategy ? {
+        version: ctx.strategy.version || null,
+        business_profile: ctx.strategy.body.business_profile,
+        focus: ctx.strategy.body.focus,
+        content_scope: ctx.strategy.body.content_scope,
+        restrictions: ctx.strategy.body.restrictions,
+        core_topics: ctx.strategy.body.core_topics,
+        foundation_summary: ctx.strategy.body.foundation_summary || null,
+        skill_node_ids: ctx.strategy.body.skill_node_ids || [],
+        directions: ctx.directions,
+      } : null,
+      siteContext: this.siteContextForAgent(ctx.siteContext),
+      rules,
+      inventoryPath,
+      inlineThreshold: DEFAULT_INLINE_THRESHOLD,
+    });
+    // Copy inventory into workspace once.
+    if (inventoryPath && fs.existsSync(inventoryPath)) {
+      fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
+    }
+    this.saveCheckpoint(siteId, {
+      contextPackWritten: true,
+      contextPackRunRef: runRef,
+      contextPack: { workspaceDir: cwd, files: pack.files, inlineThreshold: DEFAULT_INLINE_THRESHOLD },
+    });
+    return pack;
   }
 
   /**
@@ -843,17 +1149,23 @@ class Foundation {
   }
 
   async classify({
-    siteId, dataLanguage, provider, providerKind = null, items, directions, topics, strategy, siteContext, overview, batchNo, skillCatalog = null,
+    siteId, dataLanguage, provider, providerKind = null, items, directions, topics, strategy, siteContext, overview, batchNo,
+    skillCatalog = null, startLine = null, endLine = null, expectedIds = null, snapDir = null, inventoryPath = null,
   }) {
     const kind = this.providerKind(provider, providerKind);
     const sc = this.siteContextForAgent(siteContext || (overview && overview.site_context));
     const catalog = skillCatalog || (strategy && strategy.body && strategy.body.skill_catalog) || null;
     const catalogNodes = catalog && Array.isArray(catalog.nodes) ? catalog.nodes : (catalog && catalog.active && catalog.active.nodes) || [];
-    const outputTemplate = '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1","new_topic":"","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","skill_mapping":{"industry_zone":"core|discovery|breakout|outside|unclassified","skill_node_id":"","secondary_node_ids":[],"topic_idea_ref":"","strategy_fit":"aligned|partial|off|unknown","mapping_confidence":0.0,"evidence_status":"sufficient|insufficient|unavailable","expansion_candidate":false,"evidence":{"article_ref":"","topic_ref":"","note":""}},"opportunity":{"topic":"","skill_node_id":"","direction_id":"","idea":"","gap":"","evidence_note":"","cannibalization_risk":false},"confidence":0.0}]}';
+    const outputTemplate = '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1","new_topic":"","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","skill_mapping":{"industry_zone":"core|discovery|breakout|other|outside|unclassified","classification":"matched|other|outside|unclassified","skill_node_id":null,"secondary_node_ids":[],"topic_idea_ref":"","strategy_fit":"aligned|partial|off|unknown","mapping_confidence":0.0,"evidence_status":"sufficient|insufficient|unavailable","expansion_candidate":false,"evidence":{"article_ref":"","topic_ref":"","note":""}},"opportunity":{"topic":"","skill_node_id":null,"direction_id":"","idea":"","gap":"","evidence_note":"","cannibalization_risk":false},"confidence":0.0}]}';
+    const ids = expectedIds || items.map((k) => k.ref);
+    const mappedKeywords = items.map((k) => this.mapKeywordForClassify(k));
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
       batch_no: batchNo,
+      start_line: startLine,
+      end_line: endLine,
+      expected_keyword_ids: ids,
       site_context: sc,
       strategy: strategy ? {
         version: strategy.version || null,
@@ -874,48 +1186,83 @@ class Foundation {
       directions,
       topics,
       quality_codes: QUALITY_CODES,
-      keywords: items.map((k) => this.mapKeywordForClassify(k)),
+      keywords: mappedKeywords,
       output_template: outputTemplate,
     };
     const rules = [
-      'Return exactly one item per keyword ref in `keywords`; never add, drop or swap refs. Judge EACH keyword on its own phrase and data; never generalise from a few samples to the rest of the batch.',
-      'Judge keywords against ALL confirmed Strategy Directions (goals, audiences, content_ideas) — not only the core manufacturing niche. Traffic/GEO/fashion/supporting content directions are legitimate.',
-      'relevance: core | support_expertise | support_traffic | peripheral_valuable | off_strategy | junk. Peripheral_valuable is KEEP (not quarantine) when it can serve a confirmed Direction (e.g. fashion traffic for a bag manufacturer).',
-      'decision "quarantine" ONLY for junk/malformed/CTA/generic anchors/encoding errors OR clearly off_strategy with no value for any confirmed Direction. Never quarantine solely because a keyword is not about production process. Breakout ≠ Outside. Unclassified ≠ Outside. Unknown node ≠ Outside.',
-      'skill_mapping is required when possible: use ONLY node/idea ids from skill_catalog_nodes for THIS pinned catalog_revision. Do NOT invent nodes. Do NOT use Match aliases as sole merge/quarantine evidence.',
-      'Anchor-only keyword is NOT proof an idea was written as an article — set evidence_status accordingly. expansion_candidate=true when territory is valid but missing from catalog.',
-      'When proposing new_topic, also fill opportunity (topic, skill_node_id, direction, idea, gap, evidence). Do not create Articles. Avoid cannibalization.',
-      'Do not invent a quarantine/topic-move quota. Do not move Topic just because a finer Topic exists if the current Topic remains reasonable.',
-      'important_pages are roots only. Use seo_targets + verified_product_cats + domain_link_list + topics + Directions for structure.',
-      'Always leave directions as an empty array in the item output (Directions are strategy-level, already confirmed). quality_tags only from quality_codes.',
+      'Return exactly one item per expected Keyword ref; never add, drop or swap refs. Judge EACH keyword on its own phrase and data; never generalise from a few samples to the rest of the batch.',
+      'Judge keywords against ALL confirmed Strategy Directions (goals, audiences, content_ideas) — not only the core manufacturing niche.',
+      'relevance: core | support_expertise | support_traffic | peripheral_valuable | off_strategy | junk. Peripheral_valuable is KEEP (not quarantine) when it can serve a confirmed Direction.',
+      'decision "quarantine" ONLY for junk/malformed/CTA/generic anchors/encoding errors OR clearly off_strategy with no value for any confirmed Direction. Outside ≠ Quarantine. Other ≠ Quarantine.',
+      'skill_mapping.classification: matched | other | outside | unclassified. Matched requires a real skill_node_id from skill_catalog_nodes. Other/Outside/Unclassified MUST use skill_node_id null — never pick the nearest node to fill the schema.',
+      'Other = industry-related but Catalog does not cover — may set expansion_candidate=true (Knowledge Expansion signal). Do NOT invent Skill Nodes. Do NOT change Industry Context or Master Strategy.',
+      'Unclassified = insufficient evidence (≠ Keyword chưa evaluate). Breakout ≠ Outside.',
+      'Anchor-only keyword is NOT proof an idea was written as an article — set evidence_status accordingly.',
+      'When proposing new_topic, also fill opportunity (topic, skill_node_id nullable, direction, idea, gap, evidence). Do not create Articles.',
+      'Always leave directions as an empty array in the item output. quality_tags only from quality_codes.',
       'reason: one short Vietnamese sentence citing Direction and evidence. confidence 0..1. Never invent Coverage percentages.',
     ];
+    const rangeOk = this.supportsRangeRead(provider, kind);
     return this.withRetry(async () => {
-      let prompt = taskPrompt('foundation.survey', payload, rules);
-      let workspaceFiles = null;
-      const promptBytes = Buffer.byteLength(prompt, 'utf8');
-      // ACP truncates survey prompts (~104KB observed) — file-back full payload for Native.
-      if (this.isNativeProvider(kind) && promptBytes > ACP_SURVEY_INLINE_SOFT_LIMIT) {
-        const payloadJson = JSON.stringify(payload);
-        workspaceFiles = [{ path: SURVEY_INPUT_FILE, content: payloadJson }];
-        prompt = surveyFileBackedPrompt({
-          batchNo, rules, inputFile: SURVEY_INPUT_FILE, keywordCount: items.length, outputTemplate,
-        });
-        this.surveyProgress(siteId, 'survey', `Loading Context — prompt ${promptBytes}B → ./${SURVEY_INPUT_FILE} (tránh ACP truncate).`, {
-          promptBytes, fileBacked: true, lastBatch: batchNo,
-        });
-      }
-      this.surveyProgress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}…`, { lastBatch: batchNo });
+      let prompt;
+      let workspaceFiles = [];
       const cp = this.checkpoint(siteId) || {};
+      const cwd = (cp.contextPack && cp.contextPack.workspaceDir)
+        || (this.workspaceDirFn ? this.workspaceDirFn(siteId, dataLanguage, provider) : null)
+        || (snapDir ? path.join(snapDir, 'workspace') : null);
+
+      if (cwd && fs.existsSync(cwd)) {
+        const batchFile = writeBatchKeywordsFile(cwd, {
+          batch_no: batchNo,
+          start_line: startLine,
+          end_line: endLine,
+          expected_keyword_ids: ids,
+          keywords: mappedKeywords,
+        });
+        workspaceFiles = [{ path: batchFile.path, content: batchFile.content }];
+        for (const name of [CTX_FILES.rules, CTX_FILES.strategy, CTX_FILES.skillCatalog, CTX_FILES.siteContext, CTX_FILES.industry]) {
+          const abs = path.join(cwd, name);
+          if (fs.existsSync(abs)) {
+            const content = fs.readFileSync(abs, 'utf8');
+            if (Buffer.byteLength(content, 'utf8') <= DEFAULT_INLINE_THRESHOLD) {
+              workspaceFiles.push({ path: name, content });
+            }
+          }
+        }
+        if (inventoryPath && fs.existsSync(inventoryPath) && !fs.existsSync(path.join(cwd, CTX_FILES.inventory))) {
+          fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
+        }
+        prompt = surveyOptPrompt({
+          batchNo, startLine, endLine, expectedIds: ids, keywordCount: items.length, rules, outputTemplate,
+          supportsRangeRead: rangeOk, files: CTX_FILES,
+        });
+        this.surveyProgress(siteId, 'survey', `File-backed Context — lô #${batchNo} · range ${startLine}-${endLine} · ${rangeOk ? 'range-read' : 'bounded-batch'}…`, {
+          fileBacked: true, lastBatch: batchNo, startLine, endLine,
+        });
+      } else {
+        prompt = taskPrompt('foundation.survey', payload, rules);
+        const promptBytes = Buffer.byteLength(prompt, 'utf8');
+        if (this.isNativeProvider(kind) && promptBytes > ACP_SURVEY_INLINE_SOFT_LIMIT) {
+          const payloadJson = JSON.stringify(payload);
+          workspaceFiles = [{ path: SURVEY_INPUT_FILE, content: payloadJson }];
+          prompt = surveyFileBackedPrompt({
+            batchNo, rules, inputFile: SURVEY_INPUT_FILE, keywordCount: items.length, outputTemplate,
+          });
+          this.surveyProgress(siteId, 'survey', `Loading Context — prompt ${promptBytes}B → ./${SURVEY_INPUT_FILE} (tránh ACP truncate).`, {
+            promptBytes, fileBacked: true, lastBatch: batchNo,
+          });
+        }
+      }
+
+      this.surveyProgress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}…`, { lastBatch: batchNo });
       const sessionConfig = cp.modelPin ? { model: cp.modelPin.model || null, thoughtLevel: cp.modelPin.thoughtLevel || null } : null;
       const out = await this.runTask({
         siteId, dataLanguage, provider, kind: 'foundation.survey',
         title: `Keyword Foundation · lô ${batchNo}`,
         prompt,
-        workspaceFiles,
+        workspaceFiles: workspaceFiles.length ? workspaceFiles : null,
         sessionConfig,
       });
-      // Persist actual Provider-reported model after first successful apply (pin stays for later batches).
       const actual = out && out.model;
       const nextPin = actual && (actual.model || actual.thoughtLevel)
         ? {
@@ -936,14 +1283,14 @@ class Foundation {
           conversationId: out.conversationId, parseErrorCode: diag.code,
         });
       }
-      const known = new Set(items.map((k) => k.ref));
+      const known = new Set(ids);
       const list = (Array.isArray(parsed.items) ? parsed.items : []).filter((x) => x && known.has(x.ref));
-      if (!list.length) {
-        throw tagged('unsupported', `Agent không trả đánh giá nào cho lô #${batchNo} (retrieved=${items.length}, evaluated=0).`, {
+      if (list.length !== known.size) {
+        throw tagged('unsupported', `Lô #${batchNo}: Agent trả ${list.length}/${known.size} Keyword — không được bỏ sót hoặc tự bổ sung.`, {
           conversationId: out.conversationId,
         });
       }
-      return { items: list, conversationId: out.conversationId, fileBacked: !!(workspaceFiles && workspaceFiles.length) };
+      return { items: list, conversationId: out.conversationId, fileBacked: true };
     });
   }
 
@@ -1437,6 +1784,7 @@ module.exports = {
   similarity,
   QUALITY_CODES,
   BATCH_SIZE,
+  ALLOWED_BATCH_SIZES,
   MAX_HTTP_RETRIES,
   HTTP_RETRY_KINDS,
   taskPrompt,
@@ -1444,5 +1792,8 @@ module.exports = {
   SURVEY_INPUT_FILE,
   ACP_INLINE_PROMPT_SOFT_LIMIT,
   ACP_SURVEY_INLINE_SOFT_LIMIT,
+  DEFAULT_INLINE_THRESHOLD,
+  SURVEY_PIPELINE,
+  CLASSIFICATION_POLICY,
   ORIENT_PHASES,
 };
