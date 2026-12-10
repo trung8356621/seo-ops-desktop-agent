@@ -36,6 +36,7 @@ const SURVEY_INPUT_FILE = 'foundation-survey-input.json';
 const ACP_INLINE_PROMPT_SOFT_LIMIT = 120000;
 const ACP_SURVEY_INLINE_SOFT_LIMIT = 80000;
 const DEFAULT_INLINE_THRESHOLD = INLINE_THRESHOLD_BYTES;
+const SURVEY_CONTEXT_PACK_VERSION = 'keyword-audit.v3';
 const ORIENT_PHASES = {
   preparing: 'Preparing',
   loading_context: 'Loading Context',
@@ -699,7 +700,7 @@ class Foundation {
       const expectedIds = b.items.map((k) => k.ref);
       const refIndex = this._refIndexCache.get(runRef) || buildRefLineIndex(snap.inventoryPath);
       const { startLine, endLine } = linesForRefs(refIndex, expectedIds);
-      this.surveyProgress(siteId, 'survey', `Survey — lô #${b.batch_no}: ${b.items.length} KW · lines ${startLine || '?'}-${endLine || '?'}…`, {
+      this.surveyProgress(siteId, 'survey', `Survey — lô #${b.batch_no}: exact ${b.items.length} KW (inventory span ${startLine || '?'}-${endLine || '?'}, không đọc span)…`, {
         lastBatch: b.batch_no, coverage: b.coverage, startLine, endLine, reconnecting: false,
         model: (this.checkpoint(siteId) || {}).modelPin || null,
       });
@@ -874,7 +875,9 @@ class Foundation {
 
   async ensureContextPack({ siteId, dataLanguage, provider, runRef, ctx, snapDir, inventoryPath }) {
     const cp = this.checkpoint(siteId) || {};
-    if (cp.contextPackWritten && cp.contextPackRunRef === runRef) return cp.contextPack || null;
+    if (cp.contextPackWritten && cp.contextPackRunRef === runRef && cp.contextPackVersion === SURVEY_CONTEXT_PACK_VERSION) {
+      return cp.contextPack || null;
+    }
     const cwd = this.workspaceDirFn
       ? this.workspaceDirFn(siteId, dataLanguage, provider)
       : path.join(snapDir, 'workspace');
@@ -891,6 +894,8 @@ class Foundation {
         'Outside = outside industry scope — signal only; do not auto-quarantine; skill_node_id null.',
         'Unclassified = insufficient evidence — not the same as not-yet-evaluated.',
         'Never invent Skill Nodes. Never pick nearest node just to fill schema.',
+        'Topic mapping is independent: topic_ref may be null when no existing Topic fits or evidence is insufficient.',
+        'A null Topic and Other are valid; neither triggers correction or quarantine. Never create a physical Other Topic.',
         'Do not change Industry Context or Master Strategy.',
       ],
       quality_codes: QUALITY_CODES,
@@ -917,7 +922,7 @@ class Foundation {
         skill_node_ids: ctx.strategy.body.skill_node_ids || [],
         directions: ctx.directions,
       } : null,
-      siteContext: this.siteContextForAgent(ctx.siteContext),
+      siteContext: this.siteContextForClassify(ctx.siteContext),
       rules,
       inventoryPath,
       inlineThreshold: DEFAULT_INLINE_THRESHOLD,
@@ -929,6 +934,7 @@ class Foundation {
     this.saveCheckpoint(siteId, {
       contextPackWritten: true,
       contextPackRunRef: runRef,
+      contextPackVersion: SURVEY_CONTEXT_PACK_VERSION,
       contextPack: { workspaceDir: cwd, files: pack.files, inlineThreshold: DEFAULT_INLINE_THRESHOLD },
     });
     return pack;
@@ -960,10 +966,13 @@ class Foundation {
     return saved.draft || saved;
   }
 
-  async withRetry(fn) {
+  async withRetry(fn, shouldRetry = () => true) {
     let lastErr = null;
     for (let i = 0; i <= MAX_TASK_RETRIES; i++) {
-      try { return await fn(); } catch (err) { lastErr = err; if (['cancelled', 'unavailable'].includes(err.kind)) break; }
+      try { return await fn(); } catch (err) {
+        lastErr = err;
+        if (['cancelled', 'unavailable'].includes(err.kind) || !shouldRetry(err)) break;
+      }
     }
     throw lastErr;
   }
@@ -1143,7 +1152,29 @@ class Foundation {
   }
 
   siteContextForClassify(siteContext) {
-    return this.siteContextForAgent(siteContext);
+    const full = this.siteContextForAgent(siteContext);
+    if (!full) return null;
+    const project = (block, { stats = false } = {}) => {
+      if (!block || typeof block !== 'object') return { total: 0, items: [] };
+      const out = { total: block.total != null ? block.total : (block.items || []).length, items: block.items || [] };
+      if (stats && block.stats) out.stats = block.stats;
+      if (block.tree) out.tree = block.tree;
+      return out;
+    };
+    return {
+      website_type: full.website_type,
+      company: full.company,
+      short_description: full.short_description,
+      industry: full.industry,
+      products_services: full.products_services,
+      primary_language: full.primary_language,
+      discovery_strategy: full.discovery_strategy,
+      seo_structure: full.seo_structure,
+      seo_targets: project(full.seo_targets, { stats: true }),
+      important_pages: project(full.important_pages),
+      verified_product_cats: project(full.verified_product_cats),
+      topics: project(full.topics),
+    };
   }
 
   mapKeywordForClassify(k) {
@@ -1161,10 +1192,10 @@ class Foundation {
     skillCatalog = null, startLine = null, endLine = null, expectedIds = null, snapDir = null, inventoryPath = null,
   }) {
     const kind = this.providerKind(provider, providerKind);
-    const sc = this.siteContextForAgent(siteContext || (overview && overview.site_context));
+    const sc = this.siteContextForClassify(siteContext || (overview && overview.site_context));
     const catalog = skillCatalog || (strategy && strategy.body && strategy.body.skill_catalog) || null;
     const catalogNodes = catalog && Array.isArray(catalog.nodes) ? catalog.nodes : (catalog && catalog.active && catalog.active.nodes) || [];
-    const outputTemplate = '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":"topic:1","new_topic":"","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","skill_mapping":{"industry_zone":"core|discovery|breakout|other|outside|unclassified","classification":"matched|other|outside|unclassified","skill_node_id":null,"secondary_node_ids":[],"topic_idea_ref":"","strategy_fit":"aligned|partial|off|unknown","mapping_confidence":0.0,"evidence_status":"sufficient|insufficient|unavailable","expansion_candidate":false,"evidence":{"article_ref":"","topic_ref":"","note":""}},"opportunity":{"topic":"","skill_node_id":null,"direction_id":"","idea":"","gap":"","evidence_note":"","cannibalization_risk":false},"confidence":0.0}]}';
+    const outputTemplate = '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":null,"new_topic":"","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","skill_mapping":{"industry_zone":"core|discovery|breakout|other|outside|unclassified","classification":"matched|other|outside|unclassified","skill_node_id":null,"secondary_node_ids":[],"topic_idea_ref":"","strategy_fit":"aligned|partial|off|unknown","mapping_confidence":0.0,"evidence_status":"sufficient|insufficient|unavailable","expansion_candidate":false,"evidence":{"article_ref":"","topic_ref":"","note":""}},"opportunity":{"topic":"","skill_node_id":null,"direction_id":"","idea":"","gap":"","evidence_note":"","cannibalization_risk":false},"confidence":0.0}]}';
     const ids = expectedIds || items.map((k) => k.ref);
     const mappedKeywords = items.map((k) => this.mapKeywordForClassify(k));
     const payload = {
@@ -1205,12 +1236,13 @@ class Foundation {
       'skill_mapping.classification: matched | other | outside | unclassified. Matched requires a real skill_node_id from skill_catalog_nodes. Other/Outside/Unclassified MUST use skill_node_id null — never pick the nearest node to fill the schema.',
       'Other = industry-related but Catalog does not cover — may set expansion_candidate=true (Knowledge Expansion signal). Do NOT invent Skill Nodes. Do NOT change Industry Context or Master Strategy.',
       'Unclassified = insufficient evidence (≠ Keyword chưa evaluate). Breakout ≠ Outside.',
+      'Topic mapping is independent from Skill mapping. Use an existing topic_ref only when evidence supports it; otherwise topic_ref MUST be null. A null Topic is valid and MUST NOT trigger correction.',
+      'If industry-related but no existing Topic fits, keep topic_ref null. Set new_topic only as an evidence-backed proposal; never choose the nearest Topic, never create a physical "Other" Topic, and never quarantine only because Topic is null.',
       'Anchor-only keyword is NOT proof an idea was written as an article — set evidence_status accordingly.',
       'When proposing new_topic, also fill opportunity (topic, skill_node_id nullable, direction, idea, gap, evidence). Do not create Articles.',
       'Always leave directions as an empty array in the item output. quality_tags only from quality_codes.',
       'reason: one short Vietnamese sentence citing Direction and evidence. confidence 0..1. Never invent Coverage percentages.',
     ];
-    const rangeOk = this.supportsRangeRead(provider, kind);
     return this.withRetry(async () => {
       let prompt;
       let workspaceFiles = [];
@@ -1228,23 +1260,15 @@ class Foundation {
           keywords: mappedKeywords,
         });
         workspaceFiles = [{ path: batchFile.path, content: batchFile.content }];
-        for (const name of [CTX_FILES.rules, CTX_FILES.strategy, CTX_FILES.skillCatalog, CTX_FILES.siteContext, CTX_FILES.industry]) {
-          const abs = path.join(cwd, name);
-          if (fs.existsSync(abs)) {
-            const content = fs.readFileSync(abs, 'utf8');
-            if (Buffer.byteLength(content, 'utf8') <= DEFAULT_INLINE_THRESHOLD) {
-              workspaceFiles.push({ path: name, content });
-            }
-          }
-        }
+        // Fixed context is already materialized once by ensureContextPack. Re-attaching it to every
+        // ACP request repeats tens of KB and defeats provider-side cache reuse.
         if (inventoryPath && fs.existsSync(inventoryPath) && !fs.existsSync(path.join(cwd, CTX_FILES.inventory))) {
           fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
         }
         prompt = surveyOptPrompt({
           batchNo, startLine, endLine, expectedIds: ids, keywordCount: items.length, rules, outputTemplate,
-          supportsRangeRead: rangeOk, files: CTX_FILES,
         });
-        this.surveyProgress(siteId, 'survey', `File-backed Context — lô #${batchNo} · range ${startLine}-${endLine} · ${rangeOk ? 'range-read' : 'bounded-batch'}…`, {
+        this.surveyProgress(siteId, 'survey', `File-backed Context — lô #${batchNo} · exact ${ids.length} Keyword · bounded-batch…`, {
           fileBacked: true, lastBatch: batchNo, startLine, endLine,
         });
       } else {
@@ -1288,18 +1312,28 @@ class Foundation {
       } catch (err) {
         const diag = diagnoseOrientationOutput(out.text, err, 'Survey');
         throw tagged('unsupported', `Lô #${batchNo}: ${diag.message}`, {
-          conversationId: out.conversationId, parseErrorCode: diag.code,
+          conversationId: out.conversationId, parseErrorCode: diag.code, retryableValidation: true,
         });
       }
       const known = new Set(ids);
       const list = (Array.isArray(parsed.items) ? parsed.items : []).filter((x) => x && known.has(x.ref));
-      if (list.length !== known.size) {
+      const returned = new Set(list.map((x) => x.ref));
+      if (list.length !== known.size || returned.size !== known.size) {
         throw tagged('unsupported', `Lô #${batchNo}: Agent trả ${list.length}/${known.size} Keyword — không được bỏ sót hoặc tự bổ sung.`, {
-          conversationId: out.conversationId,
+          conversationId: out.conversationId, retryableValidation: true,
         });
       }
+      for (const item of list) {
+        const mapping = item.skill_mapping;
+        if (mapping && mapping.classification === 'matched' && !mapping.skill_node_id) {
+          throw tagged('unsupported', `Lô #${batchNo}: ${item.ref} matched nhưng thiếu skill_node_id.`, { conversationId: out.conversationId, retryableValidation: true });
+        }
+        if (mapping && ['other', 'outside', 'unclassified'].includes(mapping.classification) && mapping.skill_node_id != null) {
+          throw tagged('unsupported', `Lô #${batchNo}: ${item.ref} ${mapping.classification} phải có skill_node_id null.`, { conversationId: out.conversationId, retryableValidation: true });
+        }
+      }
       return { items: list, conversationId: out.conversationId, fileBacked: true };
-    });
+    }, (err) => err && err.retryableValidation === true);
   }
 
   officialProfileFromContext(siteContext) {

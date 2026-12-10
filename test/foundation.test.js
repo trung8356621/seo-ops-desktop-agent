@@ -488,14 +488,15 @@ test('WP1: pause stops after the current batch; restart recovery marks interrupt
   assert.equal(be.state.started, 2, 'resume reuses the same server run (start is idempotent)');
 });
 
-test('WP1: a provider error is retried once; a second failure stops with an error checkpoint (no data loss)', async () => {
+test('WP1: provider execution errors do not create correction loops; checkpoint keeps data', async () => {
   const be = fakeBackend({ keywords: 30 });
   const ok = fakeTasks({ failFirst: 1 });
   const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
   const f = new Foundation({ call: be.call, runTask: ok.runTask, store: () => store });
   await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
   await wait(() => !f.runnerState(5).live);
-  assert.equal(f.runnerState(5).status, 'done');
+  assert.equal(f.runnerState(5).status, 'error');
+  assert.equal(be.state.proposals.length, 0);
 
   const be2 = fakeBackend({ keywords: 30 });
   const bad = fakeTasks({ failFirst: 5 });
@@ -506,6 +507,78 @@ test('WP1: a provider error is retried once; a second failure stops with an erro
   assert.equal(f2.runnerState(5).status, 'error');
   assert.match(f2.runnerState(5).error, /provider hiccup/);
   assert.equal(be2.state.proposals.length, 0);
+});
+
+test('KF Step2: non-contiguous ACP batch reads exact bounded projection and accepts Other/null Topic without retry', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kf-bounded-'));
+  for (const name of ['survey-evaluation-rules.json', 'survey-master-strategy.json', 'survey-skill-catalog.json', 'survey-site-context.json', 'survey-industry-context.json']) {
+    fs.writeFileSync(path.join(cwd, name), '{}');
+  }
+  const store = memStore();
+  store.save('site-2', { contextPack: { workspaceDir: cwd } });
+  let calls = 0;
+  let captured = null;
+  const ids = Array.from({ length: 50 }, (_, i) => `keyword:${i * 20 + 5}`);
+  const f = new Foundation({
+    call: async () => ({}), store: () => store,
+    runTask: async (req) => {
+      calls += 1;
+      captured = req;
+      return {
+        conversationId: 'c-other',
+        text: JSON.stringify({ items: ids.map((ref) => ({
+          ref, decision: 'keep', topic_ref: null, new_topic: '', directions: [], relevance: 'support_expertise',
+          skill_mapping: { classification: 'other', skill_node_id: null, evidence_status: 'sufficient' }, confidence: 0.8,
+        })) }),
+      };
+    },
+  });
+  const result = await f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 7,
+    startLine: 5, endLine: 985, expectedIds: ids, directions: [], topics: [],
+    strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    items: ids.map((ref) => ({ ref, phrase: `kw ${ref}` })),
+  });
+  assert.equal(calls, 1, 'valid Other/null Topic must not trigger correction');
+  assert.equal(result.items.length, 50);
+  assert.deepEqual(captured.workspaceFiles.map((x) => x.path), ['survey-batch-keywords.json']);
+  const bounded = JSON.parse(captured.workspaceFiles[0].content);
+  assert.equal(bounded.keywords.length, 50);
+  assert.deepEqual(bounded.expected_keyword_ids, ids);
+  assert.match(captured.prompt, /exact bounded Keyword projection/);
+  assert.doesNotMatch(captured.prompt, /READ only lines 5\.\.985/);
+});
+
+test('KF Step2: invalid JSON retries once, but projected context removes duplicate link-list metadata', async () => {
+  const store = memStore();
+  let calls = 0;
+  const f = new Foundation({
+    call: async () => ({}), store: () => store,
+    runTask: async () => {
+      calls += 1;
+      return calls === 1
+        ? { conversationId: 'bad', text: '{bad json' }
+        : { conversationId: 'ok', text: JSON.stringify({ items: [{ ref: 'keyword:1', decision: 'keep', topic_ref: null }] }) };
+    },
+  });
+  await f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 1,
+    directions: [], topics: [], strategy: { version: 1, body: {} }, skillCatalog: { nodes: [] },
+    siteContext: {
+      seo_targets: { total: 1, source: 'duplicate-meta', items: [{ ref: 'page:1', title: 'Target' }] },
+      domain_link_list: { total: 1, items: [{ link: 'https://x.test', keyword: 'duplicate' }] },
+      topics: { total: 0, items: [] },
+    },
+    items: [{ ref: 'keyword:1', phrase: 'balo' }],
+  });
+  assert.equal(calls, 2, 'invalid JSON is a retryable validation failure');
+  const projected = f.siteContextForClassify({
+    seo_targets: { total: 1, source: 'meta', items: [{ ref: 'page:1' }] },
+    domain_link_list: { total: 1, items: [{ link: 'https://x.test' }] }, topics: { total: 0, items: [] },
+  });
+  assert.equal(projected.domain_link_list, undefined);
+  assert.equal(projected.seo_targets.source, undefined);
+  assert.equal(projected.seo_targets.items.length, 1);
 });
 
 test('WP6: generated directions are duplicate-checked; trend sources without url+date are dropped', async () => {
