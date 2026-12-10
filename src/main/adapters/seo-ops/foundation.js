@@ -309,7 +309,16 @@ function summarizeBenchmarkRequests(requests) {
  * Agreement between persisted (baseline) and candidate records of the same expected refs. Warnings use the
  * Architect thresholds; every Quarantine and Topic difference is listed for Owner review — never auto-judged.
  */
-function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplicateRecords = 0) {
+function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplicateRecords = 0, { currentTopicByRef = null, catalogNodeIds = null } = {}) {
+  // Topic is compared on its EFFECTIVE value: topic_ref null means "keep the current Topic", and older
+  // persisted rows restate the current Topic as topic_ref. Raw proposals would report every keep as a change.
+  const currentTopic = (ref) => (currentTopicByRef && currentTopicByRef[ref]) || null;
+  const effectiveTopic = (item, ref) => (item && item.topic_ref) || currentTopic(ref);
+  const blank = (v) => (v == null || v === '' ? null : String(v));
+  // Skill Node IDs are compared raw (exact catalog ids, never prefix/name matched); ids outside the pinned
+  // catalog are counted separately because the validator does not check catalog membership.
+  const catalog = Array.isArray(catalogNodeIds) && catalogNodeIds.length ? new Set(catalogNodeIds.map(String)) : null;
+  const notInCatalog = [];
   const base = new Map((baselineItems || []).map((it) => [String(it.ref), it]));
   const cand = new Map((candidateItems || []).map((it) => [String(it.ref), it]));
   const covered = expectedIds.filter((ref) => cand.has(ref));
@@ -326,11 +335,19 @@ function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplic
       nodeTotal += 1;
       if (cm.classification === 'matched' && String(cm.skill_node_id) === String(bm.skill_node_id)) nodeSame += 1;
     }
+    if (catalog && cm.classification === 'matched' && cm.skill_node_id && !catalog.has(String(cm.skill_node_id))) {
+      notInCatalog.push({ ref, candidate: String(cm.skill_node_id), baseline: bm.skill_node_id || null });
+    }
     if ((b.decision === 'quarantine') !== (c.decision === 'quarantine')) {
       quarantineDiffs.push({ ref, baseline: b.decision, candidate: c.decision, baseline_reason: b.reason || null, candidate_reason: c.reason || null });
     }
-    if ((b.topic_ref || null) !== (c.topic_ref || null) || (b.new_topic || null) !== (c.new_topic || null)) {
-      topicDiffs.push({ ref, baseline: { topic_ref: b.topic_ref || null, new_topic: b.new_topic || null }, candidate: { topic_ref: c.topic_ref || null, new_topic: c.new_topic || null, reason: c.reason || null } });
+    const bTopic = effectiveTopic(b, ref); const cTopic = effectiveTopic(c, ref);
+    if (bTopic !== cTopic || blank(b.new_topic) !== blank(c.new_topic)) {
+      topicDiffs.push({
+        ref, current_topic: currentTopic(ref),
+        baseline: { effective_topic: bTopic, topic_ref: b.topic_ref || null, new_topic: blank(b.new_topic) },
+        candidate: { effective_topic: cTopic, topic_ref: c.topic_ref || null, new_topic: blank(c.new_topic), reason: c.reason || null },
+      });
     }
   }
   const comparable = covered.filter((ref) => base.has(ref)).length;
@@ -344,17 +361,20 @@ function compareSurveyResults(baselineItems, candidateItems, expectedIds, duplic
     classification_agreement: ratio(classSame, comparable),
     skill_node_agreement: ratio(nodeSame, nodeTotal),
     matched_baseline: nodeTotal,
+    topic_agreement: ratio(comparable - topicDiffs.length, comparable),
+    candidate_nodes_not_in_catalog: catalog ? notInCatalog.length : null,
   };
   const warnings = [];
   if (metrics.coverage !== BENCHMARK_THRESHOLDS.coverage || extra.length) warnings.push('exact_id_coverage_below_100');
   if (duplicateRecords > BENCHMARK_THRESHOLDS.duplicates) warnings.push('duplicate_records');
   if (metrics.classification_agreement != null && metrics.classification_agreement < BENCHMARK_THRESHOLDS.classification_agreement) warnings.push('classification_agreement_below_90');
   if (metrics.skill_node_agreement != null && metrics.skill_node_agreement < BENCHMARK_THRESHOLDS.skill_node_agreement) warnings.push('skill_node_agreement_below_85');
+  if (notInCatalog.length) warnings.push('candidate_skill_node_not_in_catalog');
   return {
     thresholds: BENCHMARK_THRESHOLDS,
     metrics,
     warnings,
-    differences: { classification: classificationDiffs, quarantine: quarantineDiffs, topic: topicDiffs },
+    differences: { classification: classificationDiffs, quarantine: quarantineDiffs, topic: topicDiffs, skill_node_not_in_catalog: notInCatalog },
     note: 'Agreement with persisted V3 records is a warning signal for Owner review, not proof of quality.',
   };
 }
@@ -1878,7 +1898,10 @@ class Foundation {
       finished_at: new Date().toISOString(),
       failure,
       timing: summarizeBenchmarkRequests(result.requests || []),
-      comparison: compareSurveyResults(baseline.items, result.items || [], expectedIds, result.duplicateRecords || 0),
+      comparison: compareSurveyResults(baseline.items, result.items || [], expectedIds, result.duplicateRecords || 0, {
+        currentTopicByRef: Object.fromEntries(items.map((row) => [String(row.ref), row.topic ? String(row.topic.ref || row.topic) : null])),
+        catalogNodeIds: ((ctx.skillCatalog && ctx.skillCatalog.nodes) || []).map((n) => n.id),
+      }),
       // Other/Outside records whose explicit industry_zone was replaced by the classification (V3 rule).
       zone_overrides: result.zoneOverrides || 0,
     };

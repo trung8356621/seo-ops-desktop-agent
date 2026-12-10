@@ -430,3 +430,24 @@ test('V4 security: ACP permission policy unchanged — non SEO-OPS tools (file w
   assert.equal(decidePermission({ options, toolCall: { title: 'write', kind: 'edit', rawInput: { path: 'x' } } }, { autoAllowSeoTools: true }).decision, 'reject');
   assert.equal(decidePermission({ options, toolCall: { title: 'bash', kind: 'execute', rawInput: { command: 'rm -rf /' } } }, { autoAllowSeoTools: true }).decision, 'reject');
 });
+
+test('compareSurveyResults: Topic is compared on its effective value; Skill Node ids outside the catalog are flagged (benchmark #7)', () => {
+  const src = { ref: 'keyword:1', topic: { ref: 'topic:51' } };
+  // Older persisted row restates the current Topic; V4 keeps it by omitting topic_ref.
+  const baseline = { ...normalizeSurveyItem({ ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'qua-tang-thuong-hieu', industry_zone: 'core', evidence_status: 'sufficient' }), topic_ref: 'topic:51', new_topic: '' };
+  const candidate = normalizeSurveyItem({ ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'qua-tang', industry_zone: 'core', evidence_status: 'insufficient' }, src);
+  const opts = { currentTopicByRef: { 'keyword:1': 'topic:51' }, catalogNodeIds: ['qua-tang-thuong-hieu'] };
+  const r = compareSurveyResults([baseline], [candidate], ['keyword:1'], 0, opts);
+  assert.equal(r.metrics.topic_agreement, 1);
+  assert.equal(r.differences.topic.length, 0, 'null topic_ref = keep current Topic, not a change');
+  assert.equal(r.metrics.skill_node_agreement, 0, 'ids are compared exactly, never by prefix');
+  assert.equal(r.metrics.candidate_nodes_not_in_catalog, 1);
+  assert.ok(r.warnings.includes('candidate_skill_node_not_in_catalog'));
+  // A real Topic move is still reported.
+  const moved = normalizeSurveyItem({ ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'qua-tang-thuong-hieu', industry_zone: 'core', evidence_status: 'sufficient', topic_ref: 'topic:7', reason: 'fit' }, src);
+  const r2 = compareSurveyResults([baseline], [moved], ['keyword:1'], 0, opts);
+  assert.equal(r2.differences.topic.length, 1);
+  assert.equal(r2.differences.topic[0].candidate.effective_topic, 'topic:7');
+  assert.equal(r2.metrics.skill_node_agreement, 1);
+  assert.equal(r2.metrics.candidate_nodes_not_in_catalog, 0);
+});
