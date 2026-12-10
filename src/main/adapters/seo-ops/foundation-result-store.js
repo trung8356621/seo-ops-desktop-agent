@@ -26,6 +26,40 @@ class FoundationResultStore {
     this.store = store;
   }
 
+  savePartial({
+    runRef, batchNo, siteId, expectedIds, items, provider, model, thinking,
+    catalogRevision, strategyVersion, classificationPolicy, conversationId, startLine, endLine,
+  }) {
+    const expected = [...new Set((expectedIds || []).map(String))];
+    const allowed = new Set(expected);
+    const previous = this.getBatch(runRef, batchNo);
+    const merged = new Map();
+    for (const item of (previous && previous.items) || []) if (item && allowed.has(String(item.ref))) merged.set(String(item.ref), item);
+    for (const item of items || []) if (item && allowed.has(String(item.ref))) merged.set(String(item.ref), item);
+    const row = {
+      ...(previous || {}),
+      schema: 'foundation.survey_result.v1', run_ref: runRef, site_id: siteId, batch_no: batchNo,
+      expected_ids: expected, items: expected.map((ref) => merged.get(ref)).filter(Boolean),
+      provider: provider || (previous && previous.provider) || null,
+      model: model || (previous && previous.model) || null,
+      thinking: thinking || (previous && previous.thinking) || null,
+      catalog_revision: catalogRevision ?? (previous && previous.catalog_revision) ?? null,
+      strategy_version: strategyVersion ?? (previous && previous.strategy_version) ?? null,
+      classification_policy: classificationPolicy || (previous && previous.classification_policy) || null,
+      conversation_id: conversationId || (previous && previous.conversation_id) || null,
+      start_line: startLine ?? (previous && previous.start_line) ?? null,
+      end_line: endLine ?? (previous && previous.end_line) ?? null,
+      sync_status: 'partial', sync_error: null,
+      created_at: (previous && previous.created_at) || new Date().toISOString(), updated_at: new Date().toISOString(),
+    };
+    this.store.save(batchKey(runRef, batchNo), row);
+    const q = this.store.load(syncQueueKey(runRef)) || { run_ref: runRef, pending: [], synced: [], partial: [] };
+    if (!(q.partial || []).includes(batchNo)) q.partial = [...(q.partial || []), batchNo];
+    q.partial = [...new Set(q.partial)].sort((a, b) => a - b);
+    this.store.save(syncQueueKey(runRef), q);
+    return row;
+  }
+
   saveBatch({
     runRef, batchNo, siteId, expectedIds, items, provider, model, thinking,
     catalogRevision, strategyVersion, classificationPolicy, conversationId, startLine, endLine,
@@ -72,7 +106,8 @@ class FoundationResultStore {
       updated_at: new Date().toISOString(),
     };
     this.store.save(batchKey(runRef, batchNo), row);
-    const q = this.store.load(syncQueueKey(runRef)) || { run_ref: runRef, pending: [], synced: [] };
+    const q = this.store.load(syncQueueKey(runRef)) || { run_ref: runRef, pending: [], synced: [], partial: [] };
+    q.partial = (q.partial || []).filter((n) => n !== batchNo);
     if (!q.pending.includes(batchNo) && !q.synced.includes(batchNo)) q.pending.push(batchNo);
     q.pending = [...new Set(q.pending)].sort((a, b) => a - b);
     this.store.save(syncQueueKey(runRef), q);
@@ -96,8 +131,8 @@ class FoundationResultStore {
   }
 
   nextBatchNo(runRef, floor = 0) {
-    const q = this.store.load(syncQueueKey(runRef)) || { pending: [], synced: [] };
-    const known = [...(q.pending || []), ...(q.synced || [])].map(Number).filter(Number.isFinite);
+    const q = this.store.load(syncQueueKey(runRef)) || { pending: [], synced: [], partial: [] };
+    const known = [...(q.pending || []), ...(q.synced || []), ...(q.partial || [])].map(Number).filter(Number.isFinite);
     return Math.max(Number(floor) || 0, 0, ...known) + 1;
   }
 
@@ -133,6 +168,8 @@ class FoundationResultStore {
   recover(runRef) {
     const pending = this.listPending(runRef);
     const synced = this.listSynced(runRef);
+    const q = this.store.load(syncQueueKey(runRef)) || { partial: [] };
+    const partial = (q.partial || []).map((n) => this.getBatch(runRef, n)).filter((row) => row && row.sync_status === 'partial');
     return {
       pending_count: pending.length,
       synced_count: synced.length,
@@ -142,23 +179,31 @@ class FoundationResultStore {
         return n + (row && Array.isArray(row.items) ? row.items.length : 0);
       }, 0),
       pending_batches: pending.map((p) => p.batch_no),
+      partial_batches: partial.map((p) => p.batch_no),
+      partial_items: partial.reduce((n, row) => n + (Array.isArray(row.items) ? row.items.length : 0), 0),
       evaluated_local: pending.reduce((n, p) => n + (p.items ? p.items.length : 0), 0)
         + synced.reduce((n, batchNo) => {
           const row = this.getBatch(runRef, batchNo);
           return n + (row && row.items ? row.items.length : 0);
-        }, 0),
+        }, 0) + partial.reduce((n, row) => n + (Array.isArray(row.items) ? row.items.length : 0), 0),
     };
   }
 
   evaluatedRefs(runRef) {
-    const q = this.store.load(syncQueueKey(runRef)) || { pending: [], synced: [] };
+    const q = this.store.load(syncQueueKey(runRef)) || { pending: [], synced: [], partial: [] };
     const refs = new Set();
-    for (const batchNo of [...(q.pending || []), ...(q.synced || [])]) {
+    for (const batchNo of [...(q.pending || []), ...(q.synced || []), ...(q.partial || [])]) {
       const row = this.getBatch(runRef, batchNo);
       if (!row || !Array.isArray(row.items)) continue;
       for (const it of row.items) if (it && it.ref) refs.add(String(it.ref));
     }
     return refs;
+  }
+
+  incompleteBatch(runRef) {
+    const q = this.store.load(syncQueueKey(runRef)) || { partial: [] };
+    const batchNo = (q.partial || []).map(Number).filter(Number.isFinite).sort((a, b) => a - b)[0];
+    return batchNo == null ? null : this.getBatch(runRef, batchNo);
   }
 }
 

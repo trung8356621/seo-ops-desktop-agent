@@ -763,6 +763,77 @@ test('KF compact JSON: transport is smaller and normalizes to the backend contra
   assert.equal(normalized.opportunity, undefined);
 });
 
+test('KF recovery V2: persists 16 partial NDJSON records, then uses bounded recovery sub-batches', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kf-recovery-v2-'));
+  const store = memStore();
+  store.save('site-2', { contextPack: { workspaceDir: cwd } });
+  const expected = Array.from({ length: 50 }, (_, i) => `keyword:${i + 1}`);
+  const compact = (ref) => ({
+    ref, decision: 'keep', relevance: 'core', classification: 'matched', industry_zone: 'core',
+    skill_node_id: 'node-core', evidence_status: 'sufficient', topic_ref: null,
+  });
+  const requests = [];
+  const persisted = [];
+  const f = new Foundation({
+    call: async () => ({}), store: () => store,
+    runTask: async (req) => {
+      const ids = req.workspaceFiles
+        ? JSON.parse(req.workspaceFiles[0].content).expected_keyword_ids
+        : expected;
+      requests.push(ids);
+      if (requests.length === 1) {
+        const lines = ids.slice(0, 16).map((ref) => JSON.stringify(compact(ref)));
+        lines.push('{"ref":"keyword:17","reason":"broken');
+        return { conversationId: 'partial-16', text: `\`\`\`manager-task\n${lines.join('\n')}\n\`\`\`` };
+      }
+      if (requests.length === 2) return { conversationId: 'bad-correction', text: '{"ref":"keyword:17","reason":"broken' };
+      return { conversationId: `sub-${requests.length}`, text: `\`\`\`manager-task\n${ids.map((ref) => JSON.stringify(compact(ref))).join('\n')}\n\`\`\`` };
+    },
+  });
+  const result = await f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'mock', batchNo: 23,
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    expectedIds: expected, items: expected.map((ref) => ({ ref, phrase: `phrase ${ref}` })),
+    onPartial: ({ items }) => persisted.push(items.map((x) => x.ref)),
+  });
+  assert.equal(persisted[0].length, 16);
+  assert.deepEqual(requests.map((ids) => ids.length), [50, 34, 15, 15, 4]);
+  assert.deepEqual(result.items.map((x) => x.ref), expected);
+  assert.equal(new Set(result.items.map((x) => x.ref)).size, 50);
+});
+
+test('KF recovery V2: restart seeds durable partial records and never requests them again', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kf-recovery-resume-'));
+  const store = memStore();
+  store.save('site-2', { contextPack: { workspaceDir: cwd } });
+  const expected = Array.from({ length: 50 }, (_, i) => `keyword:${i + 1}`);
+  const compact = (ref) => normalizeSurveyItem({
+    ref, decision: 'keep', relevance: 'core', classification: 'matched', industry_zone: 'core',
+    skill_node_id: 'node-core', evidence_status: 'sufficient', topic_ref: null,
+  }, { ref });
+  const seedItems = expected.slice(0, 16).map(compact);
+  const requested = [];
+  const f = new Foundation({
+    call: async () => ({}), store: () => store,
+    runTask: async (req) => {
+      const ids = JSON.parse(req.workspaceFiles[0].content).expected_keyword_ids;
+      requested.push(...ids);
+      return { conversationId: 'resume-sub', text: ids.map((ref) => JSON.stringify({
+        ref, decision: 'keep', relevance: 'core', classification: 'matched', industry_zone: 'core',
+        skill_node_id: 'node-core', evidence_status: 'sufficient', topic_ref: null,
+      })).join('\n') };
+    },
+  });
+  const result = await f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'mock', batchNo: 23,
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    expectedIds: expected, items: expected.slice(16).map((ref) => ({ ref, phrase: `phrase ${ref}` })), seedItems,
+  });
+  assert.equal(requested.length, 34);
+  assert.ok(requested.every((ref) => !expected.slice(0, 16).includes(ref)));
+  assert.deepEqual(result.items.map((x) => x.ref), expected);
+});
+
 test('WP6: generated directions are duplicate-checked; trend sources without url+date are dropped', async () => {
   assert.ok(similarity('Balo mua sỉ doanh nghiệp', 'Mua sỉ balo cho doanh nghiệp') >= 0.5);
   assert.ok(similarity('Balo du lịch', 'Túi xách công sở') < 0.2);

@@ -124,6 +124,15 @@ function recoverSurveyItems(text) {
   if (!bodies.length) bodies.push(raw);
   const recovered = [];
   for (const body of bodies) {
+    // Preferred transport: one complete JSON object per line. A malformed line cannot poison siblings.
+    for (const line of body.split(/\r?\n/)) {
+      const trimmed = line.trim().replace(/,$/, '');
+      if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue;
+      try {
+        const item = JSON.parse(trimmed);
+        if (item && item.ref) recovered.push(item);
+      } catch { /* malformed NDJSON line is independently ignored */ }
+    }
     const marker = body.search(/"items"\s*:\s*\[/);
     const arrayStart = marker >= 0 ? body.indexOf('[', marker) : -1;
     if (arrayStart < 0) continue;
@@ -240,7 +249,8 @@ function surveyBatchState(resultStore, runRef, checkpoint = {}) {
   const recovered = resultStore.recover(runRef);
   const completedBatches = recovered.pending_count + recovered.synced_count;
   const lastBatch = Number(checkpoint.lastBatch) || 0;
-  const batchNo = lastBatch > 0 && !resultStore.getBatch(runRef, lastBatch)
+  const lastRow = lastBatch > 0 ? resultStore.getBatch(runRef, lastBatch) : null;
+  const batchNo = lastBatch > 0 && (!lastRow || lastRow.sync_status === 'partial')
     ? lastBatch
     : resultStore.nextBatchNo(runRef, lastBatch);
   return { completedBatches, batchNo };
@@ -785,6 +795,7 @@ class Foundation {
       progress: {
         exported: snap.exported_count || snap.inventory_total,
         evaluated_local: recovered.evaluated_local,
+        partial_saved: recovered.partial_items,
         synced: recovered.synced_items,
         pending_sync: recovered.pending_items,
         pending_sync_batches: recovered.pending_count,
@@ -818,13 +829,19 @@ class Foundation {
       }
       if (ctl.syncFatal) throw ctl.syncFatal;
       const evaluatedRefs = resultStore.evaluatedRefs(runRef);
-      const items = inventoryRows.filter((row) => row && row.ref && !evaluatedRefs.has(String(row.ref))).slice(0, reasoningBatchSize);
+      const partialBatch = resultStore.incompleteBatch(runRef);
+      const partialExpected = partialBatch && Array.isArray(partialBatch.expected_ids) ? partialBatch.expected_ids.map(String) : null;
+      const missingPartial = partialExpected ? new Set(partialExpected.filter((ref) => !evaluatedRefs.has(ref))) : null;
+      const items = partialBatch
+        ? inventoryRows.filter((row) => row && missingPartial.has(String(row.ref)))
+        : inventoryRows.filter((row) => row && row.ref && !evaluatedRefs.has(String(row.ref))).slice(0, reasoningBatchSize);
       if (!items.length) break;
       // Resume an interrupted, not-yet-persisted identity; completed count stays independent.
-      const { batchNo } = surveyBatchState(resultStore, runRef, this.checkpoint(siteId) || {});
+      const { batchNo: computedBatchNo } = surveyBatchState(resultStore, runRef, this.checkpoint(siteId) || {});
+      const batchNo = partialBatch ? partialBatch.batch_no : computedBatchNo;
       const b = { items, batch_no: batchNo, coverage: (this.checkpoint(siteId) || {}).coverage || status.coverage || null };
 
-      const expectedIds = b.items.map((k) => k.ref);
+      const expectedIds = partialExpected || b.items.map((k) => k.ref);
       const refIndex = this._refIndexCache.get(runRef) || buildRefLineIndex(snap.inventoryPath);
       const { startLine, endLine } = linesForRefs(refIndex, expectedIds);
       this.surveyProgress(siteId, 'survey', `Survey — lô #${b.batch_no}: exact ${b.items.length} KW (inventory span ${startLine || '?'}-${endLine || '?'}, không đọc span)…`, {
@@ -837,6 +854,21 @@ class Foundation {
         proposals = await this.classify({
           siteId, dataLanguage, provider, providerKind, items: b.items, directions, topics, strategy: s, siteContext, overview,
           batchNo: b.batch_no, skillCatalog, startLine, endLine, expectedIds, snapDir: snap.dir, inventoryPath: snap.inventoryPath,
+          seedItems: partialBatch ? partialBatch.items : [],
+          onPartial: ({ items: validItems, conversationId }) => {
+            const current = this.checkpoint(siteId) || {};
+            resultStore.savePartial({
+              runRef, batchNo: b.batch_no, siteId, expectedIds, items: validItems, provider,
+              model: current.modelPin && current.modelPin.model,
+              thinking: current.modelPin && current.modelPin.thoughtLevel,
+              catalogRevision: skillCatalog.catalog_revision, strategyVersion: s.version || null,
+              classificationPolicy: CLASSIFICATION_POLICY, conversationId, startLine, endLine,
+            });
+            this.surveyProgress(siteId, 'evaluated_local', `Partial persist — lô #${b.batch_no}: ${validItems.length}/${expectedIds.length} hợp lệ · còn ${expectedIds.length - validItems.length} Keyword…`, {
+              lastBatch: b.batch_no, partialItems: validItems.length, correctionItems: expectedIds.length - validItems.length,
+              ...this.localProgress(runRef, snap.inventory_total),
+            });
+          },
         });
       } catch (err) {
         this.saveCheckpoint(siteId, {
@@ -937,6 +969,7 @@ class Foundation {
     const recovered = resultStore.recover(runRef);
     return {
       evaluated_local: recovered.evaluated_local,
+      partial_saved: recovered.partial_items,
       synced: recovered.synced_items,
       pending_sync: recovered.pending_items,
       pending_sync_batches: recovered.pending_count,
@@ -1354,12 +1387,13 @@ class Foundation {
   async classify({
     siteId, dataLanguage, provider, providerKind = null, items, directions, topics, strategy, siteContext, overview, batchNo,
     skillCatalog = null, startLine = null, endLine = null, expectedIds = null, snapDir = null, inventoryPath = null,
+    seedItems = [], onPartial = null,
   }) {
     const kind = this.providerKind(provider, providerKind);
     const sc = this.siteContextForClassify(siteContext || (overview && overview.site_context));
     const catalog = skillCatalog || (strategy && strategy.body && strategy.body.skill_catalog) || null;
     const catalogNodes = catalog && Array.isArray(catalog.nodes) ? catalog.nodes : (catalog && catalog.active && catalog.active.nodes) || [];
-    const outputTemplate = '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","classification":"matched|other|outside|unclassified","industry_zone":"core|discovery|breakout|other|outside|unclassified","skill_node_id":null,"secondary_node_ids":["optional"],"topic_idea_ref":"optional","strategy_fit":"aligned|partial|off|unknown","mapping_confidence":0.0,"evidence_status":"sufficient|insufficient|unavailable","expansion_candidate":true,"topic_ref":null,"confidence":0.0,"reason":"ONLY for quarantine/topic/new-topic change","new_topic":"ONLY when proposing","quality_tags":["ONLY known applicable codes"],"evidence":{"article_ref":"optional ref","topic_ref":"optional ref","seo_target_ref":"optional ref","note":"short, only when needed"},"opportunity":{"topic":"only for proposal","skill_node_id":null,"direction_id":"","idea":"","gap":"","evidence_note":"required for new_topic"}}]}';
+    const outputTemplate = 'NDJSON: one compact JSON object per line, no array wrapper. Example: {"ref":"keyword:1","decision":"keep|quarantine","relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","classification":"matched|other|outside|unclassified","industry_zone":"core|discovery|breakout|other|outside|unclassified","skill_node_id":null,"evidence_status":"sufficient|insufficient|unavailable","topic_ref":null,"confidence":0.0}';
     const ids = expectedIds || items.map((k) => k.ref);
     const mappedByRef = new Map(items.map((k) => [String(k.ref), this.mapKeywordForClassify(k)]));
     const payload = {
@@ -1408,9 +1442,12 @@ class Foundation {
       'Compact transport: use Keyword ref only; NEVER repeat phrase, title, source data, prompt, rules or reasoning in output.',
       'For a normal keep result, return only ref, decision, relevance, classification, industry_zone, skill_node_id, evidence_status, topic_ref and confidence. Omit empty arrays, null optional fields, opportunity and prose.',
       'reason is required only for quarantine, Topic move or new_topic and must stay short; opportunity is required only for new_topic. Mapping evidence remains allowed for normal Keywords: use only article/topic/SEO-target refs and a short note when needed; never copy source text.',
-      'Return one JSON block once. Do not restart or repeat the block. confidence 0..1. Never invent Coverage percentages.',
+      'Return one fenced manager-task block containing NDJSON: exactly one complete compact JSON object per line, no array wrapper, no commas between lines. A line must contain one Keyword only. Do not restart or repeat the block. confidence 0..1. Never invent Coverage percentages.',
     ];
     const accepted = new Map();
+    for (const item of seedItems || []) {
+      if (item && ids.includes(String(item.ref)) && !validateSurveyItem(item)) accepted.set(String(item.ref), item);
+    }
     let lastConversationId = null;
     let lastValidation = null;
     const acceptOutput = (text, targetIds) => {
@@ -1440,6 +1477,11 @@ class Foundation {
       }
       return { parseError, invalid };
     };
+    const persistAccepted = () => {
+      if (onPartial && accepted.size && accepted.size < ids.length) {
+        onPartial({ items: ids.map((ref) => accepted.get(String(ref))).filter(Boolean), conversationId: lastConversationId });
+      }
+    };
 
     // A paused/restarted run may already have a complete assistant answer that an older parser rejected.
     // Recover it read-only before spending another Provider turn.
@@ -1464,6 +1506,7 @@ class Foundation {
         if (!assistant) continue;
         lastConversationId = conv.id || conversationId;
         const recovered = acceptOutput(String(assistant.text), ids.filter((ref) => !accepted.has(String(ref))));
+        persistAccepted();
         const missing = ids.filter((ref) => !accepted.has(String(ref)));
         lastValidation = { missing, invalid: recovered.invalid, recovered: accepted.size, parseError: recovered.parseError };
         if (!missing.length) {
@@ -1475,9 +1518,18 @@ class Foundation {
       }
     }
 
-    const firstAttempt = accepted.size ? MAX_TASK_RETRIES : 0;
-    for (let attempt = firstAttempt; attempt <= MAX_TASK_RETRIES; attempt++) {
-      const pendingIds = ids.filter((ref) => !accepted.has(String(ref)));
+    let phase = accepted.size ? 'subbatch' : 'initial';
+    let subbatches = [];
+    const recoveryChunkSize = 15;
+    const maxRequests = 2 + Math.ceil(ids.length / recoveryChunkSize);
+    for (let requestNo = 0; requestNo < maxRequests; requestNo++) {
+      const allMissing = ids.filter((ref) => !accepted.has(String(ref)));
+      if (!allMissing.length) break;
+      if (phase === 'subbatch' && !subbatches.length) {
+        subbatches = Array.from({ length: Math.ceil(allMissing.length / recoveryChunkSize) }, (_, i) => allMissing.slice(i * recoveryChunkSize, (i + 1) * recoveryChunkSize));
+      }
+      const pendingIds = phase === 'subbatch' ? (subbatches.shift() || []) : allMissing;
+      if (!pendingIds.length) break;
       const pendingKeywords = pendingIds.map((ref) => mappedByRef.get(String(ref))).filter(Boolean);
       let prompt;
       let workspaceFiles = [];
@@ -1522,11 +1574,12 @@ class Foundation {
         }
       }
 
-      this.surveyProgress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}${attempt ? ` · correction ${pendingIds.length} Keyword còn thiếu` : ''}…`, { lastBatch: batchNo });
+      const recoveryLabel = phase === 'initial' ? '' : phase === 'correction' ? ' · correction' : ' · recovery sub-batch';
+      this.surveyProgress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}${recoveryLabel} ${pendingIds.length} Keyword…`, { lastBatch: batchNo, correctionItems: pendingIds.length });
       const sessionConfig = cp.modelPin ? { model: cp.modelPin.model || null, thoughtLevel: cp.modelPin.thoughtLevel || null } : null;
       const out = await this.runTask({
         siteId, dataLanguage, provider, kind: 'foundation.survey',
-        title: `Keyword Foundation · lô ${batchNo}${attempt ? ` · correction ${pendingIds.length}` : ''}`,
+        title: `Keyword Foundation · lô ${batchNo}${recoveryLabel} ${pendingIds.length}`,
         prompt,
         workspaceFiles: workspaceFiles.length ? workspaceFiles : null,
         sessionConfig,
@@ -1544,17 +1597,18 @@ class Foundation {
         : cp.modelPin;
       this.saveCheckpoint(siteId, { lastConversationId: out.conversationId, ...(nextPin ? { modelPin: nextPin } : {}) });
       const validation = acceptOutput(out.text, pendingIds);
+      persistAccepted();
       const missing = ids.filter((ref) => !accepted.has(String(ref)));
       if (!missing.length) {
         return { items: ids.map((ref) => accepted.get(String(ref))), conversationId: lastConversationId, fileBacked: true };
       }
       lastValidation = { missing, invalid: validation.invalid, recovered: accepted.size, parseError: validation.parseError };
-      if (attempt < MAX_TASK_RETRIES) {
-        this.surveyProgress(siteId, 'survey', `Recovery — giữ ${accepted.size}/${ids.length} record hợp lệ; correction chỉ ${missing.length} Keyword…`, {
-          lastBatch: batchNo, recoveredItems: accepted.size, correctionItems: missing.length,
-        });
-        continue;
-      }
+      this.surveyProgress(siteId, 'survey', `Recovery — đã persist ${accepted.size}/${ids.length} record hợp lệ; còn ${missing.length} Keyword…`, {
+        lastBatch: batchNo, recoveredItems: accepted.size, correctionItems: missing.length,
+      });
+      if (phase === 'initial') phase = 'correction';
+      else if (phase === 'correction') phase = 'subbatch';
+      if (phase === 'subbatch' && !subbatches.length && requestNo > 1) break;
     }
     const parseDetail = lastValidation && lastValidation.parseError
       ? ` JSON lỗi: ${lastValidation.parseError.message || lastValidation.parseError}`

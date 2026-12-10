@@ -109,6 +109,25 @@ test('kfopt2: completed counter comes from current-run results while interrupted
   assert.deepEqual(rs.listSynced('fnd_counter'), [2, 3, 5, 6, 7, 8], 'persisted/synced identities are unchanged');
 });
 
+test('kfopt2: partial batch survives restart, contributes evaluated refs, but is not completed or syncable', () => {
+  const store = memStore();
+  const first = new FoundationResultStore(store);
+  const expectedIds = Array.from({ length: 50 }, (_, i) => `keyword:${i + 1}`);
+  const items = expectedIds.slice(0, 16).map((ref) => ({ ref, decision: 'keep' }));
+  first.savePartial({ runRef: 'fnd_partial', batchNo: 23, siteId: 2, expectedIds, items });
+
+  const restarted = new FoundationResultStore(store);
+  assert.equal(restarted.recover('fnd_partial').evaluated_local, 16);
+  assert.equal(restarted.recover('fnd_partial').partial_items, 16);
+  assert.deepEqual(restarted.listPending('fnd_partial'), []);
+  assert.equal(restarted.evaluatedRefs('fnd_partial').size, 16);
+  assert.equal(restarted.incompleteBatch('fnd_partial').batch_no, 23);
+  assert.deepEqual(surveyBatchState(restarted, 'fnd_partial', { batches: 6, lastBatch: 23 }), { completedBatches: 0, batchNo: 23 });
+
+  restarted.savePartial({ runRef: 'fnd_partial', batchNo: 23, siteId: 2, expectedIds, items: [items[0], { ref: 'keyword:17', decision: 'keep' }] });
+  assert.equal(restarted.recover('fnd_partial').evaluated_local, 17, 'duplicate ref is merged, not counted twice');
+});
+
 test('kfopt2: exact coverage rejects truncated agent output', () => {
   const store = memStore();
   const rs = new FoundationResultStore(store);

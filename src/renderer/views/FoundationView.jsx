@@ -229,6 +229,7 @@ function WebsiteOverview({ overview, status, runner, loading, skillMetrics }) {
         <Stat label="Tiến độ khảo sát" value={`${cov.percent ?? 0}%`} hint={cov.inventory_total != null ? `${cov.evaluated ?? 0}/${cov.inventory_total}` : null} />
         <Stat label="Exported" value={runner && runner.progress ? (runner.progress.exported ?? '—') : '—'} />
         <Stat label="Evaluated local" value={runner && runner.progress ? (runner.progress.evaluated_local ?? '—') : '—'} />
+        <Stat label="Partial saved" value={runner && runner.progress ? (runner.progress.partial_saved ?? 0) : 0} />
         <Stat label="Synced" value={runner && runner.progress ? (runner.progress.synced ?? '—') : '—'} />
         <Stat label="Pending sync" value={runner && runner.progress ? (runner.progress.pending_sync ?? 0) : 0} />
         <Stat label="Remaining" value={runner && runner.progress && runner.progress.remaining != null ? runner.progress.remaining : (cov.pending ?? '—')} />
