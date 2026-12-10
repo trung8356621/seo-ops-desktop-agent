@@ -172,6 +172,21 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     label: 'OpenAI Codex (ChatGPT)',
     billing: 'Tài khoản ChatGPT cá nhân (subscription quota). Đăng nhập chính thức qua Codex — không dùng OpenAI API Key, không paid fallback.',
     preferredAuthMethodId: CODEX_CHATGPT_AUTH,
+    preferInteractiveAuth: true,
+    terminalAuth(detected) {
+      const envOut = { ...filteredEnv(env) };
+      delete envOut.CODEX_API_KEY;
+      delete envOut.OPENAI_API_KEY;
+      if (detected.codex) {
+        return { command: detected.codex, args: ['login'], displayCommand: 'codex', env: envOut };
+      }
+      return {
+        command: process.execPath,
+        args: [detected.adapter, 'login', '--client-name=seo-ops-desktop-agent', '--client-title=SEO-OPS-Desktop-Agent', `--client-version=${CLIENT_INFO.version}`],
+        displayCommand: 'codex-acp',
+        env: { ...envOut, ELECTRON_RUN_AS_NODE: '1' },
+      };
+    },
     async detect() {
       const adapter = resolveCodexAcpEntry();
       if (!adapter) return { available: false, reason: 'codex_acp_missing' };
@@ -235,7 +250,7 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     freeOnlyDefault: true,
     freeDataWarning: OPENCODE_FREE_DATA_WARNING,
     terminalAuth(detected) {
-      return { command: detected.binary, args: ['auth', 'login'], env: openCodeEnvironment(env) };
+      return { command: detected.binary, args: ['auth', 'login'], displayCommand: 'opencode', env: openCodeEnvironment(env) };
     },
     async detect() {
       const s = settings();

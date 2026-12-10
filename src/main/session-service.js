@@ -1,7 +1,6 @@
 'use strict';
 
 const fs = require('node:fs');
-const { spawn } = require('node:child_process');
 const { MODULES } = require('./core/plans/work-center');
 const path = require('node:path');
 const { createSeoOpsAdapter } = require('./adapters/seo-ops');
@@ -16,6 +15,7 @@ const { SEO_OPS_OUTPUT_LABELS } = require('./seoops/output-labels');
 const OV2 = require('./core/output/output-v2');
 const { ledgerKeyOf } = require('./manager-service');
 const { catalogView, planConfigApply, pinFromCatalog, sanitizeProviderPrefs, selectionError } = require('./provider-session-config');
+const { runInteractiveAuth } = require('./runtime/interactive-auth');
 
 const V2_MARK = /"schema"\s*:\s*"native-manager\.output\.v2"/;
 /** Post-provider steps (validation context, plan view) are bounded; provider reasoning itself has no deadline. */
@@ -209,13 +209,13 @@ class SessionService {
     if (/api[_-]?key|gateway/i.test(method.id)) {
       throw tagged('unsupported', 'Không dùng API Key / gateway — chỉ đăng nhập tài khoản chính thức của Provider.');
     }
-    if (method.type === 'terminal') {
+    if (method.type === 'terminal' || (p.preferInteractiveAuth && p.terminalAuth)) {
       const rt = this.runtimes.get(providerId);
       if (!p.terminalAuth || !rt || !rt.detected) {
         throw tagged('terminal_auth_required', method.description || 'Provider yêu cầu đăng nhập trong terminal, sau đó Refresh Models để xác nhận.');
       }
       const spec = p.terminalAuth(rt.detected);
-      await runTerminalAuth(spec);
+      await runInteractiveAuth(spec);
       await this.stopRuntime(providerId);
       const discovered = await this.discoverProviderModels(providerId);
       return { ok: true, confirmed: true, methodId: method.id, name: method.name || method.id, models: discovered.models };
@@ -1024,20 +1024,6 @@ ${promptText}`;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function runTerminalAuth(spec) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(spec.command, spec.args || [], {
-      cwd: spec.cwd || process.cwd(), env: spec.env || process.env,
-      shell: false, windowsHide: false, detached: process.platform === 'win32', stdio: 'inherit',
-    });
-    child.once('error', (err) => reject(tagged('provider_error', `Không mở được terminal đăng nhập: ${err.message}`)));
-    child.once('exit', (code, signal) => {
-      if (code === 0) resolve();
-      else reject(tagged('auth_required', `Terminal đăng nhập kết thúc với ${code == null ? signal : `exit code ${code}`}; chưa xác nhận authentication.`));
-    });
-  });
 }
 
 function tagged(kind, message, extra = {}) {

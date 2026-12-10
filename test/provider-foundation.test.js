@@ -253,6 +253,11 @@ test('Codex: security opt-in unlocks ACP adapter; connect uses ChatGPT auth id a
   assert.equal(conn.runtimeSpec.env.OPENAI_API_KEY, undefined);
   assert.equal(conn.runtimeSpec.env.CODEX_API_KEY, undefined);
   assert.match(conn.runtimeSpec.args[0], /codex-acp/);
+  const terminal = codex.terminalAuth(detected);
+  assert.equal(terminal.command, detected.codex || process.execPath);
+  assert.ok(terminal.args.includes('login'));
+  assert.equal(terminal.env.OPENAI_API_KEY, undefined);
+  assert.equal(terminal.env.CODEX_API_KEY, undefined);
 });
 
 test('OpenCode: discovery prefers native .exe; security opt-in; connect strips foreign API keys', async () => {
