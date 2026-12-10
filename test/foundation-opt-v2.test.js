@@ -10,7 +10,7 @@ const {
   CLASSIFICATION_POLICY, DEFAULT_EXPORT_CHUNK,
 } = require('../src/main/adapters/seo-ops/foundation-snapshot');
 const { FoundationResultStore } = require('../src/main/adapters/seo-ops/foundation-result-store');
-const { Foundation, BATCH_SIZE, ALLOWED_BATCH_SIZES } = require('../src/main/adapters/seo-ops/foundation');
+const { Foundation, BATCH_SIZE, ALLOWED_BATCH_SIZES, surveyBatchState } = require('../src/main/adapters/seo-ops/foundation');
 const { JsonStore } = require('../src/main/core/store/json-store');
 
 function memStore() {
@@ -89,6 +89,24 @@ test('kfopt2: local result persist + sync retry without Provider', async () => {
   rs2.markSynced('fnd_x', 1, { evaluated: 50 });
   assert.equal(rs2.listPending('fnd_x').length, 0);
   assert.deepEqual(rs2.listSynced('fnd_x'), [1]);
+});
+
+test('kfopt2: completed counter comes from current-run results while interrupted batch identity is reused', () => {
+  const store = memStore();
+  const rs = new FoundationResultStore(store);
+  for (const batchNo of [2, 3, 5, 6, 7, 8]) {
+    const items = [{ ref: `keyword:${batchNo}`, decision: 'keep' }];
+    rs.saveBatch({ runRef: 'fnd_counter', batchNo, siteId: 2, expectedIds: items.map((x) => x.ref), items });
+    rs.markSynced('fnd_counter', batchNo);
+  }
+  const resumed = surveyBatchState(rs, 'fnd_counter', { batches: 21, lastBatch: 22 });
+  assert.deepEqual(resumed, { completedBatches: 6, batchNo: 22 }, 'stale completed=21 is ignored; unfinished #22 is reused');
+
+  const item22 = [{ ref: 'keyword:22', decision: 'keep' }];
+  rs.saveBatch({ runRef: 'fnd_counter', batchNo: 22, siteId: 2, expectedIds: ['keyword:22'], items: item22 });
+  const afterPersist = surveyBatchState(rs, 'fnd_counter', { batches: 6, lastBatch: 22 });
+  assert.deepEqual(afterPersist, { completedBatches: 7, batchNo: 23 });
+  assert.deepEqual(rs.listSynced('fnd_counter'), [2, 3, 5, 6, 7, 8], 'persisted/synced identities are unchanged');
 });
 
 test('kfopt2: exact coverage rejects truncated agent output', () => {

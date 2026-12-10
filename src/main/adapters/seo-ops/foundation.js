@@ -77,13 +77,28 @@ function parseTaskResult(text) {
 
 /** Prefer manager-task/json fences; accept raw JSON object (Industry lesson — bare JSON replies). */
 function parseOrientationResult(text) {
+  const raw = String(text || '');
+  const candidates = [];
+  for (const match of raw.matchAll(/```(?:manager-task|json)\s*\r?\n/gi)) {
+    const start = match.index + match[0].length;
+    const end = raw.indexOf('```', start);
+    candidates.push(raw.slice(start, end < 0 ? raw.length : end).trim());
+  }
+  // Providers can abandon one malformed block and emit a second complete block. Parse each opening
+  // marker independently, newest first, so the second marker is never mistaken for the first close.
+  for (let i = candidates.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(candidates[i]);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch { /* try an earlier candidate / legacy parser */ }
+  }
   try {
     return parseTaskResult(text);
   } catch (fenceErr) {
-    const raw = String(text || '').trim();
-    if (!raw) throw fenceErr;
-    const fenced = raw.match(/```(?:json|manager-task)?\s*\n?([\s\S]*?)```/i);
-    const body = fenced ? fenced[1].trim() : raw;
+    const trimmed = raw.trim();
+    if (!trimmed) throw fenceErr;
+    const fenced = trimmed.match(/```(?:json|manager-task)?\s*\n?([\s\S]*?)```/i);
+    const body = fenced ? fenced[1].trim() : trimmed;
     const start = body.indexOf('{');
     const end = body.lastIndexOf('}');
     if (start < 0 || end <= start) throw fenceErr;
@@ -95,6 +110,140 @@ function parseOrientationResult(text) {
       throw fenceErr;
     }
   }
+}
+
+/** Recover only individually complete JSON objects from an `items` array. Never repairs or guesses bytes. */
+function recoverSurveyItems(text) {
+  const raw = String(text || '');
+  const bodies = [];
+  for (const match of raw.matchAll(/```(?:manager-task|json)\s*\r?\n/gi)) {
+    const start = match.index + match[0].length;
+    const end = raw.indexOf('```', start);
+    bodies.push(raw.slice(start, end < 0 ? raw.length : end));
+  }
+  if (!bodies.length) bodies.push(raw);
+  const recovered = [];
+  for (const body of bodies) {
+    const marker = body.search(/"items"\s*:\s*\[/);
+    const arrayStart = marker >= 0 ? body.indexOf('[', marker) : -1;
+    if (arrayStart < 0) continue;
+    let depth = 0; let objectStart = -1; let inString = false; let escaped = false;
+    for (let i = arrayStart + 1; i < body.length; i++) {
+      const ch = body[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') inString = false;
+        continue;
+      }
+      if (ch === '"') { inString = true; continue; }
+      if (ch === '{') { if (depth === 0) objectStart = i; depth += 1; continue; }
+      if (ch !== '}' || depth <= 0) continue;
+      depth -= 1;
+      if (depth !== 0 || objectStart < 0) continue;
+      try {
+        const item = JSON.parse(body.slice(objectStart, i + 1));
+        if (item && typeof item === 'object' && !Array.isArray(item)) recovered.push(item);
+      } catch { /* incomplete/malformed object is intentionally not recovered */ }
+      objectStart = -1;
+    }
+  }
+  return recovered;
+}
+
+const SURVEY_CLASSIFICATIONS = new Set(['matched', 'other', 'outside', 'unclassified']);
+const SURVEY_ZONES = new Set(['core', 'discovery', 'breakout', 'other', 'outside', 'unclassified']);
+const SURVEY_RELEVANCE = new Set(['core', 'support_expertise', 'support_traffic', 'peripheral_valuable', 'off_strategy', 'junk']);
+const SURVEY_EVIDENCE = new Set(['sufficient', 'insufficient', 'unavailable']);
+
+/** Normalize compact transport JSON into the existing backend proposal contract. */
+function normalizeSurveyItem(raw, source = null) {
+  const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+  const ref = String(item.ref || '');
+  const mappingRaw = item.skill_mapping && typeof item.skill_mapping === 'object' ? item.skill_mapping : item;
+  const classification = String(mappingRaw.classification || '').toLowerCase();
+  let zone = String(mappingRaw.industry_zone || '').toLowerCase();
+  // Explicit Other/Outside is authoritative and must not be silently normalized back to a nearby zone.
+  if (['other', 'outside'].includes(classification)) zone = classification;
+  else if (!zone && classification === 'unclassified') zone = classification;
+  const nodeId = mappingRaw.skill_node_id == null || mappingRaw.skill_node_id === '' ? null : String(mappingRaw.skill_node_id);
+  const evidenceRaw = mappingRaw.evidence && typeof mappingRaw.evidence === 'object' ? mappingRaw.evidence : {};
+  const evidence = Object.fromEntries(Object.entries({
+    keyword_ref: source && String(source.ref) === ref ? String(source.ref) : (ref || null),
+    article_ref: evidenceRaw.article_ref || null,
+    topic_ref: evidenceRaw.topic_ref || null,
+    seo_target_ref: evidenceRaw.seo_target_ref || null,
+    note: evidenceRaw.note || null,
+  }).filter(([, value]) => value != null && value !== ''));
+  const opportunityRaw = item.opportunity && typeof item.opportunity === 'object' ? item.opportunity : null;
+  const opportunity = opportunityRaw ? Object.fromEntries(Object.entries({
+    topic: opportunityRaw.topic,
+    skill_node_id: opportunityRaw.skill_node_id,
+    direction_id: opportunityRaw.direction_id,
+    direction_name: opportunityRaw.direction_name,
+    idea: opportunityRaw.idea,
+    gap: opportunityRaw.gap,
+    evidence_note: opportunityRaw.evidence_note,
+    cannibalization_risk: opportunityRaw.cannibalization_risk === true ? true : null,
+  }).filter(([, value]) => value != null && value !== '')) : null;
+  const skillMapping = {
+    industry_zone: zone,
+    classification,
+    skill_node_id: nodeId,
+    evidence_status: String(mappingRaw.evidence_status || '').toLowerCase(),
+    ...(mappingRaw.strategy_fit ? { strategy_fit: String(mappingRaw.strategy_fit) } : {}),
+    ...(mappingRaw.mapping_confidence != null ? { mapping_confidence: Number(mappingRaw.mapping_confidence) } : {}),
+    ...(Array.isArray(mappingRaw.secondary_node_ids) && mappingRaw.secondary_node_ids.length ? { secondary_node_ids: mappingRaw.secondary_node_ids } : {}),
+    ...(mappingRaw.topic_idea_ref ? { topic_idea_ref: String(mappingRaw.topic_idea_ref) } : {}),
+    ...(mappingRaw.expansion_candidate || classification === 'other' ? { expansion_candidate: true } : {}),
+    evidence,
+  };
+  return {
+    ref,
+    decision: item.decision == null || item.decision === '' ? 'keep' : String(item.decision),
+    topic_ref: item.topic_ref || null,
+    directions: [],
+    relevance: item.relevance || null,
+    skill_mapping: skillMapping,
+    ...(item.reason ? { reason: String(item.reason) } : {}),
+    ...(item.new_topic ? { new_topic: String(item.new_topic) } : {}),
+    ...(Array.isArray(item.semantic_tags) && item.semantic_tags.length ? { semantic_tags: item.semantic_tags } : {}),
+    ...(Array.isArray(item.quality_tags) && item.quality_tags.length ? { quality_tags: item.quality_tags } : {}),
+    ...(opportunity && Object.keys(opportunity).length ? { opportunity } : {}),
+    ...(item.confidence != null ? { confidence: Number(item.confidence) } : {}),
+  };
+}
+
+function validateSurveyItem(item) {
+  const mapping = item.skill_mapping || {};
+  if (!/^keyword:[1-9]\d*$/.test(item.ref)) return 'invalid_ref';
+  if (!['keep', 'quarantine'].includes(item.decision)) return 'invalid_decision';
+  if (!SURVEY_RELEVANCE.has(item.relevance)) return 'invalid_relevance';
+  if (item.topic_ref != null && !/^topic:[1-9]\d*$/.test(String(item.topic_ref))) return 'invalid_topic_ref';
+  if (item.confidence != null && (!Number.isFinite(item.confidence) || item.confidence < 0 || item.confidence > 1)) return 'invalid_confidence';
+  if (mapping.mapping_confidence != null && (!Number.isFinite(mapping.mapping_confidence) || mapping.mapping_confidence < 0 || mapping.mapping_confidence > 1)) return 'invalid_mapping_confidence';
+  if (!SURVEY_CLASSIFICATIONS.has(mapping.classification)) return 'invalid_classification';
+  if (!SURVEY_ZONES.has(mapping.industry_zone)) return 'invalid_industry_zone';
+  if (!SURVEY_EVIDENCE.has(mapping.evidence_status)) return 'invalid_evidence_status';
+  if (mapping.classification === 'matched'
+      && (!mapping.skill_node_id || !['core', 'discovery', 'breakout'].includes(mapping.industry_zone))) return 'matched_mapping_incomplete';
+  if (mapping.classification === 'other' && mapping.industry_zone !== 'other') return 'other_zone_mismatch';
+  if (mapping.classification === 'outside' && mapping.industry_zone !== 'outside') return 'outside_zone_mismatch';
+  if (['other', 'outside', 'unclassified'].includes(mapping.classification) && mapping.skill_node_id != null) return 'nullable_mapping_has_skill';
+  const actionable = item.decision === 'quarantine' || item.topic_ref != null || !!item.new_topic;
+  if (actionable && !String(item.reason || '').trim()) return 'actionable_reason_missing';
+  if (item.new_topic && !String(item.opportunity && item.opportunity.evidence_note || '').trim()) return 'new_topic_evidence_missing';
+  return null;
+}
+
+function surveyBatchState(resultStore, runRef, checkpoint = {}) {
+  const recovered = resultStore.recover(runRef);
+  const completedBatches = recovered.pending_count + recovered.synced_count;
+  const lastBatch = Number(checkpoint.lastBatch) || 0;
+  const batchNo = lastBatch > 0 && !resultStore.getBatch(runRef, lastBatch)
+    ? lastBatch
+    : resultStore.nextBatchNo(runRef, lastBatch);
+  return { completedBatches, batchNo };
 }
 
 function diagnoseOrientationOutput(text, parseErr = null, label = 'Orientation') {
@@ -624,6 +773,7 @@ class Foundation {
     this._refIndexCache.set(runRef, buildRefLineIndex(snap.inventoryPath));
     const inventoryRows = fs.readFileSync(snap.inventoryPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
     this.saveCheckpoint(siteId, {
+      batches: recovered.pending_count + recovered.synced_count,
       snapshot: {
         dir: snap.dir,
         inventoryPath: snap.inventoryPath,
@@ -660,7 +810,7 @@ class Foundation {
       contextReused: !!ctx.reused,
       reasoningBatchSize,
     });
-    let batches = (this.checkpoint(siteId) || {}).batches || 0;
+    let batches = recovered.pending_count + recovered.synced_count;
     for (;;) {
       if (ctl.stop) {
         this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', message: 'Paused — local JSON + ledger được giữ.' });
@@ -670,7 +820,8 @@ class Foundation {
       const evaluatedRefs = resultStore.evaluatedRefs(runRef);
       const items = inventoryRows.filter((row) => row && row.ref && !evaluatedRefs.has(String(row.ref))).slice(0, reasoningBatchSize);
       if (!items.length) break;
-      const batchNo = resultStore.nextBatchNo(runRef, Math.max(batches, Number((this.checkpoint(siteId) || {}).lastBatch) || 0));
+      // Resume an interrupted, not-yet-persisted identity; completed count stays independent.
+      const { batchNo } = surveyBatchState(resultStore, runRef, this.checkpoint(siteId) || {});
       const b = { items, batch_no: batchNo, coverage: (this.checkpoint(siteId) || {}).coverage || status.coverage || null };
 
       const expectedIds = b.items.map((k) => k.ref);
@@ -723,7 +874,8 @@ class Foundation {
         ...this.localProgress(runRef, snap.inventory_total),
       });
       this.ensureSyncWorker(syncArgs);
-      batches += 1;
+      const completed = resultStore.recover(runRef);
+      batches = completed.pending_count + completed.synced_count;
       const after = this.checkpoint(siteId) || {};
       this.saveCheckpoint(siteId, {
         batches, lastBatch: b.batch_no, error: null,
@@ -1207,9 +1359,9 @@ class Foundation {
     const sc = this.siteContextForClassify(siteContext || (overview && overview.site_context));
     const catalog = skillCatalog || (strategy && strategy.body && strategy.body.skill_catalog) || null;
     const catalogNodes = catalog && Array.isArray(catalog.nodes) ? catalog.nodes : (catalog && catalog.active && catalog.active.nodes) || [];
-    const outputTemplate = '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","reason":"","topic_ref":null,"new_topic":"","semantic_tags":[""],"quality_tags":["CODE"],"directions":[],"relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","skill_mapping":{"industry_zone":"core|discovery|breakout|other|outside|unclassified","classification":"matched|other|outside|unclassified","skill_node_id":null,"secondary_node_ids":[],"topic_idea_ref":"","strategy_fit":"aligned|partial|off|unknown","mapping_confidence":0.0,"evidence_status":"sufficient|insufficient|unavailable","expansion_candidate":false,"evidence":{"article_ref":"","topic_ref":"","note":""}},"opportunity":{"topic":"","skill_node_id":null,"direction_id":"","idea":"","gap":"","evidence_note":"","cannibalization_risk":false},"confidence":0.0}]}';
+    const outputTemplate = '{"items":[{"ref":"keyword:1","decision":"keep|quarantine","relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","classification":"matched|other|outside|unclassified","industry_zone":"core|discovery|breakout|other|outside|unclassified","skill_node_id":null,"secondary_node_ids":["optional"],"topic_idea_ref":"optional","strategy_fit":"aligned|partial|off|unknown","mapping_confidence":0.0,"evidence_status":"sufficient|insufficient|unavailable","expansion_candidate":true,"topic_ref":null,"confidence":0.0,"reason":"ONLY for quarantine/topic/new-topic change","new_topic":"ONLY when proposing","quality_tags":["ONLY known applicable codes"],"evidence":{"article_ref":"optional ref","topic_ref":"optional ref","seo_target_ref":"optional ref","note":"short, only when needed"},"opportunity":{"topic":"only for proposal","skill_node_id":null,"direction_id":"","idea":"","gap":"","evidence_note":"required for new_topic"}}]}';
     const ids = expectedIds || items.map((k) => k.ref);
-    const mappedKeywords = items.map((k) => this.mapKeywordForClassify(k));
+    const mappedByRef = new Map(items.map((k) => [String(k.ref), this.mapKeywordForClassify(k)]));
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
@@ -1237,7 +1389,7 @@ class Foundation {
       directions,
       topics,
       quality_codes: QUALITY_CODES,
-      keywords: mappedKeywords,
+      keywords: [...mappedByRef.values()],
       output_template: outputTemplate,
     };
     const rules = [
@@ -1252,10 +1404,81 @@ class Foundation {
       'If industry-related but no existing Topic fits, keep topic_ref null. Set new_topic only as an evidence-backed proposal; never choose the nearest Topic, never create a physical "Other" Topic, and never quarantine only because Topic is null.',
       'Anchor-only keyword is NOT proof an idea was written as an article — set evidence_status accordingly.',
       'When proposing new_topic, also fill opportunity (topic, skill_node_id nullable, direction, idea, gap, evidence). Do not create Articles.',
-      'Always leave directions as an empty array in the item output. quality_tags only from quality_codes.',
-      'reason: one short Vietnamese sentence citing Direction and evidence. confidence 0..1. Never invent Coverage percentages.',
+      'Do not return directions; runtime normalizes it to an empty array. quality_tags only from quality_codes.',
+      'Compact transport: use Keyword ref only; NEVER repeat phrase, title, source data, prompt, rules or reasoning in output.',
+      'For a normal keep result, return only ref, decision, relevance, classification, industry_zone, skill_node_id, evidence_status, topic_ref and confidence. Omit empty arrays, null optional fields, opportunity and prose.',
+      'reason is required only for quarantine, Topic move or new_topic and must stay short; opportunity is required only for new_topic. Mapping evidence remains allowed for normal Keywords: use only article/topic/SEO-target refs and a short note when needed; never copy source text.',
+      'Return one JSON block once. Do not restart or repeat the block. confidence 0..1. Never invent Coverage percentages.',
     ];
-    return this.withRetry(async () => {
+    const accepted = new Map();
+    let lastConversationId = null;
+    let lastValidation = null;
+    const acceptOutput = (text, targetIds) => {
+      let rawItems = [];
+      let parseError = null;
+      try {
+        const parsed = parseOrientationResult(text);
+        rawItems = Array.isArray(parsed.items) ? parsed.items : [];
+      } catch (err) {
+        parseError = err;
+        rawItems = recoverSurveyItems(text);
+      }
+      const pending = new Set(targetIds.map(String));
+      const counts = new Map();
+      for (const raw of rawItems) {
+        const ref = raw && String(raw.ref || '');
+        if (pending.has(ref)) counts.set(ref, (counts.get(ref) || 0) + 1);
+      }
+      const invalid = [];
+      for (const raw of rawItems) {
+        const ref = raw && String(raw.ref || '');
+        if (!pending.has(ref) || counts.get(ref) !== 1) continue;
+        const normalized = normalizeSurveyItem(raw, mappedByRef.get(ref));
+        const reason = validateSurveyItem(normalized);
+        if (reason) { invalid.push({ ref, reason }); continue; }
+        accepted.set(ref, normalized);
+      }
+      return { parseError, invalid };
+    };
+
+    // A paused/restarted run may already have a complete assistant answer that an older parser rejected.
+    // Recover it read-only before spending another Provider turn.
+    const resumeCp = this.checkpoint(siteId) || {};
+    if (this.getConversation && Number(resumeCp.lastBatch) === Number(batchNo)) {
+      const candidates = [];
+      if (resumeCp.lastConversationId) candidates.push(resumeCp.lastConversationId);
+      if (this.listConversations) {
+        const listed = this.listConversations({ siteId, dataLanguage, provider }) || [];
+        const rows = Array.isArray(listed) ? listed : (listed.items || []);
+        for (const row of rows.slice(0, 10)) {
+          if (!row || !row.id || candidates.includes(row.id)) continue;
+          const title = String(row.title || '');
+          if ((row.task && row.task.kind === 'foundation.survey') || title.includes(`lô ${batchNo}`)) candidates.push(row.id);
+        }
+      }
+      for (const conversationId of candidates) {
+        const conv = this.getConversation({ conversationId, siteId, dataLanguage, provider, findById: true });
+        const assistant = conv && Array.isArray(conv.messages)
+          ? [...conv.messages].reverse().find((message) => message && message.role === 'assistant' && message.text)
+          : null;
+        if (!assistant) continue;
+        lastConversationId = conv.id || conversationId;
+        const recovered = acceptOutput(String(assistant.text), ids.filter((ref) => !accepted.has(String(ref))));
+        const missing = ids.filter((ref) => !accepted.has(String(ref)));
+        lastValidation = { missing, invalid: recovered.invalid, recovered: accepted.size, parseError: recovered.parseError };
+        if (!missing.length) {
+          this.surveyProgress(siteId, 'survey', `Recovery — lô #${batchNo}: dùng đủ ${ids.length} record từ conversation đã lưu; không gọi Provider…`, {
+            lastBatch: batchNo, recoveredItems: ids.length, correctionItems: 0,
+          });
+          return { items: ids.map((ref) => accepted.get(String(ref))), conversationId: lastConversationId, fileBacked: true, recovered: true };
+        }
+      }
+    }
+
+    const firstAttempt = accepted.size ? MAX_TASK_RETRIES : 0;
+    for (let attempt = firstAttempt; attempt <= MAX_TASK_RETRIES; attempt++) {
+      const pendingIds = ids.filter((ref) => !accepted.has(String(ref)));
+      const pendingKeywords = pendingIds.map((ref) => mappedByRef.get(String(ref))).filter(Boolean);
       let prompt;
       let workspaceFiles = [];
       const cp = this.checkpoint(siteId) || {};
@@ -1268,8 +1491,8 @@ class Foundation {
           batch_no: batchNo,
           start_line: startLine,
           end_line: endLine,
-          expected_keyword_ids: ids,
-          keywords: mappedKeywords,
+          expected_keyword_ids: pendingIds,
+          keywords: pendingKeywords,
         });
         workspaceFiles = [{ path: batchFile.path, content: batchFile.content }];
         // Fixed context is already materialized once by ensureContextPack. Re-attaching it to every
@@ -1278,19 +1501,20 @@ class Foundation {
           fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
         }
         prompt = surveyOptPrompt({
-          batchNo, startLine, endLine, expectedIds: ids, keywordCount: items.length, rules, outputTemplate,
+          batchNo, startLine, endLine, expectedIds: pendingIds, keywordCount: pendingKeywords.length, rules, outputTemplate,
         });
-        this.surveyProgress(siteId, 'survey', `File-backed Context — lô #${batchNo} · exact ${ids.length} Keyword · bounded-batch…`, {
+        this.surveyProgress(siteId, 'survey', `File-backed Context — lô #${batchNo} · exact ${pendingIds.length} Keyword · bounded-batch…`, {
           fileBacked: true, lastBatch: batchNo, startLine, endLine,
         });
       } else {
-        prompt = taskPrompt('foundation.survey', payload, rules);
+        const attemptPayload = { ...payload, expected_keyword_ids: pendingIds, keywords: pendingKeywords };
+        prompt = taskPrompt('foundation.survey', attemptPayload, rules);
         const promptBytes = Buffer.byteLength(prompt, 'utf8');
         if (this.isNativeProvider(kind) && promptBytes > ACP_SURVEY_INLINE_SOFT_LIMIT) {
-          const payloadJson = JSON.stringify(payload);
+          const payloadJson = JSON.stringify(attemptPayload);
           workspaceFiles = [{ path: SURVEY_INPUT_FILE, content: payloadJson }];
           prompt = surveyFileBackedPrompt({
-            batchNo, rules, inputFile: SURVEY_INPUT_FILE, keywordCount: items.length, outputTemplate,
+            batchNo, rules, inputFile: SURVEY_INPUT_FILE, keywordCount: pendingKeywords.length, outputTemplate,
           });
           this.surveyProgress(siteId, 'survey', `Loading Context — prompt ${promptBytes}B → ./${SURVEY_INPUT_FILE} (tránh ACP truncate).`, {
             promptBytes, fileBacked: true, lastBatch: batchNo,
@@ -1298,15 +1522,16 @@ class Foundation {
         }
       }
 
-      this.surveyProgress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}…`, { lastBatch: batchNo });
+      this.surveyProgress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}${attempt ? ` · correction ${pendingIds.length} Keyword còn thiếu` : ''}…`, { lastBatch: batchNo });
       const sessionConfig = cp.modelPin ? { model: cp.modelPin.model || null, thoughtLevel: cp.modelPin.thoughtLevel || null } : null;
       const out = await this.runTask({
         siteId, dataLanguage, provider, kind: 'foundation.survey',
-        title: `Keyword Foundation · lô ${batchNo}`,
+        title: `Keyword Foundation · lô ${batchNo}${attempt ? ` · correction ${pendingIds.length}` : ''}`,
         prompt,
         workspaceFiles: workspaceFiles.length ? workspaceFiles : null,
         sessionConfig,
       });
+      lastConversationId = out.conversationId;
       const actual = out && out.model;
       const nextPin = actual && (actual.model || actual.thoughtLevel)
         ? {
@@ -1318,34 +1543,26 @@ class Foundation {
         }
         : cp.modelPin;
       this.saveCheckpoint(siteId, { lastConversationId: out.conversationId, ...(nextPin ? { modelPin: nextPin } : {}) });
-      let parsed;
-      try {
-        parsed = parseOrientationResult(out.text);
-      } catch (err) {
-        const diag = diagnoseOrientationOutput(out.text, err, 'Survey');
-        throw tagged('unsupported', `Lô #${batchNo}: ${diag.message}`, {
-          conversationId: out.conversationId, parseErrorCode: diag.code, retryableValidation: true,
+      const validation = acceptOutput(out.text, pendingIds);
+      const missing = ids.filter((ref) => !accepted.has(String(ref)));
+      if (!missing.length) {
+        return { items: ids.map((ref) => accepted.get(String(ref))), conversationId: lastConversationId, fileBacked: true };
+      }
+      lastValidation = { missing, invalid: validation.invalid, recovered: accepted.size, parseError: validation.parseError };
+      if (attempt < MAX_TASK_RETRIES) {
+        this.surveyProgress(siteId, 'survey', `Recovery — giữ ${accepted.size}/${ids.length} record hợp lệ; correction chỉ ${missing.length} Keyword…`, {
+          lastBatch: batchNo, recoveredItems: accepted.size, correctionItems: missing.length,
         });
+        continue;
       }
-      const known = new Set(ids);
-      const list = (Array.isArray(parsed.items) ? parsed.items : []).filter((x) => x && known.has(x.ref));
-      const returned = new Set(list.map((x) => x.ref));
-      if (list.length !== known.size || returned.size !== known.size) {
-        throw tagged('unsupported', `Lô #${batchNo}: Agent trả ${list.length}/${known.size} Keyword — không được bỏ sót hoặc tự bổ sung.`, {
-          conversationId: out.conversationId, retryableValidation: true,
-        });
-      }
-      for (const item of list) {
-        const mapping = item.skill_mapping;
-        if (mapping && mapping.classification === 'matched' && !mapping.skill_node_id) {
-          throw tagged('unsupported', `Lô #${batchNo}: ${item.ref} matched nhưng thiếu skill_node_id.`, { conversationId: out.conversationId, retryableValidation: true });
-        }
-        if (mapping && ['other', 'outside', 'unclassified'].includes(mapping.classification) && mapping.skill_node_id != null) {
-          throw tagged('unsupported', `Lô #${batchNo}: ${item.ref} ${mapping.classification} phải có skill_node_id null.`, { conversationId: out.conversationId, retryableValidation: true });
-        }
-      }
-      return { items: list, conversationId: out.conversationId, fileBacked: true };
-    }, (err) => err && err.retryableValidation === true);
+    }
+    const parseDetail = lastValidation && lastValidation.parseError
+      ? ` JSON lỗi: ${lastValidation.parseError.message || lastValidation.parseError}`
+      : '';
+    throw tagged('unsupported', `Lô #${batchNo}: giữ an toàn ${lastValidation ? lastValidation.recovered : 0}/${ids.length}; còn ${lastValidation ? lastValidation.missing.length : ids.length} Keyword thiếu/không hợp lệ.${parseDetail}`, {
+      conversationId: lastConversationId, retryableValidation: false,
+      missingIds: lastValidation ? lastValidation.missing : ids,
+    });
   }
 
   officialProfileFromContext(siteContext) {
@@ -1834,6 +2051,10 @@ module.exports = {
   Foundation,
   parseTaskResult,
   parseOrientationResult,
+  recoverSurveyItems,
+  normalizeSurveyItem,
+  validateSurveyItem,
+  surveyBatchState,
   diagnoseOrientationOutput,
   similarity,
   QUALITY_CODES,

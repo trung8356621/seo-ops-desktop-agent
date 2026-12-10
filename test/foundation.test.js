@@ -7,6 +7,7 @@ const path = require('node:path');
 const REF = require('../src/main/core/plans/references');
 const {
   Foundation, similarity, parseOrientationResult, diagnoseOrientationOutput,
+  recoverSurveyItems, normalizeSurveyItem, validateSurveyItem,
   ORIENTATION_INPUT_FILE, SURVEY_INPUT_FILE,
   ACP_INLINE_PROMPT_SOFT_LIMIT, ACP_SURVEY_INLINE_SOFT_LIMIT,
 } = require('../src/main/adapters/seo-ops/foundation');
@@ -205,7 +206,12 @@ function fakeTasks({ failFirst = 0 } = {}) {
     if (fails > 0) { fails--; throw Object.assign(new Error('provider hiccup'), { kind: 'provider_error' }); }
     if (req.kind === 'foundation.strategy') return { conversationId: 'c-s', text: '```manager-task\n{"business_profile":"Shop balo","directions":[{"name":"Mua sỉ","goal":"B2B"},{"name":"Du lịch","goal":"B2C"}]}\n```' };
     const keywords = keywordsFromReq(req);
-    const items = keywords.map((k, i) => ({ ref: k.ref, decision: i % 10 === 0 ? 'quarantine' : 'keep', reason: 'r', directions: [] }));
+    const items = keywords.map((k, i) => ({
+      ref: k.ref, decision: i % 10 === 0 ? 'quarantine' : 'keep',
+      ...(i % 10 === 0 ? { reason: 'Không phù hợp chiến lược.' } : {}),
+      relevance: i % 10 === 0 ? 'off_strategy' : 'core', classification: 'matched',
+      industry_zone: 'core', skill_node_id: 'node-core', evidence_status: 'sufficient', confidence: 0.8,
+    }));
     items.push({ ref: 'keyword:99999', decision: 'quarantine' });
     return { conversationId: `c-${calls.length}`, text: `\`\`\`manager-task\n${JSON.stringify({ items })}\n\`\`\`` };
   };
@@ -405,7 +411,7 @@ test('RC2/two-stage: classify prompt carries site_context, strategy revision, Di
   let captured = null;
   const runTask = async (req) => {
     captured = req.prompt;
-    return { conversationId: 'c', text: '```manager-task\n{"items":[{"ref":"keyword:1","decision":"keep","directions":[]}]}\n```' };
+    return { conversationId: 'c', text: '```manager-task\n{"items":[{"ref":"keyword:1","decision":"keep","relevance":"core","classification":"matched","industry_zone":"core","skill_node_id":"node-core","evidence_status":"sufficient","topic_ref":null}]}\n```' };
   };
   const store = { load: () => null, save: () => {}, ids: () => [] };
   const f = new Foundation({ call: async () => ({}), runTask, store: () => store });
@@ -420,7 +426,7 @@ test('RC2/two-stage: classify prompt carries site_context, strategy revision, Di
   assert.match(captured, /strategy_revision/);
   assert.match(captured, /phối đồ vintage/);
   assert.match(captured, /peripheral_valuable/);
-  assert.match(captured, /leave directions as an empty array/i);
+  assert.match(captured, /do not return directions; runtime normalizes it to an empty array/i);
 });
 
 test('RC2: nested site_context flattens; official profile wins over Agent strategy text', async () => {
@@ -625,7 +631,10 @@ test('KF Step2: invalid JSON retries once, but projected context removes duplica
       calls += 1;
       return calls === 1
         ? { conversationId: 'bad', text: '{bad json' }
-        : { conversationId: 'ok', text: JSON.stringify({ items: [{ ref: 'keyword:1', decision: 'keep', topic_ref: null }] }) };
+        : { conversationId: 'ok', text: JSON.stringify({ items: [{
+          ref: 'keyword:1', decision: 'keep', relevance: 'core', classification: 'matched',
+          industry_zone: 'core', skill_node_id: 'node-1', evidence_status: 'sufficient', topic_ref: null,
+        }] }) };
     },
   });
   await f.classify({
@@ -646,6 +655,112 @@ test('KF Step2: invalid JSON retries once, but projected context removes duplica
   assert.equal(projected.domain_link_list, undefined);
   assert.equal(projected.seo_targets.source, undefined);
   assert.equal(projected.seo_targets.items.length, 1);
+});
+
+test('KF compact JSON: parser selects the later complete block instead of retrying a malformed first block', () => {
+  const items = Array.from({ length: 50 }, (_, i) => ({
+    ref: `keyword:${i + 1}`, decision: 'keep', relevance: 'core', classification: 'matched',
+    industry_zone: 'core', skill_node_id: 'node-core', evidence_status: 'sufficient', topic_ref: null,
+  }));
+  const malformed = `{"items":[${JSON.stringify(items[0])},{"ref":"keyword:2","reason":"unterminated`;
+  const text = `preface\n\`\`\`manager-task\n${malformed}\n\`\`\`manager-task\n${JSON.stringify({ items })}\n\`\`\``;
+  const parsed = parseOrientationResult(text);
+  assert.equal(parsed.items.length, 50);
+  assert.deepEqual(parsed.items.map((x) => x.ref), items.map((x) => x.ref));
+});
+
+test('KF compact JSON: safe recovery retains complete records and correction requests missing refs only', async () => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kf-recovery-'));
+  for (const name of ['survey-evaluation-rules.json', 'survey-master-strategy.json', 'survey-skill-catalog.json', 'survey-site-context.json', 'survey-industry-context.json']) {
+    fs.writeFileSync(path.join(cwd, name), '{}');
+  }
+  const store = memStore();
+  store.save('site-2', { contextPack: { workspaceDir: cwd } });
+  const expected = ['keyword:1', 'keyword:2', 'keyword:3', 'keyword:4'];
+  const compact = (ref) => ({
+    ref, decision: 'keep', relevance: 'core', classification: 'matched', industry_zone: 'core',
+    skill_node_id: 'node-core', evidence_status: 'sufficient', topic_ref: null, confidence: 0.8,
+  });
+  const calls = [];
+  const f = new Foundation({
+    call: async () => ({}), store: () => store,
+    runTask: async (req) => {
+      calls.push(req);
+      if (calls.length === 1) {
+        return { conversationId: 'partial', text: `\`\`\`manager-task\n{"items":[${JSON.stringify(compact(expected[0]))},${JSON.stringify(compact(expected[1]))},{"ref":"keyword:3","reason":"cut` };
+      }
+      const correction = JSON.parse(req.workspaceFiles[0].content);
+      return { conversationId: 'corrected', text: JSON.stringify({ items: correction.expected_keyword_ids.map(compact) }) };
+    },
+  });
+  const result = await f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 22,
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    expectedIds: expected, items: expected.map((ref) => ({ ref, phrase: `phrase ${ref}` })),
+  });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(JSON.parse(calls[1].workspaceFiles[0].content).expected_keyword_ids, ['keyword:3', 'keyword:4']);
+  assert.deepEqual(result.items.map((x) => x.ref), expected);
+  assert.ok(result.items.every((x) => x.skill_mapping.evidence.keyword_ref === x.ref), 'snapshot identity is hydrated without repeating source text');
+});
+
+test('KF compact JSON: resume reuses a complete saved assistant block without another Provider call', async () => {
+  const expected = ['keyword:1', 'keyword:2'];
+  const compact = expected.map((ref) => ({
+    ref, decision: 'keep', relevance: 'core', classification: 'matched', industry_zone: 'core',
+    skill_node_id: 'node-core', evidence_status: 'sufficient', topic_ref: null,
+  }));
+  const malformed = `{"items":[${JSON.stringify(compact[0])},{"ref":"keyword:2","reason":"cut`;
+  const savedText = `\`\`\`manager-task\n${malformed}\n\`\`\`manager-task\n${JSON.stringify({ items: compact })}\n\`\`\``;
+  const store = memStore();
+  store.save('site-2', { lastBatch: 22, lastConversationId: 'empty-retry-22' });
+  let providerCalls = 0;
+  const f = new Foundation({
+    call: async () => ({}), store: () => store,
+    runTask: async () => { providerCalls += 1; throw new Error('Provider must not run'); },
+    getConversation: ({ conversationId }) => {
+      if (conversationId === 'empty-retry-22') return { id: conversationId, messages: [{ role: 'user', text: 'retry' }] };
+      if (conversationId === 'saved-22') return { id: conversationId, messages: [{ role: 'assistant', text: savedText }] };
+      return null;
+    },
+    listConversations: () => [{ id: 'saved-22', title: 'Keyword Foundation · lô 22', task: { kind: 'foundation.survey' } }],
+  });
+  const result = await f.classify({
+    siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', batchNo: 22,
+    directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: { nodes: [] },
+    expectedIds: expected, items: expected.map((ref) => ({ ref, phrase: `phrase ${ref}` })),
+  });
+  assert.equal(providerCalls, 0);
+  assert.equal(result.recovered, true);
+  assert.deepEqual(result.items.map((x) => x.ref), expected);
+});
+
+test('KF compact JSON: transport is smaller and normalizes to the backend contract without losing evidence', () => {
+  const verbose = Array.from({ length: 50 }, (_, i) => ({
+    ref: `keyword:${i + 1}`, decision: 'keep', reason: 'Diễn giải dài không cần cho Keyword bình thường.',
+    topic_ref: null, new_topic: '', semantic_tags: [], quality_tags: [], directions: [], relevance: 'core',
+    skill_mapping: {
+      industry_zone: 'core', classification: 'matched', skill_node_id: 'node-core', secondary_node_ids: [],
+      topic_idea_ref: '', strategy_fit: 'aligned', mapping_confidence: 0.85, evidence_status: 'sufficient',
+      expansion_candidate: false, evidence: { keyword_ref: `keyword:${i + 1}`, article_ref: 'article:10', topic_ref: '', note: '' },
+    },
+    opportunity: { topic: '', skill_node_id: null, direction_id: '', idea: '', gap: '', evidence_note: '', cannibalization_risk: false },
+    confidence: 0.85,
+  }));
+  const compact = verbose.map((x) => ({
+    ref: x.ref, decision: 'keep', relevance: x.relevance, classification: 'matched', industry_zone: 'core',
+    skill_node_id: 'node-core', evidence_status: 'sufficient', topic_ref: null, confidence: 0.85,
+    evidence: { article_ref: 'article:10' },
+  }));
+  const before = Buffer.byteLength(JSON.stringify({ items: verbose }));
+  const after = Buffer.byteLength(JSON.stringify({ items: compact }));
+  assert.ok(after < before * 0.55, `compact ${after}B must be <55% of verbose ${before}B`);
+  const normalized = normalizeSurveyItem(compact[0], { ref: compact[0].ref, phrase: 'source stays local' });
+  assert.equal(validateSurveyItem(normalized), null);
+  assert.equal(normalized.skill_mapping.evidence.keyword_ref, 'keyword:1');
+  assert.equal(normalized.skill_mapping.evidence.article_ref, 'article:10');
+  assert.equal(normalized.reason, undefined);
+  assert.equal(normalized.opportunity, undefined);
 });
 
 test('WP6: generated directions are duplicate-checked; trend sources without url+date are dropped', async () => {
@@ -692,7 +807,8 @@ test('KF Step2: Native survey classifies file-backs large ACP payload under soft
     runTask: async (req) => {
       captured = req;
       const items = Array.from({ length: 50 }, (_, i) => ({
-        ref: `keyword:${i + 1}`, decision: 'keep', directions: [], relevance: 'core', confidence: 0.9,
+        ref: `keyword:${i + 1}`, decision: 'keep', relevance: 'core', confidence: 0.9,
+        classification: 'matched', industry_zone: 'core', skill_node_id: 'n0', evidence_status: 'sufficient',
       }));
       return { conversationId: 'c-survey-fb', text: JSON.stringify({ items }) };
     },
