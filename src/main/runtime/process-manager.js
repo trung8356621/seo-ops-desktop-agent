@@ -101,7 +101,67 @@ function resolveCodexAcpEntry({ exists = fs.existsSync } = {}) {
   try { return exists(entry) ? entry : null; } catch { return null; }
 }
 
+/**
+ * Resolves a real OpenCode native binary. On Windows, npm shims (`opencode.cmd` / POSIX wrapper) are not
+ * spawnable without a shell — prefer `@opencode/cli/bin/opencode.exe` next to the shim.
+ */
+function resolveOpencodeNativeFromShim(shimPath, { platform = process.platform, exists = fs.existsSync } = {}) {
+  if (!shimPath) return null;
+  const dir = path.dirname(shimPath);
+  const nested = platform === 'win32'
+    ? path.join(dir, 'node_modules', '@opencode', 'cli', 'bin', 'opencode.exe')
+    : path.join(dir, 'node_modules', '@opencode', 'cli', 'bin', 'opencode');
+  try { if (exists(nested)) return nested; } catch { /* next */ }
+  return null;
+}
+
+/**
+ * Finds OpenCode CLI: settings override, PATH (resolving npm shims to .exe), then npm-global defaults.
+ */
+function resolveOpencodeBinary(configuredPath, { env = process.env, platform = process.platform, exists = fs.existsSync } = {}) {
+  const names = platform === 'win32' ? ['opencode.exe', 'opencode.cmd', 'opencode'] : ['opencode'];
+  const candidates = [];
+  if (configuredPath) candidates.push(configuredPath);
+  for (const dir of String(env.PATH || env.Path || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const n of names) candidates.push(path.join(dir, n));
+    candidates.push(platform === 'win32'
+      ? path.join(dir, 'node_modules', '@opencode', 'cli', 'bin', 'opencode.exe')
+      : path.join(dir, 'node_modules', '@opencode', 'cli', 'bin', 'opencode'));
+  }
+  if (platform === 'win32') {
+    const local = env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    const roaming = env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    candidates.push(path.join(local, 'Programs', 'opencode', 'opencode.exe'));
+    candidates.push(path.join(roaming, 'npm', 'node_modules', '@opencode', 'cli', 'bin', 'opencode.exe'));
+  } else {
+    candidates.push(path.join(os.homedir(), '.local', 'bin', 'opencode'));
+    candidates.push('/usr/local/bin/opencode');
+  }
+
+  for (const c of candidates) {
+    try {
+      if (!exists(c)) continue;
+    } catch { continue; }
+    const base = path.basename(c).toLowerCase();
+    if (platform === 'win32' && (base === 'opencode.cmd' || base === 'opencode')) {
+      const native = resolveOpencodeNativeFromShim(c, { platform, exists });
+      if (native) return native;
+      continue; // never spawn .cmd / POSIX npm shim without a shell
+    }
+    if (platform === 'win32' && !base.endsWith('.exe')) continue;
+    return c;
+  }
+  return null;
+}
+
+/** Args for `opencode acp` (stdio ACP v1). Never shell-interpolated. */
+function opencodeAcpArgs({ printLogs = false } = {}) {
+  return printLogs ? ['--print-logs', 'acp'] : ['acp'];
+}
+
 module.exports = {
   resolveAgyBinary, readVersion, agyAcpArgs, spawnRuntime,
   resolveCodexBinary, resolveCodexAcpEntry,
+  resolveOpencodeBinary, resolveOpencodeNativeFromShim, opencodeAcpArgs,
 };

@@ -75,6 +75,16 @@ function validateSettingsPatch(patch) {
     else out.codexPath = v;
   }
 
+  if (patch.opencodePath !== undefined) {
+    const v = typeof patch.opencodePath === 'string' ? patch.opencodePath.trim() : null;
+    if (v === null) fields.opencodePath = 'Đường dẫn không hợp lệ.';
+    else if (v === '') out.opencodePath = '';
+    else if (v.length > 1024) fields.opencodePath = 'Đường dẫn quá dài.';
+    else if (!path.isAbsolute(v)) fields.opencodePath = 'Cần đường dẫn tuyệt đối tới opencode.exe, hoặc để trống để tự tìm.';
+    else if (!/^opencode(\.exe)?$/i.test(path.basename(v))) fields.opencodePath = 'File phải là opencode hoặc opencode.exe (không dùng opencode.cmd).';
+    else out.opencodePath = v;
+  }
+
   for (const b of ['sandbox', 'autoAllowSeoTools']) {
     if (patch[b] === undefined) continue;
     if (typeof patch[b] !== 'boolean') fields[b] = 'Giá trị phải là bật/tắt.';

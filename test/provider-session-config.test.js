@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  catalogView, planConfigApply, sanitizeProviderPrefs, pinFromCatalog,
+  catalogView, planConfigApply, sanitizeProviderPrefs, pinFromCatalog, classifyModelTier,
 } = require('../src/main/provider-session-config');
 const { SettingsStore } = require('../src/main/store/settings-store');
 const { validateSettingsPatch } = require('../src/main/store/settings-validation');
@@ -109,9 +109,9 @@ test('SessionService.setProviderPrefs is per-provider and blocked while a turn i
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }),
   });
   const saved = svc.setProviderPrefs('mock-acp', { model: 'mock-model-low', thoughtLevel: 'high' });
-  assert.deepEqual(saved, { model: 'mock-model-low', thoughtLevel: 'high' });
+  assert.deepEqual(saved, { model: 'mock-model-low', thoughtLevel: 'high', freeOnly: false });
   assert.deepEqual(svc.providerPrefs('mock-acp'), saved);
-  assert.deepEqual(svc.providerPrefs('google-antigravity'), { model: null, thoughtLevel: null });
+  assert.deepEqual(svc.providerPrefs('google-antigravity'), { model: null, thoughtLevel: null, freeOnly: false });
 
   svc.activeTurns.set('busy-1', { provider: 'mock-acp' });
   assert.throws(() => svc.setProviderPrefs('mock-acp', { model: 'mock-model-max' }), (e) => e.kind === 'busy');
@@ -142,4 +142,51 @@ test('loginProvider uses ChatGPT auth on mock ACP and refuses when busy prefs ru
   assert.equal(r.ok, true);
   assert.ok(r.methodId === 'oauth-personal' || r.methodId === 'chat-gpt');
   await svc.stopRuntime('mock-acp');
+});
+
+test('OpenCode free-only: classify tiers and refuse paid model when freeOnly prefs set', () => {
+  assert.equal(classifyModelTier({ value: 'opencode/deepseek-v4.1-flash-free', name: 'DeepSeek V4.1 Flash Free' }), 'free');
+  assert.equal(classifyModelTier({ value: 'opencode/big-pickle', name: 'Big Pickle' }), 'free');
+  assert.equal(classifyModelTier({ value: 'anthropic/claude-sonnet-5-5', name: 'Anthropic / Claude Sonnet 5.5' }), 'paid');
+  assert.equal(classifyModelTier({ value: 'openai/gpt-5.4', name: 'OpenAI / GPT' }), 'paid');
+
+  const openCodeOptions = [
+    {
+      id: 'model', name: 'Model', category: 'model', type: 'select',
+      currentValue: 'opencode/big-pickle',
+      options: [
+        { value: 'opencode/big-pickle', name: 'Big Pickle' },
+        { value: 'opencode/deepseek-v4.1-flash-free', name: 'DeepSeek V4.1 Flash Free' },
+        { value: 'anthropic/claude-sonnet-5-5', name: 'Anthropic / Claude Sonnet 5.5' },
+      ],
+    },
+    {
+      id: 'effort', name: 'Effort', category: 'thought_level', type: 'select',
+      currentValue: 'default',
+      options: [
+        { value: 'default', name: 'Default' },
+        { value: 'high', name: 'High' },
+      ],
+    },
+  ];
+
+  const freeCat = catalogView(openCodeOptions, { freeOnly: true });
+  assert.equal(freeCat.model.values.length, 2);
+  assert.ok(freeCat.model.values.every((v) => v.tier === 'free'));
+  assert.equal(freeCat.thoughtLevel.id, 'effort');
+
+  assert.deepEqual(
+    planConfigApply(openCodeOptions, { model: 'anthropic/claude-sonnet-5-5', freeOnly: true }),
+    [],
+    'paid model blocked when freeOnly',
+  );
+  assert.deepEqual(
+    planConfigApply(openCodeOptions, { model: 'opencode/deepseek-v4.1-flash-free', freeOnly: true }).map((s) => s.value),
+    ['opencode/deepseek-v4.1-flash-free'],
+  );
+
+  assert.deepEqual(
+    sanitizeProviderPrefs({ opencode: { model: 'opencode/big-pickle', freeOnly: true } }).opencode,
+    { model: 'opencode/big-pickle', thoughtLevel: null, freeOnly: true },
+  );
 });

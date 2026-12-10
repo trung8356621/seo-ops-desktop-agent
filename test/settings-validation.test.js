@@ -52,6 +52,17 @@ test('agy path: absolute path to agy/agy.exe only', () => {
   assert.strictEqual(validateSettingsPatch({ agyPath: ok }).agyPath, ok);
 });
 
+test('opencode path: absolute opencode.exe only (reject .cmd shim)', () => {
+  assert.match(fieldsOf({ opencodePath: 'opencode.exe' }).opencodePath, /tuyệt đối/);
+  const cmd = process.platform === 'win32' ? 'C:\\tools\\opencode.cmd' : '/usr/bin/opencode.sh';
+  assert.ok(fieldsOf({ opencodePath: cmd }).opencodePath);
+  const ok = process.platform === 'win32'
+    ? 'C:\\laragon\\bin\\nodejs\\node-v22\\node_modules\\@opencode\\cli\\bin\\opencode.exe'
+    : '/home/x/.local/bin/opencode';
+  assert.strictEqual(validateSettingsPatch({ opencodePath: ok }).opencodePath, ok);
+  assert.strictEqual(validateSettingsPatch({ opencodePath: '' }).opencodePath, '');
+});
+
 test('several invalid fields are reported together; non-boolean toggles rejected', () => {
   const f = fieldsOf({ baseUrl: 'ftp://x', key: 'nope', agyPath: 'rel/agy', sandbox: 'yes' });
   assert.deepStrictEqual(Object.keys(f).sort(), ['agyPath', 'baseUrl', 'key', 'sandbox']);

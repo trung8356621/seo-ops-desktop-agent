@@ -6,6 +6,7 @@ const { AcpProxyConnection } = require('./acp/acp-proxy');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
   resolveCodexBinary, resolveCodexAcpEntry,
+  resolveOpencodeBinary, opencodeAcpArgs,
 } = require('./runtime/process-manager');
 const { prepareAgyEnvironment } = require('./runtime/agy-environment');
 const { filteredEnv } = require('./runtime/env');
@@ -15,6 +16,9 @@ const CLIENT_INFO = { name: 'seo-ops-desktop-agent', title: 'SEO-OPS Desktop Age
 
 /** Official Codex ACP ChatGPT auth method id (`api-key` / gateway are never selected). */
 const CODEX_CHATGPT_AUTH = 'chat-gpt';
+
+/** Official OpenCode ACP auth method id (optional — free models work without login). */
+const OPENCODE_LOGIN_AUTH = 'opencode-login';
 
 /** Local diagnostics: capabilities, tool-call titles and permission decisions. Never prompts, answers or keys. */
 function traceTo(runtimeDir) {
@@ -73,6 +77,24 @@ const CODEX_SECURITY = Object.freeze({
     default: 'codex-acp-unverified-filesystem',
   },
 });
+
+/**
+ * OpenCode ACP — filesystem isolation not decoy-verified yet. Owner may opt in for personal
+ * free-model / OpenCode-login testing. Not a customer-release approval.
+ */
+const OPENCODE_SECURITY = Object.freeze({
+  verifiedPlatforms: [],
+  findings: {
+    default: 'SECURITY_BLOCKED: OpenCode ACP chưa qua kiểm thử decoy đọc file trên nền tảng này; chỉ bật cho thử nghiệm cá nhân (ưu tiên model miễn phí).',
+  },
+  findingIds: {
+    default: 'opencode-acp-unverified-filesystem',
+  },
+});
+
+/** Shown in Settings when free OpenCode models may retain or train on prompts. */
+const OPENCODE_FREE_DATA_WARNING =
+  'Một số model miễn phí OpenCode có thể lưu hoặc dùng dữ liệu để cải thiện dịch vụ (tùy model). Không gửi secret/workspace ngoài phạm vi SEO-OPS.';
 
 /**
  * Provider registry. Every entry reports a real availability status; only usable statuses can run.
@@ -191,6 +213,59 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     },
   });
 
+  // OpenCode ACP — Owner free-model path (2026-12-10). CLI `opencode acp`; auth optional for free catalog.
+  providers.push({
+    id: 'opencode',
+    kind: 'acp',
+    label: 'OpenCode (ACP)',
+    billing: 'Ưu tiên model miễn phí OpenCode (không API key). Đăng nhập OpenCode chỉ khi cần model/provider khác — không tự fallback trả phí.',
+    preferredAuthMethodId: OPENCODE_LOGIN_AUTH,
+    authOptional: true,
+    freeOnlyDefault: true,
+    freeDataWarning: OPENCODE_FREE_DATA_WARNING,
+    async detect() {
+      const s = settings();
+      const binary = resolveOpencodeBinary(s.opencodePath, { env, platform });
+      if (!binary) return { available: false, reason: 'opencode_not_installed' };
+      return { available: true, binary, version: await readVersion(binary) };
+    },
+    async availability() {
+      const d = await this.detect();
+      if (!d.available) {
+        return { status: STATUS.NOT_INSTALLED, reason: 'Chưa cài OpenCode CLI (opencode). Cài @opencode/cli hoặc binary chính thức.' };
+      }
+      const gate = applyRiskAcceptance(
+        securityGate(OPENCODE_SECURITY, platform, release),
+        (settings().riskAcceptance || {})['opencode'],
+      );
+      if (gate) return { ...gate, version: d.version, installed: true };
+      return { status: STATUS.INSTALLED, version: d.version, installed: true };
+    },
+    connect(detected, policy) {
+      const cwd = path.join(runtimeDir, 'opencode-home');
+      fs.mkdirSync(cwd, { recursive: true });
+      const envOut = { ...filteredEnv() };
+      // Never hand OpenCode another provider's paid credentials from the parent process.
+      for (const k of [
+        'OPENAI_API_KEY', 'CODEX_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
+        'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'OPENROUTER_API_KEY', 'GROQ_API_KEY',
+        'MISTRAL_API_KEY', 'XAI_API_KEY', 'DEEPSEEK_API_KEY', 'TOGETHER_API_KEY',
+        'OPENCODE_API_KEY',
+      ]) delete envOut[k];
+      return new AcpProxyConnection({
+        clientInfo: CLIENT_INFO,
+        policy,
+        trace: traceTo(runtimeDir),
+        runtime: {
+          command: detected.binary,
+          args: opencodeAcpArgs(),
+          cwd,
+          env: envOut,
+        },
+      });
+    },
+  });
+
   if (devMock) {
     providers.push({
       id: 'mock-acp',
@@ -242,5 +317,6 @@ function readPkgVersion(name) {
 }
 
 module.exports = {
-  buildProviders, CLIENT_INFO, AGY_SECURITY, CODEX_SECURITY, CODEX_CHATGPT_AUTH, onPath,
+  buildProviders, CLIENT_INFO, AGY_SECURITY, CODEX_SECURITY, OPENCODE_SECURITY,
+  CODEX_CHATGPT_AUTH, OPENCODE_LOGIN_AUTH, OPENCODE_FREE_DATA_WARNING, onPath,
 };

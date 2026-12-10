@@ -11,6 +11,7 @@ const DEFAULTS = Object.freeze({
   baseUrl: '',
   agyPath: '',
   codexPath: '',
+  opencodePath: '',
   sandbox: true,
   autoAllowSeoTools: true,
   riskAcceptance: {},
@@ -70,6 +71,7 @@ function pick(obj) {
   if (typeof obj.baseUrl === 'string') out.baseUrl = obj.baseUrl.trim();
   if (typeof obj.agyPath === 'string') out.agyPath = obj.agyPath.trim();
   if (typeof obj.codexPath === 'string') out.codexPath = obj.codexPath.trim();
+  if (typeof obj.opencodePath === 'string') out.opencodePath = obj.opencodePath.trim();
   if (typeof obj.sandbox === 'boolean') out.sandbox = obj.sandbox;
   if (typeof obj.autoAllowSeoTools === 'boolean') out.autoAllowSeoTools = obj.autoAllowSeoTools;
   if (obj.riskAcceptance && typeof obj.riskAcceptance === 'object' && !Array.isArray(obj.riskAcceptance)) {

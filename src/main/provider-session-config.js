@@ -95,15 +95,71 @@ function currentSelection(option) {
   return { value, name: hit ? hit.name : value };
 }
 
-function catalogView(configOptions) {
+/**
+ * Classifies a discovered model option as free / paid / unknown from ACP metadata only
+ * (value, display name, description). Never invents a catalog.
+ *
+ * OpenCode free models are typically `opencode/…-free` or named "Free" / Big Pickle with $0 input.
+ */
+function classifyModelTier({ value, name, description } = {}) {
+  const v = String(value || '');
+  const label = String(name || '');
+  const desc = String(description || '');
+  const blob = `${v} ${label} ${desc}`.toLowerCase();
+
+  if (!v) return 'unknown';
+
+  const freeHint =
+    /(^|[\s/_-])free([\s/_-]|$)/i.test(v)
+    || /\bfree\b/i.test(label)
+    || /\bfree\b/i.test(desc)
+    || /big-pickle/i.test(v)
+    || /cost\s*[:=]\s*0(?:\.0+)?\b/i.test(blob)
+    || /\$0(?:\.0+)?\b/.test(blob)
+    || /no\s+input\s+price|input\s+price\s*[:=]\s*0/i.test(blob);
+
+  const paidHint =
+    /\bpaid\b/i.test(blob)
+    || /\$[1-9]\d*(?:\.\d+)?/.test(blob)
+    || /per\s*m(?:illion|tok)/i.test(blob)
+    || /\bopencode-go\b/i.test(v);
+
+  if (freeHint && !paidHint) return 'free';
+  if (paidHint && !freeHint) return 'paid';
+  // OpenCode / OpenCode Go provider ids without free markers → treat as paid/unknown (never auto-select).
+  if (/^(anthropic|openai|google|google-vertex|openrouter|groq|mistral|xai|deepseek)\//i.test(v)) return 'paid';
+  if (/^opencode\//i.test(v) && freeHint) return 'free';
+  if (/^opencode\//i.test(v) && !freeHint) return 'unknown';
+  return 'unknown';
+}
+
+function annotateModelValues(values) {
+  return asArray(values).map((item) => {
+    const tier = classifyModelTier(item);
+    return {
+      ...item,
+      tier,
+      free: tier === 'free',
+    };
+  });
+}
+
+function catalogView(configOptions, { freeOnly = false } = {}) {
   const { options, model, thought } = pickModelThought(configOptions);
+  let modelValues = model ? annotateModelValues(model.options) : [];
+  if (freeOnly && model) {
+    modelValues = modelValues.filter((v) => v.tier === 'free');
+  }
+  const current = model ? currentSelection(model) : null;
+  const currentAllowed = !freeOnly || !current || modelValues.some((v) => v.value === current.value);
   return {
     available: options.length > 0,
+    freeOnly: !!freeOnly,
     model: model ? {
       id: model.id,
       name: model.name,
-      current: currentSelection(model),
-      values: model.options,
+      current: currentAllowed ? current : null,
+      values: modelValues,
     } : null,
     thoughtLevel: thought ? {
       id: thought.id,
@@ -114,7 +170,10 @@ function catalogView(configOptions) {
     raw: options.map((o) => ({
       id: o.id, name: o.name, category: o.category, type: o.type,
       currentValue: o.currentValue,
-      values: o.type === 'select' ? o.options.map((v) => ({ value: v.value, name: v.name })) : [],
+      values: o.type === 'select'
+        ? (o.id === (model && model.id) ? modelValues : annotateModelValues(o.options))
+          .map((v) => ({ value: v.value, name: v.name, tier: v.tier, free: !!v.free }))
+        : [],
     })),
   };
 }
@@ -129,9 +188,14 @@ function planConfigApply(configOptions, prefs = {}) {
   const steps = [];
   const wantModel = prefs && typeof prefs.model === 'string' ? prefs.model.trim() : '';
   const wantThought = prefs && typeof prefs.thoughtLevel === 'string' ? prefs.thoughtLevel.trim() : '';
+  const freeOnly = !!(prefs && prefs.freeOnly);
 
-  if (model && wantModel && model.options.some((o) => o.value === wantModel) && model.currentValue !== wantModel) {
-    steps.push({ configId: model.id, value: wantModel, kind: 'model' });
+  if (model && wantModel) {
+    const hit = model.options.find((o) => o.value === wantModel);
+    const allowed = hit && (!freeOnly || classifyModelTier(hit) === 'free');
+    if (allowed && model.currentValue !== wantModel) {
+      steps.push({ configId: model.id, value: wantModel, kind: 'model' });
+    }
   }
   if (thought && wantThought && thought.options.some((o) => o.value === wantThought) && thought.currentValue !== wantThought) {
     steps.push({ configId: thought.id, value: wantThought, kind: 'thoughtLevel' });
@@ -146,10 +210,14 @@ function sanitizeProviderPrefs(input) {
     if (!/^[a-z0-9-]{1,64}$/.test(id) || !v || typeof v !== 'object' || Array.isArray(v)) continue;
     const model = typeof v.model === 'string' ? v.model.trim().slice(0, 128) : '';
     const thoughtLevel = typeof v.thoughtLevel === 'string' ? v.thoughtLevel.trim().slice(0, 64) : '';
-    out[id] = {
+    const entry = {
       model: model || null,
       thoughtLevel: thoughtLevel || null,
     };
+    if (Object.prototype.hasOwnProperty.call(v, 'freeOnly')) {
+      entry.freeOnly = v.freeOnly !== false;
+    }
+    out[id] = entry;
   }
   return out;
 }
@@ -172,4 +240,6 @@ module.exports = {
   sanitizeProviderPrefs,
   pinFromCatalog,
   currentSelection,
+  classifyModelTier,
+  annotateModelValues,
 };

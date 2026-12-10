@@ -18,6 +18,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
     setError(null); setFieldErrors({});
     const patch = {
       baseUrl: form.baseUrl, agyPath: form.agyPath, codexPath: form.codexPath || '',
+      opencodePath: form.opencodePath || '',
       sandbox: form.sandbox, autoAllowSeoTools: form.autoAllowSeoTools,
       foundationReasoningBatchSize: Number(form.foundationReasoningBatchSize) || 50,
     };
@@ -33,7 +34,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
     setNotice(null);
     try {
       const r = await unwrap(api.loginProvider(id));
-      setNotice(`Đã gửi đăng nhập ${r.name || r.methodId}. Hoàn tất trong trình duyệt/Codex nếu được hỏi.`);
+      setNotice(`Đã gửi đăng nhập ${r.name || r.methodId}. Hoàn tất trong trình duyệt/CLI nếu được hỏi.`);
     } catch (e) { setNotice(e.message); }
     await onRefreshProviders();
   };
@@ -73,9 +74,15 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
               {p.riskAccepted && <button onClick={() => revokeRisk(p.id)}>Tắt</button>}
               {p.kind === 'acp' && p.usable && (
                 <div className="row">
-                  <button onClick={() => loginProvider(p.id)} data-act="provider-login">Đăng nhập Provider…</button>
+                  <button onClick={() => loginProvider(p.id)} data-act="provider-login">
+                    {p.authOptional ? 'Đăng nhập Provider (tuỳ chọn)…' : 'Đăng nhập Provider…'}
+                  </button>
                 </div>
               )}
+              {p.authOptional && p.usable && (
+                <div className="muted small">Model miễn phí OpenCode dùng được không cần đăng nhập. Chỉ đăng nhập nếu Provider yêu cầu cho model khác.</div>
+              )}
+              {p.freeDataWarning && p.usable && <div className="banner warn small">⚠ {p.freeDataWarning}</div>}
               {p.kind === 'acp' && <ProviderModelPrefs provider={p} onSaved={onRefreshProviders} setNotice={setNotice} />}
             </li>
           ))}
@@ -83,6 +90,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
         {notice && <div className="banner warn small">{notice}</div>}
         <label className="field">Đường dẫn agy (để trống để tự tìm)<input value={form.agyPath || ''} onChange={(e) => set('agyPath', e.target.value)} />{fe('agyPath')}</label>
         <label className="field">Đường dẫn codex (để trống = adapter kèm Codex bundled)<input value={form.codexPath || ''} onChange={(e) => set('codexPath', e.target.value)} />{fe('codexPath')}</label>
+        <label className="field">Đường dẫn opencode.exe (để trống để tự tìm)<input value={form.opencodePath || ''} onChange={(e) => set('opencodePath', e.target.value)} />{fe('opencodePath')}</label>
         <label className="check"><input type="checkbox" checked={form.sandbox} onChange={(e) => set('sandbox', e.target.checked)} /> Bật sandbox của runtime (--sandbox)</label>
         <label className="check"><input type="checkbox" checked={form.autoAllowSeoTools} onChange={(e) => set('autoAllowSeoTools', e.target.checked)} /> Tự cho phép tool SEO-OPS chỉ đọc. Mọi thao tác khác luôn bị chặn.</label>
         <label className="field">Keyword Foundation · Reasoning Batch Size
@@ -97,7 +105,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
           </select>
         </label>
         {fe('foundationReasoningBatchSize')}
-        <p className="muted small">Batch Size pin khi bắt đầu / restart Keyword Audit; resume giữ batch của run. Không có paid fallback; Codex dùng đăng nhập ChatGPT chính thức.</p>
+        <p className="muted small">Batch Size pin khi bắt đầu / restart Keyword Audit; resume giữ batch của run. Không API key / không paid fallback. OpenCode mặc định Free-only.</p>
       </section>
       {session.connected && session.gaps && session.gaps.length > 0 && (
         <section className="card">
@@ -111,14 +119,19 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
 
 /** Model / Thinking selectors — options come from the Provider after a session has been opened; never hardcoded. */
 function ProviderModelPrefs({ provider, onSaved, setNotice }) {
-  const prefs = provider.prefs || { model: null, thoughtLevel: null };
+  const prefs = provider.prefs || { model: null, thoughtLevel: null, freeOnly: false };
   const models = provider.models;
   const thoughts = provider.thoughtLevels;
   const active = provider.activeModel;
   const [model, setModel] = useState(prefs.model || '');
   const [thought, setThought] = useState(prefs.thoughtLevel || '');
+  const [freeOnly, setFreeOnly] = useState(prefs.freeOnly !== false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setModel(prefs.model || ''); setThought(prefs.thoughtLevel || ''); }, [provider.id, prefs.model, prefs.thoughtLevel]);
+  useEffect(() => {
+    setModel(prefs.model || '');
+    setThought(prefs.thoughtLevel || '');
+    setFreeOnly(prefs.freeOnly !== false);
+  }, [provider.id, prefs.model, prefs.thoughtLevel, prefs.freeOnly]);
 
   const save = async () => {
     setBusy(true); setNotice(null);
@@ -126,6 +139,7 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
       await unwrap(api.setProviderModelPrefs(provider.id, {
         model: model || null,
         thoughtLevel: thought || null,
+        ...(provider.freeDataWarning != null || provider.id === 'opencode' ? { freeOnly } : {}),
       }));
       await onSaved();
       setNotice(`Đã lưu model/thinking cho ${provider.label}. Áp dụng từ lượt / run tiếp theo (không đổi run đang chạy).`);
@@ -141,11 +155,21 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
       {!models && !thoughts && (
         <div className="muted small">Danh sách model/thinking sẽ hiện sau khi Provider được khởi động (session ACP). Không hardcode catalog.</div>
       )}
+      {provider.id === 'opencode' && (
+        <label className="check">
+          <input type="checkbox" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} data-free-only={provider.id} />
+          Chỉ hiện / chọn model miễn phí (mặc định). Không tự fallback model trả phí.
+        </label>
+      )}
       {models && (
         <label className="field">Model
           <select value={model} onChange={(e) => setModel(e.target.value)} data-model-select={provider.id}>
             <option value="">— Mặc định của Provider —</option>
-            {(models.values || []).map((v) => <option key={v.value} value={v.value}>{v.name || v.value}</option>)}
+            {(models.values || []).map((v) => (
+              <option key={v.value} value={v.value}>
+                {v.name || v.value}{v.tier === 'free' ? ' · Free' : v.tier === 'paid' ? ' · Paid' : ''}
+              </option>
+            ))}
           </select>
         </label>
       )}
@@ -157,7 +181,7 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
           </select>
         </label>
       )}
-      {(models || thoughts) && (
+      {(models || thoughts || provider.id === 'opencode') && (
         <div className="row"><button onClick={save} disabled={busy || !provider.usable} data-act="save-model-prefs">Lưu cho provider này</button></div>
       )}
     </div>

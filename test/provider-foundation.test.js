@@ -4,8 +4,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { STATUS, isUsable, platformClass, securityGate } = require('../src/main/provider-status');
-const { buildProviders, AGY_SECURITY, CODEX_SECURITY, CODEX_CHATGPT_AUTH } = require('../src/main/providers');
+const { STATUS, isUsable, platformClass, securityGate, applyRiskAcceptance } = require('../src/main/provider-status');
+const {
+  buildProviders, AGY_SECURITY, CODEX_SECURITY, OPENCODE_SECURITY,
+  CODEX_CHATGPT_AUTH, OPENCODE_LOGIN_AUTH,
+} = require('../src/main/providers');
+const { resolveOpencodeBinary, opencodeAcpArgs } = require('../src/main/runtime/process-manager');
 const { SessionService } = require('../src/main/session-service');
 const { ConversationStore } = require('../src/main/store/conversation-store');
 
@@ -44,20 +48,25 @@ function fakeAgy(dir) {
   return bin;
 }
 
-test('registry: SEO-OPS data first, Antigravity blocked, Claude planned, Codex ACP present but security-gated', async () => {
+test('registry: SEO-OPS data first, Antigravity blocked, Claude planned, Codex+OpenCode ACP security-gated', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reg-'));
   const agy = fakeAgy(dir);
   const providers = buildProviders({ settings: () => ({ agyPath: agy, sandbox: true }), runtimeDir: dir, devMock: false, platform: 'win32', release: '10.0.19045', env: { PATH: '' } });
-  assert.deepEqual(providers.map((p) => p.id), ['seo-ops-data', 'google-antigravity', 'anthropic-claude-code', 'openai-codex']);
+  assert.deepEqual(providers.map((p) => p.id), ['seo-ops-data', 'google-antigravity', 'anthropic-claude-code', 'openai-codex', 'opencode']);
   const byId = Object.fromEntries(await Promise.all(providers.map(async (p) => [p.id, await p.availability()])));
   assert.equal(byId['seo-ops-data'].status, STATUS.AVAILABLE);
   assert.equal(byId['google-antigravity'].status, STATUS.SECURITY_BLOCKED);
   assert.equal(byId['anthropic-claude-code'].status, STATUS.POLICY_BLOCKED);
   assert.equal(byId['openai-codex'].status, STATUS.SECURITY_BLOCKED);
   assert.equal(byId['openai-codex'].optIn, true);
+  assert.ok([STATUS.NOT_INSTALLED, STATUS.SECURITY_BLOCKED].includes(byId.opencode.status));
   assert.equal(typeof providers.find((p) => p.id === 'google-antigravity').connect, 'function', 'agy adapter kept');
   assert.equal(typeof providers.find((p) => p.id === 'openai-codex').connect, 'function', 'codex ACP adapter wired');
+  assert.equal(typeof providers.find((p) => p.id === 'opencode').connect, 'function', 'opencode ACP adapter wired');
   assert.equal(providers.find((p) => p.id === 'openai-codex').preferredAuthMethodId, 'chat-gpt');
+  assert.equal(providers.find((p) => p.id === 'opencode').preferredAuthMethodId, OPENCODE_LOGIN_AUTH);
+  assert.equal(providers.find((p) => p.id === 'opencode').authOptional, true);
+  assert.equal(providers.find((p) => p.id === 'opencode').freeOnlyDefault, true);
 });
 
 test('Antigravity not installed reports NOT_INSTALLED before the security gate', async () => {
@@ -182,7 +191,6 @@ test('blocked native provider cannot start or send (security gate enforced in th
 // ---------------------------------------------------------------------------------------------------------
 // Personal-test opt-in for known limitations (owner decision 2026-12-05)
 
-const { applyRiskAcceptance } = require('../src/main/provider-status');
 const { SettingsStore } = require('../src/main/store/settings-store');
 const { validateSettingsPatch } = require('../src/main/store/settings-validation');
 
@@ -245,4 +253,47 @@ test('Codex: security opt-in unlocks ACP adapter; connect uses ChatGPT auth id a
   assert.equal(conn.runtimeSpec.env.OPENAI_API_KEY, undefined);
   assert.equal(conn.runtimeSpec.env.CODEX_API_KEY, undefined);
   assert.match(conn.runtimeSpec.args[0], /codex-acp/);
+});
+
+test('OpenCode: discovery prefers native .exe; security opt-in; connect strips foreign API keys', async () => {
+  assert.equal(OPENCODE_LOGIN_AUTH, 'opencode-login');
+  assert.deepEqual(opencodeAcpArgs(), ['acp']);
+  assert.deepEqual(opencodeAcpArgs({ printLogs: true }), ['--print-logs', 'acp']);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'oc-bin-'));
+  const binDir = path.join(dir, 'node_modules', '@opencode', 'cli', 'bin');
+  fs.mkdirSync(binDir, { recursive: true });
+  const exe = path.join(binDir, 'opencode.exe');
+  fs.writeFileSync(exe, '');
+  const shim = path.join(dir, 'opencode.cmd');
+  fs.writeFileSync(shim, '@echo off\r\n');
+  assert.equal(
+    resolveOpencodeBinary('', { env: { PATH: dir }, platform: 'win32', exists: fs.existsSync }),
+    exe,
+    'PATH shim resolves to nested opencode.exe',
+  );
+
+  const gate = securityGate(OPENCODE_SECURITY, 'win32', '10.0.19045');
+  assert.equal(gate.status, STATUS.SECURITY_BLOCKED);
+  assert.equal(gate.findingId, 'opencode-acp-unverified-filesystem');
+  assert.equal(applyRiskAcceptance(gate, { findingId: gate.findingId }).status, STATUS.INSTALLED);
+
+  let ra = { opencode: { findingId: 'opencode-acp-unverified-filesystem' } };
+  const providers = buildProviders({
+    settings: () => ({ agyPath: path.join(dir, 'none'), opencodePath: exe, riskAcceptance: ra }),
+    runtimeDir: dir, devMock: false, platform: 'win32', release: '10.0.19045',
+    env: { PATH: '', OPENAI_API_KEY: 'sk-x', ANTHROPIC_API_KEY: 'sk-a', OPENROUTER_API_KEY: 'or-x' },
+  });
+  const oc = providers.find((p) => p.id === 'opencode');
+  const a = await oc.availability();
+  assert.equal(a.status, STATUS.INSTALLED);
+  assert.equal(isUsable(a.status), true);
+  const detected = await oc.detect();
+  assert.equal(detected.binary, exe);
+  const conn = oc.connect(detected, () => ({ autoAllowSeoTools: true }));
+  assert.equal(conn.runtimeSpec.command, exe);
+  assert.deepEqual(conn.runtimeSpec.args, ['acp']);
+  assert.equal(conn.runtimeSpec.env.OPENAI_API_KEY, undefined);
+  assert.equal(conn.runtimeSpec.env.ANTHROPIC_API_KEY, undefined);
+  assert.equal(conn.runtimeSpec.env.OPENROUTER_API_KEY, undefined);
 });

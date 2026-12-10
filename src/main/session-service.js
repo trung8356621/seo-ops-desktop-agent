@@ -144,7 +144,11 @@ class SessionService {
     for (const p of this.providers) {
       const a = await this.availabilityOf(p);
       const rt = this.runtimes.get(p.id);
-      const catalog = rt && rt.catalog ? rt.catalog : null;
+      const prefs = this.normalizedPrefs(p, prefsAll[p.id]);
+      const freeOnly = prefs.freeOnly === true;
+      const catalog = rt && rt.lastConfigOptions
+        ? catalogView(rt.lastConfigOptions, { freeOnly: freeOnly && !!p.freeOnlyDefault })
+        : (rt && rt.catalog ? rt.catalog : null);
       const pin = catalog ? pinFromCatalog(catalog) : null;
       out.push({
         id: p.id, kind: p.kind, label: p.label, billing: p.billing,
@@ -153,7 +157,9 @@ class SessionService {
         optIn: !!a.optIn, riskAccepted: !!a.riskAccepted, warning: a.warning || null, findingId: a.findingId || null,
         running: !!(rt && rt.conn.running),
         info: rt && rt.conn.info ? rt.conn.info : null,
-        prefs: prefsAll[p.id] || { model: null, thoughtLevel: null },
+        prefs,
+        authOptional: !!p.authOptional,
+        freeDataWarning: p.freeDataWarning || null,
         models: catalog && catalog.model ? catalog.model : null,
         thoughtLevels: catalog && catalog.thoughtLevel ? catalog.thoughtLevel : null,
         activeModel: pin,
@@ -164,13 +170,24 @@ class SessionService {
 
   /** Owner prefs for ACP model / thought level — per provider, discovered values only. */
   providerPrefs(providerId) {
+    const p = this.providers.find((x) => x.id === providerId);
     const all = sanitizeProviderPrefs((this.settingsStore.get() || {}).providerModels || {});
-    return all[providerId] || { model: null, thoughtLevel: null };
+    return this.normalizedPrefs(p, all[providerId]);
+  }
+
+  normalizedPrefs(provider, raw) {
+    const base = raw && typeof raw === 'object' ? raw : {};
+    const freeOnlyDefault = !!(provider && provider.freeOnlyDefault);
+    return {
+      model: base.model || null,
+      thoughtLevel: base.thoughtLevel || null,
+      freeOnly: freeOnlyDefault ? base.freeOnly !== false : base.freeOnly === true,
+    };
   }
 
   /**
-   * Starts the native ACP runtime (if needed) and runs Provider-owned ChatGPT/Google login.
-   * API-key auth methods are refused — Desktop never selects paid API paths.
+   * Starts the native ACP runtime (if needed) and runs Provider-owned login
+   * (ChatGPT / Google / OpenCode). API-key auth methods are refused.
    */
   async loginProvider(providerId) {
     const p = this.provider(providerId);
@@ -179,17 +196,21 @@ class SessionService {
     const conn = await this.runtime(providerId);
     const methods = (conn.info && conn.info.authMethods) || [];
     const preferred = p.preferredAuthMethodId || null;
-    const chatGpt = methods.find((m) => m.id === preferred)
-      || methods.find((m) => /chat.?gpt|oauth-personal|chatgpt/i.test(m.id) || /chatgpt|google/i.test(m.name || ''));
-    if (!chatGpt) {
-      throw tagged('unsupported', 'Provider không quảng bá phương thức đăng nhập ChatGPT/Google (chỉ có API key thì bị từ chối).');
+    const method = methods.find((m) => m.id === preferred)
+      || methods.find((m) => /chat.?gpt|oauth-personal|chatgpt|opencode-login/i.test(m.id)
+        || /chatgpt|google|opencode/i.test(m.name || ''));
+    if (!method) {
+      throw tagged('unsupported', 'Provider không quảng bá phương thức đăng nhập được hỗ trợ (chỉ có API key thì bị từ chối).');
     }
-    if (/api[_-]?key|gateway/i.test(chatGpt.id)) {
-      throw tagged('unsupported', 'Không dùng API Key / gateway — chỉ đăng nhập ChatGPT chính thức.');
+    if (/api[_-]?key|gateway/i.test(method.id)) {
+      throw tagged('unsupported', 'Không dùng API Key / gateway — chỉ đăng nhập tài khoản chính thức của Provider.');
     }
-    await conn.authenticate(chatGpt.id);
+    if (method.type === 'terminal') {
+      throw tagged('unsupported', 'Provider yêu cầu đăng nhập terminal (`opencode auth login`). Chạy trong terminal rồi quay lại Desktop.');
+    }
+    await conn.authenticate(method.id);
     this.emit({ type: 'provider.status', provider: providerId, running: true, info: conn.info, auth: 'ok' });
-    return { ok: true, methodId: chatGpt.id, name: chatGpt.name || chatGpt.id };
+    return { ok: true, methodId: method.id, name: method.name || method.id };
   }
 
   setProviderPrefs(providerId, patch) {
@@ -202,7 +223,7 @@ class SessionService {
       if (t.provider === id) throw tagged('busy', 'Provider đang chạy — không đổi model/thinking giữa chừng.');
     }
     const cur = sanitizeProviderPrefs((this.settingsStore.get() || {}).providerModels || {});
-    const next = { ...(cur[id] || { model: null, thoughtLevel: null }) };
+    const next = { ...this.normalizedPrefs(p, cur[id]) };
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'model')) {
       next.model = typeof patch.model === 'string' && patch.model.trim() ? patch.model.trim().slice(0, 128) : null;
     }
@@ -210,10 +231,18 @@ class SessionService {
       next.thoughtLevel = typeof patch.thoughtLevel === 'string' && patch.thoughtLevel.trim()
         ? patch.thoughtLevel.trim().slice(0, 64) : null;
     }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'freeOnly')) {
+      next.freeOnly = patch.freeOnly !== false;
+    }
     cur[id] = next;
     this.settingsStore.update({ providerModels: cur });
     const rt = this.runtimes.get(id);
-    if (rt) rt.prefsDirty = true;
+    if (rt) {
+      rt.prefsDirty = true;
+      if (rt.lastConfigOptions) {
+        rt.catalog = catalogView(rt.lastConfigOptions, { freeOnly: !!(p.freeOnlyDefault && next.freeOnly) });
+      }
+    }
     return next;
   }
 
@@ -848,7 +877,10 @@ ${promptText}`;
     const rt = this.runtimes.get(providerId);
     if (!rt) return null;
     if (Array.isArray(configOptions)) {
-      rt.catalog = catalogView(configOptions);
+      const p = this.providers.find((x) => x.id === providerId);
+      const prefs = this.providerPrefs(providerId);
+      const freeOnly = !!(p && p.freeOnlyDefault && prefs.freeOnly);
+      rt.catalog = catalogView(configOptions, { freeOnly });
       rt.lastConfigOptions = configOptions;
     }
     return rt.catalog || null;
