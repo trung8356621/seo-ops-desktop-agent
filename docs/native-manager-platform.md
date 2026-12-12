@@ -57,7 +57,7 @@ Read → Analyze → Draft → **Preview → Edit → Validate → Approve** (�
   rules (SEO: Content Project is the last step, outside rollback) and, when available, backend validation
   (`POST /manager/plans/validate`: targets exist and belong to the website; read-only).
 - Approval is bound to the plan hash of the current revision; any edit returns the plan to draft.
-- Execution in V1: only `core.templates` steps (template update/rollback/reset). Business steps are recorded as
+- Plan execution: only `core.templates` steps (template update/rollback/reset). Business steps are recorded as
   `not_enabled`, their dependents as `skipped_dependency_not_executed`, and `businessMutations` is always 0.
 
 ## 5. Manager-only access and resource scope (backend, SEO-OPS)
@@ -74,5 +74,6 @@ Read → Analyze → Draft → **Preview → Edit → Validate → Approve** (�
 ## 6. Invariants
 
 Server stays model-free (no paid fallback); ACP runs in an isolated proxy with timeout/cancel/crash recovery; conversations
-are isolated per website + data language + provider; business data is read-only; private skills never ship in this repo.
+are isolated per website + data language + provider; Plan lifecycle steps never mutate business data (Content Project
+execution and Keyword Foundation write only through their own backend APIs); private skills never ship in this repo.
 A functional PASS here is not a security acceptance for customer release.
