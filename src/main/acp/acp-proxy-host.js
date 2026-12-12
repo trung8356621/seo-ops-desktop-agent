@@ -1,6 +1,6 @@
 'use strict';
 
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { AcpConnection } = require('./acp-client');
 
 let connection = null;
@@ -82,7 +82,16 @@ function send(message) {
 }
 
 function shutdown() {
+  // Parent gone (Electron closed or killed): the provider tree must not outlive it. stop() only schedules a kill
+  // that process.exit would cancel, and Windows never kills children with their parent — kill the tree now.
+  const pid = connection && connection.child ? connection.child.pid : null;
   try { connection && connection.stop(); } catch {}
+  if (pid) {
+    try {
+      if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 5000 });
+      else process.kill(pid, 'SIGKILL');
+    } catch { /* already exited */ }
+  }
   process.exit(0);
 }
 process.on('disconnect', shutdown);

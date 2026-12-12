@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { STATUS, isUsable, platformClass, securityGate, applyRiskAcceptance } = require('../src/main/provider-status');
 const {
-  buildProviders, AGY_SECURITY, CODEX_SECURITY, OPENCODE_SECURITY,
+  buildProviders, codexLoginBinary, AGY_SECURITY, CODEX_SECURITY, OPENCODE_SECURITY,
   CODEX_CHATGPT_AUTH, OPENCODE_LOGIN_AUTH,
 } = require('../src/main/providers');
 const { resolveOpencodeBinary, opencodeAcpArgs } = require('../src/main/runtime/process-manager');
@@ -254,10 +254,25 @@ test('Codex: security opt-in unlocks ACP adapter; connect uses ChatGPT auth id a
   assert.equal(conn.runtimeSpec.env.CODEX_API_KEY, undefined);
   assert.match(conn.runtimeSpec.args[0], /codex-acp/);
   const terminal = codex.terminalAuth(detected);
-  assert.equal(terminal.command, detected.codex || process.execPath);
-  assert.ok(terminal.args.includes('login'));
+  assert.equal(terminal.command, codexLoginBinary(detected));
+  assert.ok(path.isAbsolute(terminal.command));
+  assert.doesNotMatch(terminal.command, /\.(cmd|bat|ps1)$/i, 'login never goes through an npm shim');
+  assert.deepEqual(terminal.args, ['login'], 'official ChatGPT browser login only (no --with-api-key)');
   assert.equal(terminal.env.OPENAI_API_KEY, undefined);
   assert.equal(terminal.env.CODEX_API_KEY, undefined);
+  // Login and ACP runtime share one Desktop-owned profile, never the Codex desktop app's ~/.codex.
+  assert.equal(terminal.env.CODEX_HOME, path.join(dir, 'codex-profile'));
+  assert.equal(conn.runtimeSpec.env.CODEX_HOME, terminal.env.CODEX_HOME);
+  assert.ok(fs.existsSync(terminal.env.CODEX_HOME));
+});
+
+test('codexLoginBinary: native exe kept, npm shim replaced by bundled native, null when nothing exists', () => {
+  const native = path.win32.join('C:', 'Tools', 'codex.exe');
+  const bundled = path.win32.join('D:', 'app', 'node_modules', '@openai', 'codex-win32-x64', 'vendor', 'x', 'bin', 'codex.exe');
+  assert.equal(codexLoginBinary({ codex: native }, { resolveNative: () => bundled }), native);
+  assert.equal(codexLoginBinary({ codex: path.win32.join('D:', 'app', 'node_modules', '.bin', 'codex.cmd') }, { resolveNative: () => bundled }), bundled);
+  assert.equal(codexLoginBinary({ codex: null }, { resolveNative: () => bundled }), bundled);
+  assert.equal(codexLoginBinary({ codex: null }, { resolveNative: () => null }), null);
 });
 
 test('OpenCode: discovery prefers native .exe; security opt-in; connect strips foreign API keys', async () => {

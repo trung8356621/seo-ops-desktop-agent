@@ -21,8 +21,11 @@ const {
 const { FoundationResultStore } = require('./foundation-result-store');
 const {
   INLINE_THRESHOLD_BYTES, writeSurveyContextPack, writeBatchKeywordsFile, surveyOptPrompt, FILES: CTX_FILES,
-  surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V4_FAMILY, SURVEY_PROMPT_DEFAULT,
+  surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, SURVEY_PROMPT_LEGACY_DEFAULT, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V4_FAMILY, SURVEY_PROMPT_DEFAULT,
+  SURVEY_PROMPT_V5, SURVEY_PROMPT_V5_FAMILY, SURVEY_PROMPT_V51, SURVEY_PROMPT_EXPLICIT_EXPANSION,
 } = require('./foundation-context');
+const mappingV5 = require('./foundation-mapping-context');
+const { nextGroupAwareBatch, groupContextFor } = require('./foundation-grouping');
 
 const BATCH_SIZE = 50;
 const ALLOWED_BATCH_SIZES = [50, 100, 200];
@@ -298,6 +301,56 @@ function median(values) {
   return v.length % 2 ? v[mid] : Math.round((v[mid - 1] + v[mid]) / 2);
 }
 
+function effectiveModelOf(pin) {
+  if (!pin || !(pin.model || pin.thoughtLevel)) return null;
+  return {
+    model: pin.model || null, model_name: pin.modelName || null,
+    thought_level: pin.thoughtLevel || null, thought_level_name: pin.thoughtLevelName || null,
+  };
+}
+
+/** B2 — the step the user must finish before a Keyword Survey run of the Canonical Tag pipeline can start. */
+function tagsNotReadyMessage(tags, prompt) {
+  const t = tags || {};
+  const step = {
+    migrate: 'Canonical Tags chưa có trên server (migration chưa áp dụng).',
+    skill_catalog: 'Website chưa có Skill Catalog active — hoàn tất Industry/Skill Catalog trước.',
+    review_tags: `Còn ${t.review_required || 0} Tag cần xử lý trong Tag Review (giữ hoặc gộp).`,
+  }[t.next_step] || `Chạy Generate Tags trước: ${(t.untagged_catalog_topics || 0) + (t.untagged_website_topics || 0)} Topic chưa có Tag.`;
+  return `Chưa thể bắt đầu Keyword Survey ${prompt}: ${step}`;
+}
+
+function selectionOf(prefs) {
+  if (!prefs || !(prefs.model || prefs.thoughtLevel)) return null;
+  return { model: prefs.model || null, thoughtLevel: prefs.thoughtLevel || null };
+}
+
+/**
+ * Benchmark provenance: what was selected vs what the Provider actually confirmed per request.
+ * `model` keeps the report's legacy field but now carries the effective value, never the dropdown.
+ */
+function summarizeEffectiveModels(requests, selected) {
+  const per = (requests || []).map((r) => r.effective_model || null);
+  const seen = new Map();
+  for (const e of per) if (e) seen.set(`${e.model}|${e.thought_level}`, e);
+  const distinct = [...seen.values()];
+  const effective = distinct.length === 1 ? distinct[0] : null;
+  const warnings = [];
+  if (!per.length || per.some((e) => !e)) warnings.push('effective_model_unreported');
+  if (distinct.length > 1) warnings.push('effective_model_changed_between_requests');
+  if (effective && selected) {
+    if (selected.model && effective.model !== selected.model) warnings.push('effective_model_differs_from_selected');
+    if (selected.thoughtLevel && effective.thought_level !== selected.thoughtLevel) warnings.push('effective_thinking_differs_from_selected');
+  }
+  return {
+    selected_model: selected ? { model: selected.model || null, thought_level: selected.thoughtLevel || null } : null,
+    effective_model: effective,
+    effective_models_per_request: per,
+    model: effective,
+    model_warnings: warnings,
+  };
+}
+
 function summarizeBenchmarkRequests(requests) {
   const tokens = (u) => {
     if (!u || typeof u !== 'object') return null;
@@ -312,6 +365,14 @@ function summarizeBenchmarkRequests(requests) {
     first_token_ms: requests.length ? requests[0].first_token_ms : null,
     tool_calls: requests.reduce((sum, r) => sum + (Number(r.tool_calls) || 0), 0),
     context_tokens: requests.reduce((sum, r) => { const t = tokens(r.usage); return t == null ? sum : (sum || 0) + t; }, null),
+    // Reasoning tokens from ACP PromptResponse.usage.thoughtTokens; null when the agent does not report them.
+    reasoning_tokens: requests.reduce((sum, r) => { const t = r.prompt_usage && Number(r.prompt_usage.thoughtTokens); return Number.isFinite(t) ? (sum || 0) + t : sum; }, null),
+    first_thought_ms: requests.length && requests[0].first_thought_ms != null ? requests[0].first_thought_ms : null,
+    ...(requests.some((r) => r.embedded_inputs) ? { embedded: {
+      resources: requests.reduce((sum, r) => sum + ((r.embedded_inputs && r.embedded_inputs.files) || []).length, 0),
+      bytes: requests.reduce((sum, r) => sum + ((r.embedded_inputs && r.embedded_inputs.files) || []).reduce((s, f) => s + (Number(f.bytes) || 0), 0), 0),
+      skipped: requests.reduce((sum, r) => sum + ((r.embedded_inputs && r.embedded_inputs.skipped) || []).length, 0),
+    } } : {}),
     per_request: requests,
   };
 }
@@ -509,7 +570,8 @@ class Foundation {
     providerPrefs = null, dataDir = null, workspaceDir = null, providerCapabilities = null, syncDelay = null,
   }) {
     this.callWf = call;
-    this.runTask = runTask;
+    // Benchmark tasks of a site register with that site's benchmark controller so Cancel hits exactly them.
+    this.runTask = (req) => runTask(this.attachBenchmark(req));
     this.store = store;
     this.emit = emit;
     this.getConversation = typeof getConversation === 'function' ? getConversation : null;
@@ -524,6 +586,129 @@ class Foundation {
     this.orientBusy = new Set(); // siteId — duplicate Generate suppression
     this._refIndexCache = new Map();
     this.syncWorkers = new Map(); // site/run → one background PostgreSQL sync worker
+    this.benchmarks = new Map(); // site key → { cancelled, tasks: Map<conversationId, cancel> } (one per run, never reused)
+    // `${kind}:${site key}` → last state of a long Provider task (running/done/failed/cancelled + inputs + result).
+    // Lives in Main so a view that is unmounted (menu change) and mounted again restores inputs, running state,
+    // Cancel and the result. kinds: benchmark, directions (Đề xuất hướng), redraft (Soạn lại bằng Agent).
+    this.taskStates = new Map();
+  }
+
+  /** Running or last finished task of a kind for a site (in-memory, this app session only). */
+  taskStatus({ siteId, kind }) {
+    return this.taskStates.get(`${kind}:${this.key(siteId)}`) || null;
+  }
+
+  setTaskState(kind, siteId, state) {
+    this.taskStates.set(`${kind}:${this.key(siteId)}`, state);
+    this.emit(kind === 'benchmark' ? { type: 'foundation.benchmark', siteId, state } : { type: 'foundation.task', kind, siteId, state });
+  }
+
+  benchmarkStatus({ siteId }) { return this.taskStatus({ siteId, kind: 'benchmark' }); }
+
+  setBenchmarkState(siteId, state) { this.setTaskState('benchmark', siteId, state); }
+
+  /**
+   * Runs one task of `kind` per site at a time, tracked in Main. A second start while one runs is rejected here
+   * (not only by a disabled button) and never overwrites the running state.
+   */
+  async runTracked(kind, siteId, inputs, fn) {
+    const cur = this.taskStatus({ siteId, kind });
+    if (cur && cur.status === 'running') throw tagged('busy', 'Tác vụ này của website đang chạy — chờ xong rồi chạy lại.');
+    const base = { siteId, kind, ...inputs, startedAt: new Date().toISOString() };
+    this.setTaskState(kind, siteId, { ...base, status: 'running' });
+    try {
+      const result = await fn();
+      this.setTaskState(kind, siteId, { ...base, status: 'done', finishedAt: new Date().toISOString(), result });
+      return result;
+    } catch (err) {
+      this.setTaskState(kind, siteId, { ...base, status: 'failed', finishedAt: new Date().toISOString(), error: err.message || String(err) });
+      throw err;
+    }
+  }
+
+  // ---- B1 Canonical Tags (production): plan → Generate Tags V3 (Provider) → save → Review. Tracked in Main.
+
+  tagsPendingKey(siteId) { return `tags-pending-${this.key(siteId)}`; }
+
+  /**
+   * Generate Tags for a website: the backend plan lists only Topics without a Tag (full the first time, incremental
+   * after a Topic is added). The Agent canonicalizes new-vs-new inside the session (prompt V3); the backend applies exact
+   * dedup, Semantic old-vs-new Review and the K19 Semantic Scan. A parsed answer is kept locally (K18) until the save
+   * succeeds, so a retry after a save failure never asks the Provider again. One run per site at a time (Main).
+   */
+  async generateTags({ siteId, dataLanguage, provider }) {
+    return this.runTracked('tags', siteId, { provider: provider || null }, async () => {
+      const store = this.store();
+      let pending = store.load(this.tagsPendingKey(siteId));
+      let generated = null;
+      if (!pending) {
+        if (!provider) throw tagged('unavailable', 'Chọn Provider trước khi Generate Tags.');
+        const plan = await this.call('tags-plan', 'GET', { site_id: siteId });
+        const planned = (plan.catalog_topics || []).length + (plan.website_topics || []).length;
+        if (!planned) return { skipped: 'nothing_to_generate', mode: plan.mode, status: plan.status };
+        const out = await this.runTask({
+          siteId, dataLanguage, provider, kind: 'foundation.tags.generate', title: `Generate Tags · ${plan.mode} · ${planned} Topic`,
+          prompt: mappingV5.GENERATE_TAGS_PROMPT_V3, workspaceFiles: mappingV5.generateTagsFiles(plan),
+          sessionConfig: selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null), workspaceScope: 'kf-tags',
+        });
+        const parsed = mappingV5.parseGenerateTagsRecords(out && out.text, siteId);
+        if (!parsed.records.length) {
+          throw tagged('rejected', 'Generate Tags không trả Tag hợp lệ — chưa lưu gì. Chạy lại Generate Tags.');
+        }
+        generated = {
+          mode: plan.mode, topics_planned: planned, lines: parsed.records.length, skipped_lines: parsed.skipped,
+          uncovered_topics: mappingV5.uncoveredTopics(plan, parsed.records, siteId),
+          conversation_id: (out && out.conversationId) || null, effective_model: effectiveModelOf(out && out.model),
+        };
+        pending = { siteId, request_ref: `tags_${Date.now().toString(36)}`, lines: parsed.records, generated, at: new Date().toISOString() };
+        store.save(this.tagsPendingKey(siteId), pending);
+      }
+      const saved = await this.call('tags-save', 'POST', { site_id: siteId, lines: pending.lines, request_ref: pending.request_ref });
+      store.save(this.tagsPendingKey(siteId), null);
+      return {
+        mode: pending.generated.mode, generated: pending.generated, resumed_save: !generated,
+        saved: {
+          created: saved.created || 0, reused_exact: saved.reused_exact || 0, reused: saved.reused || 0, review: saved.review || 0,
+          relations: saved.relations || 0, rejected: (saved.rejected || []).length, semantic_scan: saved.semantic_scan || [],
+        },
+        status: saved.status || null,
+      };
+    });
+  }
+
+  tagsStatus({ siteId }) { return this.call('tags-status', 'GET', { site_id: siteId }); }
+
+  /** Read-only: Topics still without a Tag (names shown to the user; the next Generate Tags covers exactly these). */
+  tagsPlan({ siteId }) { return this.call('tags-plan', 'GET', { site_id: siteId }); }
+
+  tagReview({ siteId }) { return this.call('tags-review', 'GET', { site_id: siteId }); }
+
+  resolveTag({ siteId, tagId, action, intoTagId = null }) {
+    return this.call('tags-resolve', 'POST', { site_id: siteId, tag_id: tagId, action, ...(intoTagId ? { into_tag_id: intoTagId } : {}) });
+  }
+
+  /** Adds the cancellation hook to persist:false benchmark tasks of a site with an active benchmark. */
+  attachBenchmark(req) {
+    const ctl = req && /\.benchmark$/.test(String(req.kind || '')) ? this.benchmarks.get(this.key(req.siteId)) : null;
+    if (!ctl) return req;
+    if (ctl.cancelled) throw tagged('cancelled', 'Đã hủy benchmark.');
+    return {
+      ...req,
+      onStart: ({ conversationId, cancel }) => {
+        ctl.tasks.set(conversationId, cancel);
+        if (ctl.cancelled) cancel(); // Cancel arrived while the task was being set up.
+      },
+    };
+  }
+
+  /** Cancels the running benchmark of a site: its own tasks/ACP sessions only. Run state is not touched. */
+  cancelBenchmark({ siteId }) {
+    const ctl = this.benchmarks.get(this.key(siteId));
+    if (!ctl) return { cancelled: false, reason: 'not_running' };
+    ctl.cancelled = true;
+    let tasks = 0;
+    for (const cancel of ctl.tasks.values()) { try { if (cancel()) tasks += 1; } catch { /* already finished */ } }
+    return { cancelled: true, tasks };
   }
 
   setEmitter(fn) { this.emit = typeof fn === 'function' ? fn : () => {}; }
@@ -608,6 +793,26 @@ class Foundation {
   overview(siteId) { return this.call('overview', 'GET', { site_id: siteId, topic_limit: 300 }); }
   siteContext(siteId) { return this.call('site-context', 'GET', { site_id: siteId }); }
   synthesize(siteId, runRef) { return this.call('synthesize', 'POST', { site_id: siteId, run_ref: runRef }); }
+  mergePending(siteId, runRef) { return this.call('merge-pending', 'POST', { site_id: siteId, run_ref: runRef }); }
+
+  /**
+   * P4 / QĐ-5: Semantic groups of the whole run workload (backend → Semantic Engine, no Provider). Cached per run in
+   * the checkpoint so resume keeps the same batch identity. Failure ⇒ null ⇒ ID-order batching (logged).
+   */
+  async loadSurveyGroups(siteId, runRef, dataLanguage) {
+    const cp = this.checkpoint(siteId) || {};
+    if (cp.surveyGroups && cp.surveyGroups.run_ref === runRef) return cp.surveyGroups.groups;
+    try {
+      const out = await this.call('semantic-groups', 'POST', { site_id: siteId, run_ref: runRef, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
+      const groups = Array.isArray(out && out.groups) ? out.groups : [];
+      this.saveCheckpoint(siteId, { surveyGroups: { run_ref: runRef, groups, policy: out.policy || null, decision_units: out.decision_units || null } });
+      this.surveyProgress(siteId, 'context', `Semantic Grouping — ${groups.length} nhóm, ${out.decision_units || '?'} đơn vị quyết định (${out.policy || ''}).`, {});
+      return groups;
+    } catch (err) {
+      this.surveyProgress(siteId, 'context', `Semantic Grouping unavailable (${err.message || err}) — chia lô theo thứ tự ID.`, {});
+      return null;
+    }
+  }
   orientationSave(siteId, draft) { return this.call('orientation-save', 'POST', { site_id: siteId, ...draft }); }
   orientationConfirm(siteId, draft = null) { return this.call('orientation-confirm', 'POST', { site_id: siteId, ...(draft || {}) }); }
   topicProposals(siteId, runRef) { return this.call('topic-proposals', 'GET', { site_id: siteId, run_ref: runRef }); }
@@ -734,9 +939,17 @@ class Foundation {
     if (!(gate.strategy_init && gate.strategy_init.can_start_keyword_audit) && !(gate.run_ref && !restart)) {
       throw tagged('rejected', 'Cần hoàn tất Step 1 — xác nhận định hướng — trước khi chạy Keyword Audit.');
     }
+    // B2: a new run gets the current default prompt (A4). For the Canonical Tag pipeline (v5/v5.1) the Tag index must be
+    // complete with no pending Tag Review — checked here before the backend replaces the current run (the backend checks
+    // it again in `start`). Never a silent fallback to V4.1; resuming an existing run is not gated.
+    const newRunPrompt = resolveSurveyPromptVersion();
+    if ((restart === true || !gate.run_ref) && SURVEY_PROMPT_V5_FAMILY.includes(newRunPrompt)) {
+      const tags = await this.tagsStatus({ siteId });
+      if (!(tags && tags.ready)) throw tagged('rejected', tagsNotReadyMessage(tags, newRunPrompt));
+    }
     const prev = this.checkpoint(siteId) || {};
     const st = await this.withHttpRetry(
-      () => this.call('start', 'POST', { site_id: siteId, restart: restart === true }),
+      () => this.call('start', 'POST', { site_id: siteId, restart: restart === true, survey_prompt: newRunPrompt }),
       { siteId, label: 'start (idempotent)', phase: 'starting' },
     );
     this.forget(siteId);
@@ -767,6 +980,14 @@ class Foundation {
         thoughtLevel: prefs.thoughtLevel || null,
         source: (prefs.model || prefs.thoughtLevel) ? 'prefs_at_start' : 'provider_default_at_start',
       };
+    // A4: survey prompt version is pinned per run. A run_ref the backend just created gets the current default
+    // (v5.1); an existing run keeps its pin, else the version it recorded, else the pre-A4 default (v4.1).
+    const newRun = !gate.run_ref || gate.run_ref !== st.run_ref;
+    const promptPin = newRun
+      ? resolveSurveyPromptVersion()
+      : ((sameRun && prev.promptPin)
+        || (prev.contextPackRunRef === st.run_ref && prev.surveyPromptVersion)
+        || SURVEY_PROMPT_LEGACY_DEFAULT);
     const coverageAtStart = st.coverage || (sameRun && prev.coverage) || prev.coverage || null;
     this.saveCheckpoint(siteId, {
       status: 'running',
@@ -790,6 +1011,7 @@ class Foundation {
       }].slice(-40),
       auditStrategyVersion: st.strategy_init && st.strategy_init.confirmed_version,
       modelPin,
+      promptPin,
       // Preserve server/ledger coverage across prepare failures (never paint 0/0 from a wipe).
       ...(coverageAtStart ? { coverage: coverageAtStart } : {}),
       // Restart clears pinned survey context; resume keeps snapshot for the same run_ref.
@@ -959,7 +1181,17 @@ class Foundation {
     });
 
     // 3) Write fixed context pack once (Industry / Catalog / Strategy / Site / Rules).
-    const promptVersion = resolveSurveyPromptVersion();
+    const cpNow = this.checkpoint(siteId) || {};
+    const startedWith = cpNow.contextPackRunRef === runRef ? cpNow.surveyPromptVersion : null;
+    // A4: the run's pin wins; env SEOOPS_KF_SURVEY_PROMPT stays an explicit override (rollback), still guarded below.
+    const pinned = cpNow.runRef === runRef ? (cpNow.promptPin || startedWith || SURVEY_PROMPT_LEGACY_DEFAULT) : null;
+    const promptVersion = process.env.SEOOPS_KF_SURVEY_PROMPT || !pinned ? resolveSurveyPromptVersion() : pinned;
+    // v5 and v5.1 (K19) are different business contracts too: a v5-family run keeps its exact version.
+    if (startedWith && startedWith !== promptVersion
+        && (SURVEY_PROMPT_V5_FAMILY.includes(startedWith) || SURVEY_PROMPT_V5_FAMILY.includes(promptVersion))) {
+      // QĐ-8: results of different pipelines are never mixed in one run (the frozen V4.1 run is never resumed as v5).
+      throw tagged('rejected', `Run ${runRef} đã chạy bằng ${startedWith}; không đổi sang ${promptVersion} giữa chừng. Bắt đầu run mới cho pipeline mới.`);
+    }
     await this.ensureContextPack({
       siteId, dataLanguage, provider, runRef, ctx, snapDir: snap.dir, inventoryPath: snap.inventoryPath, promptVersion,
     });
@@ -970,6 +1202,7 @@ class Foundation {
       ctl,
     };
     this.ensureSyncWorker(syncArgs);
+    const surveyGroups = SURVEY_PROMPT_V5_FAMILY.includes(promptVersion) ? await this.loadSurveyGroups(siteId, runRef, dataLanguage) : null;
 
     // 4) Reasoning batches — ledger decides next unevaluated set; local results skip Provider re-run.
     this.surveyProgress(siteId, 'survey', `Survey — reasoning batch=${reasoningBatchSize} (pipeline ${SURVEY_PIPELINE})…`, {
@@ -988,9 +1221,12 @@ class Foundation {
       const partialBatch = resultStore.incompleteBatch(runRef);
       const partialExpected = partialBatch && Array.isArray(partialBatch.expected_ids) ? partialBatch.expected_ids.map(String) : null;
       const missingPartial = partialExpected ? new Set(partialExpected.filter((ref) => !evaluatedRefs.has(ref))) : null;
+      // P4 / QĐ-5: v5 cuts batches by Semantic group (a group stays whole when it fits); otherwise ID order.
       const items = partialBatch
         ? inventoryRows.filter((row) => row && missingPartial.has(String(row.ref)))
-        : inventoryRows.filter((row) => row && row.ref && !evaluatedRefs.has(String(row.ref))).slice(0, reasoningBatchSize);
+        : surveyGroups
+          ? nextGroupAwareBatch(inventoryRows, { groups: surveyGroups, evaluatedRefs, size: reasoningBatchSize }).items
+          : inventoryRows.filter((row) => row && row.ref && !evaluatedRefs.has(String(row.ref))).slice(0, reasoningBatchSize);
       if (!items.length) break;
       // Resume an interrupted, not-yet-persisted identity; completed count stays independent.
       const { batchNo: computedBatchNo } = surveyBatchState(resultStore, runRef, this.checkpoint(siteId) || {});
@@ -1013,6 +1249,7 @@ class Foundation {
           seedItems: partialBatch ? partialBatch.items : [],
           seedPromptByRef: partialBatch ? partialBatch.survey_prompt_by_ref || null : null,
           promptVersion,
+          groups: surveyGroups,
           onPartial: ({ items: validItems, conversationId, promptByRef }) => {
             const current = this.checkpoint(siteId) || {};
             resultStore.savePartial({
@@ -1264,8 +1501,20 @@ class Foundation {
         && cp.contextPack && cp.contextPack.workspaceDir === cwd && fs.existsSync(cwd)) {
       return cp.contextPack || null;
     }
+    if (SURVEY_PROMPT_V5_FAMILY.includes(promptVersion) && !ctx.tagIndex) {
+      // B2: the Canonical Tag pipeline never runs without its Tag index (no silent "no tag_ids" mode, no V4.1 fallback).
+      let tags;
+      try {
+        tags = ((await this.call('tag-index', 'GET', { site_id: siteId })) || {}).tags || [];
+      } catch (err) {
+        throw tagged('rejected', `Không tải được Canonical Tag index (${err.message || err}) — ${promptVersion} không chạy khi thiếu Tag. Thử lại sau.`);
+      }
+      if (!tags.length) throw tagged('rejected', `Chưa có Canonical Tag active cho website — chạy Generate Tags trước khi tiếp tục ${promptVersion}.`);
+      ctx.tagIndex = tags;
+    }
     const pack = this.writeContextPack({ siteId, ctx, cwd, durableDir: snapDir, inventoryPath, promptVersion });
     this.saveCheckpoint(siteId, {
+      ...(pack && pack.v5TagIds ? { v5TagIds: pack.v5TagIds, v5ContextBytes: pack.contextBytes } : {}),
       contextPackWritten: true,
       contextPackRunRef: runRef,
       contextPackVersion: packVersion,
@@ -1281,6 +1530,21 @@ class Foundation {
    */
   writeContextPack({ siteId, ctx, cwd, durableDir = null, inventoryPath = null, promptVersion }) {
     const v4 = SURVEY_PROMPT_V4_FAMILY.includes(promptVersion);
+    if (SURVEY_PROMPT_V5_FAMILY.includes(promptVersion)) {
+      // P4: Mapping context = nodes + Catalog Topics (no Ideas), Canonical Tags, Directions + restrictions,
+      // Site Context Excerpt of this website. Byte sizes are measured and recorded, never estimated.
+      const files = mappingV5.buildV5ContextFiles({
+        catalog: ctx.skillCatalog, tags: ctx.tagIndex || [], strategy: ctx.strategy, directions: ctx.directions, siteContext: this.siteContextForClassify(ctx.siteContext),
+      });
+      fs.mkdirSync(cwd, { recursive: true });
+      const pack = writeSurveyContextPack({
+        workspaceDir: cwd, durableDir, industryContext: null, skillCatalog: files.skillCatalog, strategy: files.strategy,
+        siteContext: files.siteContext, rules: null, inventoryPath: null, inlineThreshold: DEFAULT_INLINE_THRESHOLD,
+      });
+      for (const stale of [CTX_FILES.rules, CTX_FILES.inventory, CTX_FILES.industry]) fs.rmSync(path.join(cwd, stale), { force: true });
+      return { ...pack, v5TagIds: files.skillCatalog.range_tags.map((t) => t.id),
+        contextBytes: { skillCatalog: mappingV5.contextBytes(files.skillCatalog), strategy: mappingV5.contextBytes(files.strategy), siteContext: mappingV5.contextBytes(files.siteContext) } };
+    }
     fs.mkdirSync(cwd, { recursive: true });
     const industryContext = (ctx.siteContext && ctx.siteContext.industry) || (ctx.overview && ctx.overview.site_context && ctx.overview.site_context.industry) || null;
     const rules = {
@@ -1367,7 +1631,7 @@ class Foundation {
     for (let i = 0; i <= MAX_TASK_RETRIES; i++) {
       try { return await fn(); } catch (err) {
         lastErr = err;
-        if (['cancelled', 'unavailable'].includes(err.kind) || !shouldRetry(err)) break;
+        if (['cancelled', 'unavailable', 'provider_stopped'].includes(err.kind) || !shouldRetry(err)) break;
       }
     }
     throw lastErr;
@@ -1580,6 +1844,8 @@ class Foundation {
       ref: k.ref, phrase: k.phrase, type: k.type, topic: k.topic, keyword_group: k.keyword_group, quality_codes: k.quality_codes,
       roles: k.roles, focus_targets: k.focus_targets, anchor_usage: k.anchor_usage, target_url: k.target_url, link_policy_source: k.link_policy_source,
       page, focus_article: focus,
+      // P1/P2 flags from the backend read model (true or absent): the Agent sees them, never sets them.
+      user_protected: k.user_protected === true ? true : undefined, pending: k.pending === true ? true : undefined,
     };
   }
 
@@ -1588,6 +1854,7 @@ class Foundation {
     skillCatalog = null, startLine = null, endLine = null, expectedIds = null, snapDir = null, inventoryPath = null,
     seedItems = [], onPartial = null,
     promptVersion = resolveSurveyPromptVersion(), persist = true, workspaceScope = SURVEY_WORKSPACE_SCOPE, seedPromptByRef = null,
+    sessionConfigOverride = undefined, groups = null, tagIds = null, taskInputs = null,
   }) {
     const kind = this.providerKind(provider, providerKind);
     // persist:false (independent benchmark): no checkpoint, no partial/local results, no resume replay.
@@ -1599,6 +1866,9 @@ class Foundation {
     // B-KF-12: new Provider output is checked against the exact Skill Node ids of the run's pinned catalog
     // revision. Without that catalog there is nothing to check against: fail clearly, never call the Provider.
     const catalogNodeIds = this.pinnedCatalogNodeIds(siteId, catalogNodes, catalog);
+    const v5 = SURVEY_PROMPT_V5_FAMILY.includes(promptVersion);
+    // v5: tag_ids are checked against the exact Canonical Tag index written into this run's context pack.
+    const v5TagIds = v5 ? new Set((tagIds || (this.checkpoint(siteId) || {}).v5TagIds || []).map(Number)) : null;
     const outputTemplate = 'NDJSON: one compact JSON object per line, no array wrapper. Example: {"ref":"keyword:1","decision":"keep|quarantine","relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","classification":"matched|other|outside|unclassified","industry_zone":"core|discovery|breakout|other|outside|unclassified","skill_node_id":null,"evidence_status":"sufficient|insufficient|unavailable","topic_ref":null,"confidence":0.0}';
     const ids = expectedIds || items.map((k) => k.ref);
     const mappedByRef = new Map(items.map((k) => [String(k.ref), this.mapKeywordForClassify(k)]));
@@ -1665,6 +1935,7 @@ class Foundation {
     const requests = [];
     let duplicateRecords = 0;
     let zoneOverrides = 0;
+    const k19Sanitized = { dropped: {}, outside_folded: 0 };
     let currentPrompt = promptVersion;
     // Prompt that produced the output being accepted (a replayed answer may name it in its saved request).
     let outputPrompt = promptVersion;
@@ -1695,10 +1966,21 @@ class Foundation {
         if (variants.length > 1) duplicateRecords += variants.length - 1;
         // A repeated identical record counts once; conflicting duplicates are never arbitrated.
         if (new Set(variants.map((v) => JSON.stringify(v))).size !== 1) { invalid.push({ ref, reason: 'conflicting_duplicate' }); continue; }
-        const normalized = normalizeSurveyItem(variants[0], mappedByRef.get(ref), { otherImpliesExpansion: outputPrompt !== SURVEY_PROMPT_V41 });
-        const reason = validateSurveyItem(normalized, { catalogNodeIds });
+        let rawRecord = variants[0];
+        if (outputPrompt === SURVEY_PROMPT_V51) {
+          // K19: New Topic / expansion / Outside are not part of the v5.1 contract — dropped and counted.
+          const s = mappingV5.sanitizeK19Output(rawRecord);
+          rawRecord = s.raw;
+          for (const f of s.dropped) k19Sanitized.dropped[f] = (k19Sanitized.dropped[f] || 0) + 1;
+          if (s.outsideFolded) k19Sanitized.outside_folded += 1;
+        }
+        const normalized = normalizeSurveyItem(rawRecord, mappedByRef.get(ref), { otherImpliesExpansion: !SURVEY_PROMPT_EXPLICIT_EXPANSION.includes(outputPrompt) });
+        if (SURVEY_PROMPT_V5_FAMILY.includes(outputPrompt)) Object.assign(normalized, mappingV5.normalizeV5Fields(rawRecord));
+        const src = mappedByRef.get(ref);
+        const reason = validateSurveyItem(normalized, { catalogNodeIds })
+          || (SURVEY_PROMPT_V5_FAMILY.includes(outputPrompt) ? mappingV5.validateV5Fields({ ...normalized, user_protected_input: !!(src && src.user_protected) }, { tagIds: v5TagIds }) : null);
         if (reason) { invalid.push({ ref, reason }); continue; }
-        if (surveyZoneOverride(variants[0])) zoneOverrides += 1;
+        if (surveyZoneOverride(rawRecord)) zoneOverrides += 1;
         accepted.set(ref, normalized);
         promptByRef[ref] = currentPrompt;
       }
@@ -1718,6 +2000,7 @@ class Foundation {
       requests,
       duplicateRecords,
       zoneOverrides,
+      k19Sanitized,
       ...extra,
     });
 
@@ -1792,7 +2075,9 @@ class Foundation {
           start_line: startLine,
           end_line: endLine,
           expected_keyword_ids: pendingIds,
-          keywords: v4
+          keywords: v5
+            ? pendingKeywords.map((k) => { const flags = reviewFlags(k); const row = mappingV5.v5KeywordRow(k, groupContextFor(k.ref, groups)); return flags.length ? { ...row, review_flags: flags } : row; })
+            : v4
             ? pendingKeywords.map((k) => { const flags = reviewFlags(k); return flags.length ? { ...k, review_flags: flags } : k; })
             : pendingKeywords,
         });
@@ -1801,7 +2086,9 @@ class Foundation {
         outputPrompt = promptVersion;
         // Fixed context is already materialized once by ensureContextPack. Re-attaching it to every
         // ACP request repeats tens of KB and defeats provider-side cache reuse.
-        if (v4) {
+        if (v5) {
+          prompt = mappingV5.surveyPromptV5({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, files: CTX_FILES, version: promptVersion });
+        } else if (v4) {
           prompt = surveyPromptV4({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, version: promptVersion });
         } else {
           if (inventoryPath && fs.existsSync(inventoryPath) && !fs.existsSync(path.join(cwd, CTX_FILES.inventory))) {
@@ -1835,7 +2122,10 @@ class Foundation {
 
       const recoveryLabel = phase === 'initial' ? '' : phase === 'correction' ? ' · correction' : ' · recovery sub-batch';
       progress(siteId, 'survey', `Connecting Provider / Agent running — lô #${batchNo}${recoveryLabel} ${pendingIds.length} Keyword…`, { lastBatch: batchNo, correctionItems: pendingIds.length });
-      const sessionConfig = cp.modelPin ? { model: cp.modelPin.model || null, thoughtLevel: cp.modelPin.thoughtLevel || null } : null;
+      // Run pin by default; a cross-provider benchmark passes the benchmark Provider's own selection instead.
+      const sessionConfig = sessionConfigOverride !== undefined
+        ? sessionConfigOverride
+        : (cp.modelPin ? { model: cp.modelPin.model || null, thoughtLevel: cp.modelPin.thoughtLevel || null } : null);
       const startedAt = Date.now();
       const out = await this.runTask({
         siteId, dataLanguage, provider, kind: persist ? 'foundation.survey' : 'foundation.survey.benchmark',
@@ -1847,14 +2137,25 @@ class Foundation {
         workspaceFiles: workspaceFiles.length ? workspaceFiles : null,
         sessionConfig,
         workspaceScope,
+        // Transport experiment only (persist:false benchmark); a real run always keeps the provider default.
+        ...(!persist && taskInputs === 'embedded' ? { taskInputs: 'embedded' } : {}),
       });
       lastConversationId = out.conversationId;
       requests.push({
         phase, ids: pendingIds.length, conversation_id: out.conversationId || null,
         total_ms: out.metrics && out.metrics.totalMs != null ? out.metrics.totalMs : Date.now() - startedAt,
+        // first_token_ms = first ANSWER text (a pre-tool preamble counts); reasoning start and prompt send are separate.
         first_token_ms: out.metrics ? out.metrics.firstTokenMs : null,
+        prompt_sent_ms: out.metrics && out.metrics.promptSentMs != null ? out.metrics.promptSentMs : null,
+        first_thought_ms: out.metrics && out.metrics.firstThoughtMs != null ? out.metrics.firstThoughtMs : null,
         tool_calls: out.metrics ? out.metrics.toolCalls : null,
         usage: out.metrics ? out.metrics.usage : null,
+        // ACP PromptResponse.usage when reported (thoughtTokens = reasoning tokens); null when the agent omits it.
+        prompt_usage: out.metrics && out.metrics.promptUsage ? out.metrics.promptUsage : null,
+        // Transport evidence (ACP embedded resources): file names/bytes sent with the prompt, and any skipped.
+        ...(out.metrics && out.metrics.embeddedInputs ? { embedded_inputs: out.metrics.embeddedInputs } : {}),
+        // Provider-confirmed Model/Thinking of the session right before session/prompt (not the dropdown).
+        effective_model: effectiveModelOf(out && out.model),
       });
       const actual = out && out.model;
       const nextPin = actual && (actual.model || actual.thoughtLevel)
@@ -1900,7 +2201,71 @@ class Foundation {
    * never touches the ledger, the checkpoint or the current run; uses its own isolated workspace. The only file
    * written is the benchmark report under the Foundation data folder. Owner runs it on the real Provider.
    */
-  async benchmark({ siteId, batchNo, promptVersion = SURVEY_PROMPT_DEFAULT }) {
+  /**
+   * KF Architecture Revision Owner Benchmark Kit (opt-in, no UI change): active only when
+   * `<dataDir>/foundation-benchmarks/kf-kit/kit.json` names this run + batch. It switches the existing persist:false
+   * benchmark to kf-survey.v5 with the kit's Semantic groups and a Generate Tags V3 Tag index.
+   */
+  loadKfKit(runRef, batchNo) {
+    const dir = path.join(this.dataDir() || path.join(require('node:os').tmpdir(), 'seo-ops-foundation-data'), 'foundation-benchmarks', 'kf-kit');
+    const file = path.join(dir, 'kit.json');
+    if (!fs.existsSync(file)) return null;
+    let kit;
+    try { kit = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+    if (!kit || kit.enabled !== true || kit.run_ref !== runRef || Number(kit.batch_no) !== Number(batchNo)) return null;
+    const read = (name) => (name && fs.existsSync(path.join(dir, name)) ? JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) : null);
+    return { dir, kit, groups: ((read(kit.groups) || {}).groups) || null, tagIndex: read('tag-index.json') };
+  }
+
+  /**
+   * Kit step 1 — Generate Tags V3, once per kit: a fresh isolated benchmark session reads only the kit's Topic files
+   * (no AGENTS.md / skills), persist:false. Output + Provider metrics are saved in the kit; the Tag index is derived
+   * deterministically. Later Mapping runs reuse it unchanged (same conditions).
+   */
+  async benchmarkGenerateTags({ siteId, dataLanguage, provider, sessionConfig, kit }) {
+    const prompt = fs.readFileSync(path.join(kit.dir, kit.kit.generate_tags_prompt), 'utf8');
+    const workspaceFiles = (kit.kit.generate_tags_files || []).map((name) => ({ path: name, content: fs.readFileSync(path.join(kit.dir, name), 'utf8') }));
+    const startedAt = Date.now();
+    const out = await this.runTask({
+      siteId, dataLanguage, provider, kind: 'foundation.tags.benchmark', title: 'KF benchmark · Generate Tags V3 · persist:false',
+      prompt, workspaceFiles, sessionConfig, workspaceScope: 'kf-bench-tags',
+    });
+    const index = mappingV5.tagIndexFromGenerateOutput(out.text, siteId);
+    const record = {
+      schema: 'kf.generate_tags_v3.benchmark.v1', persist: false, provider, at: new Date(startedAt).toISOString(),
+      conversation_id: out.conversationId || null, effective_model: effectiveModelOf(out && out.model), selected_model: sessionConfig || null,
+      total_ms: out.metrics && out.metrics.totalMs != null ? out.metrics.totalMs : Date.now() - startedAt,
+      first_token_ms: out.metrics ? out.metrics.firstTokenMs : null, tool_calls: out.metrics ? out.metrics.toolCalls : null,
+      usage: out.metrics ? out.metrics.usage : null, lines: index.lines, canonical_tags: index.tags.length,
+    };
+    fs.writeFileSync(path.join(kit.dir, 'generate-tags-output.txt'), String(out.text || ''), 'utf8');
+    fs.writeFileSync(path.join(kit.dir, 'generate-tags-run.json'), JSON.stringify(record, null, 2), 'utf8');
+    if (!index.tags.length) throw tagged('rejected', 'Generate Tags V3 không trả Tag hợp lệ — xem kf-kit/generate-tags-output.txt. Không chạy Mapping.');
+    fs.writeFileSync(path.join(kit.dir, 'tag-index.json'), JSON.stringify(index.tags, null, 1), 'utf8');
+    return index.tags;
+  }
+
+  async benchmark(args) {
+    const key = this.key(args.siteId);
+    if (this.benchmarks.has(key)) throw tagged('rejected', 'Benchmark của website này đang chạy — chờ xong hoặc bấm Hủy.');
+    const ctl = { cancelled: false, tasks: new Map() };
+    this.benchmarks.set(key, ctl);
+    const base = { siteId: args.siteId, batchNo: Number(args.batchNo), provider: args.provider || null, startedAt: new Date().toISOString() };
+    this.setBenchmarkState(args.siteId, { ...base, status: 'running' });
+    try {
+      const report = await this.runBenchmark(args, ctl);
+      this.setBenchmarkState(args.siteId, { ...base, status: 'done', finishedAt: new Date().toISOString(), report });
+      return report;
+    } catch (err) {
+      const e = ctl.cancelled ? tagged('cancelled', 'Đã hủy benchmark — không ghi report, run và checkpoint không đổi.') : err;
+      this.setBenchmarkState(args.siteId, { ...base, status: ctl.cancelled ? 'cancelled' : 'failed', finishedAt: new Date().toISOString(), error: e.message || String(e) });
+      throw e;
+    } finally {
+      this.benchmarks.delete(key); // Cancellation never carries over to the next benchmark.
+    }
+  }
+
+  async runBenchmark({ siteId, batchNo, promptVersion = SURVEY_PROMPT_DEFAULT, provider: benchProvider = null }, ctl) {
     if (this.loops.has(this.key(siteId))) throw tagged('rejected', 'Survey đang chạy — tạm dừng trước khi chạy benchmark để không tranh Provider với run chính.');
     const cp = this.checkpoint(siteId) || {};
     const runRef = cp.runRef;
@@ -1911,29 +2276,58 @@ class Foundation {
         || (baseline.items || []).length !== (baseline.expected_ids || []).length) {
       throw tagged('unsupported', `Lô #${batchNo} chưa có kết quả đầy đủ đã persist để so sánh.`);
     }
-    const { provider, dataLanguage } = cp;
-    const version = resolveSurveyPromptVersion(promptVersion);
+    const { dataLanguage } = cp;
+    const runProvider = cp.provider;
+    // Cross-provider benchmark: same pinned Survey Context/batch, another Provider with its own saved
+    // Model/Thinking. The run's provider and model pin are never changed (persist:false, no checkpoint write).
+    const provider = benchProvider ? String(benchProvider) : runProvider;
+    const crossProvider = provider !== runProvider;
+    const kfKit = this.loadKfKit(runRef, batchNo);
+    // Owner opt-in (kit.json model_experiment: "provider_selection"): same-provider benchmark uses the Model/Effort
+    // saved for that Provider (e.g. Effort Low) instead of the run's pin (Default). Needs the saved Tag index; the
+    // run pin itself is never changed.
+    const modelExperiment = !!(kfKit && kfKit.kit.model_experiment === 'provider_selection');
+    if (modelExperiment && !kfKit.tagIndex) {
+      throw tagged('rejected', 'Thử nghiệm Model/Effort cần đúng Tag index của 3 lượt trước (tag-index.json trong kit); không sinh lại Tags.');
+    }
+    const selectedModel = crossProvider || modelExperiment
+      ? selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null)
+      : (cp.modelPin ? selectionOf(cp.modelPin) : null);
+    // Kit = frozen v5 snapshot (never v5.1): transport experiments compare against the same prompt and inputs.
+    const version = kfKit ? SURVEY_PROMPT_V5 : resolveSurveyPromptVersion(promptVersion);
+    // Owner opt-in (kit.json transport_experiment: "opencode_embedded"): same snapshot, OpenCode gets the inputs as
+    // ACP embedded resources instead of file reads. Never a default; needs the saved Tag index of the earlier runs.
+    const embeddedExperiment = !!(kfKit && kfKit.kit.transport_experiment === 'opencode_embedded' && provider === 'opencode');
+    if (embeddedExperiment && !kfKit.tagIndex) {
+      throw tagged('rejected', 'Thử nghiệm transport cần đúng Tag index của 3 lượt trước (tag-index.json trong kit); không sinh lại Tags.');
+    }
+    if (kfKit && !kfKit.tagIndex) kfKit.tagIndex = await this.benchmarkGenerateTags({ siteId, dataLanguage, provider, sessionConfig: selectedModel, kit: kfKit });
     const expectedIds = baseline.expected_ids.map(String);
     const wanted = new Set(expectedIds);
     const items = fs.readFileSync(cp.snapshot.inventoryPath, 'utf8').split('\n').filter(Boolean)
       .map((line) => JSON.parse(line)).filter((row) => wanted.has(String(row.ref)));
-    const ctx = cp.surveyContext;
+    const ctx = kfKit ? { ...cp.surveyContext, tagIndex: kfKit.tagIndex } : cp.surveyContext;
     const cwd = this.surveyWorkspaceDir(siteId, dataLanguage, provider, BENCHMARK_WORKSPACE_SCOPE, cp.snapshot.dir || null);
-    this.writeContextPack({ siteId, ctx, cwd, durableDir: null, inventoryPath: cp.snapshot.inventoryPath, promptVersion: version });
+    const pack = this.writeContextPack({ siteId, ctx, cwd, durableDir: null, inventoryPath: cp.snapshot.inventoryPath, promptVersion: version });
     const startedAt = new Date().toISOString();
     let result = null;
     let failure = null;
     try {
       result = await this.classify({
-        siteId, dataLanguage, provider, providerKind: cp.providerKind || null, items,
+        siteId, dataLanguage, provider, providerKind: crossProvider ? null : (cp.providerKind || null), items,
         directions: ctx.directions || [], topics: ctx.topics || [], strategy: ctx.strategy, siteContext: ctx.siteContext, overview: ctx.overview,
         batchNo: Number(batchNo), skillCatalog: ctx.skillCatalog, startLine: baseline.start_line, endLine: baseline.end_line, expectedIds,
         snapDir: cp.snapshot.dir || null, inventoryPath: null, promptVersion: version, persist: false, workspaceScope: BENCHMARK_WORKSPACE_SCOPE,
+        sessionConfigOverride: selectedModel,
+        ...(kfKit ? { groups: kfKit.groups, tagIds: kfKit.tagIndex.map((t) => t.id) } : {}),
+        ...(embeddedExperiment ? { taskInputs: 'embedded' } : {}),
       });
     } catch (err) {
-      failure = { message: err.message || String(err), invalid: err.invalidCounts || {} };
+      if (ctl.cancelled) throw tagged('cancelled', 'Đã hủy benchmark — không ghi report, run và checkpoint không đổi.');
+      failure = { message: err.message || String(err), kind: err.kind || null, invalid: err.invalidCounts || {} };
       result = { items: err.partialItems || [], requests: err.requests || [], duplicateRecords: err.duplicateRecords || 0, zoneOverrides: err.zoneOverrides || 0 };
     }
+    if (ctl.cancelled) throw tagged('cancelled', 'Đã hủy benchmark — không ghi report, run và checkpoint không đổi.');
     const report = {
       schema: 'foundation.survey_benchmark.v1',
       persist: false,
@@ -1941,7 +2335,11 @@ class Foundation {
       site_id: siteId,
       batch_no: Number(batchNo),
       provider,
-      model: cp.modelPin || null,
+      run_provider: runProvider,
+      cross_provider: crossProvider,
+      // Model/Thinking the Provider confirmed for each benchmark request (session/set_config_option result).
+      ...summarizeEffectiveModels(result.requests || [], selectedModel),
+      run_model_pin: cp.modelPin || null,
       baseline_prompt: summarizePromptProvenance(baseline.survey_prompt_by_ref, expectedIds),
       candidate_prompt: version,
       started_at: startedAt,
@@ -1954,6 +2352,7 @@ class Foundation {
       }),
       // Other/Outside records whose explicit industry_zone was replaced by the classification (V3 rule).
       zone_overrides: result.zoneOverrides || 0,
+      ...(version === SURVEY_PROMPT_V51 ? { k19_sanitized: result.k19Sanitized || { dropped: {}, outside_folded: 0 } } : {}),
       // Compact candidate records (no prose) so Owner/Architect acceptance cases can be checked offline.
       candidate_records: (result.items || []).filter(Boolean).map((it) => ({
         ref: it.ref, decision: it.decision, relevance: it.relevance || null,
@@ -1961,7 +2360,14 @@ class Foundation {
         skill_node_id: (it.skill_mapping && it.skill_mapping.skill_node_id) || null,
         topic_ref: it.topic_ref || null, new_topic: it.new_topic || null,
         expansion_candidate: !!(it.skill_mapping && it.skill_mapping.expansion_candidate),
+        ...(kfKit ? { tag_ids: it.tag_ids || [], doubt: !!it.doubt, doubt_reason: it.doubt_reason || null } : {}),
       })),
+      ...(kfKit ? { kf_kit: {
+        tags_in_index: kfKit.tagIndex.length, groups: kfKit.groups ? kfKit.groups.length : 0,
+        context_bytes: pack && pack.contextBytes ? pack.contextBytes : null,
+        transport: embeddedExperiment ? 'embedded_resources' : 'provider_default',
+        model_source: crossProvider ? 'provider_selection_cross' : (modelExperiment ? 'provider_selection' : 'run_pin'),
+      } } : {}),
     };
     const dir = path.join(this.dataDir() || path.join(require('node:os').tmpdir(), 'seo-ops-foundation-data'), 'foundation-benchmarks');
     fs.mkdirSync(dir, { recursive: true });
@@ -2482,4 +2888,5 @@ module.exports = {
   BENCHMARK_THRESHOLDS,
   compareSurveyResults,
   summarizeBenchmarkRequests,
+  summarizeEffectiveModels,
 };

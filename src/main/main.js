@@ -443,7 +443,9 @@ app.whenReady().then(() => {
   });
   handle('fnd:pause', (siteId) => F().pause(int(siteId)));
   // persist:false benchmark of one persisted batch (Owner-run, real Provider). Writes only its report file.
-  handle('fnd:benchmark', (siteId, batchNo) => F().benchmark({ siteId: int(siteId), batchNo: int(batchNo) }));
+  handle('fnd:benchmark', (siteId, batchNo, provider) => F().benchmark({ siteId: int(siteId), batchNo: int(batchNo), provider: provider ? str(provider, 64) : null }));
+  handle('fnd:benchmark-cancel', (siteId) => F().cancelBenchmark({ siteId: int(siteId) }));
+  handle('fnd:benchmark-status', (siteId) => F().benchmarkStatus({ siteId: int(siteId) }));
   handle('fnd:overview', (siteId) => F().overview(int(siteId)));
   handle('fnd:metrics', (siteId) => F().metrics(int(siteId)));
   handle('fnd:topicProposals', (siteId, runRef) => F().topicProposals(int(siteId), runRefArg(runRef)));
@@ -472,7 +474,21 @@ app.whenReady().then(() => {
     return F().direction(int(siteId), op, obj(direction, 20000), { source: 'manual' }).then(after(int(siteId)));
   });
   handle('fnd:ratio', (siteId, v) => F().ratio(int(siteId), ratioArg(v)).then(after(int(siteId))));
-  handle('fnd:proposeDirections', (r) => F().proposeDirections({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), goal: r && r.goal ? str(r.goal, 1000) : '' }));
+  handle('fnd:proposeDirections', (r) => {
+    const req = { siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), goal: r && r.goal ? str(r.goal, 1000) : '' };
+    // B-KF-19: running state + result kept in Main (menu change restores them; duplicate start rejected here).
+    return F().runTracked('directions', req.siteId, { provider: req.provider, goal: req.goal }, () => F().proposeDirections(req));
+  });
+  handle('fnd:task-status', (siteId, kind) => F().taskStatus({ siteId: int(siteId), kind: str(kind, 32) }));
+  // B1 Canonical Tags: Generate Tags is tracked in Main ('tags'); status / review / resolve are website-scoped backend calls.
+  handle('fnd:tags-generate', (r) => F().generateTags({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
+  handle('fnd:tags-status', (siteId) => F().tagsStatus({ siteId: int(siteId) }));
+  handle('fnd:tags-plan', (siteId) => F().tagsPlan({ siteId: int(siteId) }));
+  handle('fnd:tags-review', (siteId) => F().tagReview({ siteId: int(siteId) }));
+  handle('fnd:tags-resolve', (r) => F().resolveTag({
+    siteId: int(r && r.siteId), tagId: int(r && r.tagId), action: (r && r.action) === 'merge' ? 'merge' : 'keep',
+    intoTagId: r && r.intoTagId ? int(r.intoTagId) : null,
+  }));
   handle('fnd:proposeOrientations', (r) => F().proposeOrientations({
     siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64),
     providerKind: r && r.providerKind ? str(r.providerKind, 32) : null,
@@ -492,14 +508,18 @@ app.whenReady().then(() => {
   handle('fnd:addDirection', (siteId, proposal, meta) => F().addDirection(int(siteId), obj(proposal, 20000), { provider: meta && meta.provider ? str(meta.provider, 64) : null, conversationId: meta && meta.conversationId ? str(meta.conversationId, 64) : null }).then(after(int(siteId))));
   handle('fnd:redraftStrategy', async (r) => {
     const siteId = int(r && r.siteId);
-    const overview = await F().overview(siteId);
-    const siteContext = await F().loadSiteContext(siteId, overview);
-    let synthesis = null;
-    const runRef = r && r.runRef ? str(r.runRef, 40) : null;
-    if (runRef && /^fnd_[a-z0-9]{6,32}$/.test(runRef)) {
-      try { synthesis = await F().synthesize(siteId, runRef); } catch { /* optional */ }
-    }
-    return F().draftStrategy({ siteId, dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), overview, siteContext, synthesis, note: r && r.note ? str(r.note, 1000) : '' }).then(after(siteId));
+    const note = r && r.note ? str(r.note, 1000) : '';
+    // B-KF-19: tracked in Main like Benchmark; the result itself is the saved draft (reloaded by the view).
+    return F().runTracked('redraft', siteId, { provider: str(r && r.provider, 64), note }, async () => {
+      const overview = await F().overview(siteId);
+      const siteContext = await F().loadSiteContext(siteId, overview);
+      let synthesis = null;
+      const runRef = r && r.runRef ? str(r.runRef, 40) : null;
+      if (runRef && /^fnd_[a-z0-9]{6,32}$/.test(runRef)) {
+        try { synthesis = await F().synthesize(siteId, runRef); } catch { /* optional */ }
+      }
+      return F().draftStrategy({ siteId, dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), overview, siteContext, synthesis, note }).then(after(siteId));
+    });
   });
   handle('fnd:linkPreview', (siteId, linkId, runRef) => F().linkPreview(int(siteId), int(linkId), runRef ? str(runRef, 40) : null));
   handle('fnd:linkApply', (siteId, req) => F().linkApply(int(siteId), {
@@ -555,7 +575,7 @@ app.whenReady().then(() => {
   handle('providers:start', (provider) => service.runtime(str(provider, 64)).then((c) => c.info));
   handle('providers:login', (provider) => service.loginProvider(str(provider, 64)));
   handle('providers:discoverModels', (provider) => service.discoverProviderModels(str(provider, 64)));
-  handle('providers:setModelPrefs', (provider, prefs) => service.setProviderPrefs(str(provider, 64), prefs || {}));
+  handle('providers:setModelPrefs', (provider, prefs) => service.saveProviderPrefs(str(provider, 64), prefs || {}));
   handle('conv:list', (siteId, dataLanguage, provider) => service.listConversations(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:create', (siteId, dataLanguage, provider) => service.createConversation(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:get', (siteId, dataLanguage, provider, id) => service.getConversation(int(siteId), str(dataLanguage, 16), str(provider, 64), str(id, 64)));

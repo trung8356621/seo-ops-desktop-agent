@@ -1,4 +1,8 @@
 'use strict';
+// These runner tests exercise the V4-family survey mechanics (batches, sync, resume) with a backend fake that has no
+// Canonical Tags. Since A4 a new run defaults to kf-survey.v5.1 (gated by Tags, B2), so they pin the documented
+// rollback switch to v4.1. The v5.1 default, pin and guard are covered in foundation-v4.test.js.
+process.env.SEOOPS_KF_SURVEY_PROMPT = 'kf-survey.v4.1';
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

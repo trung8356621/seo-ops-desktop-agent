@@ -52,3 +52,11 @@ test('non-zero auth gives exact official command and no credential-like launcher
   });
   assert.equal(safeLauncherText('password=hunter2'), 'password=[redacted]');
 });
+
+test('safeLauncherText drops PowerShell CLIXML progress noise but keeps real errors', () => {
+  const progress = '#< CLIXML <Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><Obj S="progress" RefId="0"><TN RefId="0"></TN></Obj></Objs>';
+  assert.equal(safeLauncherText(progress), '');
+  assert.equal(safeLauncherText(progress.slice(12)), '', 'tail-truncated CLIXML is still noise');
+  assert.match(safeLauncherText('#< CLIXML <Objs Version="1.1.0.1"><S S="Error">Start-Process : file not found</S></Objs>'), /file not found/);
+  assert.equal(safeLauncherText('Start-Process : This command cannot be run'), 'Start-Process : This command cannot be run');
+});

@@ -1,6 +1,11 @@
 'use strict';
 /*
  * Mock ACP v1 agent for tests and the dev-only "Mock ACP" provider. NOT an AI: it replays a scripted turn.
+ * Env (replay): MOCK_ABORT_ON_REJECT=1 → a task first asks to run a shell read and, when the client rejects it, ends the
+ * turn with stopReason cancelled (Codex app-server: its only non-accept decision is `cancel`); MOCK_TASK_DELAY_MS=n →
+ * per-chunk delay of task replies; MOCK_PID_FILE=path → writes this process pid there; MOCK_DUMP_PROMPT=path → writes
+ * the received session/prompt blocks there; with MOCK_ABORT_ON_REJECT the shell read is skipped when the prompt carries
+ * embedded resources (Codex-like) unless MOCK_SHELL_ANYWAY=1; MOCK_NO_EMBEDDED=1 → no embeddedContext capability.
  * Env: MOCK_REQUIRE_AUTH=1 → session/new fails with -32000; MOCK_NO_HTTP=1 → mcpCapabilities.http=false; MOCK_SILENT=1 → never answers.
  */
 const readline = require('node:readline');
@@ -56,6 +61,7 @@ async function onRequest(msg) {
         agentCapabilities: {
           loadSession: true,
           mcpCapabilities: { http: process.env.MOCK_NO_HTTP !== '1', sse: false },
+          promptCapabilities: { embeddedContext: process.env.MOCK_NO_EMBEDDED !== '1' },
           sessionCapabilities: { resume: {}, close: {} },
         },
         authMethods: [
@@ -108,15 +114,26 @@ async function onRequest(msg) {
       if (!s) return fail(-32002, 'Resource not found');
       s.cancelled = false;
       const text = (params.prompt || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+      if (process.env.MOCK_DUMP_PROMPT) require('node:fs').writeFileSync(process.env.MOCK_DUMP_PROMPT, JSON.stringify(params.prompt));
+      const hasResources = (params.prompt || []).some((b) => b.type === 'resource');
       if (process.env.MOCK_HANG_ON_TEXT && text.includes(process.env.MOCK_HANG_ON_TEXT)) return new Promise(() => {});
       const previous = s.turns.length;
       s.turns.push(text);
       const task = taskReply(text);
       if (task) {
+        if (process.env.MOCK_ABORT_ON_REJECT === '1' && (!hasResources || process.env.MOCK_SHELL_ANYWAY === '1')) {
+          update(params.sessionId, { sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'Get-Content -Raw ./input.json', kind: 'execute', status: 'pending' });
+          const read = await askClient('session/request_permission', {
+            sessionId: params.sessionId,
+            toolCall: { toolCallId: 'x1', title: 'Get-Content -Raw ./input.json', kind: 'execute', rawInput: { command: 'Get-Content -Raw ./input.json', cwd: '.' } },
+            options: [{ optionId: 'ok', name: 'Allow', kind: 'allow_once' }, { optionId: 'always', name: 'Always', kind: 'allow_always' }, { optionId: 'no', name: 'Reject', kind: 'reject_once' }],
+          });
+          if (read.outcome.optionId !== 'ok' && read.outcome.optionId !== 'always') return reply({ stopReason: 'cancelled' });
+        }
         for (const chunk of task.match(/[\s\S]{1,400}/g)) {
           if (s.cancelled) return reply({ stopReason: 'cancelled' });
           update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } });
-          await sleep(2);
+          await sleep(Number(process.env.MOCK_TASK_DELAY_MS) || 2);
         }
         return reply({ stopReason: s.cancelled ? 'cancelled' : 'end_turn' });
       }
@@ -160,6 +177,7 @@ async function onRequest(msg) {
   }
 }
 
+if (process.env.MOCK_PID_FILE) require('node:fs').writeFileSync(process.env.MOCK_PID_FILE, String(process.pid));
 const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', (line) => {
   if (process.env.MOCK_SILENT === '1') return; // never answers: client-side timeout test

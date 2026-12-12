@@ -98,6 +98,7 @@ class AcpConnection extends EventEmitter {
       resume: !!(caps.sessionCapabilities && caps.sessionCapabilities.resume),
       close: !!(caps.sessionCapabilities && caps.sessionCapabilities.close),
       mcpHttp: !!(caps.mcpCapabilities && caps.mcpCapabilities.http),
+      embeddedContext: !!(caps.promptCapabilities && caps.promptCapabilities.embeddedContext),
       authMethods: Array.isArray(result.authMethods) ? result.authMethods.map((m) => ({
         id: m.id, name: m.name, type: m.type || 'agent', description: m.description || null,
         args: Array.isArray(m.args) ? m.args.map(String) : [],
@@ -208,18 +209,32 @@ class AcpConnection extends EventEmitter {
   }
 
   /** Sends one user prompt; resolves with the stop reason. Events stream through 'session-event'. */
-  async prompt(sessionId, text) {
+  async prompt(sessionId, text, { resources = null, note = null } = {}) {
     this.assertRunning();
     const s = this.sessions.get(sessionId);
     if (!s) throw new ProviderError('unsupported', 'Unknown session.');
+    const attached = Array.isArray(resources) && resources.length ? resources : null;
+    if (attached && !(this.info && this.info.embeddedContext)) {
+      throw new ProviderError('unsupported', 'Provider không hỗ trợ embedded context (promptCapabilities.embeddedContext) để nhận input không qua shell.');
+    }
+    // App-read task inputs go first as ACP embedded resources, then an optional transport note, then the task text.
+    const blocks = attached
+      ? [
+        ...attached.map((r) => ({ type: 'resource', resource: { uri: String(r.uri), mimeType: r.mimeType || 'text/plain', text: String(r.text) } })),
+        ...(note ? [{ type: 'text', text: String(note) }] : []),
+        { type: 'text', text },
+      ]
+      : [{ type: 'text', text }];
     if (s.running) throw new ProviderError('busy', 'A turn is already running in this conversation.');
     s.running = true;
     s.cancelled = false;
     s.seenReadCalls.clear();
     this.emitSession(sessionId, { type: 'run.started' });
     try {
-      const result = await this.peer.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, { timeoutMs: this.promptTimeoutMs });
+      const result = await this.peer.request('session/prompt', { sessionId, prompt: blocks }, { timeoutMs: this.promptTimeoutMs });
       const stopReason = result && result.stopReason;
+      // ACP PromptResponse.usage (optional): input/output/thought/cached tokens of this turn, when the agent reports it.
+      if (result && result.usage && typeof result.usage === 'object') this.emitSession(sessionId, { type: 'usage.turn', usage: result.usage });
       if (stopReason === 'cancelled' || s.cancelled) {
         this.emitSession(sessionId, { type: 'run.cancelled' });
       } else if (stopReason === 'refusal') {

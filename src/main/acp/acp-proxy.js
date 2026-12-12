@@ -85,8 +85,8 @@ class AcpProxyConnection extends EventEmitter {
   sessionConfigOptions(sessionId) { return this.request('sessionConfigOptions', [sessionId]); }
   authenticate(methodId) { return this.request('authenticate', [methodId], Math.max(this.initTimeoutMs, 120000)); }
 
-  prompt(sessionId, text) {
-    const promise = this.request('prompt', [sessionId, text], this.promptTimeoutMs, sessionId);
+  prompt(sessionId, text, options = undefined) {
+    const promise = this.request('prompt', options ? [sessionId, text, options] : [sessionId, text], this.promptTimeoutMs, sessionId);
     return promise;
   }
 

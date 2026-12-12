@@ -12,6 +12,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
   const [error, setError] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
   const [notice, setNotice] = useState(null);
+  const [loggingIn, setLoggingIn] = useState(null);
   if (!form) return <div className="skeleton">Đang tải…</div>;
   const set = (name, value) => { setForm({ ...form, [name]: value }); if (fieldErrors[name]) setFieldErrors({ ...fieldErrors, [name]: undefined }); };
   const save = async () => {
@@ -31,13 +32,15 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
   const acceptRisk = async (id) => { setNotice(null); try { await unwrap(api.acceptProviderRisk(id)); } catch (e) { setNotice(e.message); } await onRefreshProviders(); };
   const revokeRisk = async (id) => { await unwrap(api.revokeProviderRisk(id)).catch(() => {}); await onRefreshProviders(); };
   const loginProvider = async (id) => {
-    setNotice(null);
+    if (loggingIn) return;
+    setLoggingIn(id);
+    setNotice('Đang mở cửa sổ đăng nhập của Provider. Hoàn tất đăng nhập trong browser và giữ cửa sổ terminal mở đến khi nó tự đóng.');
     try {
       const r = await unwrap(api.loginProvider(id));
       setNotice(r.confirmed
         ? `Đăng nhập ${r.name || r.methodId} đã được xác nhận bằng ACP session/new (${r.models} model).`
         : 'Chưa xác nhận đăng nhập.');
-    } catch (e) { setNotice(e.message); }
+    } catch (e) { setNotice(e.message); } finally { setLoggingIn(null); }
     await onRefreshProviders();
   };
 
@@ -76,8 +79,8 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
               {p.riskAccepted && <button onClick={() => revokeRisk(p.id)}>Tắt</button>}
               {p.kind === 'acp' && p.usable && (
                 <div className="row">
-                  <button onClick={() => loginProvider(p.id)} data-act="provider-login">
-                    {p.authOptional ? 'Đăng nhập Provider (tuỳ chọn)…' : 'Đăng nhập Provider…'}
+                  <button onClick={() => loginProvider(p.id)} data-act="provider-login" disabled={!!loggingIn} aria-busy={loggingIn === p.id}>
+                    {loggingIn === p.id ? 'Đang chờ đăng nhập…' : p.authOptional ? 'Đăng nhập Provider (tuỳ chọn)…' : 'Đăng nhập Provider…'}
                   </button>
                 </div>
               )}
@@ -124,7 +127,15 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
   const prefs = provider.prefs || { model: null, thoughtLevel: null, freeOnly: false };
   const models = provider.models;
   const thoughts = provider.thoughtLevels;
-  const active = provider.activeModel;
+  const effective = provider.effectiveModel || provider.activeModel || null;
+  const lastTurn = provider.lastTurnModel || null;
+  const label = (pin) => (pin ? [pin.modelName || pin.model, pin.thoughtLevelName || pin.thoughtLevel].filter(Boolean).join(' · ') : '');
+  const nameOf = (list, value) => {
+    const hit = list && (list.values || []).find((v) => v.value === value);
+    return hit ? (hit.name || hit.value) : value;
+  };
+  const savedLabel = [prefs.model ? nameOf(models, prefs.model) : 'Mặc định Provider', prefs.thoughtLevel ? nameOf(thoughts, prefs.thoughtLevel) : 'Mặc định Provider'].join(' · ');
+  const mismatch = effective && ((prefs.model && effective.model !== prefs.model) || (prefs.thoughtLevel && effective.thoughtLevel !== prefs.thoughtLevel));
   const [model, setModel] = useState(prefs.model || '');
   const [thought, setThought] = useState(prefs.thoughtLevel || '');
   const [billingMode, setBillingMode] = useState(prefs.billingMode || 'free');
@@ -148,21 +159,34 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
   const save = async () => {
     setBusy(true); setNotice(null);
     try {
-      await unwrap(api.setProviderModelPrefs(provider.id, {
+      const r = await unwrap(api.setProviderModelPrefs(provider.id, {
         model: model || null,
         thoughtLevel: thought || null,
         ...(provider.id === 'opencode' ? { freeOnly: billingMode === 'free', billingMode } : {}),
       }));
       await onSaved();
-      setNotice(`Đã lưu model/thinking cho ${provider.label}. Áp dụng từ lượt / run tiếp theo (không đổi run đang chạy).`);
+      setNotice(r && r.effectiveError
+        ? `Đã lưu, nhưng Provider không xác nhận lựa chọn: ${r.effectiveError}`
+        : r && r.effective
+          ? `Đã lưu. Provider xác nhận: ${label(r.effective)}. Áp dụng từ lượt / run mới (không đổi run đang chạy).`
+          : `Đã lưu model/thinking cho ${provider.label}. Bấm Refresh Models để Provider xác nhận; áp dụng từ lượt / run mới.`);
     } catch (e) { setNotice(e.message); }
     finally { setBusy(false); }
   };
 
   return (
     <div className="provider-models" data-provider-models={provider.id}>
-      {active && (active.model || active.thoughtLevel) && (
-        <div className="muted small">Đang dùng: {[active.modelName || active.model, active.thoughtLevelName || active.thoughtLevel].filter(Boolean).join(' · ')}</div>
+      {(models || thoughts) && (
+        <div className="muted small" data-model-saved={provider.id}>Đã lưu (áp dụng lượt mới): {savedLabel}</div>
+      )}
+      {effective && (effective.model || effective.thoughtLevel) && (
+        <div className={mismatch ? 'banner warn small' : 'muted small'} data-model-effective={provider.id}>
+          Đang dùng (Provider xác nhận cho session mới): {label(effective)}{mismatch ? ' — khác lựa chọn đã lưu, bấm Refresh Models.' : ''}
+        </div>
+      )}
+      {provider.effectiveError && <div className="banner warn small" data-model-effective-error={provider.id}>Provider không xác nhận lựa chọn: {provider.effectiveError}</div>}
+      {lastTurn && (lastTurn.model || lastTurn.thoughtLevel) && (
+        <div className="muted small" data-model-last-turn={provider.id}>Lượt gần nhất thực tế: {label(lastTurn)}{lastTurn.pinned ? ' (pin của run)' : ''}</div>
       )}
       {!models && !thoughts && (
         <div className="muted small">Chưa discover catalog ACP. Bấm Refresh Models; thao tác chỉ tạo session/new, không gửi prompt.</div>

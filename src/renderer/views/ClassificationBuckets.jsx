@@ -26,7 +26,7 @@ export function ClassificationBuckets({ metrics, scope = 'skill-map' }) {
         {m.available && (
           <div className="small" data-stat="Denominator">
             <div className="muted">Denominator</div>
-            <div><b>{m.denominator ?? '—'}</b><span className="muted"> · evaluated + skill_mapping</span></div>
+            <div><b>{m.denominators.topic ?? '—'}</b><span className="muted"> · Topic: evaluated (không gồm Pending/chưa đánh giá/cách ly) · Skill: {m.denominators.skill ?? '—'}</span></div>
           </div>
         )}
       </div>

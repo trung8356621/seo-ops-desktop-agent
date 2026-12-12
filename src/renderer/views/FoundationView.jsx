@@ -16,6 +16,22 @@ const PHASE = {
   starting: 'Preparing', context: 'Loading Context', survey: 'Agent running / Validating', synthesize: 'Synthesize',
   strategy: 'Persisting summary', review: 'Manager Review (sau full survey)', error: 'Dừng do lỗi',
 };
+/** B3 — confirmation text of "Khảo sát lại toàn bộ". Nothing is deleted; applied data is not touched. */
+const RESTART_CONFIRM = (runRef) => [
+  `Khảo sát lại toàn bộ sẽ THAY THẾ run hiện tại${runRef ? ` (${runRef})` : ''} bằng một run mới.`,
+  '',
+  '- Kết quả nghiên cứu CHƯA Apply của run hiện tại sẽ không còn xem, duyệt hay áp dụng được qua workflow thông thường.',
+  '- Dữ liệu chính thức đã Apply (Topic, Quarantine, Tag) không bị thay đổi.',
+  '- Dữ liệu lịch sử không bị xóa.',
+  '',
+  'Tiếp tục?',
+].join('\n');
+const TAG_STEP = {
+  migrate: 'Server chưa có Canonical Tags (migration chưa áp dụng).',
+  skill_catalog: 'Cần Skill Catalog active trước khi Generate Tags.',
+  generate_tags: 'Chạy Generate Tags cho các Topic chưa có Tag.',
+  review_tags: 'Xử lý Tag Review (giữ hoặc gộp) trước khi khảo sát.',
+};
 const CATS = [['', 'Tất cả'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['new_topic', 'Topic mới']];
 const LSTATE = {
   retrieved: ['Chưa đánh giá', ''], evaluated: ['Giữ nguyên', ''], proposed: ['Đề xuất', 'pill-partial'], approved: ['Đã duyệt', 'pill-plan-approved'],
@@ -449,6 +465,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
                 Có {((cov.retrieved || 0) - (cov.evaluated || 0))} Keyword đã lấy nhưng chưa đánh giá — chưa hoàn thành survey, chưa vào Manager Review.
               </div>
             )}
+            <CanonicalTags siteId={siteId} dataLanguage={dataLanguage} provider={provider} />
             <div className="row">
               {!running && (
                 <button
@@ -462,13 +479,17 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
               {!running && runRef && canAudit && (
                 <button
                   disabled={busy || !provider}
-                  onClick={() => act(() => unwrap(api.foundation.run(runPayload({ restart: true }))), 'Đã mở lượt Keyword Audit mới theo chiến lược đã xác nhận.')}
+                  onClick={() => {
+                    // B3: a new run replaces the current one for this website (one current run per website).
+                    if (!window.confirm(RESTART_CONFIRM(displayRunRef))) return;
+                    act(() => unwrap(api.foundation.run(runPayload({ restart: true }))), 'Đã mở lượt Keyword Audit mới theo chiến lược đã xác nhận.');
+                  }}
                   data-act="fnd-restart"
                 >Khảo sát lại toàn bộ</button>
               )}
               {!provider && <span className="muted small">Chọn Agent Provider ở thanh trên (cạnh Website).</span>}
             </div>
-            {!running && runRef && <SurveyBenchmark siteId={siteId} lastBatch={runner && runner.lastBatch} />}
+            {!running && runRef && <SurveyBenchmark siteId={siteId} lastBatch={runner && runner.lastBatch} providers={providers} />}
             <div className="banner small" data-fnd="strategy-status">
               Strategy hiệu lực: {activeVer ? `v${activeVer}` : '—'}
               <button onClick={() => onGo('master-strategy')} data-act="go-strategy">Mở Master Strategy</button>
@@ -665,30 +686,181 @@ function Review({ siteId, runRef, directions, busy, act, refreshKey }) {
  * persist:false benchmark of one persisted batch: re-asks it with the current survey prompt and compares with the
  * stored records. Writes no survey result, no sync, no ledger/checkpoint change — only a report file.
  */
-export function SurveyBenchmark({ siteId, lastBatch }) {
-  const [batchNo, setBatchNo] = useState('');
+/**
+ * B1 — Canonical Tags of the website: status, Generate Tags (full the first time, then only Topics without a Tag) and
+ * the Review cases that need a decision. The Generate Tags task lives in Main ('tags'): leaving the menu neither cancels
+ * nor forgets it, and a second start is refused by Main.
+ */
+export function CanonicalTags({ siteId, dataLanguage, provider }) {
+  const [st, setSt] = useState(null);
+  const [review, setReview] = useState([]);
+  const [pendingTopics, setPendingTopics] = useState([]);
+  const [task, setTask] = useState(null);
+  const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
+  const refresh = useCallback(async () => {
+    try {
+      const r = await unwrap(api.foundation.tagsReview(siteId));
+      setSt(r.status || null); setReview(r.tags || []);
+      const s = r.status || {};
+      // Topics still without a Tag, by name (read-only plan; the next Generate Tags covers exactly these).
+      if ((s.untagged_catalog_topics || 0) + (s.untagged_website_topics || 0) > 0) {
+        const p = await unwrap(api.foundation.tagsPlan(siteId)).catch(() => null);
+        setPendingTopics(p ? [
+          ...(p.catalog_topics || []).map((t) => ({ key: `catalog:${t.id}`, name: t.name || t.id, kind: 'Catalog' })),
+          ...(p.website_topics || []).map((t) => ({ key: t.id, name: t.name || t.id, kind: 'Website' })),
+        ] : []);
+      } else setPendingTopics([]);
+    } catch (e) { setSt({ error: e.message }); setReview([]); setPendingTopics([]); }
+  }, [siteId]);
+  useEffect(() => {
+    setSt(null); setReview([]); setPendingTopics([]); setTask(null); setMsg(null);
+    refresh();
+    unwrap(api.foundation.taskStatus(siteId, 'tags')).then((s) => setTask(s || null)).catch(() => {});
+    return api.onEvent((ev) => {
+      if (ev.type !== 'foundation.task' || ev.kind !== 'tags' || ev.siteId !== siteId) return;
+      setTask(ev.state);
+      if (ev.state.status !== 'running') refresh();
+    });
+  }, [siteId, refresh]);
+
+  const running = !!(task && task.status === 'running');
+  const generate = async () => {
+    setBusy(true); setMsg(null);
+    try { await unwrap(api.foundation.tagsGenerate({ siteId, dataLanguage, provider })); } catch (e) {
+      setMsg(e.message);
+      unwrap(api.foundation.taskStatus(siteId, 'tags')).then((s) => setTask(s || null)).catch(() => {});
+    } finally { setBusy(false); }
+  };
+  const resolve = async (tagId, action, intoTagId = null) => {
+    setBusy(true); setMsg(null);
+    try { await unwrap(api.foundation.tagsResolve({ siteId, tagId, action, intoTagId })); } catch (e) { setMsg(e.message); }
+    await refresh(); setBusy(false);
+  };
+
+  if (!st) return <div className="muted small" data-fnd="tags-loading">Canonical Tags: đang tải…</div>;
+  if (st.error) return <div className="banner warn small" data-fnd="tags-unavailable">Canonical Tags: {st.error}</div>;
+  const untagged = (st.untagged_catalog_topics || 0) + (st.untagged_website_topics || 0);
+  const res = task && task.status === 'done' ? task.result : null;
+  const moved = res && res.saved ? res.saved.semantic_scan.reduce((n, s) => n + (s.moved || 0), 0) : 0;
+  return (
+    <div className="card stack" data-fnd="canonical-tags">
+      <div className="row">
+        <strong>Canonical Tags</strong>
+        <span className={st.ready ? 'pill pill-ok' : 'pill pill-partial'} data-fnd="tags-ready">{st.ready ? 'Sẵn sàng cho Keyword Survey' : 'Chưa sẵn sàng'}</span>
+        <span className="muted small">{st.active_tags || 0} Tag active · {untagged} Topic chưa có Tag · {st.review_required || 0} cần xử lý</span>
+      </div>
+      {!st.ready && st.next_step && <div className="banner warn small" data-fnd="tags-next-step">Bước tiếp theo: {TAG_STEP[st.next_step] || st.next_step}</div>}
+      <div className="row">
+        <button
+          disabled={running || busy || !provider || st.next_step === 'migrate' || st.next_step === 'skill_catalog'}
+          onClick={generate}
+          data-act="fnd-tags-generate"
+        >{running ? 'Đang Generate Tags…' : untagged ? `Generate Tags (${untagged} Topic)` : 'Generate Tags'}</button>
+        {running && task.startedAt && <span className="muted small" data-fnd="tags-running">Đang chạy từ {String(task.startedAt).slice(11, 19)} · chuyển menu không hủy tác vụ</span>}
+      </div>
+      {pendingTopics.length > 0 && (
+        <details data-fnd="tags-pending-topics">
+          <summary>Topic chưa có Tag ({pendingTopics.length}) — lần Generate Tags tiếp theo chỉ xử lý các Topic này</summary>
+          <ul className="compact-list">{pendingTopics.slice(0, 200).map((t) => (
+            <li key={t.key}>{t.name} <span className="muted small">· {t.kind}</span></li>
+          ))}</ul>
+        </details>
+      )}
+      {task && task.status === 'failed' && <div className="banner danger small" data-fnd="tags-error">{task.error}</div>}
+      {res && res.saved && (
+        <div className="banner small" data-fnd="tags-result">
+          Generate Tags ({res.mode === 'full' ? 'toàn bộ' : 'Topic mới'}): {res.saved.created} Tag mới · {res.saved.reused_exact + res.saved.reused} dùng lại · {res.saved.review} cần Review
+          {res.generated && res.generated.uncovered_topics.length ? ` · ${res.generated.uncovered_topics.length} Topic chưa được gắn Tag (chạy lại)` : ''}
+          {res.saved.semantic_scan.length ? ` · Semantic Scan: ${moved} Keyword Other chuyển vào Topic mới` : ''}
+        </div>
+      )}
+      {res && res.skipped && <div className="muted small" data-fnd="tags-result">Không có Topic nào cần Generate Tags.</div>}
+      {msg && <div className="banner danger small">{msg}</div>}
+      {review.length > 0 && (
+        <details open data-fnd="tags-review">
+          <summary>Tag Review — {review.length} trường hợp cần quyết định</summary>
+          <ul className="compact-list">{review.map((t) => (
+            <li key={t.id} data-tag={t.id}>
+              <strong>{t.label}</strong> <span className="muted small">gần trùng: {(t.near_duplicates || []).map((d) => d.label).join(', ') || '—'}</span>
+              <div className="row">
+                <button disabled={busy} onClick={() => resolve(t.id, 'keep')} data-act="tag-keep">Giữ riêng</button>
+                {(t.near_duplicates || []).slice(0, 3).map((d) => (
+                  <button key={d.tag_id} disabled={busy} onClick={() => resolve(t.id, 'merge', d.tag_id)} data-act="tag-merge">Gộp vào «{d.label}»</button>
+                ))}
+              </div>
+            </li>
+          ))}</ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function SurveyBenchmark({ siteId, lastBatch, providers = [] }) {
+  const [batchNo, setBatchNo] = useState('');
+  const [benchProvider, setBenchProvider] = useState('');
+  const acp = (providers || []).filter((p) => p.kind === 'acp' && p.usable);
+  const effLabel = (e) => (e ? [e.model_name || e.model, e.thought_level_name || e.thought_level].filter(Boolean).join(' · ') : 'Provider không báo');
+  const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [report, setReport] = useState(null);
   const [error, setError] = useState(null);
+  const detailsRef = useRef(null);
+  // The benchmark state lives in Main: a remount (menu change) restores batch, Provider, running/Cancel and the
+  // result of a task that finished while another menu was open. Unmounting never cancels the task.
+  const applyState = useCallback((st) => {
+    if (!st) return;
+    setBatchNo(String(st.batchNo || ''));
+    setBenchProvider(st.provider || '');
+    setBusy(st.status === 'running');
+    if (st.status !== 'running') setCancelling(false);
+    setReport(st.status === 'done' ? st.report : null);
+    setError(st.status === 'failed' || st.status === 'cancelled' ? st.error : null);
+    if (st.status === 'running' && detailsRef.current) detailsRef.current.open = true;
+  }, []);
+  useEffect(() => {
+    let live = true;
+    unwrap(api.foundation.benchmarkStatus(siteId)).then((st) => { if (live) applyState(st); }).catch(() => {});
+    const off = api.onEvent((ev) => { if (ev.type === 'foundation.benchmark' && ev.siteId === siteId) applyState(ev.state); });
+    return () => { live = false; if (typeof off === 'function') off(); };
+  }, [siteId, applyState]);
   const run = async () => {
-    setBusy(true); setError(null); setReport(null);
-    try { setReport(await unwrap(api.foundation.benchmark(siteId, Number(batchNo)))); } catch (e) { setError(e.message); } finally { setBusy(false); }
+    setBusy(true); setCancelling(false); setError(null); setReport(null);
+    // Result/state also arrive via 'foundation.benchmark'; a duplicate click is rejected by Main.
+    try { setReport(await unwrap(api.foundation.benchmark(siteId, Number(batchNo), benchProvider || null))); } catch (e) {
+      setError(e.message);
+      const st = await unwrap(api.foundation.benchmarkStatus(siteId)).catch(() => null);
+      if (st && st.status === 'running') { setBusy(true); return; } // another benchmark of this site is still running
+    }
+    setBusy(false); setCancelling(false);
+  };
+  const cancel = async () => {
+    setCancelling(true);
+    try { await unwrap(api.foundation.benchmarkCancel(siteId)); } catch (e) { setError(e.message); setCancelling(false); }
   };
   const m = report && report.comparison && report.comparison.metrics;
   const pct = (v) => (v == null ? 'chưa có dữ liệu' : `${Math.round(v * 1000) / 10}%`);
   const sec = (ms) => (ms == null ? '—' : `${Math.round(ms / 100) / 10}s`);
   return (
-    <details className="small" data-fnd="survey-benchmark">
+    <details className="small" data-fnd="survey-benchmark" ref={detailsRef}>
       <summary>Benchmark prompt (persist:false)</summary>
       <p className="muted small">Hỏi lại một lô đã lưu trong phiên riêng và so với kết quả đã persist. Không ghi kết quả khảo sát, không sync, không đổi ledger/checkpoint. Tốn quota Provider.</p>
       <div className="row">
         <input type="number" min="1" value={batchNo} placeholder={lastBatch ? `lô ≤ ${lastBatch}` : 'số lô'} onChange={(e) => setBatchNo(e.target.value)} data-fnd="benchmark-batch" />
+        <select value={benchProvider} onChange={(e) => setBenchProvider(e.target.value)} data-fnd="benchmark-provider" title="Provider chạy benchmark (Model/Thinking theo lựa chọn đã lưu của Provider đó)">
+          <option value="">Provider của run (giữ pin)</option>
+          {acp.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+        </select>
         <button disabled={busy || !(Number(batchNo) > 0)} onClick={run} data-act="fnd-benchmark">{busy ? 'Đang chạy…' : 'Chạy benchmark'}</button>
+        {busy && <button className="danger-ghost" disabled={cancelling} onClick={cancel} data-act="fnd-benchmark-cancel">{cancelling ? 'Đang hủy…' : 'Hủy'}</button>}
       </div>
       {error && <div className="banner danger small">{error}</div>}
       {report && (
         <div data-fnd="benchmark-report">
           <div>Prompt: {report.candidate_prompt} · lô #{report.batch_no} · {report.failure ? `lỗi: ${report.failure.message}` : 'hoàn tất'}</div>
+          <div data-fnd="benchmark-effective">Provider: {report.provider}{report.cross_provider ? ` (run: ${report.run_provider})` : ''} · Model/Thinking thực tế: {effLabel(report.effective_model)}{report.selected_model ? ` · đã chọn: ${[report.selected_model.model, report.selected_model.thought_level].filter(Boolean).join(' · ')}` : ' · đã chọn: mặc định Provider'}</div>
+          {report.model_warnings && report.model_warnings.length > 0 && <div className="banner warn small">Model: {report.model_warnings.join(', ')}</div>}
           <div>Coverage {m ? `${m.covered}/${m.expected}` : '—'} · trùng {m ? m.duplicates : '—'} · Classification {pct(m && m.classification_agreement)} · Skill Node {pct(m && m.skill_node_agreement)} (trên Matched của baseline) · {pct(m && m.skill_node_agreement_co_matched)} (cặp cùng Matched{m && m.co_matched != null ? `, ${m.co_matched}` : ''})</div>
           <div>Thời gian {sec(report.timing.total_ms)} · request {report.timing.requests} (retry {report.timing.retries}) · median {sec(report.timing.median_request_ms)} · tool {report.timing.tool_calls} · context tokens {report.timing.context_tokens ?? '—'}</div>
           <div>Khác biệt: Quarantine {report.comparison.differences.quarantine.length} · Topic mapping (hiệu lực) {(report.comparison.differences.topic_mapping || report.comparison.differences.topic).length} · New Topic {(report.comparison.differences.new_topic || []).length} · Classification {report.comparison.differences.classification.length} · Skill Node ngoài catalog {m && m.candidate_nodes_not_in_catalog != null ? m.candidate_nodes_not_in_catalog : '—'}</div>

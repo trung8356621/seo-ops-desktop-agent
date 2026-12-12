@@ -16,6 +16,7 @@ const OV2 = require('./core/output/output-v2');
 const { ledgerKeyOf } = require('./manager-service');
 const { catalogView, planConfigApply, pinFromCatalog, sanitizeProviderPrefs, selectionError } = require('./provider-session-config');
 const { runInteractiveAuth } = require('./runtime/interactive-auth');
+const { collectEmbeddedInputs, EMBEDDED_NOTE } = require('./acp/embedded-inputs');
 
 const V2_MARK = /"schema"\s*:\s*"native-manager\.output\.v2"/;
 /** Post-provider steps (validation context, plan view) are bounded; provider reasoning itself has no deadline. */
@@ -56,7 +57,7 @@ function reconstructContext(conv) {
 }
 
 class SessionService {
-  constructor({ settingsStore, conversations, providers, workspaceRoot, emit, fetchImpl = globalThis.fetch, adapter = null, manager = null, localDb = null }) {
+  constructor({ settingsStore, conversations, providers, workspaceRoot, emit, fetchImpl = globalThis.fetch, adapter = null, manager = null, localDb = null, interactiveAuth = runInteractiveAuth }) {
     this.settingsStore = settingsStore;
     this.localDb = localDb; // V0.5 WP1: SQLite local state (profiles, adoption); optional for tests
     this.conversations = conversations;
@@ -70,6 +71,9 @@ class SessionService {
     this.runtimes = new Map();    // providerId -> { conn, detected }
     this.sessionToConv = new Map();
     this.activeTurns = new Map(); // conversationId -> turn state
+    this.interactiveAuth = interactiveAuth;
+    this.loginsInFlight = new Map();  // providerId -> Promise (one Provider login at a time)
+    this.runtimeStarts = new Map();   // providerId -> Promise (one runtime start at a time)
   }
 
   // --- SEO-OPS ---------------------------------------------------------------------------------------
@@ -154,7 +158,9 @@ class SessionService {
       const catalog = rt && rt.lastConfigOptions
         ? catalogView(rt.lastConfigOptions, { billingMode })
         : (rt && rt.catalog ? rt.catalog : null);
-      const pin = catalog ? pinFromCatalog(catalog) : null;
+      // "Đang dùng" = what the Provider confirmed for a fresh session configured with the saved prefs
+      // (Refresh/Save apply prefs to the discovery session) — never the raw session/new default.
+      const effective = rt && rt.effective ? rt.effective : null;
       out.push({
         id: p.id, kind: p.kind, label: p.label, billing: p.billing,
         status: a.status, usable: isUsable(a.status), available: isUsable(a.status),
@@ -167,7 +173,10 @@ class SessionService {
         freeDataWarning: p.freeDataWarning || null,
         models: catalog && catalog.model ? catalog.model : null,
         thoughtLevels: catalog && catalog.thoughtLevel ? catalog.thoughtLevel : null,
-        activeModel: pin,
+        activeModel: effective,
+        effectiveModel: effective,
+        effectiveError: (rt && rt.effectiveError) || null,
+        lastTurnModel: (rt && rt.lastTurn) || null,
       });
     }
     return out;
@@ -194,13 +203,32 @@ class SessionService {
   }
 
   /**
-   * Starts the native ACP runtime (if needed) and runs Provider-owned login
-   * (ChatGPT / Google / OpenCode). API-key auth methods are refused.
+   * Runs Provider-owned login (ChatGPT / Google / OpenCode). API-key auth methods are refused.
+   * Single-flight per provider: a second click while a login is open joins the same login instead of
+   * starting another CLI login server (two `codex login` processes cancel each other on port 1455).
    */
-  async loginProvider(providerId) {
+  loginProvider(providerId) {
+    const open = this.loginsInFlight.get(providerId);
+    if (open) return open;
+    const run = this.loginProviderOnce(providerId).finally(() => this.loginsInFlight.delete(providerId));
+    this.loginsInFlight.set(providerId, run);
+    return run;
+  }
+
+  async loginProviderOnce(providerId) {
     const p = this.provider(providerId);
     if (p.kind !== 'acp') throw tagged('unsupported', 'Provider này không hỗ trợ đăng nhập native.');
     await this.assertUsable(p);
+    // Login restarts the runtime so it reads the new profile — never under a live chat/task turn.
+    for (const t of this.activeTurns.values()) {
+      if (t.provider === providerId) throw tagged('busy', 'Provider đang chạy một lượt — đăng nhập lại sau khi lượt hiện tại kết thúc.');
+    }
+    if (p.preferInteractiveAuth && p.terminalAuth) {
+      // Provider CLI owns the browser OAuth + callback listener. No ACP runtime is needed to start it.
+      const detected = await p.detect();
+      if (!detected.available) throw tagged('not_installed', 'Native runtime chưa được cài đặt.');
+      return this.runTerminalLogin(p, detected, p.preferredAuthMethodId, p.authLabel);
+    }
     const conn = await this.runtime(providerId);
     const methods = (conn.info && conn.info.authMethods) || [];
     const preferred = p.preferredAuthMethodId || null;
@@ -213,21 +241,28 @@ class SessionService {
     if (/api[_-]?key|gateway/i.test(method.id)) {
       throw tagged('unsupported', 'Không dùng API Key / gateway — chỉ đăng nhập tài khoản chính thức của Provider.');
     }
-    if (method.type === 'terminal' || (p.preferInteractiveAuth && p.terminalAuth)) {
+    if (method.type === 'terminal') {
       const rt = this.runtimes.get(providerId);
       if (!p.terminalAuth || !rt || !rt.detected) {
         throw tagged('terminal_auth_required', method.description || 'Provider yêu cầu đăng nhập trong terminal, sau đó Refresh Models để xác nhận.');
       }
-      const spec = p.terminalAuth(rt.detected);
-      await runInteractiveAuth(spec);
-      await this.stopRuntime(providerId);
-      const discovered = await this.discoverProviderModels(providerId);
-      return { ok: true, confirmed: true, methodId: method.id, name: method.name || method.id, models: discovered.models };
+      return this.runTerminalLogin(p, rt.detected, method.id, method.name);
     }
     await conn.authenticate(method.id);
     const discovered = await this.discoverProviderModels(providerId);
     this.emit({ type: 'provider.status', provider: providerId, running: true, info: conn.info, auth: 'confirmed' });
     return { ok: true, confirmed: true, methodId: method.id, name: method.name || method.id, models: discovered.models };
+  }
+
+  /** Visible CLI login, then a fresh runtime reads the profile it wrote and confirms it via session/new. */
+  async runTerminalLogin(p, detected, methodId, name) {
+    let spec;
+    try { spec = p.terminalAuth(detected); } catch (err) { throw tagged(err.kind || 'provider_error', err.message); }
+    this.emit({ type: 'provider.login', provider: p.id, state: 'terminal_open' });
+    await this.interactiveAuth(spec);
+    await this.stopRuntime(p.id);
+    const discovered = await this.discoverProviderModels(p.id);
+    return { ok: true, confirmed: true, methodId: methodId || null, name: name || methodId || p.label, models: discovered.models };
   }
 
   /** Creates a dedicated ACP session and reads configOptions only; never calls session/prompt. */
@@ -244,7 +279,45 @@ class SessionService {
     if (!catalog || !catalog.model || !catalog.model.values.length) {
       throw tagged('unsupported', 'Provider không trả về model catalog trong session/new.');
     }
-    return { ok: true, sessionId, models: catalog.model.values.length, catalog };
+    // Apply the saved Model/Thinking to this (prompt-less) session so "Đang dùng" is what the Provider
+    // confirms for that selection — set_config_option only, never session/prompt.
+    const effective = await this.confirmDiscoveryConfig(providerId, options);
+    return { ok: true, sessionId, models: catalog.model.values.length, catalog: this.runtimes.get(providerId).catalog || catalog, effective };
+  }
+
+  /**
+   * Applies saved prefs to the discovery session and records the Provider-confirmed values as
+   * `rt.effective`. A selection the Provider rejects is reported in `rt.effectiveError` (no silent default).
+   */
+  async confirmDiscoveryConfig(providerId, options = null) {
+    const rt = this.runtimes.get(providerId);
+    if (!rt || !rt.discoverySessionId || !rt.conn.running) return null;
+    const sessionId = rt.discoverySessionId;
+    let current = Array.isArray(options) ? options : null;
+    if (!current && typeof rt.conn.sessionConfigOptions === 'function') {
+      current = await Promise.resolve(rt.conn.sessionConfigOptions(sessionId)).catch(() => null);
+    }
+    const prefs = this.providerPrefs(providerId);
+    try {
+      const { pin } = await this.applyConfigToSession(rt.conn, providerId, sessionId, current || [], prefs);
+      rt.effective = { ...pin, sessionId, source: 'provider_confirmed', at: new Date().toISOString() };
+      rt.effectiveError = null;
+    } catch (err) {
+      rt.effective = null;
+      rt.effectiveError = err.message;
+    }
+    return rt.effective;
+  }
+
+  /**
+   * Owner pressed "Lưu": persist prefs, then (if the runtime is up) apply them to the discovery session
+   * so the confirmed effective value is shown right away. Running turns/runs are untouched.
+   */
+  async saveProviderPrefs(providerId, patch) {
+    const prefs = this.setProviderPrefs(providerId, patch);
+    const effective = await this.confirmDiscoveryConfig(providerId);
+    const rt = this.runtimes.get(providerId);
+    return { ...prefs, effective, effectiveError: (rt && rt.effectiveError) || null };
   }
 
   setProviderPrefs(providerId, patch) {
@@ -308,9 +381,26 @@ class SessionService {
     return a;
   }
 
-  async runtime(providerId) {
+  /**
+   * Running ACP runtime for a provider. Concurrent callers during a (possibly slow) start share one
+   * start; otherwise each caller spawned its own runtime and orphaned the previous one.
+   */
+  runtime(providerId) {
     const existing = this.runtimes.get(providerId);
-    if (existing && existing.conn.running) return existing.conn;
+    if (existing && existing.conn.running) return Promise.resolve(existing.conn);
+    const starting = this.runtimeStarts.get(providerId);
+    if (starting) return starting;
+    const run = this.startRuntime(providerId).finally(() => this.runtimeStarts.delete(providerId));
+    this.runtimeStarts.set(providerId, run);
+    return run;
+  }
+
+  async startRuntime(providerId) {
+    const stale = this.runtimes.get(providerId);
+    if (stale) {
+      try { stale.conn.stop(); } catch { /* already gone */ }
+      this.runtimes.delete(providerId);
+    }
     const p = this.provider(providerId);
     if (p.kind !== 'acp') throw tagged('unsupported', 'Provider này không chạy native runtime.');
     await this.assertUsable(p);
@@ -750,7 +840,7 @@ class SessionService {
    * own task conversation, started by an explicit Manager action. Same provider gate, workspace, cancellation and
    * history as chat; no intent routing, no Manager chat context, no paid fallback. Returns the provider's text.
    */
-  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null, workspaceScope = null }) {
+  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null, workspaceScope = null, onStart = null, taskInputs = null }) {
     // Global Industry tasks intentionally pass siteId null/0 — must not use Growth Agent readiness or per-site assert.
     const globalTask = siteId == null || siteId === 0;
     const taskSiteId = globalTask ? 0 : siteId;
@@ -781,6 +871,10 @@ class SessionService {
       startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null, task: true, globalTask,
       mcpSiteId: this.mcpSiteId(taskSiteId),
       workspaceScope: workspaceScope || null,
+      // Caller opt-in for one isolated task (Owner transport experiment): inputs as ACP embedded resources even when
+      // the provider default is file reads. Only 'embedded' is accepted; the permission policy is unchanged and the
+      // ACP client still refuses when the agent does not advertise promptCapabilities.embeddedContext.
+      taskInputsOverride: workspaceScope && taskInputs === 'embedded' ? 'embedded' : null,
       // Execution pin (e.g. Keyword Foundation run) overrides Owner prefs for this turn only.
       sessionConfigPin: sessionConfig && typeof sessionConfig === 'object' ? {
         model: sessionConfig.model || null,
@@ -788,6 +882,10 @@ class SessionService {
       } : null,
     };
     this.activeTurns.set(conv.id, turn);
+    // Caller-scoped cancellation (e.g. Foundation benchmark): cancels exactly this task's turn and ACP session.
+    if (typeof onStart === 'function') {
+      try { onStart({ conversationId: conv.id, cancel: () => this.cancel(conv.id) }); } catch { /* caller hook only */ }
+    }
     conv.messages.push({ role: 'user', text, at: new Date().toISOString() });
     this.conversations.save(conv);
     this.emit({ type: 'task.started', conversationId: conv.id, kind: conv.task.kind, global: globalTask });
@@ -797,9 +895,16 @@ class SessionService {
       outcome = await this.sendViaAcp(conv, turn, { text, context: null }, { managerContext: false });
     } catch (err) {
       outcome = err.kind === 'cancelled' || turn.cancelRequested ? 'cancelled' : 'failed';
-      error = { kind: err.kind || 'provider_error', message: err.message };
+      // A requested cancel stays a cancel even when the runtime is stopped under it (app closing).
+      error = turn.cancelRequested ? { kind: 'cancelled', message: 'Agent task đã bị hủy.' } : { kind: err.kind || 'provider_error', message: err.message };
     } finally {
       this.activeTurns.delete(conv.id);
+    }
+    // The Provider ended the turn as cancelled although nobody asked (e.g. Codex interrupts the whole turn when the
+    // app declines a shell command: its only non-accept decision is `cancel`). Report that, not "task cancelled".
+    if (outcome === 'cancelled' && !turn.cancelRequested && !error) {
+      outcome = 'failed';
+      error = providerStoppedError(turn);
     }
     const fresh = this.conversations.get(this.seo.profileId, taskSiteId, dataLanguage, provider, conv.id) || conv;
     fresh.providerSessionId = conv.providerSessionId;
@@ -807,6 +912,7 @@ class SessionService {
       role: 'assistant', text: turn.text, outcome, error, at: new Date().toISOString(),
       metrics: {
         totalMs: Date.now() - turn.startedAt, toolCalls: turn.tools.length, tools: turn.tools, blocked: turn.blocked, usage: turn.usage,
+        ...(turn.embeddedInputs ? { embeddedInputs: turn.embeddedInputs } : {}),
         ...(turn.modelPin ? { model: turn.modelPin } : {}),
       },
     });
@@ -815,7 +921,9 @@ class SessionService {
     if (outcome !== 'completed') throw tagged(error ? error.kind : 'cancelled', error ? error.message : 'Agent task đã bị hủy.', { conversationId: conv.id });
     return {
       conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles, model: turn.modelPin || null,
-      metrics: { totalMs: Date.now() - turn.startedAt, firstTokenMs: turn.firstTokenAt ? turn.firstTokenAt - turn.startedAt : null, toolCalls: turn.tools.length, usage: turn.usage || null },
+      metrics: { totalMs: Date.now() - turn.startedAt, firstTokenMs: turn.firstTokenAt ? turn.firstTokenAt - turn.startedAt : null,
+        promptSentMs: turn.promptSentAt ? turn.promptSentAt - turn.startedAt : null, firstThoughtMs: turn.firstThoughtAt ? turn.firstThoughtAt - turn.startedAt : null,
+        promptUsage: turn.promptUsage || null, toolCalls: turn.tools.length, usage: turn.usage || null, ...(turn.embeddedInputs ? { embeddedInputs: turn.embeddedInputs } : {}) },
     };
   }
 
@@ -892,7 +1000,14 @@ ${promptText}`;
     turn.promptBytes = Buffer.byteLength(promptText, 'utf8');
     this.setPhase(turn, 'provider');
     turn.providerPrompts = (turn.providerPrompts || 0) + 1;
-    const stop = await conn.prompt(turn.sessionId, promptText);
+    // Isolated task workspaces only: providers that can read files only through a shell get the referenced inputs
+    // attached as embedded resources (shell stays rejected by the permission policy).
+    const embedded = turn.workspaceScope && (turn.taskInputsOverride || p.taskInputs) === 'embedded' ? collectEmbeddedInputs(cwd, promptText, { allowedRoot: this.workspaceRoot }) : null;
+    if (embedded) turn.embeddedInputs = { files: embedded.files, skipped: embedded.skipped };
+    if (!turn.promptSentAt) turn.promptSentAt = Date.now(); // runtime start + session setup end here
+    const stop = embedded && embedded.resources.length
+      ? await conn.prompt(turn.sessionId, promptText, { resources: embedded.resources, note: EMBEDDED_NOTE })
+      : await conn.prompt(turn.sessionId, promptText);
     return stop === 'cancelled' || turn.cancelRequested ? 'cancelled' : 'completed';
   }
 
@@ -960,15 +1075,34 @@ ${promptText}`;
       const rt = this.runtimes.get(turn.provider);
       options = (rt && rt.lastConfigOptions) || [];
     }
-    this.rememberSessionCatalog(turn.provider, options);
+    const { pin } = await this.applyConfigToSession(conn, turn.provider, turn.sessionId, options, prefs);
+    const rt = this.runtimes.get(turn.provider);
+    if (rt) {
+      rt.prefsDirty = false;
+      // Actual values the Provider confirmed for the session right before session/prompt.
+      rt.lastTurn = { ...pin, sessionId: turn.sessionId, pinned: !!turn.sessionConfigPin, at: new Date().toISOString() };
+    }
+    if (pin.model || pin.thoughtLevel) {
+      this.emit({ type: 'turn.model', conversationId: turn.convId, model: pin });
+    }
+    return pin;
+  }
+
+  /**
+   * Model first, then thinking (a model change can reset the effort); each step must be confirmed by the
+   * Provider's returned configOptions. Returns the Provider-reported values of this session.
+   */
+  async applyConfigToSession(conn, providerId, sessionId, initialOptions, prefs) {
+    let options = Array.isArray(initialOptions) ? initialOptions : [];
+    this.rememberSessionCatalog(providerId, options);
     const invalid = selectionError(options, { ...prefs, thoughtLevel: null });
     if (invalid) throw tagged('unsupported', `${invalid} Refresh Models và chọn lại; Desktop không dùng model mặc định thay thế.`);
     const applySteps = async (steps) => {
       for (const step of steps) {
-        options = await conn.setConfigOption(turn.sessionId, step.configId, step.value);
-        this.rememberSessionCatalog(turn.provider, options);
-        const pinNow = pinFromCatalog(this.runtimes.get(turn.provider).catalog);
-        const applied = step.kind === 'model' ? pinNow.model : pinNow.thoughtLevel;
+        const returned = await conn.setConfigOption(sessionId, step.configId, step.value);
+        if (Array.isArray(returned)) options = returned;
+        this.rememberSessionCatalog(providerId, options);
+        const applied = step.kind === 'model' ? sessionPin(options).model : sessionPin(options).thoughtLevel;
         if (applied !== step.value) {
           throw tagged('provider_error', `Provider không xác nhận ${step.kind}=${step.value}; Desktop đã chặn prompt để tránh dùng model mặc định.`);
         }
@@ -978,13 +1112,7 @@ ${promptText}`;
     const afterModelInvalid = selectionError(options, { ...prefs, model: null });
     if (afterModelInvalid) throw tagged('unsupported', `${afterModelInvalid} Refresh Models và chọn lại; Desktop không dùng effort mặc định thay thế.`);
     await applySteps(planConfigApply(options, { ...prefs, model: null }));
-    const rt = this.runtimes.get(turn.provider);
-    if (rt) rt.prefsDirty = false;
-    const pin = pinFromCatalog(rt && rt.catalog);
-    if (pin.model || pin.thoughtLevel) {
-      this.emit({ type: 'turn.model', conversationId: turn.convId, model: pin });
-    }
-    return pin;
+    return { pin: sessionPin(options), options };
   }
 
   cancel(conversationId) {
@@ -1011,6 +1139,9 @@ ${promptText}`;
       if (event.type === 'message.delta') {
         if (turn.firstTokenAt === null) turn.firstTokenAt = Date.now();
         turn.text += event.text;
+      } else if (event.type === 'thinking') {
+        // Reasoning start (agent_thought_chunk): firstTokenAt counts answer text only, so keep this apart.
+        if (!turn.firstThoughtAt) turn.firstThoughtAt = Date.now();
       } else if (event.type === 'tool.started') {
         turn.tools.push({ id: event.toolCallId || null, name: toolName(event.tool, event.title), title: event.title, kind: event.kind, status: event.status || 'pending', ...(event.request ? { request: event.request } : {}) });
       } else if (event.type === 'tool.completed' || event.type === 'tool.updated') {
@@ -1022,6 +1153,8 @@ ${promptText}`;
         turn.blocked.push({ id: event.toolCallId || null, name: toolName(event.tool, event.title), title: event.title, by: event.by, ...(event.reason ? { reason: event.reason, reasonText: event.reasonText || null } : {}), ...(event.request ? { request: event.request } : {}) });
       } else if (event.type === 'usage.updated') {
         turn.usage = { used: event.used, size: event.size, cost: event.cost };
+      } else if (event.type === 'usage.turn') {
+        turn.promptUsage = event.usage; // per-turn token split (thoughtTokens = reasoning) when the agent reports it
       } else if (event.type === 'approval.required') {
         turn.approvals.push(event);
       } else if (event.type === 'config.updated') {
@@ -1045,12 +1178,31 @@ ${promptText}`;
   }
 
   shutdown() {
+    // App closing: ask Providers to stop the running turns first (session/cancel), then stop the runtimes.
+    for (const conversationId of [...this.activeTurns.keys()]) {
+      try { this.cancel(conversationId); } catch { /* runtime already gone */ }
+    }
     for (const [, rt] of this.runtimes) rt.conn.stop();
   }
 }
 
+/** Provider-reported model/thinking of one session's configOptions (not the shared catalog view). */
+function sessionPin(configOptions) {
+  return pinFromCatalog(catalogView(configOptions));
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Provider-initiated stop (stopReason cancelled without an app/Owner cancel request). */
+function providerStoppedError(turn) {
+  const blocked = (turn.blocked || []).filter((b) => b && b.by === 'policy');
+  const sample = blocked.slice(0, 2).map((b) => String(b.title || b.name || 'tool').slice(0, 120)).join(' · ');
+  const message = blocked.length
+    ? `Provider tự dừng turn sau khi ứng dụng chặn ${blocked.length} thao tác ngoài chính sách read-only (${sample}). Không phải thao tác Hủy; Provider này cần đọc file workspace bằng lệnh shell.`
+    : 'Provider tự dừng turn (stopReason cancelled) dù không có yêu cầu Hủy.';
+  return { kind: 'provider_stopped', message };
 }
 
 function tagged(kind, message, extra = {}) {

@@ -101,6 +101,24 @@ function resolveCodexAcpEntry({ exists = fs.existsSync } = {}) {
   try { return exists(entry) ? entry : null; } catch { return null; }
 }
 
+/** Native Codex CLI shipped with the pinned `@openai/codex` dependency (same binary family the adapter bundles). */
+const CODEX_NATIVE_PACKAGES = {
+  'win32-x64': ['@openai/codex-win32-x64', 'x86_64-pc-windows-msvc'],
+  'win32-arm64': ['@openai/codex-win32-arm64', 'aarch64-pc-windows-msvc'],
+  'linux-x64': ['@openai/codex-linux-x64', 'x86_64-unknown-linux-musl'],
+  'linux-arm64': ['@openai/codex-linux-arm64', 'aarch64-unknown-linux-musl'],
+  'darwin-x64': ['@openai/codex-darwin-x64', 'x86_64-apple-darwin'],
+  'darwin-arm64': ['@openai/codex-darwin-arm64', 'aarch64-apple-darwin'],
+};
+function resolveBundledCodexNative({ platform = process.platform, arch = process.arch, exists = fs.existsSync } = {}) {
+  const hit = CODEX_NATIVE_PACKAGES[`${platform}-${arch}`];
+  if (!hit) return null;
+  const [pkg, triple] = hit;
+  const bin = path.join(__dirname, '..', '..', '..', 'node_modules', ...pkg.split('/'), 'vendor', triple, 'bin',
+    platform === 'win32' ? 'codex.exe' : 'codex');
+  try { return exists(bin) ? bin : null; } catch { return null; }
+}
+
 /**
  * Resolves a real OpenCode native binary. On Windows, npm shims (`opencode.cmd` / POSIX wrapper) are not
  * spawnable without a shell — prefer `@opencode/cli/bin/opencode.exe` next to the shim.
@@ -162,6 +180,6 @@ function opencodeAcpArgs({ printLogs = false } = {}) {
 
 module.exports = {
   resolveAgyBinary, readVersion, agyAcpArgs, spawnRuntime,
-  resolveCodexBinary, resolveCodexAcpEntry,
+  resolveCodexBinary, resolveCodexAcpEntry, resolveBundledCodexNative,
   resolveOpencodeBinary, resolveOpencodeNativeFromShim, opencodeAcpArgs,
 };

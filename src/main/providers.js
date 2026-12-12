@@ -5,7 +5,7 @@ const path = require('node:path');
 const { AcpProxyConnection } = require('./acp/acp-proxy');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
-  resolveCodexBinary, resolveCodexAcpEntry,
+  resolveCodexBinary, resolveCodexAcpEntry, resolveBundledCodexNative,
   resolveOpencodeBinary, opencodeAcpArgs,
 } = require('./runtime/process-manager');
 const { prepareAgyEnvironment } = require('./runtime/agy-environment');
@@ -113,6 +113,21 @@ const OPENCODE_FREE_DATA_WARNING =
  * - kind `acp`: native runtime over ACP (@agentclientprotocol/sdk), user's own subscription.
  * - kind `planned`: registered for discovery only, blocked until policy and security conditions are met.
  */
+function ensureDir(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/**
+ * Binary for the interactive ChatGPT login. A native executable gets its own visible console on Windows;
+ * npm `.cmd` shims are replaced by the bundled native Codex so the login never depends on PATH/cmd.exe.
+ */
+function codexLoginBinary(detected, { resolveNative = resolveBundledCodexNative } = {}) {
+  const configured = detected && detected.codex;
+  if (configured && !/\.(cmd|bat|ps1)$/i.test(configured)) return configured;
+  return resolveNative() || configured || null;
+}
+
 function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AGENT_DEV_MOCK === '1', platform = process.platform, release, env = process.env }) {
   const providers = [];
 
@@ -173,19 +188,28 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     billing: 'Tài khoản ChatGPT cá nhân (subscription quota). Đăng nhập chính thức qua Codex — không dùng OpenAI API Key, không paid fallback.',
     preferredAuthMethodId: CODEX_CHATGPT_AUTH,
     preferInteractiveAuth: true,
+    // Codex reads files only via shell (rejected by the read-only policy → Codex cancels the turn). Isolated task
+    // inputs are therefore attached as ACP embedded resources read by the app (acp/embedded-inputs.js). No shell.
+    taskInputs: 'embedded',
+    authLabel: 'ChatGPT',
+    /**
+     * Official `codex login` (browser ChatGPT OAuth, callback listener 127.0.0.1:1455 lives inside this process).
+     * Writes credentials into the Desktop-owned CODEX_HOME that connect() hands to the ACP runtime, so the
+     * login profile and the ACP session profile are always the same — and never the Codex desktop app's
+     * ~/.codex (two apps refreshing one ChatGPT token invalidate each other's session).
+     */
     terminalAuth(detected) {
-      const envOut = { ...filteredEnv(env) };
+      const codexHome = ensureDir(path.join(runtimeDir, 'codex-profile'));
+      const envOut = { ...filteredEnv(env), CODEX_HOME: codexHome };
       delete envOut.CODEX_API_KEY;
       delete envOut.OPENAI_API_KEY;
-      if (detected.codex) {
-        return { command: detected.codex, args: ['login'], displayCommand: 'codex', env: envOut };
+      const command = codexLoginBinary(detected);
+      if (!command) {
+        const err = new Error('Không tìm thấy Codex CLI (codex.exe) để đăng nhập ChatGPT. Cài lại dependency Desktop hoặc chỉ định đường dẫn codex.');
+        err.kind = 'not_installed';
+        throw err;
       }
-      return {
-        command: process.execPath,
-        args: [detected.adapter, 'login', '--client-name=seo-ops-desktop-agent', '--client-title=SEO-OPS-Desktop-Agent', `--client-version=${CLIENT_INFO.version}`],
-        displayCommand: 'codex-acp',
-        env: { ...envOut, ELECTRON_RUN_AS_NODE: '1' },
-      };
+      return { command, args: ['login'], displayCommand: 'codex login', cwd: codexHome, env: envOut };
     },
     async detect() {
       const adapter = resolveCodexAcpEntry();
@@ -218,6 +242,8 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
         // Read-only agent mode for SEO-OPS MCP (shell/write still denied by Desktop permission policy).
         INITIAL_AGENT_MODE: 'read-only',
         APP_SERVER_LOGS: logs,
+        // Same Desktop-owned profile `codex login` (terminalAuth) writes to.
+        CODEX_HOME: ensureDir(path.join(runtimeDir, 'codex-profile')),
       };
       // Prefer Owner's installed Codex CLI when present; otherwise the adapter uses its bundled Codex.
       if (detected.codex) envOut.CODEX_PATH = detected.codex;
@@ -340,6 +366,6 @@ function readPkgVersion(name) {
 }
 
 module.exports = {
-  buildProviders, CLIENT_INFO, AGY_SECURITY, CODEX_SECURITY, OPENCODE_SECURITY,
+  buildProviders, codexLoginBinary, CLIENT_INFO, AGY_SECURITY, CODEX_SECURITY, OPENCODE_SECURITY,
   CODEX_CHATGPT_AUTH, OPENCODE_LOGIN_AUTH, OPENCODE_FREE_DATA_WARNING, onPath,
 };

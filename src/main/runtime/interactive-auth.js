@@ -67,7 +67,10 @@ function psQuote(value) {
 }
 
 function safeLauncherText(value) {
-  return String(value || '')
+  const text = String(value || '');
+  // PowerShell serializes progress/info streams as CLIXML on stderr — not a launcher error.
+  if (/#< CLIXML|<Objs Version=|schemas\.microsoft\.com\/powershell\/2004\/04|<Obj S="progress"/.test(text) && !/<S S="Error">/.test(text)) return '';
+  return text
     .replace(/[\r\n]+/g, ' ')
     .replace(/((?:token|secret|password|api[_-]?key|cookie))\s*[:=]\s*\S+/gi, '$1=[redacted]')
     .trim()

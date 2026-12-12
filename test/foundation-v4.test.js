@@ -43,11 +43,11 @@ const b23Source = (ref) => ({ ref, phrase: 'redacted', topic: B23.current_topics
 
 // ---- Prompt -----------------------------------------------------------------------------------------------
 test('V4 prompt: default version, rules stated once, Security block, Architect adjustments', () => {
-  assert.equal(SURVEY_PROMPT_DEFAULT, 'kf-survey.v4.1');
-  assert.equal(resolveSurveyPromptVersion(null, {}), 'kf-survey.v4.1');
+  assert.equal(SURVEY_PROMPT_DEFAULT, 'kf-survey.v5.1', 'A4: default for new runs');
+  assert.equal(resolveSurveyPromptVersion(null, {}), 'kf-survey.v5.1');
   assert.equal(resolveSurveyPromptVersion(null, { SEOOPS_KF_SURVEY_PROMPT: 'kf-survey.v4' }), 'kf-survey.v4', 'rollback to v4');
   assert.equal(resolveSurveyPromptVersion(null, { SEOOPS_KF_SURVEY_PROMPT: 'kf-survey.v3' }), 'kf-survey.v3', 'rollback switch');
-  assert.equal(resolveSurveyPromptVersion('bogus', {}), 'kf-survey.v4.1');
+  assert.equal(resolveSurveyPromptVersion('bogus', {}), 'kf-survey.v5.1');
   const p = surveyPromptV4({ batchNo: 24, expectedIds: ['keyword:1', 'keyword:2'], keywordCount: 2 });
   assert.match(p, /prompt_version: kf-survey\.v4/);
   assert.match(p, /Security \(always\):/);
@@ -184,7 +184,7 @@ test('V4 classify: isolated scope, bounded batch file with review_flags, provena
       ]) };
     },
   });
-  const out = await f.classify(classifyArgs(ids));
+  const out = await f.classify(classifyArgs(ids, { promptVersion: 'kf-survey.v4.1' }));
   assert.equal(req.workspaceScope, 'kf-survey');
   assert.ok(dirs.every((s) => s === 'kf-survey'), 'only the isolated survey workspace is used');
   assert.equal(req.kind, 'foundation.survey');
@@ -231,7 +231,7 @@ test('V4 resume: V3 partial seed keeps its records and provenance; only missing 
       ]) };
     },
   });
-  const out = await f.classify(classifyArgs(ids, { seedItems: before.items, seedPromptByRef: before.survey_prompt_by_ref || null }));
+  const out = await f.classify(classifyArgs(ids, { promptVersion: 'kf-survey.v4.1', seedItems: before.items, seedPromptByRef: before.survey_prompt_by_ref || null }));
   assert.deepEqual(asked, ['keyword:2', 'keyword:3']);
   assert.deepEqual(out.items[0], seed, 'persisted V3 record untouched');
   assert.deepEqual(out.promptByRef, { 'keyword:2': 'kf-survey.v4.1', 'keyword:3': 'kf-survey.v4.1' });
@@ -267,7 +267,7 @@ test('V4 context pack: version bump rewrites into the isolated workspace, drops 
 });
 
 // ---- persist:false benchmark ------------------------------------------------------------------------------
-function benchFixture({ answer }) {
+function benchFixture({ answer, providerPrefs = null, modelFor = null }) {
   const root = tmp('kf-bench-');
   const store = memStore();
   const rs = new FoundationResultStore(store);
@@ -292,7 +292,8 @@ function benchFixture({ answer }) {
     workspaceDir: (s, l, p, scope) => { const d = path.join(root, 'w', scope ? `${p}-${scope}` : p); return d; },
     getConversation: () => { throw new Error('benchmark must not replay saved run conversations'); },
     listConversations: () => { throw new Error('benchmark must not list run conversations'); },
-    runTask: async (r) => { calls.push(r); return { conversationId: 'bench-1', metrics: { totalMs: 2000, firstTokenMs: 1500, toolCalls: 3, usage: { used: 900 } }, text: answer }; },
+    providerPrefs,
+    runTask: async (r) => { calls.push(r); return { conversationId: 'bench-1', metrics: { totalMs: 2000, firstTokenMs: 1500, toolCalls: 3, usage: { used: 900 } }, text: answer, ...(modelFor ? { model: modelFor(r) } : {}) }; },
   });
   return { f, store, rs, calls, backend, root, ids };
 }
@@ -306,7 +307,7 @@ test('V4 benchmark persist:false: no survey result, sync, ledger or checkpoint c
   ]);
   const { f, store, calls, backend, root } = benchFixture({ answer });
   const before = store.dump();
-  const report = await f.benchmark({ siteId: 2, batchNo: 7 });
+  const report = await f.benchmark({ siteId: 2, batchNo: 7, promptVersion: 'kf-survey.v4.1' });
   assert.equal(store.dump(), before, 'store (checkpoint + local survey results + sync queue) byte-identical');
   assert.equal(backend.length, 0, 'no SEO-OPS call: no sync, no ledger write');
   assert.equal(calls.length, 1);
@@ -650,7 +651,7 @@ test('V4.1 benchmark report carries compact candidate records (no prose) for off
     { ref: 'keyword:4', relevance: 'core', classification: 'unclassified', evidence_status: 'insufficient', topic_ref: 'topic:5', reason: 'fit' },
   ]);
   const { f } = benchFixture({ answer });
-  const report = await f.benchmark({ siteId: 2, batchNo: 7 });
+  const report = await f.benchmark({ siteId: 2, batchNo: 7, promptVersion: 'kf-survey.v4.1' });
   assert.deepEqual(report.candidate_records.find((r) => r.ref === 'keyword:3'), { ref: 'keyword:3', decision: 'keep', relevance: 'core', classification: 'other', skill_node_id: null, topic_ref: null, new_topic: 'T', expansion_candidate: false });
   assert.equal(report.comparison.metrics.co_matched, 2);
   assert.equal(report.comparison.metrics.skill_node_agreement_co_matched, 1);
@@ -681,4 +682,330 @@ test('V4.1 resume replay: a saved v4.1 answer keeps Other without default expans
   assert.equal(await replay('Native Manager Agent task: foundation.survey.\nsurvey_pipeline: kfopt2 · prompt_version: kf-survey.v4.1\n'), undefined);
   assert.equal(await replay('survey_pipeline: kfopt2 · prompt_version: kf-survey.v4\n'), true);
   assert.equal(await replay('older request without a version line'), true);
+});
+
+
+// ---- Cross-provider benchmark: effective Model/Thinking provenance ----------------------------------------
+const BENCH_OK = () => ndjson([
+  { ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient' },
+  { ref: 'keyword:2', relevance: 'core', classification: 'matched', skill_node_id: 'n2', industry_zone: 'core', evidence_status: 'sufficient' },
+  { ref: 'keyword:3', relevance: 'core', classification: 'other', evidence_status: 'sufficient' },
+  { ref: 'keyword:4', relevance: 'off_strategy', classification: 'unclassified', evidence_status: 'insufficient', reason: 'junk', decision: 'quarantine' },
+]);
+
+test('cross-provider benchmark: Codex own saved Model/Thinking, run provider + survey pin untouched, effective recorded', async () => {
+  const prefsAsked = [];
+  const { f, store, calls, root } = benchFixture({
+    answer: BENCH_OK(),
+    providerPrefs: (id) => { prefsAsked.push(id); return id === 'openai-codex' ? { model: 'gpt-6.2-sol', thoughtLevel: 'low' } : null; },
+    // What the Provider confirmed on the session right before session/prompt.
+    modelFor: (r) => ({ model: r.sessionConfig.model, modelName: '6.2 Sol', thoughtLevel: r.sessionConfig.thoughtLevel, thoughtLevelName: 'Low' }),
+  });
+  const before = store.dump();
+  const report = await f.benchmark({ siteId: 2, batchNo: 7, provider: 'openai-codex' });
+  assert.equal(store.dump(), before, 'checkpoint (provider, modelPin) and results byte-identical');
+  assert.deepEqual(prefsAsked, ['openai-codex']);
+  assert.equal(calls[0].provider, 'openai-codex');
+  assert.deepEqual(calls[0].sessionConfig, { model: 'gpt-6.2-sol', thoughtLevel: 'low' }, 'Codex selection, not the OpenCode run pin');
+  assert.equal(report.provider, 'openai-codex');
+  assert.equal(report.run_provider, 'opencode');
+  assert.equal(report.cross_provider, true);
+  assert.deepEqual(report.selected_model, { model: 'gpt-6.2-sol', thought_level: 'low' });
+  assert.deepEqual(report.effective_model, { model: 'gpt-6.2-sol', model_name: '6.2 Sol', thought_level: 'low', thought_level_name: 'Low' });
+  assert.deepEqual(report.model, report.effective_model, 'legacy field carries the effective value');
+  assert.deepEqual(report.effective_models_per_request, [report.effective_model]);
+  assert.deepEqual(report.model_warnings, []);
+  assert.deepEqual(report.run_model_pin, { model: 'm', thoughtLevel: 'default' });
+  const saved = JSON.parse(fs.readFileSync(report.report_path, 'utf8'));
+  assert.deepEqual(saved.effective_model, report.effective_model, 'report file records effective Model/Thinking');
+  assert.ok(fs.existsSync(path.join(root, 'w', 'openai-codex-kf-bench')), 'benchmark Provider gets its own isolated workspace');
+});
+
+test('benchmark flags effective Thinking that differs from selection and unreported effective config', async () => {
+  const differs = benchFixture({
+    answer: BENCH_OK(),
+    providerPrefs: () => ({ model: 'gpt-6.2-sol', thoughtLevel: 'low' }),
+    modelFor: () => ({ model: 'gpt-6.2-sol', thoughtLevel: 'medium' }),
+  });
+  const r1 = await differs.f.benchmark({ siteId: 2, batchNo: 7, provider: 'openai-codex' });
+  assert.deepEqual(r1.model_warnings, ['effective_thinking_differs_from_selected']);
+  assert.equal(r1.effective_model.thought_level, 'medium', 'the report shows what ran, not the dropdown');
+
+  const unreported = benchFixture({ answer: BENCH_OK() });
+  const r2 = await unreported.f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.equal(r2.cross_provider, false);
+  assert.deepEqual(r2.selected_model, { model: 'm', thought_level: 'default' }, 'same-provider benchmark keeps the run pin');
+  assert.equal(r2.effective_model, null);
+  assert.deepEqual(r2.model_warnings, ['effective_model_unreported']);
+});
+
+test('KF kit benchmark: Generate Tags V3 once (isolated, persist:false), then v5 Mapping with groups + tag index; runs reuse the index', async () => {
+  const mapping = ndjson([
+    { ref: 'keyword:1', relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', tag_ids: [1], evidence_status: 'sufficient' },
+    { ref: 'keyword:2', relevance: 'core', classification: 'matched', skill_node_id: 'n2', industry_zone: 'core', evidence_status: 'sufficient' },
+    { ref: 'keyword:3', relevance: 'support_traffic', classification: 'unclassified', doubt: true, doubt_reason: 'multiple_nodes', evidence_status: 'insufficient' },
+    { ref: 'keyword:4', relevance: 'off_strategy', classification: 'unclassified', evidence_status: 'insufficient' },
+  ]);
+  const tags = '```manager-task\n{"label":"Vải chống nước","topics":["t1","topic:8"],"merged":["vải kháng nước"]}\n{"label":"vải CHỐNG nước","topics":["t2"]}\n```';
+  const { f, store, calls, backend, root } = benchFixture({ answer: mapping });
+  const kitDir = path.join(root, 'data', 'foundation-benchmarks', 'kf-kit');
+  fs.mkdirSync(kitDir, { recursive: true });
+  fs.writeFileSync(path.join(kitDir, 'kit.json'), JSON.stringify({ enabled: true, run_ref: 'fnd_abcdef', batch_no: 7, groups: 'groups.json',
+    generate_tags_prompt: 'PROMPT.md', generate_tags_files: ['catalog-topics.json'] }));
+  fs.writeFileSync(path.join(kitDir, 'PROMPT.md'), 'Generate canonical tags');
+  fs.writeFileSync(path.join(kitDir, 'catalog-topics.json'), '{"topics":[]}');
+  fs.writeFileSync(path.join(kitDir, 'groups.json'), JSON.stringify({ groups: [{ ref: 'g1', intent: 'general', members: ['keyword:1', 'keyword:2'], representative: 'keyword:1' }] }));
+  const runTask = f.runTask;
+  f.runTask = async (r) => (r.kind === 'foundation.tags.benchmark' ? (calls.push(r), { conversationId: 'tags-1', metrics: { totalMs: 5000, usage: { used: 1234 } }, text: tags }) : runTask(r));
+  const before = store.dump();
+  const r1 = await f.benchmark({ siteId: 2, batchNo: 7 });
+  const r2 = await f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.equal(store.dump(), before, 'persist:false: no checkpoint / survey result change');
+  assert.equal(backend.length, 0, 'no SEO-OPS call');
+  assert.deepEqual(calls.map((c) => c.kind), ['foundation.tags.benchmark', 'foundation.survey.benchmark', 'foundation.survey.benchmark'], 'Generate Tags runs once');
+  assert.equal(calls[0].workspaceScope, 'kf-bench-tags');
+  assert.deepEqual(calls[0].workspaceFiles.map((x) => x.path), ['catalog-topics.json']);
+  const run = JSON.parse(fs.readFileSync(path.join(kitDir, 'generate-tags-run.json'), 'utf8'));
+  assert.deepEqual([run.persist, run.total_ms, run.usage.used, run.canonical_tags], [false, 5000, 1234, 1], 'metrics captured automatically; exact dedup');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(kitDir, 'tag-index.json'), 'utf8'))[0].topics, ['catalog:t1', 'site:2:topic:8', 'catalog:t2']);
+  assert.equal(r1.candidate_prompt, 'kf-survey.v5');
+  assert.match(calls[1].prompt, /kf-survey\.v5/);
+  const batch = JSON.parse(calls[1].workspaceFiles[0].content);
+  assert.equal(batch.keywords[0].group.ref, 'g1');
+  const byRef = Object.fromEntries(r1.candidate_records.map((x) => [x.ref, x]));
+  assert.deepEqual(byRef['keyword:1'].tag_ids, [1]);
+  assert.equal(byRef['keyword:3'].doubt, true);
+  assert.deepEqual([r1.kf_kit.tags_in_index, r1.kf_kit.groups], [1, 1]);
+  assert.ok(r1.timing.context_tokens != null && r2.report_path !== r1.report_path);
+});
+
+test('KF kit transport experiment (Owner opt-in): OpenCode gets embedded inputs, same v5 snapshot + saved Tag index; never default', async () => {
+  const mapping = ndjson([1, 2, 3, 4].map((n) => ({ ref: `keyword:${n}`, relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', tag_ids: [1], evidence_status: 'sufficient' })));
+  const setup = ({ experiment, withIndex }) => {
+    const fx = benchFixture({ answer: mapping });
+    const kitDir = path.join(fx.root, 'data', 'foundation-benchmarks', 'kf-kit');
+    fs.mkdirSync(kitDir, { recursive: true });
+    fs.writeFileSync(path.join(kitDir, 'kit.json'), JSON.stringify({ enabled: true, run_ref: 'fnd_abcdef', batch_no: 7, groups: 'groups.json',
+      generate_tags_prompt: 'PROMPT.md', generate_tags_files: [], ...(experiment ? { transport_experiment: 'opencode_embedded' } : {}) }));
+    fs.writeFileSync(path.join(kitDir, 'groups.json'), JSON.stringify({ groups: [] }));
+    if (withIndex) fs.writeFileSync(path.join(kitDir, 'tag-index.json'), JSON.stringify([{ id: 1, label: 'Vải dù', topics: ['catalog:t1'] }]));
+    return fx;
+  };
+  const on = setup({ experiment: true, withIndex: true });
+  on.f.runTask = async (req) => { on.calls.push(req); return { conversationId: 'bench-e', text: mapping, metrics: { totalMs: 3000, firstTokenMs: 2000, toolCalls: 0, usage: { used: 700 },
+    embeddedInputs: { files: [{ name: 'batch.json', bytes: 1200 }, { name: 'tags.json', bytes: 800 }], skipped: [] } } }; };
+  const before = on.store.dump();
+  const r = await on.f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.equal(on.store.dump(), before, 'persist:false');
+  assert.deepEqual(on.calls.map((c) => [c.kind, c.taskInputs]), [['foundation.survey.benchmark', 'embedded']], 'no Generate Tags call; embedded opt-in');
+  assert.equal(r.candidate_prompt, 'kf-survey.v5', 'v5 snapshot, never v5.1');
+  assert.match(on.calls[0].prompt, /prompt_version: kf-survey\.v5\n/);
+  assert.equal(r.kf_kit.transport, 'embedded_resources');
+  assert.deepEqual(r.timing.embedded, { resources: 2, bytes: 2000, skipped: 0 }, 'embedded resources/bytes recorded for DS1–DS3 comparison');
+  assert.deepEqual([r.timing.tool_calls, r.timing.total_ms, r.timing.context_tokens], [0, 3000, 700]);
+  assert.equal(r.timing.per_request[0].embedded_inputs.files.length, 2);
+
+  const off = setup({ experiment: false, withIndex: true });
+  const r0 = await off.f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.equal(off.calls[0].taskInputs, undefined, 'without the kit flag: provider default transport');
+  assert.equal(r0.kf_kit.transport, 'provider_default');
+  assert.equal(r0.timing.embedded, undefined, 'default transport: no embedded block');
+
+  const noIndex = setup({ experiment: true, withIndex: false });
+  const err = await noIndex.f.benchmark({ siteId: 2, batchNo: 7 }).then(() => null, (e) => e);
+  assert.equal(err && err.kind, 'rejected', 'the experiment never regenerates Tags');
+  assert.equal(noIndex.calls.length, 0);
+});
+
+function cancellableTasks(f, answer, onTags = null) {
+  const started = [];
+  f.runTask = (req0) => {
+    const req = f.attachBenchmark(req0);
+    return new Promise((resolve, reject) => {
+      const conversationId = `c${started.length + 1}`;
+      const finish = () => resolve({ conversationId, metrics: { totalMs: 10 }, text: req.kind === 'foundation.tags.benchmark' ? onTags : answer });
+      const entry = { req, conversationId, finish };
+      started.push(entry);
+      if (req.onStart) req.onStart({ conversationId, cancel: () => { reject(Object.assign(new Error('Agent task đã bị hủy.'), { kind: 'cancelled' })); return true; } });
+    });
+  };
+  return started;
+}
+const waitFor = async (fn) => { for (let i = 0; i < 200 && !fn(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(fn()); };
+
+test('Benchmark Cancel: cancels only that benchmark task; no report, persist:false + frozen run intact; no carry-over; rerun works', async () => {
+  const answer = ndjson([1, 2, 3, 4].map((n) => ({ ref: `keyword:${n}`, relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient' })));
+  const { f, store, backend, root } = benchFixture({ answer });
+  const started = cancellableTasks(f, answer);
+  const before = store.dump();
+  assert.deepEqual(f.cancelBenchmark({ siteId: 2 }), { cancelled: false, reason: 'not_running' });
+  const run = f.benchmark({ siteId: 2, batchNo: 7 }).then(() => null, (e) => e);
+  await waitFor(() => started.length === 1);
+  await assert.rejects(f.benchmark({ siteId: 2, batchNo: 7 }), /đang chạy/, 'one benchmark per website at a time');
+  const plain = f.attachBenchmark({ siteId: 2, kind: 'foundation.survey', prompt: 'x' });
+  assert.equal(plain.onStart, undefined, 'non-benchmark tasks are never attached');
+  assert.deepEqual(f.cancelBenchmark({ siteId: 3 }), { cancelled: false, reason: 'not_running' }, 'other website untouched');
+  assert.deepEqual(f.cancelBenchmark({ siteId: 2 }), { cancelled: true, tasks: 1 });
+  const err = await run;
+  assert.equal(err && err.kind, 'cancelled');
+  assert.match(err.message, /Đã hủy benchmark/);
+  const reportDir = path.join(root, 'data', 'foundation-benchmarks');
+  assert.equal(fs.existsSync(reportDir) ? fs.readdirSync(reportDir).filter((x) => x.endsWith('.json')).length : 0, 0, 'no report for a cancelled run');
+  assert.equal(store.dump(), before);
+  assert.equal(backend.length, 0);
+  assert.equal(f.benchmarks.size, 0, 'cancellation state cleared');
+  const rerun = f.benchmark({ siteId: 2, batchNo: 7 });
+  await waitFor(() => started.length === 2);
+  assert.ok(started[1].req.onStart, 'rerun registers its own controller');
+  started[1].finish();
+  const report = await rerun;
+  assert.equal(report.failure, null);
+  assert.equal(report.candidate_records.length, 4);
+  assert.equal(store.dump(), before);
+});
+
+test('Benchmark state lives in Main: a remounted view restores running/batch/Provider, the result after finish, and cancel', async () => {
+  const answer = ndjson([1, 2, 3, 4].map((n) => ({ ref: `keyword:${n}`, relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient' })));
+  const { f } = benchFixture({ answer });
+  const events = [];
+  f.setEmitter((ev) => events.push(ev));
+  const started = cancellableTasks(f, answer);
+  assert.equal(f.benchmarkStatus({ siteId: 2 }), null);
+  const run = f.benchmark({ siteId: 2, batchNo: 7, provider: 'opencode' });
+  await waitFor(() => started.length === 1);
+  // "Remount": the view only reads Main state — nothing in the renderer is needed to know a run is going on.
+  const st = f.benchmarkStatus({ siteId: 2 });
+  assert.deepEqual([st.status, st.batchNo, st.provider], ['running', 7, 'opencode']);
+  await assert.rejects(f.benchmark({ siteId: 2, batchNo: 7 }), /đang chạy/, 'duplicate blocked in Main');
+  assert.equal(f.benchmarkStatus({ siteId: 2 }).status, 'running', 'a rejected duplicate does not overwrite the running state');
+  assert.equal(started.length, 1, 'no second Provider task');
+  assert.equal(f.benchmarkStatus({ siteId: 3 }), null, 'other website untouched');
+  started[0].finish(); // finishes while "another menu" is open
+  const report = await run;
+  const done = f.benchmarkStatus({ siteId: 2 });
+  assert.equal(done.status, 'done');
+  assert.equal(done.report.report_path, report.report_path, 'result kept for the next mount');
+  assert.deepEqual(events.filter((e) => e.type === 'foundation.benchmark').map((e) => [e.siteId, e.state.status]), [[2, 'running'], [2, 'done']]);
+
+  const again = f.benchmark({ siteId: 2, batchNo: 7 }).then(() => null, (e) => e);
+  await waitFor(() => started.length === 2);
+  f.cancelBenchmark({ siteId: 2 });
+  assert.equal((await again).kind, 'cancelled');
+  const c = f.benchmarkStatus({ siteId: 2 });
+  assert.deepEqual([c.status, c.provider], ['cancelled', null]);
+  assert.match(c.error, /Đã hủy benchmark/);
+});
+
+test('KF kit Effort experiment (Owner opt-in): same Provider uses its saved Effort (Low), not the run pin; file transport; v5; no Generate Tags', async () => {
+  const mapping = ndjson([1, 2, 3, 4].map((n) => ({ ref: `keyword:${n}`, relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', tag_ids: [1], evidence_status: 'sufficient' })));
+  const setup = ({ flag, withIndex = true }) => {
+    const fx = benchFixture({
+      answer: mapping,
+      providerPrefs: (id) => (id === 'opencode' ? { model: 'm', thoughtLevel: 'low' } : null),
+      modelFor: (r) => ({ model: r.sessionConfig.model, thoughtLevel: r.sessionConfig.thoughtLevel, thoughtLevelName: r.sessionConfig.thoughtLevel === 'low' ? 'Low' : 'Default' }),
+    });
+    const kitDir = path.join(fx.root, 'data', 'foundation-benchmarks', 'kf-kit');
+    fs.mkdirSync(kitDir, { recursive: true });
+    fs.writeFileSync(path.join(kitDir, 'kit.json'), JSON.stringify({ enabled: true, run_ref: 'fnd_abcdef', batch_no: 7, groups: 'groups.json',
+      generate_tags_prompt: 'PROMPT.md', generate_tags_files: [], ...(flag ? { model_experiment: 'provider_selection' } : {}) }));
+    fs.writeFileSync(path.join(kitDir, 'groups.json'), JSON.stringify({ groups: [] }));
+    if (withIndex) fs.writeFileSync(path.join(kitDir, 'tag-index.json'), JSON.stringify([{ id: 1, label: 'Vải dù', topics: ['catalog:t1'] }]));
+    return fx;
+  };
+  const on = setup({ flag: true });
+  const before = on.store.dump();
+  on.f.runTask = async (req) => { on.calls.push(req); return { conversationId: 'b', text: mapping,
+    model: { model: req.sessionConfig.model, thoughtLevel: req.sessionConfig.thoughtLevel, thoughtLevelName: 'Low' },
+    metrics: { totalMs: 3000, firstTokenMs: 2500, promptSentMs: 400, firstThoughtMs: 900, toolCalls: 4, usage: { used: 700 }, promptUsage: { inputTokens: 500, outputTokens: 100, thoughtTokens: 80, totalTokens: 680 } } }; };
+  const r = await on.f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.deepEqual(on.calls.map((c) => [c.kind, c.taskInputs, c.sessionConfig]), [['foundation.survey.benchmark', undefined, { model: 'm', thoughtLevel: 'low' }]], 'Low, file transport, no Generate Tags');
+  assert.equal(r.candidate_prompt, 'kf-survey.v5');
+  assert.deepEqual([r.cross_provider, r.kf_kit.model_source, r.kf_kit.transport], [false, 'provider_selection', 'provider_default']);
+  assert.deepEqual([r.selected_model.thought_level, r.effective_model.thought_level, r.model_warnings], ['low', 'low', []]);
+  assert.deepEqual([r.timing.reasoning_tokens, r.timing.first_thought_ms, r.timing.per_request[0].prompt_sent_ms], [80, 900, 400]);
+  assert.deepEqual(r.run_model_pin, { model: 'm', thoughtLevel: 'default' });
+  assert.equal(on.store.dump(), before, 'run pin and checkpoint unchanged (persist:false)');
+
+  const off = setup({ flag: false });
+  const r0 = await off.f.benchmark({ siteId: 2, batchNo: 7 });
+  assert.deepEqual(off.calls[0].sessionConfig, { model: 'm', thoughtLevel: 'default' }, 'without the flag the run pin (Default) wins');
+  assert.equal(r0.kf_kit.model_source, 'run_pin');
+  assert.equal(r0.timing.reasoning_tokens, null, 'not reported → null, never 0');
+
+  const noIndex = setup({ flag: true, withIndex: false });
+  const err = await noIndex.f.benchmark({ siteId: 2, batchNo: 7 }).then(() => null, (e) => e);
+  assert.equal(err && err.kind, 'rejected', 'never regenerates Tags');
+  assert.equal(noIndex.calls.length, 0);
+});
+
+test('A4 prompt pin: a new run gets v5.1; an existing run keeps its recorded version; an older run without one keeps v4.1', async () => {
+  const start = async ({ prev, gateRun, startRun, restart = false }) => {
+    const store = memStore();
+    if (prev) store.save('site-2', prev);
+    const f = new Foundation({
+      call: async (_wf, ep) => (ep === 'status'
+        ? { run_ref: gateRun, strategy_init: { can_start_keyword_audit: true } }
+        : ep === 'tags-status' ? { ready: true } : { run_ref: startRun, coverage: null }),
+      store: () => store, workspaceDir: () => tmp('kf-a4-'),
+    });
+    f.loop = async () => {}; // the pin is decided at start; no survey work in this test
+    await f.run({ siteId: 2, dataLanguage: 'vi', provider: 'opencode', providerKind: 'acp', restart });
+    await new Promise((r) => setImmediate(r));
+    return store.load('site-2').promptPin;
+  };
+  const frozen = { runRef: 'fnd_old', contextPackRunRef: 'fnd_old', surveyPromptVersion: 'kf-survey.v4.1', modelPin: { thoughtLevel: 'default' } };
+  assert.equal(await start({ prev: frozen, gateRun: 'fnd_old', startRun: 'fnd_old' }), 'kf-survey.v4.1', 'frozen V4.1 run resumes as v4.1');
+  assert.equal(await start({ prev: { runRef: 'fnd_old5', contextPackRunRef: 'fnd_old5', surveyPromptVersion: 'kf-survey.v5' }, gateRun: 'fnd_old5', startRun: 'fnd_old5' }), 'kf-survey.v5');
+  assert.equal(await start({ prev: { runRef: 'fnd_legacy', lastBatch: 4 }, gateRun: 'fnd_legacy', startRun: 'fnd_legacy' }), 'kf-survey.v4.1', 'no recorded version → pre-A4 default');
+  assert.equal(await start({ prev: null, gateRun: 'fnd_srv', startRun: 'fnd_srv' }), 'kf-survey.v4.1', 'existing backend run with an empty Desktop profile is not treated as new');
+  assert.equal(await start({ prev: { ...frozen, promptPin: 'kf-survey.v4.1' }, gateRun: 'fnd_old', startRun: 'fnd_new', restart: true }), 'kf-survey.v5.1', 'new run_ref → v5.1');
+  assert.equal(await start({ prev: null, gateRun: null, startRun: 'fnd_first' }), 'kf-survey.v5.1', 'first run of a site → v5.1');
+});
+
+test('B-KF-19 Master Strategy tasks tracked in Main: one per site/kind, restore running + result, failure kept', async () => {
+  const { f } = benchFixture({ answer: '' });
+  const events = [];
+  f.setEmitter((ev) => events.push(ev));
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let calls = 0;
+  const run = f.runTracked('directions', 2, { provider: 'opencode', goal: 'B2B' }, async () => { calls += 1; await gate; return { proposals: [{ name: 'A' }], conversationId: 'c9' }; });
+  const st = f.taskStatus({ siteId: 2, kind: 'directions' });
+  assert.deepEqual([st.status, st.provider, st.goal], ['running', 'opencode', 'B2B'], 'remount reads the running task from Main');
+  await assert.rejects(f.runTracked('directions', 2, {}, async () => { calls += 1; }), (e) => e.kind === 'busy', 'duplicate blocked in Main');
+  assert.equal(f.taskStatus({ siteId: 2, kind: 'directions' }).status, 'running', 'rejected duplicate keeps the running state');
+  assert.equal(f.taskStatus({ siteId: 2, kind: 'redraft' }), null, 'kinds are independent');
+  assert.equal(f.taskStatus({ siteId: 3, kind: 'directions' }), null, 'sites are independent');
+  release();
+  await run;
+  assert.equal(calls, 1);
+  const done = f.taskStatus({ siteId: 2, kind: 'directions' });
+  assert.deepEqual([done.status, done.result.proposals[0].name, done.result.conversationId], ['done', 'A', 'c9'], 'result restored after finishing elsewhere');
+  await assert.rejects(f.runTracked('redraft', 2, { note: 'x' }, async () => { throw new Error('Provider lỗi'); }), /Provider lỗi/);
+  assert.deepEqual([f.taskStatus({ siteId: 2, kind: 'redraft' }).status, f.taskStatus({ siteId: 2, kind: 'redraft' }).error], ['failed', 'Provider lỗi']);
+  await f.runTracked('redraft', 2, { note: 'y' }, async () => ({ version: 5 }));
+  assert.equal(f.taskStatus({ siteId: 2, kind: 'redraft' }).status, 'done', 'a finished/failed task can run again');
+  assert.deepEqual(events.filter((e) => e.type === 'foundation.task').map((e) => `${e.kind}:${e.state.status}`), ['directions:running', 'directions:done', 'redraft:running', 'redraft:failed', 'redraft:running', 'redraft:done']);
+  assert.equal(events.filter((e) => e.type === 'foundation.benchmark').length, 0, 'benchmark event unchanged and separate');
+});
+
+test('Benchmark Cancel (KF kit): cancel during Generate Tags → no tag index; next run generates again', async () => {
+  const { f, root } = benchFixture({ answer: '' });
+  const kitDir = path.join(root, 'data', 'foundation-benchmarks', 'kf-kit');
+  fs.mkdirSync(kitDir, { recursive: true });
+  fs.writeFileSync(path.join(kitDir, 'kit.json'), JSON.stringify({ enabled: true, run_ref: 'fnd_abcdef', batch_no: 7, generate_tags_prompt: 'P.md', generate_tags_files: [] }));
+  fs.writeFileSync(path.join(kitDir, 'P.md'), 'Generate');
+  const started = cancellableTasks(f, '', '```manager-task\n{"label":"Tag A","topics":["t1"]}\n```');
+  const run = f.benchmark({ siteId: 2, batchNo: 7 }).then(() => null, (e) => e);
+  await waitFor(() => started.length === 1);
+  assert.equal(started[0].req.kind, 'foundation.tags.benchmark');
+  f.cancelBenchmark({ siteId: 2 });
+  assert.equal((await run).kind, 'cancelled');
+  assert.equal(fs.existsSync(path.join(kitDir, 'tag-index.json')), false);
+  assert.equal(fs.existsSync(path.join(kitDir, 'generate-tags-run.json')), false);
+  const rerun = f.benchmark({ siteId: 2, batchNo: 7 }).then(() => null, (e) => e);
+  await waitFor(() => started.length === 2);
+  assert.equal(started[1].req.kind, 'foundation.tags.benchmark', 'Generate Tags runs again after a cancelled first click');
+  f.cancelBenchmark({ siteId: 2 });
+  await rerun;
 });

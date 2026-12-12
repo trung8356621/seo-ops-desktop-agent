@@ -4,10 +4,12 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { classificationBucketsModel, NO_DATA } = require('../src/shared/classification-buckets');
 
-const LABELS = ['Matched', 'Other / Khác', 'Outside / Ngoài ngành', 'Unclassified / Chưa xác định'];
+const LABELS = ['Thuộc Website Topic', 'Other / Khác', 'Skill Node: Matched', 'Skill Node: chưa khớp'];
 const CURRENT = {
   run_ref: 'fnd_run',
   classification: { counts: { matched: 300, other: 40, outside: 10 }, denominator: 350 },
+  // K19: Other comes from the Keyword–Topic relation, independent of the Skill buckets above.
+  topic_scope: { counts: { in_topic: 250, other: 100, quarantine_proposed: 5, quarantined: 0 }, denominator: 350 },
   node_coverage: { nodes: [
     { node_id: 'a', name: 'A', coverage: 0.4 }, { node_id: 'b', name: 'B', coverage: 0.2 }, { node_id: 'c', name: 'C', coverage: 0.1 },
   ] },
@@ -26,8 +28,14 @@ test('Classification buckets model: four buckets always; unavailable is "no data
   }
   const live = classificationBucketsModel(CURRENT);
   assert.equal(live.available, true);
-  assert.deepEqual(live.buckets.map((b) => b.count), [300, 40, 10, 0], 'current-run read model: missing bucket is a real 0');
-  assert.equal(live.buckets[0].percent, 85.7);
+  assert.deepEqual(live.buckets.map((b) => b.count), [250, 100, 300, 50], 'Topic scope from topic_scope; Skill not-matched = other+outside+unclassified (missing = real 0)');
+  assert.equal(live.buckets[0].percent, 71.4);
+  assert.equal(live.buckets[2].percent, 85.7);
+  // K19: a Skill 'other' count is never shown as Other — without topic_scope the Topic buckets say no data.
+  const skillOnly = classificationBucketsModel({ ...CURRENT, topic_scope: undefined });
+  assert.deepEqual(skillOnly.buckets.map((b) => b.count), [null, null, 300, 50]);
+  assert.equal(skillOnly.buckets[1].display, NO_DATA);
+  assert.ok(!LABELS.some((l) => /Outside|Ngoài ngành/.test(l)), 'Outside is no longer a group of its own');
   // Historical/no-run metrics never leak counts.
   assert.equal(classificationBucketsModel({ ...CURRENT, run_ref: null }).available, false);
 });

@@ -309,6 +309,10 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   }, [siteId, load, dataLanguage, provider]);
 
   useEffect(() => api.onEvent((ev) => {
+    // B-KF-19: a redraft that finished in the background (view remounted meanwhile) shows its new draft.
+    if (ev.type === 'foundation.task' && ev.kind === 'redraft' && ev.siteId === siteId && ev.state && ev.state.status === 'done') {
+      load({ soft: true, keepMsg: true }).catch(() => {});
+    }
     if (ev.type === 'foundation.progress' && ev.siteId === siteId) {
       setRunner((cur) => ({ ...(cur || {}), ...ev.checkpoint, live: ev.checkpoint.status === 'running' || !!ev.checkpoint.live }));
       if (ev.checkpoint && (ev.checkpoint.error || ev.checkpoint.parseError)) {
@@ -588,15 +592,42 @@ function DirectionForm({ d, onSave, onCancel, busy }) {
   );
 }
 
+/**
+ * B-KF-19: follows a Provider task whose state lives in Main (same mechanism as the Keyword Foundation Benchmark).
+ * Restores it on mount and on every `foundation.task` event; unmounting never cancels the task.
+ */
+function useMainTaskState(siteId, kind, apply) {
+  useEffect(() => {
+    let live = true;
+    unwrap(api.foundation.taskStatus(siteId, kind)).then((st) => { if (live && st) apply(st); }).catch(() => {});
+    const off = api.onEvent((ev) => { if (ev.type === 'foundation.task' && ev.kind === kind && ev.siteId === siteId) apply(ev.state); });
+    return () => { live = false; if (typeof off === 'function') off(); };
+  }, [siteId, kind, apply]);
+}
+
 function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
   const [goal, setGoal] = useState('');
   const [res, setRes] = useState(null);
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState(null);
   const [done, setDone] = useState({});
+  const lastStart = useRef(null);
+  const applyState = useCallback((st) => {
+    setGoal(st.goal || '');
+    setRunning(st.status === 'running');
+    setErr(st.status === 'failed' ? st.error : null);
+    if (st.status === 'done') setRes(st.result);
+    if (st.startedAt !== lastStart.current) { lastStart.current = st.startedAt; setDone({}); } // a new run resets approvals
+    if (st.status === 'running') setRes(null);
+  }, []);
+  useMainTaskState(siteId, 'directions', applyState);
   const run = async () => {
     setRunning(true); setErr(null); setRes(null); setDone({});
-    try { setRes(await unwrap(api.foundation.proposeDirections({ siteId, dataLanguage, provider, goal }))); } catch (e) { setErr(e.message); } finally { setRunning(false); }
+    try { setRes(await unwrap(api.foundation.proposeDirections({ siteId, dataLanguage, provider, goal }))); setRunning(false); } catch (e) {
+      setErr(e.message);
+      const st = await unwrap(api.foundation.taskStatus(siteId, 'directions')).catch(() => null);
+      setRunning(!!(st && st.status === 'running')); // a duplicate start is rejected by Main; keep showing the running one
+    }
   };
   return (
     <div className="card stack" data-ms="gen-directions">
@@ -634,6 +665,14 @@ function DraftEditor({ base, isDraft, hydrated, siteId, siteContext, dataLanguag
   const [form, setForm] = useState({ ...Object.fromEntries(TEXT.map(([k]) => [k, ''])), core_topics: '', support_topics: '', directions: [] });
   const [note, setNote] = useState('');
   const [redraftNote, setRedraftNote] = useState('');
+  const [redraft, setRedraft] = useState(null); // Main task state (B-KF-19)
+  const redraftRef = useRef(null);
+  const applyRedraft = useCallback((st) => {
+    setRedraft(st);
+    if (st.status === 'running') { setRedraftNote(st.note || ''); if (redraftRef.current) redraftRef.current.open = true; }
+  }, []);
+  useMainTaskState(siteId, 'redraft', applyRedraft);
+  const redraftRunning = !!(redraft && redraft.status === 'running');
   useEffect(() => {
     if (!hydrated) return;
     const body = base ? base.body : {};
@@ -681,9 +720,11 @@ function DraftEditor({ base, isDraft, hydrated, siteId, siteContext, dataLanguag
         {isDraft && <button className="primary" disabled={busy || !canActivate} onClick={() => act(() => unwrap(api.foundation.strategySave(siteId, { body: body(), changeNote: note })).then(() => unwrap(api.foundation.strategyActivate(siteId, base.version))), `Đã duyệt v${base.version}.`).then((r) => r && onActivated())}>Duyệt & kích hoạt</button>}
         {isDraft && !canActivate && <span className="muted small">{!officialOk ? 'Thiếu hồ sơ chính thức từ Site Configuration.' : 'Cần ít nhất một hướng đang hoạt động.'}</span>}
       </div>
-      <details className="card"><summary>Nhờ Agent soạn lại</summary>
+      <details className="card" ref={redraftRef}><summary>Nhờ Agent soạn lại</summary>
         <div className="stack"><textarea rows={2} value={redraftNote} onChange={(e) => setRedraftNote(e.target.value)} />
-          <button disabled={busy || !provider} onClick={() => act(() => unwrap(api.foundation.redraftStrategy({ siteId, dataLanguage, provider, note: redraftNote })), 'Agent đã soạn lại bản nháp.')}>Soạn lại bằng Agent</button></div>
+          <button disabled={busy || redraftRunning || !provider} onClick={() => act(() => unwrap(api.foundation.redraftStrategy({ siteId, dataLanguage, provider, note: redraftNote })), 'Agent đã soạn lại bản nháp.')} data-act="ms-redraft">{redraftRunning ? 'Agent đang soạn lại…' : 'Soạn lại bằng Agent'}</button>
+          {redraft && redraft.status === 'done' && !busy && <span className="muted small" data-ms="redraft-done">Agent đã soạn lại bản nháp ({String(redraft.finishedAt || '').slice(11, 19)}).</span>}
+          {redraft && redraft.status === 'failed' && !busy && <div className="banner danger small" data-ms="redraft-error">{redraft.error}</div>}</div>
       </details>
     </div>
   );
