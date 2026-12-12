@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('agent', {
   loginProvider: (provider) => call('providers:login', provider),
   discoverProviderModels: (provider) => call('providers:discoverModels', provider),
   setProviderModelPrefs: (provider, prefs) => call('providers:setModelPrefs', provider, prefs),
+  clearProviderQuota: (provider, model) => call('providers:quotaClear', provider, model),
   listConversations: (siteId, dataLanguage, provider) => call('conv:list', siteId, dataLanguage, provider),
   createConversation: (siteId, dataLanguage, provider) => call('conv:create', siteId, dataLanguage, provider),
   getConversation: (siteId, dataLanguage, provider, id) => call('conv:get', siteId, dataLanguage, provider, id),

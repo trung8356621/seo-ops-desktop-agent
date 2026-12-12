@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const { sanitizeProviderPrefs } = require('../provider-session-config');
+const { sanitizeProviderQuota } = require('../provider-quota');
 
 const ALLOWED_FOUNDATION_BATCH = Object.freeze([50, 100, 200]);
 
@@ -17,6 +18,8 @@ const DEFAULTS = Object.freeze({
   riskAcceptance: {},
   /** Per-provider Owner choices for ACP model / thought level (discovered values only; never a hardcoded catalog). */
   providerModels: {},
+  /** Provider/Model quota holds detected from Provider notices (Main only; expire at reset_at). */
+  providerQuota: {},
   /** Keyword Foundation Opt V2 reasoning batch size (pinned at run start). */
   foundationReasoningBatchSize: 50,
 });
@@ -86,6 +89,9 @@ function pick(obj) {
   }
   if (obj.providerModels !== undefined) {
     out.providerModels = sanitizeProviderPrefs(obj.providerModels);
+  }
+  if (obj.providerQuota !== undefined) {
+    out.providerQuota = sanitizeProviderQuota(obj.providerQuota);
   }
   if (obj.foundationReasoningBatchSize !== undefined) {
     const n = Number(obj.foundationReasoningBatchSize);

@@ -22,7 +22,7 @@ const { FoundationResultStore } = require('./foundation-result-store');
 const {
   INLINE_THRESHOLD_BYTES, writeSurveyContextPack, writeBatchKeywordsFile, surveyOptPrompt, FILES: CTX_FILES,
   surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, SURVEY_PROMPT_LEGACY_DEFAULT, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V4_FAMILY, SURVEY_PROMPT_DEFAULT,
-  SURVEY_PROMPT_V5, SURVEY_PROMPT_V5_FAMILY, SURVEY_PROMPT_V51, SURVEY_PROMPT_EXPLICIT_EXPANSION,
+  SURVEY_PROMPT_V5, SURVEY_PROMPT_V5_FAMILY, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52, SURVEY_PROMPT_K19_FAMILY, SURVEY_PROMPT_EXPLICIT_EXPANSION,
 } = require('./foundation-context');
 const mappingV5 = require('./foundation-mapping-context');
 const { nextGroupAwareBatch, groupContextFor } = require('./foundation-grouping');
@@ -70,6 +70,8 @@ const QUALITY_CODES = {
 };
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind, ...extra }); }
+
+const { providerQuotaNotice } = require('../../provider-quota');
 
 const TASK_FENCE = /```manager-task\s*\n([\s\S]*?)```/g;
 function parseTaskResult(text) {
@@ -568,6 +570,7 @@ class Foundation {
   constructor({
     call, runTask, store, emit = () => {}, getConversation = null, listConversations = null,
     providerPrefs = null, dataDir = null, workspaceDir = null, providerCapabilities = null, syncDelay = null,
+    validateProviderSelection = null, providerQuotaBlock = null,
   }) {
     this.callWf = call;
     // Benchmark tasks of a site register with that site's benchmark controller so Cancel hits exactly them.
@@ -577,6 +580,8 @@ class Foundation {
     this.getConversation = typeof getConversation === 'function' ? getConversation : null;
     this.listConversations = typeof listConversations === 'function' ? listConversations : null;
     this.providerPrefs = typeof providerPrefs === 'function' ? providerPrefs : null;
+    this.validateProviderSelection = typeof validateProviderSelection === 'function' ? validateProviderSelection : null;
+    this.providerQuotaBlock = typeof providerQuotaBlock === 'function' ? providerQuotaBlock : null;
     this.dataDir = typeof dataDir === 'function' ? dataDir : () => null;
     this.workspaceDirFn = typeof workspaceDir === 'function' ? workspaceDir : null;
     this.providerCapabilities = typeof providerCapabilities === 'function' ? providerCapabilities : null;
@@ -948,6 +953,30 @@ class Foundation {
       if (!(tags && tags.ready)) throw tagged('rejected', tagsNotReadyMessage(tags, newRunPrompt));
     }
     const prev = this.checkpoint(siteId) || {};
+    // Resume with another Provider (Owner's choice after a stop/error/quota): the run keeps run_ref, prompt, context,
+    // Tags, strategy, checkpoint and ledger; only the execution pin moves to the new Provider's saved Model/Thinking,
+    // and only after that Provider confirmed it. A failed check changes nothing. No automatic fallback.
+    const pinProvider = this.pinProviderOf(prev);
+    const providerSwitch = !restart && !!gate.run_ref && prev.runRef === gate.run_ref && !!prev.modelPin
+      && !!pinProvider && pinProvider !== provider;
+    // Quota hold (Main): refuse before the backend run is touched; the stopped checkpoint stays as it is.
+    if (this.providerQuotaBlock) {
+      const intended = providerSwitch || !(prev.modelPin && prev.runRef === gate.run_ref && !restart)
+        ? ((this.providerPrefs && (this.providerPrefs(provider) || {}).model) || null)
+        : (prev.modelPin.model || null);
+      const hold = await this.providerQuotaBlock(provider, intended);
+      if (hold) {
+        const until = hold.reset_estimated ? `tạm khóa đến ${hold.reset_at} (Provider không báo giờ reset — Làm mới trong Settings nếu đã đổi gói/tài khoản)` : `reset lúc ${hold.reset_at}`;
+        throw tagged('provider_quota_exhausted', `${hold.scope === 'provider' ? `Provider ${provider}` : `Model ${hold.modelName || hold.model} (${provider})`} đang hết quota — ${until}. Run, checkpoint và ledger giữ nguyên; chọn Provider/Model khác rồi Retry, hoặc chờ reset.`, { providerQuota: { provider, ...hold } });
+      }
+    }
+    let switchCheck = null;
+    if (providerSwitch && this.validateProviderSelection) {
+      switchCheck = await this.validateProviderSelection(provider);
+      if (switchCheck && switchCheck.ok === false) {
+        throw tagged('rejected', `Không chuyển run sang ${provider}: ${switchCheck.error} Execution pin giữ nguyên (${pinProvider} · ${prev.modelPin.modelName || prev.modelPin.model || 'mặc định'}). Chọn lại Model/Thinking của ${provider} trong Settings rồi Retry.`);
+      }
+    }
     const st = await this.withHttpRetry(
       () => this.call('start', 'POST', { site_id: siteId, restart: restart === true, survey_prompt: newRunPrompt }),
       { siteId, label: 'start (idempotent)', phase: 'starting' },
@@ -973,13 +1002,22 @@ class Foundation {
     // Model/thinking pin is fixed for the whole Keyword Foundation run (resume keeps the original pin).
     // New run snapshots Owner prefs once; empty prefs keep Provider default (do not interrupt live defaults).
     const prefs = this.providerPrefs ? (this.providerPrefs(provider) || {}) : {};
-    const modelPin = sameRun && prev.modelPin
-      ? prev.modelPin
+    const switched = providerSwitch && sameRun;
+    const effective = switched && switchCheck && switchCheck.effective ? switchCheck.effective : null;
+    const modelPin = sameRun && prev.modelPin && !switched
+      ? { ...prev.modelPin, provider: prev.modelPin.provider || provider }
       : {
+        provider,
         model: prefs.model || null,
         thoughtLevel: prefs.thoughtLevel || null,
-        source: (prefs.model || prefs.thoughtLevel) ? 'prefs_at_start' : 'provider_default_at_start',
+        ...(effective ? { modelName: effective.modelName || null, thoughtLevelName: effective.thoughtLevelName || null } : {}),
+        source: switched
+          ? 'prefs_at_provider_switch'
+          : (prefs.model || prefs.thoughtLevel) ? 'prefs_at_start' : 'provider_default_at_start',
       };
+    const pinHistory = switched
+      ? [...(prev.pinHistory || []), { at: new Date().toISOString(), from: { provider: pinProvider, ...prev.modelPin }, to: modelPin, from_batch: (prev.lastBatch || null) }].slice(-20)
+      : (sameRun ? (prev.pinHistory || []) : []);
     // A4: survey prompt version is pinned per run. A run_ref the backend just created gets the current default
     // (v5.1); an existing run keeps its pin, else the version it recorded, else the pre-A4 default (v4.1).
     const newRun = !gate.run_ref || gate.run_ref !== st.run_ref;
@@ -991,6 +1029,9 @@ class Foundation {
     const coverageAtStart = st.coverage || (sameRun && prev.coverage) || prev.coverage || null;
     this.saveCheckpoint(siteId, {
       status: 'running',
+      errorKind: null,
+      providerQuota: null,
+      coverageSource: null,
       runRef: st.run_ref,
       provider,
       providerKind: kind,
@@ -1011,11 +1052,13 @@ class Foundation {
       }].slice(-40),
       auditStrategyVersion: st.strategy_init && st.strategy_init.confirmed_version,
       modelPin,
+      pinHistory,
       promptPin,
       // Preserve server/ledger coverage across prepare failures (never paint 0/0 from a wipe).
       ...(coverageAtStart ? { coverage: coverageAtStart } : {}),
       // Restart clears pinned survey context; resume keeps snapshot for the same run_ref.
       ...(restart ? { surveyContext: null, pinned_catalog_revision: null, snapshot: null, contextPackWritten: false } : {}),
+      ...(!sameRun ? { deferredRefs: {}, deferredCount: 0 } : {}),
       ...(sameRun && prev.surveyContext ? { surveyContext: prev.surveyContext } : {}),
       ...(sameRun && prev.snapshot ? { snapshot: prev.snapshot } : {}),
       ...(sameRun && prev.batches != null ? { batches: prev.batches } : {}),
@@ -1028,6 +1071,7 @@ class Foundation {
         this.saveCheckpoint(siteId, {
           status: 'error', error: err.message, phase: 'error',
           message: err.message,
+          errorKind: err.kind || cur.errorKind || null,
           live: false,
           // Keep last known coverage / provider pin — prep failure must not zero the ledger UI.
           ...(cur.coverage ? { coverage: cur.coverage } : {}),
@@ -1211,6 +1255,13 @@ class Foundation {
       reasoningBatchSize,
     });
     let batches = recovered.pending_count + recovered.synced_count;
+    // Per-record validation failures are deferred (checkpoint `deferredRefs`), not allowed to block the inventory: the
+    // rest of the batch is saved/synced, the Keyword stays unevaluated in the ledger (queued) and gets one more pass at
+    // the end of this run. Still invalid then → the run stops with those Keywords listed; coverage stays incomplete,
+    // so Manager Review does not open. Nothing is auto-classified. Provider/quota errors are never deferred.
+    const deferred = new Map(Object.entries(((this.checkpoint(siteId) || {}).deferredRefs) || {}));
+    const endPassTried = new Set();
+    const saveDeferred = () => this.saveCheckpoint(siteId, { deferredRefs: Object.fromEntries(deferred), deferredCount: deferred.size });
     for (;;) {
       if (ctl.stop) {
         this.saveCheckpoint(siteId, { status: 'paused', phase: 'survey', message: 'Paused — local JSON + ledger được giữ.' });
@@ -1218,16 +1269,37 @@ class Foundation {
       }
       if (ctl.syncFatal) throw ctl.syncFatal;
       const evaluatedRefs = resultStore.evaluatedRefs(runRef);
+      const deferredBefore = deferred.size;
+      for (const ref of [...deferred.keys()]) if (evaluatedRefs.has(ref)) deferred.delete(ref);
+      if (deferred.size !== deferredBefore) saveDeferred();
+      const skipRefs = new Set([...evaluatedRefs, ...deferred.keys()]);
       const partialBatch = resultStore.incompleteBatch(runRef);
       const partialExpected = partialBatch && Array.isArray(partialBatch.expected_ids) ? partialBatch.expected_ids.map(String) : null;
       const missingPartial = partialExpected ? new Set(partialExpected.filter((ref) => !evaluatedRefs.has(ref))) : null;
       // P4 / QĐ-5: v5 cuts batches by Semantic group (a group stays whole when it fits); otherwise ID order.
-      const items = partialBatch
+      let items = partialBatch
         ? inventoryRows.filter((row) => row && missingPartial.has(String(row.ref)))
         : surveyGroups
-          ? nextGroupAwareBatch(inventoryRows, { groups: surveyGroups, evaluatedRefs, size: reasoningBatchSize }).items
-          : inventoryRows.filter((row) => row && row.ref && !evaluatedRefs.has(String(row.ref))).slice(0, reasoningBatchSize);
-      if (!items.length) break;
+          ? nextGroupAwareBatch(inventoryRows, { groups: surveyGroups, evaluatedRefs: skipRefs, size: reasoningBatchSize }).items
+          : inventoryRows.filter((row) => row && row.ref && !skipRefs.has(String(row.ref))).slice(0, reasoningBatchSize);
+      let endPass = false;
+      if (!items.length) {
+        // End of inventory: one more bounded pass for deferred Keywords not yet retried in this run.
+        const again = new Set([...deferred.keys()].filter((ref) => !endPassTried.has(ref)));
+        items = inventoryRows.filter((row) => row && again.has(String(row.ref))).slice(0, reasoningBatchSize);
+        endPass = items.length > 0;
+        for (const row of items) endPassTried.add(String(row.ref));
+      }
+      if (!items.length) {
+        if (deferred.size) {
+          saveDeferred();
+          const reconciled = await this.reconcileCoverage(siteId, runRef, syncArgs, null);
+          const list = [...deferred.entries()].slice(0, 10).map(([ref, d]) => `${ref} (${(d.reasons || []).join(', ') || 'không hợp lệ'})`).join('; ');
+          this.saveCheckpoint(siteId, { coverage: reconciled.coverage, coverageSource: reconciled.source, progress: { ...((this.checkpoint(siteId) || {}).progress || {}), ...this.localProgress(runRef, snap.inventory_total) } });
+          throw tagged('deferred_unresolved', `Survey dừng: còn ${deferred.size} Keyword chưa có kết quả hợp lệ sau lượt hoãn cuối: ${list}. Các Keyword khác đã lưu và sync; không tự gán classification. Manager Review chỉ mở khi đủ coverage — bấm Retry để thử lại riêng các Keyword này.`, { deferredRefs: Object.fromEntries(deferred) });
+        }
+        break;
+      }
       // Resume an interrupted, not-yet-persisted identity; completed count stays independent.
       const { batchNo: computedBatchNo } = surveyBatchState(resultStore, runRef, this.checkpoint(siteId) || {});
       const batchNo = partialBatch ? partialBatch.batch_no : computedBatchNo;
@@ -1266,13 +1338,51 @@ class Foundation {
           },
         });
       } catch (err) {
+        const missingRefs = Array.isArray(err.missingIds) ? err.missingIds.map(String) : [];
+        const validItems = Array.isArray(err.partialItems) ? err.partialItems : [];
+        // End pass: only already-deferred Keywords are asked, so a failure keeps them deferred (endPassTried bounds it).
+        const deferrable = err.kind === 'unsupported' && missingRefs.length > 0 && (endPass
+          ? missingRefs.every((ref) => deferred.has(ref))
+          : !err.parseError && validItems.length > 0 && missingRefs.length <= Math.max(5, Math.ceil(expectedIds.length * 0.2)));
+        if (deferrable) {
+          const reasonsOf = (ref) => [...new Set((err.invalid || []).filter((x) => String(x.ref) === ref).map((x) => x.reason))];
+          const cpNow = this.checkpoint(siteId) || {};
+          // The valid records become a completed batch (exactly these refs) → synced like any other batch.
+          if (validItems.length) resultStore.saveBatch({
+            runRef, batchNo: b.batch_no, siteId, expectedIds: validItems.map((it) => String(it.ref)), items: validItems, provider,
+            model: cpNow.modelPin && cpNow.modelPin.model, thinking: cpNow.modelPin && cpNow.modelPin.thoughtLevel,
+            catalogRevision: skillCatalog.catalog_revision, strategyVersion: s.version || null, classificationPolicy: CLASSIFICATION_POLICY,
+            conversationId: err.conversationId || null, startLine, endLine,
+            surveyPromptByRef: err.promptByRef || null,
+            contractNormalization: err.k19Sanitized || null,
+          });
+          for (const ref of missingRefs) {
+            const prevD = deferred.get(ref) || { attempts: 0 };
+            deferred.set(ref, { attempts: prevD.attempts + 1, reasons: reasonsOf(ref).length ? reasonsOf(ref) : ['missing'], batch_no: b.batch_no, at: new Date().toISOString() });
+          }
+          saveDeferred();
+          this.ensureSyncWorker(syncArgs);
+          const done = resultStore.recover(runRef);
+          batches = done.pending_count + done.synced_count;
+          this.surveyProgress(siteId, 'evaluated_local', `Lô #${b.batch_no}: lưu ${validItems.length} record hợp lệ · hoãn ${missingRefs.length} Keyword (${missingRefs.map((r) => `${r}: ${reasonsOf(r).join(', ') || 'thiếu'}`).join('; ')}) ${endPass ? '— đã thử lại ở lượt cuối' : 'đến cuối Survey'}…`, {
+            batches, lastBatch: b.batch_no, error: null, errorKind: null, deferredCount: deferred.size,
+            ...this.localProgress(runRef, snap.inventory_total),
+          });
+          continue;
+        }
+        // B-KF-20: counters come from the backend ledger at the moment of the stop, never from the batch-start copy.
+        const reconciled = await this.reconcileCoverage(siteId, runRef, syncArgs, b.coverage);
         this.saveCheckpoint(siteId, {
           status: 'error',
           phase: 'error',
           error: err.message || String(err),
-          message: `Batch #${b.batch_no} thất bại — ${err.message || err}`,
+          errorKind: err.kind || null,
+          providerQuota: err.providerQuota || null,
+          message: err.kind === 'provider_quota_exhausted' ? err.message : `Batch #${b.batch_no} thất bại — ${err.message || err}`,
           lastBatch: b.batch_no,
-          coverage: b.coverage,
+          coverage: reconciled.coverage,
+          coverageSource: reconciled.source,
+          progress: { ...((this.checkpoint(siteId) || {}).progress || {}), ...this.localProgress(runRef, snap.inventory_total) },
           lastConversationId: err.conversationId || (this.checkpoint(siteId) || {}).lastConversationId || null,
         });
         throw err;
@@ -1296,6 +1406,7 @@ class Foundation {
         startLine,
         endLine,
         surveyPromptByRef: proposals.promptByRef || null,
+        contractNormalization: proposals.k19Sanitized || null,
       });
       this.surveyProgress(siteId, 'evaluated_local', `Local persist — lô #${b.batch_no} (${proposals.items.length} JSON) · chờ sync…`, {
         lastConversationId: proposals.conversationId || null,
@@ -1358,6 +1469,44 @@ class Foundation {
         remaining: 0,
       },
     });
+  }
+
+  /**
+   * Provider that owns the run's execution pin. Older pins carry no provider: take it from the newest local batch of
+   * the run (each batch records its Provider/Model), else the checkpoint's last Provider.
+   */
+  pinProviderOf(prev) {
+    if (!prev || !prev.modelPin) return null;
+    if (prev.modelPin.provider) return prev.modelPin.provider;
+    if (prev.runRef) {
+      try {
+        const rs = this.results();
+        const rows = [...rs.listSynced(prev.runRef).map((n) => rs.getBatch(prev.runRef, n)), ...rs.listPending(prev.runRef)]
+          .filter((r) => r && r.provider).sort((a, b) => Number(b.batch_no) - Number(a.batch_no));
+        if (rows.length) return rows[0].provider;
+      } catch { /* no local results: fall through */ }
+    }
+    return prev.provider || null;
+  }
+
+  /**
+   * B-KF-20: coverage when a run stops on an error. Lets an in-flight sync of the previous batch finish (bounded), then
+   * reads the backend ledger; when the backend cannot be reached it keeps the newest coverage already in the checkpoint
+   * (written by the sync worker), never the copy taken when the failed batch started.
+   */
+  async reconcileCoverage(siteId, runRef, syncArgs, fallback = null, waitMs = 30000) {
+    const worker = syncArgs ? this.syncWorkers.get(this.syncWorkerKey(siteId, runRef)) : null;
+    if (worker) {
+      let timer;
+      await Promise.race([worker.catch(() => {}), new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })]);
+      clearTimeout(timer);
+    }
+    try {
+      const st = await this.status(siteId, { fresh: true });
+      if (st && st.coverage && (!st.run_ref || st.run_ref === runRef)) return { coverage: st.coverage, source: 'backend_ledger' };
+    } catch { /* offline: keep the newest local copy below */ }
+    const cur = this.checkpoint(siteId) || {};
+    return { coverage: cur.coverage || fallback || null, source: 'checkpoint' };
   }
 
   localProgress(runRef, inventoryTotal = null) {
@@ -1535,6 +1684,7 @@ class Foundation {
       // Site Context Excerpt of this website. Byte sizes are measured and recorded, never estimated.
       const files = mappingV5.buildV5ContextFiles({
         catalog: ctx.skillCatalog, tags: ctx.tagIndex || [], strategy: ctx.strategy, directions: ctx.directions, siteContext: this.siteContextForClassify(ctx.siteContext),
+        topics: ctx.topics || [], version: promptVersion,
       });
       fs.mkdirSync(cwd, { recursive: true });
       const pack = writeSurveyContextPack({
@@ -1631,7 +1781,7 @@ class Foundation {
     for (let i = 0; i <= MAX_TASK_RETRIES; i++) {
       try { return await fn(); } catch (err) {
         lastErr = err;
-        if (['cancelled', 'unavailable', 'provider_stopped'].includes(err.kind) || !shouldRetry(err)) break;
+        if (['cancelled', 'unavailable', 'provider_stopped', 'provider_quota_exhausted'].includes(err.kind) || !shouldRetry(err)) break;
       }
     }
     throw lastErr;
@@ -1869,6 +2019,8 @@ class Foundation {
     const v5 = SURVEY_PROMPT_V5_FAMILY.includes(promptVersion);
     // v5: tag_ids are checked against the exact Canonical Tag index written into this run's context pack.
     const v5TagIds = v5 ? new Set((tagIds || (this.checkpoint(siteId) || {}).v5TagIds || []).map(Number)) : null;
+    // v5.1+: exact Website Topic refs of the pinned Survey Context (same check as backend propose() validTopics).
+    const websiteTopicRefs = new Set((Array.isArray(topics) ? topics : []).map((t) => String((t && t.ref) || '')).filter((r) => /^topic:[1-9]\d*$/.test(r)));
     const outputTemplate = 'NDJSON: one compact JSON object per line, no array wrapper. Example: {"ref":"keyword:1","decision":"keep|quarantine","relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","classification":"matched|other|outside|unclassified","industry_zone":"core|discovery|breakout|other|outside|unclassified","skill_node_id":null,"evidence_status":"sufficient|insufficient|unavailable","topic_ref":null,"confidence":0.0}';
     const ids = expectedIds || items.map((k) => k.ref);
     const mappedByRef = new Map(items.map((k) => [String(k.ref), this.mapKeywordForClassify(k)]));
@@ -1935,7 +2087,9 @@ class Foundation {
     const requests = [];
     let duplicateRecords = 0;
     let zoneOverrides = 0;
-    const k19Sanitized = { dropped: {}, outside_folded: 0 };
+    const k19Sanitized = { dropped: {}, outside_folded: 0, normalized: {} };
+    // Latest rejection reason per ref over ALL requests of this batch (correction feedback, final error, deferral).
+    const invalidByRef = new Map();
     let currentPrompt = promptVersion;
     // Prompt that produced the output being accepted (a replayed answer may name it in its saved request).
     let outputPrompt = promptVersion;
@@ -1965,25 +2119,32 @@ class Foundation {
       for (const [ref, variants] of byRef) {
         if (variants.length > 1) duplicateRecords += variants.length - 1;
         // A repeated identical record counts once; conflicting duplicates are never arbitrated.
-        if (new Set(variants.map((v) => JSON.stringify(v))).size !== 1) { invalid.push({ ref, reason: 'conflicting_duplicate' }); continue; }
+        if (new Set(variants.map((v) => JSON.stringify(v))).size !== 1) { invalid.push({ ref, reason: 'conflicting_duplicate' }); invalidByRef.set(ref, 'conflicting_duplicate'); continue; }
         let rawRecord = variants[0];
-        if (outputPrompt === SURVEY_PROMPT_V51) {
-          // K19: New Topic / expansion / Outside are not part of the v5.1 contract — dropped and counted.
+        if (SURVEY_PROMPT_K19_FAMILY.includes(outputPrompt)) {
+          // K19: New Topic / expansion / Outside are not part of the v5.1+ contract — dropped and counted.
           const s = mappingV5.sanitizeK19Output(rawRecord);
           rawRecord = s.raw;
           for (const f of s.dropped) k19Sanitized.dropped[f] = (k19Sanitized.dropped[f] || 0) + 1;
           if (s.outsideFolded) k19Sanitized.outside_folded += 1;
+          // Optional fields the system can decide (Topic ref form/existence, quarantine classification, quality
+          // codes) are normalized like the backend does; the record's business decision is kept. Counted.
+          const n = mappingV5.normalizeAgentRecord(rawRecord, { siteId, websiteTopicRefs });
+          rawRecord = n.raw;
+          for (const f of n.fixes) k19Sanitized.normalized[f] = (k19Sanitized.normalized[f] || 0) + 1;
         }
         const normalized = normalizeSurveyItem(rawRecord, mappedByRef.get(ref), { otherImpliesExpansion: !SURVEY_PROMPT_EXPLICIT_EXPANSION.includes(outputPrompt) });
         if (SURVEY_PROMPT_V5_FAMILY.includes(outputPrompt)) Object.assign(normalized, mappingV5.normalizeV5Fields(rawRecord));
         const src = mappedByRef.get(ref);
         const reason = validateSurveyItem(normalized, { catalogNodeIds })
           || (SURVEY_PROMPT_V5_FAMILY.includes(outputPrompt) ? mappingV5.validateV5Fields({ ...normalized, user_protected_input: !!(src && src.user_protected) }, { tagIds: v5TagIds }) : null);
-        if (reason) { invalid.push({ ref, reason }); continue; }
+        if (reason) { invalid.push({ ref, reason }); invalidByRef.set(ref, reason); continue; }
         if (surveyZoneOverride(rawRecord)) zoneOverrides += 1;
         accepted.set(ref, normalized);
+        invalidByRef.delete(ref);
         promptByRef[ref] = currentPrompt;
       }
+      for (const ref of pending) if (!byRef.has(ref) && !accepted.has(ref) && !invalidByRef.has(ref)) invalidByRef.set(ref, 'missing');
       return { parseError: byRef.size ? null : parseError, invalid };
     };
     const persistAccepted = () => {
@@ -2087,7 +2248,11 @@ class Foundation {
         // Fixed context is already materialized once by ensureContextPack. Re-attaching it to every
         // ACP request repeats tens of KB and defeats provider-side cache reuse.
         if (v5) {
-          prompt = mappingV5.surveyPromptV5({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, files: CTX_FILES, version: promptVersion });
+          // Correction / sub-batch requests (K19 family) state the exact problem of each rejected record.
+          const corrections = phase !== 'initial' && SURVEY_PROMPT_K19_FAMILY.includes(promptVersion)
+            ? pendingIds.filter((ref) => invalidByRef.has(String(ref))).map((ref) => ({ ref: String(ref), reason: invalidByRef.get(String(ref)) }))
+            : null;
+          prompt = mappingV5.surveyPromptV5({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, files: CTX_FILES, version: promptVersion, corrections });
         } else if (v4) {
           prompt = surveyPromptV4({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, version: promptVersion });
         } else {
@@ -2160,6 +2325,7 @@ class Foundation {
       const actual = out && out.model;
       const nextPin = actual && (actual.model || actual.thoughtLevel)
         ? {
+          provider: (cp.modelPin && cp.modelPin.provider) || provider,
           model: actual.model || (sessionConfig && sessionConfig.model) || null,
           thoughtLevel: actual.thoughtLevel || (sessionConfig && sessionConfig.thoughtLevel) || null,
           modelName: actual.modelName || null,
@@ -2167,6 +2333,18 @@ class Foundation {
           source: (cp.modelPin && cp.modelPin.source) || 'provider_reported',
         }
         : cp.modelPin;
+      // B-KF-20: a quota notice stops the batch at once — no correction, no sub-batches, model pin unchanged.
+      const quota = providerQuotaNotice(out.text, new Date(startedAt + (requests[requests.length - 1].total_ms || 0)));
+      if (quota) {
+        if (persist) this.saveCheckpoint(siteId, { lastConversationId: out.conversationId });
+        const when = quota.reset_at ? ` Provider báo reset sau ${quota.reset_in} (≈ ${quota.reset_at}).` : ' Provider không báo thời gian reset.';
+        throw tagged('provider_quota_exhausted', `Provider ${provider} hết quota tại lô #${batchNo}: "${quota.notice}".${when} Run, ledger, checkpoint và Model giữ nguyên; bấm Retry sau khi quota khôi phục.`, {
+          conversationId: out.conversationId || lastConversationId, retryableValidation: false,
+          providerQuota: { provider, ...quota },
+          missingIds: ids.filter((ref) => !accepted.has(String(ref))),
+          invalidCounts: {}, requests, duplicateRecords, zoneOverrides, partialItems: [...accepted.values()],
+        });
+      }
       if (persist) this.saveCheckpoint(siteId, { lastConversationId: out.conversationId, ...(nextPin ? { modelPin: nextPin } : {}) });
       const validation = acceptOutput(out.text, pendingIds);
       persistAccepted();
@@ -2180,8 +2358,11 @@ class Foundation {
       else if (phase === 'correction') phase = 'subbatch';
       if (phase === 'subbatch' && !subbatches.length && requestNo > 1) break;
     }
+    // S-1: reasons of every still-missing ref across all requests of the batch, not only of the last request.
+    const missingNow = ids.filter((ref) => !accepted.has(String(ref))).map(String);
+    const invalidAll = missingNow.map((ref) => ({ ref, reason: invalidByRef.get(ref) || 'missing' }));
     const invalidCounts = {};
-    for (const x of (lastValidation && lastValidation.invalid) || []) invalidCounts[x.reason] = (invalidCounts[x.reason] || 0) + 1;
+    for (const x of invalidAll) invalidCounts[x.reason] = (invalidCounts[x.reason] || 0) + 1;
     const invalidDetail = Object.keys(invalidCounts).length
       ? ` Record bị loại: ${Object.entries(invalidCounts).map(([r, n]) => `${r}×${n}`).join(', ')}.`
       : '';
@@ -2191,7 +2372,10 @@ class Foundation {
     throw tagged('unsupported', `Lô #${batchNo}: giữ an toàn ${lastValidation ? lastValidation.recovered : 0}/${ids.length}; còn ${lastValidation ? lastValidation.missing.length : ids.length} Keyword thiếu/không hợp lệ.${invalidDetail}${parseDetail}`, {
       conversationId: lastConversationId, retryableValidation: false,
       missingIds: lastValidation ? lastValidation.missing : ids,
-      invalidCounts, requests, duplicateRecords, zoneOverrides, partialItems: [...accepted.values()],
+      invalid: invalidAll,
+      parseError: !!(lastValidation && lastValidation.parseError),
+      invalidCounts, requests, duplicateRecords, zoneOverrides, k19Sanitized, partialItems: [...accepted.values()],
+      promptByRef: { ...promptByRef },
     });
   }
 
@@ -2352,7 +2536,7 @@ class Foundation {
       }),
       // Other/Outside records whose explicit industry_zone was replaced by the classification (V3 rule).
       zone_overrides: result.zoneOverrides || 0,
-      ...(version === SURVEY_PROMPT_V51 ? { k19_sanitized: result.k19Sanitized || { dropped: {}, outside_folded: 0 } } : {}),
+      ...(SURVEY_PROMPT_K19_FAMILY.includes(version) ? { k19_sanitized: result.k19Sanitized || { dropped: {}, outside_folded: 0, normalized: {} } } : {}),
       // Compact candidate records (no prose) so Owner/Architect acceptance cases can be checked offline.
       candidate_records: (result.items || []).filter(Boolean).map((it) => ({
         ref: it.ref, decision: it.decision, relevance: it.relevance || null,
@@ -2860,6 +3044,7 @@ class Foundation {
 
 module.exports = {
   Foundation,
+  providerQuotaNotice,
   parseTaskResult,
   parseOrientationResult,
   recoverSurveyItems,

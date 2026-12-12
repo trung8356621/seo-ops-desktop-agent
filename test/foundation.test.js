@@ -1167,3 +1167,332 @@ test('KF Skill Map UI: run status and zero-count classification buckets render b
   assert.match(source, /skillMetrics && skillMetrics\.run_ref && skillMetrics\.node_coverage/);
   assert.ok(source.lastIndexOf('<ClassificationBuckets metrics={skillMetrics}') > source.indexOf('data-fnd="overview-radar"'));
 });
+
+// ---- B-KF-20: Provider quota notice (live run fnd_01m9n1dsgkcqrfd8601q3af4ys, batch #43, Antigravity) ----------
+const { providerQuotaNotice } = require('../src/main/adapters/seo-ops/foundation');
+// Exact assistant text saved for batch #43 (all 6 requests carried the same notice).
+const B43_QUOTA_RAW = '\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 13h8m34s.\n';
+
+test('B-KF-20: batch #43 raw output is a Provider quota notice with a reset time', () => {
+  const q = providerQuotaNotice(B43_QUOTA_RAW, new Date('2026-12-12T12:02:56.529Z'));
+  assert.ok(q);
+  assert.equal(q.reset_in, '13h8m34s');
+  assert.equal(q.reset_at, '2026-12-13T01:11:30.529Z');
+  assert.match(q.notice, /^Individual quota reached/);
+  const noReset = providerQuotaNotice('Rate limit exceeded. Try again later.');
+  assert.ok(noReset);
+  assert.equal(noReset.reset_at, null);
+});
+
+test('B-KF-20: business survey outputs are never taken for a quota notice', () => {
+  const fx = path.join(__dirname, 'fixtures');
+  const real = [
+    fs.readFileSync(path.join(fx, 'keyword-foundation-b22', 'v4-output.txt'), 'utf8'),
+    ...['initial-50', 'correction-34', 'recovery-15a', 'recovery-15b', 'recovery-4'].map((n) => fs.readFileSync(path.join(fx, 'keyword-foundation-b23', `${n}.txt`), 'utf8')),
+  ];
+  for (const text of real) assert.equal(providerQuotaNotice(text), null);
+  // A fenced answer that mentions quota inside data, bare JSON, empty text and ordinary prose stay business output.
+  assert.equal(providerQuotaNotice('```manager-task\n{"ref":"keyword:1","note":"quota reached"}\n```'), null);
+  assert.equal(providerQuotaNotice('{"ref":"keyword:1","phrase":"rate limit exceeded"}'), null);
+  assert.equal(providerQuotaNotice(''), null);
+  assert.equal(providerQuotaNotice('Tôi không đọc được file survey-batch-keywords.json.'), null);
+  assert.equal(providerQuotaNotice('Balo du lịch hạn mức quota cao — gợi ý nội dung.'), null);
+});
+
+test('B-KF-20: classify replay of batch #43 stops after 1 request with provider_quota_exhausted', async () => {
+  const ids = Array.from({ length: 50 }, (_, i) => `keyword:${9799 + i}`);
+  const store = memStore();
+  const calls = [];
+  const partial = [];
+  const f = new Foundation({
+    call: async () => ({}), store: () => store, workspaceDir: () => fs.mkdtempSync(path.join(os.tmpdir(), 'kf-b20-')),
+    runTask: async (r) => { calls.push(r); return { conversationId: `c${calls.length}`, text: B43_QUOTA_RAW, metrics: { totalMs: 8235 } }; },
+  });
+  await assert.rejects(
+    f.classify({
+      siteId: 2, dataLanguage: 'vi', provider: 'google-antigravity', providerKind: 'acp', batchNo: 43, expectedIds: ids,
+      directions: [], topics: [], strategy: { version: 1, body: {} }, siteContext: {}, skillCatalog: TEST_CATALOG,
+      items: ids.map((ref) => ({ ref, phrase: ref, type: 'normal' })),
+      onPartial: ({ items }) => partial.push(...items),
+    }),
+    (err) => {
+      assert.equal(err.kind, 'provider_quota_exhausted');
+      assert.doesNotMatch(err.message, /manager-task/);
+      assert.match(err.message, /hết quota tại lô #43/);
+      assert.equal(err.providerQuota.provider, 'google-antigravity');
+      assert.equal(err.providerQuota.reset_in, '13h8m34s');
+      assert.ok(err.providerQuota.reset_at);
+      assert.equal(err.missingIds.length, 50);
+      return true;
+    },
+  );
+  assert.equal(calls.length, 1, '1 request instead of 6: no correction, no recovery sub-batch');
+  assert.equal(partial.length, 0);
+});
+
+test('B-KF-20: run stops on quota, keeps run/ledger/model pin, counters reconcile with the ledger; Retry surveys only the rest', async () => {
+  const be = fakeBackend({ keywords: 120 });
+  const ok = fakeTasks();
+  let surveyCalls = 0;
+  let quotaOn = true;
+  const runTask = async (req) => {
+    if (req.kind === 'foundation.survey') {
+      surveyCalls += 1;
+      // Batches 1-2 answer; batch 3 hits the quota (exactly like live batch #43).
+      if (quotaOn && surveyCalls >= 3) return { conversationId: `q-${surveyCalls}`, text: B43_QUOTA_RAW, model: { model: 'other-model', thoughtLevel: 'high' } };
+    }
+    return ok.runTask(req);
+  };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-data-'));
+  const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
+  const f = new Foundation({ call: be.call, runTask, store: () => store, dataDir: () => dataDir });
+  await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => !f.runnerState(5).live);
+  const cp = f.runnerState(5);
+  assert.equal(cp.status, 'error');
+  assert.equal(cp.errorKind, 'provider_quota_exhausted');
+  assert.equal(cp.providerQuota.reset_in, '13h8m34s');
+  assert.doesNotMatch(cp.error, /manager-task/);
+  assert.equal(surveyCalls, 3, 'quota batch used a single request');
+  const evaluated = [...be.state.ledger.values()].filter((v) => v !== 'retrieved').length;
+  assert.equal(be.state.proposals.length, 100, 'batches before the quota are synced');
+  assert.equal(cp.coverageSource, 'backend_ledger');
+  assert.equal(cp.coverage.evaluated, (await be.call('foundation', 'status', 'GET', { site_id: 5 })).coverage.evaluated, 'checkpoint coverage = backend ledger at the stop');
+  assert.ok(evaluated >= 100);
+  const runRef = cp.runRef;
+  const pinBefore = JSON.stringify(cp.modelPin || null);
+  assert.ok(!JSON.stringify(cp.modelPin || {}).includes('other-model'), 'a quota reply never changes the model pin');
+
+  // Retry after the quota resets: same run, only the remaining 20 Keywords go to the Provider.
+  quotaOn = false;
+  const before = surveyCalls;
+  await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => f.runnerState(5).status === 'done');
+  const after = f.runnerState(5);
+  assert.equal(after.runRef, runRef);
+  assert.equal(after.errorKind, null);
+  assert.equal(after.providerQuota, null);
+  assert.equal(JSON.stringify(after.modelPin || null), pinBefore);
+  assert.equal(surveyCalls - before, 1, 'one batch for the 20 remaining Keywords');
+  assert.equal(be.state.proposals.length, 120, 'no Keyword evaluated twice, none skipped');
+  assert.equal(be.state.started, 2, 'Retry reuses the same server run');
+});
+
+// ---- Resume with another Provider (Owner switch after quota) ---------------------------------------------------
+function switchHarness({ validate = async () => ({ ok: true, effective: { modelName: 'DeepSeek V4.1 Flash Free', thoughtLevelName: 'Default' } }), quotaBlock = null } = {}) {
+  const be = fakeBackend({ keywords: 120 });
+  const ok = fakeTasks();
+  const prefs = { agy: { model: 'gemini-4-hydrogen', thoughtLevel: 'low' }, opencode: { model: 'opencode/deepseek-v4.1-flash-free', thoughtLevel: null } };
+  const h = { be, prefs, quota: true, survey: [], validated: [] };
+  const runTask = async (req) => {
+    if (req.kind === 'foundation.survey') {
+      h.survey.push({ provider: req.provider, sessionConfig: req.sessionConfig });
+      if (h.quota && req.provider === 'agy' && h.survey.length >= 3) return { conversationId: `q-${h.survey.length}`, text: B43_QUOTA_RAW };
+    }
+    return ok.runTask(req);
+  };
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-data-'));
+  h.store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
+  h.f = new Foundation({
+    call: be.call, runTask, store: () => h.store, dataDir: () => dataDir,
+    providerPrefs: (id) => prefs[id] || {},
+    validateProviderSelection: async (id) => { h.validated.push(id); return validate(id); },
+    ...(quotaBlock ? { providerQuotaBlock: (id, model) => quotaBlock(id, model) } : {}),
+  });
+  return h;
+}
+async function stopOnQuota(h) {
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'agy' });
+  await wait(() => !h.f.runnerState(5).live);
+  assert.equal(h.f.runnerState(5).errorKind, 'provider_quota_exhausted');
+  return h.f.runnerState(5);
+}
+
+test('Provider switch on Resume: OpenCode uses its saved Model/Thinking, same run, only the remaining Keywords, history kept', async () => {
+  const h = switchHarness();
+  const stopped = await stopOnQuota(h);
+  assert.equal(stopped.modelPin.provider, 'agy');
+  assert.equal(stopped.modelPin.model, 'gemini-4-hydrogen');
+  const asked = h.survey.length;
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'opencode' });
+  await wait(() => h.f.runnerState(5).status === 'done');
+  const cp = h.f.runnerState(5);
+  assert.deepEqual(h.validated, ['opencode'], 'new Provider validated once before the pin changed');
+  assert.equal(cp.runRef, stopped.runRef);
+  assert.equal(cp.promptPin, stopped.promptPin);
+  assert.equal(cp.modelPin.provider, 'opencode');
+  assert.equal(cp.modelPin.model, 'opencode/deepseek-v4.1-flash-free');
+  assert.equal(cp.modelPin.source, 'prefs_at_provider_switch');
+  assert.equal(cp.pinHistory.length, 1);
+  assert.equal(cp.pinHistory[0].from.model, 'gemini-4-hydrogen');
+  const after = h.survey.slice(asked);
+  assert.equal(after.length, 1, 'only the 20 remaining Keywords (one batch)');
+  assert.ok(after.every((r) => r.provider === 'opencode' && r.sessionConfig && r.sessionConfig.model === 'opencode/deepseek-v4.1-flash-free'));
+  assert.equal(h.be.state.proposals.length, 120, 'no Keyword lost or evaluated twice');
+  assert.equal(h.be.state.started, 2, 'same server run');
+  const { FoundationResultStore } = require('../src/main/adapters/seo-ops/foundation-result-store');
+  const rs = new FoundationResultStore(h.store);
+  const rows = rs.listSynced(cp.runRef).sort((a, b) => a - b).map((n) => rs.getBatch(cp.runRef, n));
+  assert.deepEqual(rows.map((r) => [r.provider, r.model]), [['agy', 'gemini-4-hydrogen'], ['agy', 'gemini-4-hydrogen'], ['opencode', 'opencode/deepseek-v4.1-flash-free']], 'each batch keeps its own Provider/Model');
+});
+
+test('Provider switch: failed validation changes nothing (pin, checkpoint, backend run)', async () => {
+  const h = switchHarness({ validate: async () => ({ ok: false, error: 'Model đã chọn không có trong catalog hiện tại: x' }) });
+  const stopped = await stopOnQuota(h);
+  const startedBefore = h.be.state.started;
+  const asked = h.survey.length;
+  await assert.rejects(h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'opencode' }), (e) => e.kind === 'rejected' && /Execution pin giữ nguyên \(agy/.test(e.message));
+  const cp = h.f.runnerState(5);
+  assert.deepEqual(cp.modelPin, stopped.modelPin);
+  assert.equal(cp.provider, 'agy');
+  assert.equal(cp.errorKind, 'provider_quota_exhausted', 'the stopped state is kept');
+  assert.equal(h.be.state.started, startedBefore, 'backend run not touched');
+  assert.equal(h.survey.length, asked, 'no Provider call');
+});
+
+test('Provider switch: Retry with the same Provider keeps the pin and never validates; quota stop is unchanged (B-KF-20)', async () => {
+  const h = switchHarness();
+  const stopped = await stopOnQuota(h);
+  const asked = h.survey.length;
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'agy' });
+  await wait(() => !h.f.runnerState(5).live);
+  const cp = h.f.runnerState(5);
+  assert.equal(cp.errorKind, 'provider_quota_exhausted');
+  assert.equal(h.survey.length - asked, 1, 'quota still stops after one request');
+  assert.deepEqual(h.validated, []);
+  assert.equal(cp.modelPin.model, stopped.modelPin.model);
+  assert.equal(cp.modelPin.provider, 'agy');
+  h.quota = false;
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'agy' });
+  await wait(() => h.f.runnerState(5).status === 'done');
+  assert.equal(h.f.runnerState(5).modelPin.model, 'gemini-4-hydrogen');
+  assert.equal(h.be.state.proposals.length, 120);
+});
+
+test('Provider switch: a legacy pin without provider (checkpoint provider already overwritten) is recognised from batch history', async () => {
+  const h = switchHarness();
+  await stopOnQuota(h);
+  // Live state after the failed OpenCode Retry: provider=opencode in the checkpoint, pin still Antigravity's, no provider field.
+  const cur = h.store.load('site-5');
+  const { provider: _p, ...legacyPin } = cur.modelPin;
+  h.store.save('site-5', { ...cur, provider: 'opencode', modelPin: legacyPin });
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'opencode' });
+  await wait(() => h.f.runnerState(5).status === 'done');
+  const cp = h.f.runnerState(5);
+  assert.deepEqual(h.validated, ['opencode']);
+  assert.equal(cp.modelPin.model, 'opencode/deepseek-v4.1-flash-free');
+  assert.equal(cp.pinHistory[0].from.provider, 'agy');
+  assert.equal(h.be.state.proposals.length, 120);
+});
+
+test('Shared quota hold: Foundation.run refuses a held Provider/Model before the backend; another Provider continues the same run', async () => {
+  let held = false;
+  const hold = { scope: 'model', model: 'gemini-4-hydrogen', modelName: 'Gemini 4 Hydrogen', reset_at: '2026-12-13T01:11:30.529Z', reset_estimated: false };
+  const h = switchHarness({ quotaBlock: (id, model) => (held && id === 'agy' && model === 'gemini-4-hydrogen' ? hold : null) });
+  const stopped = await stopOnQuota(h);
+  held = true;
+  const started = h.be.state.started;
+  const asked = h.survey.length;
+  const snapshot = JSON.stringify(h.store.load('site-5'));
+  await assert.rejects(h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'agy' }), (e) => e.kind === 'provider_quota_exhausted' && /Gemini 4 Hydrogen/.test(e.message) && e.providerQuota.reset_at === hold.reset_at);
+  assert.equal(h.be.state.started, started, 'backend run untouched');
+  assert.equal(h.survey.length, asked, 'no Provider call');
+  assert.equal(JSON.stringify(h.store.load('site-5')), snapshot, 'checkpoint unchanged');
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'opencode' });
+  await wait(() => h.f.runnerState(5).status === 'done');
+  assert.equal(h.f.runnerState(5).runRef, stopped.runRef);
+  assert.equal(h.be.state.proposals.length, 120);
+});
+
+// ---- Per-record validation failure is deferred, not blocking (live batch #44, keyword:9861) --------------------
+function deferHarness({ badRefs = ['keyword:7'], badUntil = Infinity } = {}) {
+  const be = fakeBackend({ keywords: 120 });
+  const ok = fakeTasks();
+  const h = { be, asks: [], badAnswers: 0 };
+  const runTask = async (req) => {
+    const out = await ok.runTask(req);
+    if (req.kind !== 'foundation.survey') return out;
+    const body = JSON.parse(out.text.replace(/^```manager-task\n/, '').replace(/\n```$/, ''));
+    h.asks.push(body.items.filter((it) => it.ref !== 'keyword:99999').map((it) => it.ref));
+    for (const it of body.items) {
+      if (badRefs.includes(it.ref) && h.badAnswers < badUntil) {
+        h.badAnswers += 1;
+        // Live shape: decision quarantine but `classification: "quarantine"` and no industry_zone.
+        Object.assign(it, { relevance: 'junk', classification: 'quarantine', decision: 'quarantine', reason: 'truncated anchor' });
+        delete it.industry_zone; delete it.skill_node_id;
+      }
+    }
+    return { ...out, text: `\`\`\`manager-task\n${JSON.stringify(body)}\n\`\`\`` };
+  };
+  h.store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
+  h.f = new Foundation({ call: be.call, runTask, store: () => h.store, dataDir: () => fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-data-')) });
+  h.evaluated = () => [...be.state.ledger.entries()].filter(([, v]) => v !== 'retrieved' && v !== 'queued').map(([k]) => k);
+  return h;
+}
+
+test('Deferred Keyword: valid records of the batch are synced, the survey continues, one bounded end pass, then a clear stop without fake coverage', async () => {
+  const h = deferHarness();
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => !h.f.runnerState(5).live, 10000);
+  const cp = h.f.runnerState(5);
+  assert.equal(cp.status, 'error');
+  assert.equal(cp.errorKind, 'deferred_unresolved');
+  assert.match(cp.error, /keyword:7 \(invalid_classification\)/);
+  assert.deepEqual(Object.keys(cp.deferredRefs), ['keyword:7']);
+  assert.equal(h.be.state.proposals.length, 119, 'all other Keywords synced; the invalid one is never auto-classified');
+  assert.ok(!h.be.state.proposals.some((p) => p.ref === 'keyword:7'));
+  const asked7 = h.asks.filter((a) => a.includes('keyword:7')).length;
+  assert.ok(asked7 >= 2 && asked7 <= 8, `bounded retries for the bad Keyword (${asked7})`);
+  assert.ok(h.asks.some((a) => a.length === 1 && a[0] === 'keyword:7'), 'end pass asks only the deferred Keyword');
+  assert.notEqual(cp.phase, 'review', 'Manager Review not opened');
+});
+
+test('Deferred Keyword: a valid answer in the end pass completes the survey', async () => {
+  const h = deferHarness({ badUntil: 3 });
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => h.f.runnerState(5).status === 'done', 10000);
+  const cp = h.f.runnerState(5);
+  assert.equal(h.be.state.proposals.length, 120);
+  assert.equal(cp.deferredCount, 0);
+});
+
+test('Deferred Keyword: Retry after the stop asks only the deferred Keyword; many invalid records still stop the batch (no mass deferral)', async () => {
+  const h = deferHarness();
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => !h.f.runnerState(5).live, 10000);
+  const before = h.asks.length;
+  // Agent fixed (e.g. Owner changed Model): Retry.
+  h.badAnswers = Infinity;
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => h.f.runnerState(5).status === 'done', 10000);
+  assert.deepEqual(h.asks.slice(before), [['keyword:7']]);
+  assert.equal(h.be.state.proposals.length, 120);
+
+  const many = deferHarness({ badRefs: Array.from({ length: 20 }, (_, i) => `keyword:${i + 1}`) });
+  await many.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => !many.f.runnerState(5).live, 10000);
+  const m = many.f.runnerState(5);
+  assert.equal(m.status, 'error');
+  assert.equal(m.errorKind, 'unsupported', '20/50 invalid is not a per-record problem: stop as before');
+  assert.equal(many.be.state.proposals.length, 0);
+});
+
+test('Deferred Keyword: Retry on a partial batch left by the old behaviour (live #44: 49/50) saves the 49, defers the 1 and continues', async () => {
+  const bad = Array.from({ length: 20 }, (_, i) => `keyword:${i + 1}`);
+  const h = deferHarness({ badRefs: bad });
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => !h.f.runnerState(5).live, 10000);
+  const runRef = h.f.runnerState(5).runRef;
+  const { FoundationResultStore } = require('../src/main/adapters/seo-ops/foundation-result-store');
+  const rs = new FoundationResultStore(h.store);
+  assert.ok(rs.incompleteBatch(runRef), 'a partial batch exists (stopped, not synced)');
+  // Owner Retry: only keyword:1 stays invalid now.
+  bad.splice(1);
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
+  await wait(() => !h.f.runnerState(5).live, 10000);
+  const cp = h.f.runnerState(5);
+  assert.equal(cp.errorKind, 'deferred_unresolved');
+  assert.deepEqual(Object.keys(cp.deferredRefs), ['keyword:1']);
+  assert.equal(h.be.state.proposals.length, 119, 'the partial batch valid records were synced and the rest of the inventory surveyed');
+  assert.equal(rs.incompleteBatch(runRef), null);
+});

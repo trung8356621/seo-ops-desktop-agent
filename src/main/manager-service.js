@@ -44,6 +44,8 @@ class ManagerService {
         getConversation: (req) => (typeof this.conversationReader === 'function' ? this.conversationReader(req) : null),
         listConversations: (req) => (typeof this.conversationLister === 'function' ? this.conversationLister(req) : []),
         providerPrefs: (providerId) => (typeof this.providerPrefs === 'function' ? this.providerPrefs(providerId) : null),
+        validateProviderSelection: (providerId) => (typeof this.providerValidator === 'function' ? this.providerValidator(providerId) : null),
+        providerQuotaBlock: (providerId, model) => (typeof this.providerQuotaCheck === 'function' ? this.providerQuotaCheck(providerId, model) : null),
         dataDir: () => {
           const profile = this.profileId();
           return profile ? path.join(this.rootDir, this.adapter.id, profile, 'foundation-data') : null;
@@ -128,6 +130,9 @@ class ManagerService {
       this.foundation.setProviderPrefs((providerId) => (this.providerPrefs ? this.providerPrefs(providerId) : null));
     }
   }
+
+  setProviderValidator(fn) { this.providerValidator = typeof fn === 'function' ? fn : null; }
+  setProviderQuotaCheck(fn) { this.providerQuotaCheck = typeof fn === 'function' ? fn : null; }
 
   setConversationReader(fn) { this.conversationReader = typeof fn === 'function' ? fn : null; }
 

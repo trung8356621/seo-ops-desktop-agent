@@ -353,8 +353,14 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
     : (LIFE[status.lifecycle] || status.lifecycle || stLabel);
   const activeVer = status.strategy && status.strategy.active_version;
   const pendingEval = Math.max(0, (cov.retrieved || 0) - (cov.evaluated || 0));
+  const quota = runner && runner.status === 'error' && runner.errorKind === 'provider_quota_exhausted' ? (runner.providerQuota || {}) : null;
+  const quotaResetAt = quota && quota.reset_at ? new Date(quota.reset_at) : null;
   const runBtnLabel = runner && (runner.status === 'error' || runner.status === 'interrupted')
-    ? (pendingEval > 0
+    ? quota
+      ? `Retry sau khi quota khôi phục${runner.lastBatch ? ` (lô #${runner.lastBatch})` : ''}`
+      : runner.errorKind === 'deferred_unresolved'
+        ? `Retry ${runner.deferredCount || ''} Keyword bị hoãn`
+      : (pendingEval > 0
       ? `Retry ${pendingEval} Keyword chưa evaluate`
       : (runner.lastBatch ? `Retry từ ledger (lô gần #${runner.lastBatch})` : 'Retry khảo sát'))
     : (runRef ? 'Tiếp tục khảo sát' : 'Bắt đầu Keyword Audit');
@@ -417,7 +423,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
             <div className="row small wrap">
               <span>Tổng: <b>{cov.inventory_total ?? '—'}</b></span>
               <span>Đã lấy: <b>{cov.retrieved ?? 0}</b></span>
-              <span>Đã đánh giá: <b>{cov.evaluated ?? 0}</b></span>
+              <span data-fnd="cov-done">Đã có kết quả: <b>{cov.evaluated ?? 0}</b>{cov.inventory_total ? `/${cov.inventory_total}` : ''}{cov.by_state ? ` (evaluated ${cov.by_state.evaluated || 0} · proposed ${cov.by_state.proposed || 0})` : ''}</span>
               <span>Đề xuất: <b>{cov.proposed ?? 0}</b></span>
               <span>Đã duyệt: <b>{cov.approved ?? 0}</b></span>
               <span>Đã áp dụng: <b>{cov.applied ?? 0}</b></span>
@@ -448,6 +454,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
                 {runner.lastBatch ? ` · lô #${runner.lastBatch}` : ''}
                 {cov.retrieved != null ? ` · retrieved ${cov.retrieved}` : ''}
                 {cov.evaluated != null ? ` · evaluated ${cov.evaluated}` : ''}
+                {runner.deferredCount ? ` · hoãn ${runner.deferredCount} Keyword lỗi đến cuối Survey` : ''}
                 {runner.updatedAt ? ` · ${String(runner.updatedAt).slice(11, 19)}` : ''}
               </div>
             ) : null}
@@ -459,7 +466,13 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
                 ))}</ul>
               </details>
             )}
-            {runner && runner.error && <div className="banner danger small" data-fnd="run-error">{runner.error}</div>}
+            {quota ? (
+              <div className="banner warn small stack" data-fnd="provider-quota">
+                <b>Provider {quota.provider || execProvider || ''} hết quota — đã dừng ở lô #{runner.lastBatch || '—'} sau 1 request.</b>
+                {quota.notice ? <div>Thông báo của Provider: {quota.notice}</div> : null}
+                <div>{quotaResetAt && !Number.isNaN(quotaResetAt.getTime()) ? `Reset dự kiến: ${quotaResetAt.toLocaleString()}.` : 'Provider không báo thời gian reset.'} Run, ledger, checkpoint và Model được giữ nguyên; không tự đổi Provider/Model.</div>
+              </div>
+            ) : runner && runner.error && <div className="banner danger small" data-fnd="run-error">{runner.error}</div>}
             {!surveyComplete && runRef && (cov.retrieved || 0) > (cov.evaluated || 0) && (
               <div className="banner warn small" data-fnd="retrieved-gap">
                 Có {((cov.retrieved || 0) - (cov.evaluated || 0))} Keyword đã lấy nhưng chưa đánh giá — chưa hoàn thành survey, chưa vào Manager Review.

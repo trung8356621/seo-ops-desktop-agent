@@ -44,6 +44,7 @@ class FoundationResultStore {
   savePartial({
     runRef, batchNo, siteId, expectedIds, items, provider, model, thinking,
     catalogRevision, strategyVersion, classificationPolicy, conversationId, startLine, endLine, surveyPromptByRef = null,
+    contractNormalization = null,
   }) {
     const expected = [...new Set((expectedIds || []).map(String))];
     const allowed = new Set(expected);
@@ -79,6 +80,7 @@ class FoundationResultStore {
   saveBatch({
     runRef, batchNo, siteId, expectedIds, items, provider, model, thinking,
     catalogRevision, strategyVersion, classificationPolicy, conversationId, startLine, endLine, surveyPromptByRef = null,
+    contractNormalization = null,
   }) {
     const expected = [...new Set((expectedIds || []).map(String))];
     const got = new Set((items || []).map((it) => String(it.ref)));
@@ -116,6 +118,8 @@ class FoundationResultStore {
       end_line: endLine ?? null,
       idempotency_key: idempotencyKey,
       ...promptProvenance(expected, (this.getBatch(runRef, batchNo) || {}).survey_prompt_by_ref, surveyPromptByRef),
+      // Local evidence only (never synced): K19 drops + deterministic contract normalizations of this batch.
+      ...(contractNormalization ? { contract_normalization: contractNormalization } : {}),
       sync_status: 'pending',
       sync_attempts: 0,
       sync_error: null,

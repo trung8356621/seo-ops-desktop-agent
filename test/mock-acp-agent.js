@@ -6,6 +6,7 @@
  * per-chunk delay of task replies; MOCK_PID_FILE=path → writes this process pid there; MOCK_DUMP_PROMPT=path → writes
  * the received session/prompt blocks there; with MOCK_ABORT_ON_REJECT the shell read is skipped when the prompt carries
  * embedded resources (Codex-like) unless MOCK_SHELL_ANYWAY=1; MOCK_NO_EMBEDDED=1 → no embeddedContext capability.
+ * MOCK_QUOTA_TEXT=text → every prompt is answered with that text only (Provider quota notice replay).
  * Env: MOCK_REQUIRE_AUTH=1 → session/new fails with -32000; MOCK_NO_HTTP=1 → mcpCapabilities.http=false; MOCK_SILENT=1 → never answers.
  */
 const readline = require('node:readline');
@@ -110,6 +111,11 @@ async function onRequest(msg) {
     case 'session/prompt': {
       if (process.env.MOCK_CRASH_ON_PROMPT === '1') process.exit(17);
       if (process.env.MOCK_HANG_PROMPT === '1') return new Promise(() => {});
+      if (process.env.MOCK_QUOTA_TEXT) {
+        // Provider quota notice delivered as plain assistant text with a normal end of turn (Antigravity, B-KF-20).
+        update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: process.env.MOCK_QUOTA_TEXT } });
+        return reply({ stopReason: 'end_turn' });
+      }
       const s = sessions.get(params.sessionId);
       if (!s) return fail(-32002, 'Resource not found');
       s.cancelled = false;

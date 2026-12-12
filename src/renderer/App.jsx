@@ -111,8 +111,15 @@ export default function App() {
   useEffect(() => {
     unwrap(api.getSettings()).then((s) => { setSettings(s); if (!s.keyConfigured) setView('settings'); });
     refreshProviders().catch(() => {});
-    return api.onEvent((ev) => { if (ev.type === 'provider.status') refreshProviders().catch(() => {}); });
+    return api.onEvent((ev) => { if (ev.type === 'provider.status' || ev.type === 'provider.quota') refreshProviders().catch(() => {}); });
   }, [refreshProviders]);
+  // Quota holds lift by themselves at reset_at (Main checks the clock); refresh the list then — no Provider call.
+  useEffect(() => {
+    const next = providers.flatMap((p) => (p.quota || []).map((q) => Date.parse(q.reset_at))).filter(Number.isFinite).sort((a, b) => a - b)[0];
+    if (!next) return undefined;
+    const t = setTimeout(() => refreshProviders().catch(() => {}), Math.min(Math.max(1000, next - Date.now() + 1000), 2147000000));
+    return () => clearTimeout(t);
+  }, [providers, refreshProviders]);
   useEffect(() => { if (settings && settings.keyConfigured && !session.connected) connect(0); }, [settings]); // eslint-disable-line
 
   // Persist the selection so a restart (npm start, update) reopens the same website / language / area.
@@ -268,7 +275,9 @@ export default function App() {
               >
                 {provider === '' && <option value="">— Chưa có provider khả dụng —</option>}
                 {providers.map((p) => (
-                  <option key={p.id} value={p.id} disabled={!p.usable}>{p.label} · {p.status}</option>
+                  <option key={p.id} value={p.id} disabled={!p.usable || (!!p.quotaBlocked && p.id !== provider)}>
+                    {p.label} · {p.status}{p.quotaBlocked ? ` · hết quota${p.quotaBlocked.scope === 'model' ? ` (${p.quotaBlocked.modelName || p.quotaBlocked.model})` : ''} đến ${new Date(p.quotaBlocked.reset_at).toLocaleString()}${p.quotaBlocked.reset_estimated ? ' (ước tính)' : ''}` : ''}
+                  </option>
                 ))}
               </select>
             </label>

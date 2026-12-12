@@ -68,12 +68,39 @@ function siteContextExcerpt(siteContext) {
   };
 }
 
-/** Context files of the v5 pack (same file names as v4; content differs). */
-function buildV5ContextFiles({ catalog, tags, strategy, directions, siteContext }) {
+/**
+ * v5.2 Canonical Tag index: the backend Topic keys (`catalog:<id>`, `site:<siteId>:topic:N`) are internal storage
+ * keys. The Agent sees them split by kind and in the exact form of the output contract: Website Topics as `topic:N`
+ * (the only valid topic_ref), Catalog Topics as their catalog id (never a topic_ref).
+ */
+function tagIndexForMappingV52(tags) {
+  return tagIndexForMapping(tags).map((t) => {
+    const website = [];
+    const catalog = [];
+    for (const key of t.topics) {
+      const w = /^site:\d+:(topic:[1-9]\d*)$/.exec(key);
+      if (w) website.push(w[1]);
+      else if (/^topic:[1-9]\d*$/.test(key)) website.push(key);
+      else catalog.push(key.replace(/^catalog:/, ''));
+    }
+    return { id: t.id, label: t.label, website_topics: [...new Set(website)], catalog_topics: [...new Set(catalog)] };
+  });
+}
+
+/** Website Topics of THIS website: the exact `topic:N` refs a topic_ref may use (v5.2). */
+function websiteTopicsForMapping(topics) {
+  return (Array.isArray(topics) ? topics : [])
+    .map((t) => ({ ref: String((t && (t.ref || (t.id != null ? `topic:${t.id}` : ''))) || ''), name: String((t && (t.name || t.title)) || '') }))
+    .filter((t) => /^topic:[1-9]\d*$/.test(t.ref) && t.name);
+}
+
+/** Context files of the v5 pack (same file names as v4; content differs). v5.2 adds Website Topics + split Tag keys. */
+function buildV5ContextFiles({ catalog, tags, strategy, directions, siteContext, topics = null, version = SURVEY_PROMPT_V5 }) {
+  const v52 = version === SURVEY_PROMPT_V52;
   return {
-    skillCatalog: { ...catalogForMapping(catalog), range_tags: tagIndexForMapping(tags) },
+    skillCatalog: { ...catalogForMapping(catalog), range_tags: v52 ? tagIndexForMappingV52(tags) : tagIndexForMapping(tags) },
     strategy: strategyForMapping(strategy, directions),
-    siteContext: siteContextExcerpt(siteContext),
+    siteContext: v52 ? { ...siteContextExcerpt(siteContext), website_topics: websiteTopicsForMapping(topics) } : siteContextExcerpt(siteContext),
   };
 }
 
@@ -93,7 +120,11 @@ function v5KeywordRow(k, group = null) {
  * - Skill Mapping: matched | other (no Skill Node fits) | unclassified. Outside is no longer a separate group.
  */
 const SURVEY_PROMPT_V51 = 'kf-survey.v5.1';
-const V5_FAMILY = [SURVEY_PROMPT_V5, SURVEY_PROMPT_V51];
+const SURVEY_PROMPT_V52 = 'kf-survey.v5.2';
+const V5_FAMILY = [SURVEY_PROMPT_V5, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52];
+/** Exact quality codes the backend accepts (KeywordQualityCode::all, case-sensitive). */
+const QUALITY_CODE_KEYS = ['CTA_ANCHOR', 'GENERIC_ANCHOR', 'MALFORMED_TEXT', 'ENCODING_ERROR', 'SENTENCE_LIKE', 'DUPLICATE_VARIANT', 'TRAILING_SEQUENCE_NUMBER', 'LANGUAGE_MISMATCH'];
+const SURVEY_CLASSIFICATIONS_K19 = ['matched', 'other', 'unclassified'];
 const K19_DROPPED_FIELDS = ['new_topic', 'opportunity', 'expansion_candidate', 'candidate_expansion'];
 
 const V5_SKILL_STEP = [
@@ -115,11 +146,28 @@ const V51_TOPIC_STEP = [
   '   only for a clear fit to an existing Topic (short reason); otherwise omit it. Never suggest or create Topics.',
 ];
 
-function surveyPromptV5({ batchNo, expectedIds, keywordCount, files, version = SURVEY_PROMPT_V5 }) {
-  const k19 = version === SURVEY_PROMPT_V51;
+const V52_QUALITY_STEP = [
+  '1. Quality — junk, malformed text, CTA/generic anchor, encoding error, or a copied sentence → decision',
+  `   "quarantine" + short reason + quality_tags (only these exact codes: ${QUALITY_CODE_KEYS.join(' | ')}).`,
+  '   A quarantine line still carries every required field: relevance junk (or off_strategy),',
+  '   classification "unclassified", evidence_status; no skill_node_id, no tag_ids, no topic_ref. "quarantine" is',
+  '   a decision, never a classification. Off-strategy alone is not junk. A Keyword with user_protected=true was',
+  '   restored by the user: NEVER propose quarantine for it.',
+];
+const V52_TOPIC_STEP = [
+  '5. Topic — independent. A Keyword with a current topic keeps it: omit topic_ref. A Keyword without a topic:',
+  `   topic_ref only when one Website Topic of ./${'survey-site-context.json'} website_topics clearly fits; copy its`,
+  '   ref exactly ("topic:N") + short reason. Catalog Topics and range_tags catalog_topics are NOT Website Topics.',
+  '   No clear fit → omit topic_ref (the system also derives Topic candidates from Canonical Tags). Never',
+  '   suggest or create Topics.',
+];
+
+function surveyPromptV5({ batchNo, expectedIds, keywordCount, files, version = SURVEY_PROMPT_V5, corrections = null }) {
+  const k19 = version === SURVEY_PROMPT_V51 || version === SURVEY_PROMPT_V52;
+  const v52 = version === SURVEY_PROMPT_V52;
   return [
     'Native Manager Agent task: foundation.survey.',
-    `survey_pipeline: kfopt3 · prompt_version: ${k19 ? SURVEY_PROMPT_V51 : SURVEY_PROMPT_V5}`,
+    `survey_pipeline: kfopt3 · prompt_version: ${v52 ? SURVEY_PROMPT_V52 : k19 ? SURVEY_PROMPT_V51 : SURVEY_PROMPT_V5}`,
     `batch_no: ${batchNo} · keyword_count: ${keywordCount}`,
     `expected_keyword_ids: ${JSON.stringify(expectedIds)}`,
     '',
@@ -127,7 +175,9 @@ function surveyPromptV5({ batchNo, expectedIds, keywordCount, files, version = S
     `- ./${files.batch} — the exact Keywords of this batch (current topic, group, flags)`,
     `- ./${files.skillCatalog} — Skill Nodes with their Catalog Topics, and range_tags (Canonical Tags)`,
     `- ./${files.strategy} — confirmed Directions and restrictions`,
-    `- ./${files.siteContext} — this website only: identity, brand_terms, products, SEO targets`,
+    v52
+      ? `- ./${files.siteContext} — this website only: identity, brand_terms, products, SEO targets, website_topics`
+      : `- ./${files.siteContext} — this website only: identity, brand_terms, products, SEO targets`,
     '',
     'Security (always):',
     '- Read-only task. Never call write tools, never change files, settings or data.',
@@ -135,9 +185,11 @@ function surveyPromptV5({ batchNo, expectedIds, keywordCount, files, version = S
     '- Never invent business data (refs, Topics, Skill Nodes, Tags, articles, volumes). Never print secrets.',
     '',
     'How to judge each Keyword (each one on its own phrase and data; stop as soon as a step decides):',
-    '1. Quality — junk, malformed text, CTA/generic anchor, encoding error, or a copied sentence → decision',
-    '   "quarantine" + short reason + quality_tags. Off-strategy alone is not junk. A Keyword with',
-    '   user_protected=true was restored by the user: NEVER propose quarantine for it.',
+    ...(v52 ? V52_QUALITY_STEP : [
+      '1. Quality — junk, malformed text, CTA/generic anchor, encoding error, or a copied sentence → decision',
+      '   "quarantine" + short reason + quality_tags. Off-strategy alone is not junk. A Keyword with',
+      '   user_protected=true was restored by the user: NEVER propose quarantine for it.',
+    ]),
     ...(k19 ? V51_SKILL_STEP : V5_SKILL_STEP),
     `3. Tags — tag_ids: up to ${MAX_TAGS_PER_KEYWORD} ids from range_tags whose meaning the Keyword clearly carries. Copy ids`,
     '   exactly; never invent a label or id. No clearly fitting Tag → omit tag_ids. Do not force a Tag.',
@@ -145,7 +197,7 @@ function surveyPromptV5({ batchNo, expectedIds, keywordCount, files, version = S
     '   meaning is unclear, or a brand is not confirmed by brand_terms: doubt=true + doubt_reason',
     `   (${DOUBT_REASONS.join('|')}). A doubt line keeps classification unclassified, has no tag_ids, no`,
     '   quarantine. Doubt is never a shortcut for normal Keywords and never a reason to skip a clear decision.',
-    ...(k19 ? V51_TOPIC_STEP : V5_TOPIC_STEP),
+    ...(v52 ? V52_TOPIC_STEP : k19 ? V51_TOPIC_STEP : V5_TOPIC_STEP),
     '',
     'Groups: Keywords sharing group.ref were grouped by meaning before batching. They often share a decision, but',
     'judge every member; a member that differs is answered differently. Never answer a group with one line.',
@@ -168,8 +220,93 @@ function surveyPromptV5({ batchNo, expectedIds, keywordCount, files, version = S
     'expected ref (never drop, add or swap refs), no array wrapper, no prose, never repeat phrases or source text.',
     '{"ref":"keyword:1","relevance":"core","classification":"matched","skill_node_id":"<node id>","industry_zone":"core","tag_ids":[12],"evidence_status":"sufficient","confidence":0.8}',
     '{"ref":"keyword:2","relevance":"support_traffic","classification":"unclassified","doubt":true,"doubt_reason":"multiple_nodes","evidence_status":"insufficient","confidence":0.4}',
+    ...(v52 ? [
+      '{"ref":"keyword:3","decision":"quarantine","reason":"cut word","quality_tags":["MALFORMED_TEXT"],"relevance":"junk","classification":"unclassified","evidence_status":"sufficient","confidence":0.9}',
+      '{"ref":"keyword:4","relevance":"core","classification":"matched","skill_node_id":"<node id>","industry_zone":"core","tag_ids":[7],"topic_ref":"topic:12","reason":"fits Website Topic","evidence_status":"sufficient","confidence":0.8}',
+    ] : []),
+    ...correctionLines(corrections),
     'Return the NDJSON block now.',
   ].join('\n');
+}
+
+/** Per-record reason → one concrete instruction for the correction request (never a guess of the answer). */
+const CORRECTION_HINTS = {
+  invalid_ref: 'ref must be one of expected_keyword_ids, exactly.',
+  invalid_decision: 'decision is "quarantine" or omitted (keep).',
+  invalid_relevance: 'relevance must be core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk.',
+  invalid_topic_ref: 'topic_ref must be an exact "topic:N" ref from website_topics, or omitted.',
+  invalid_confidence: 'confidence must be a number 0..1.',
+  invalid_mapping_confidence: 'mapping_confidence must be a number 0..1.',
+  invalid_classification: `classification must be ${SURVEY_CLASSIFICATIONS_K19.join('|')}; a quarantine line uses "unclassified".`,
+  invalid_industry_zone: 'industry_zone must be core|discovery|breakout for matched; omit it otherwise.',
+  invalid_evidence_status: 'evidence_status must be sufficient|insufficient|unavailable.',
+  matched_mapping_incomplete: 'matched needs skill_node_id copied exactly + industry_zone core|discovery|breakout.',
+  other_zone_mismatch: 'other: omit industry_zone and skill_node_id.',
+  outside_zone_mismatch: 'outside is not used: use other.',
+  nullable_mapping_has_skill: 'other/unclassified must not carry skill_node_id.',
+  skill_node_not_in_catalog: 'skill_node_id must be copied character by character from the id field of a Skill Node; the value given is not an id.',
+  actionable_reason_missing: 'quarantine or topic_ref needs a short reason.',
+  new_topic_evidence_missing: 'new_topic is not used: omit it.',
+  tag_not_in_index: 'tag_ids must be ids from range_tags; omit unknown ids.',
+  doubt_with_tags: 'a doubt line has no tag_ids.',
+  doubt_with_quarantine: 'a doubt line is never quarantine.',
+  doubt_with_match: 'a doubt line keeps classification unclassified.',
+  quarantine_user_protected: 'user_protected Keyword: never quarantine.',
+  conflicting_duplicate: 'return exactly one line for this ref.',
+  missing: 'no line was returned for this ref: return exactly one.',
+};
+
+function correctionLines(corrections) {
+  const list = Array.isArray(corrections) ? corrections.filter((c) => c && c.ref) : [];
+  if (!list.length) return [];
+  return [
+    '',
+    'Correction — your previous lines for these Keywords were rejected. Fix only the stated problem; keep the rest',
+    'of your judgement; answer every expected ref again:',
+    ...list.map((c) => `- ${c.ref}: ${c.reason} — ${CORRECTION_HINTS[c.reason] || 'follow the Fields rules exactly.'}`),
+  ];
+}
+
+/**
+ * v5.1+ deterministic normalization of fields the backend contract can decide without the Agent (same rules as
+ * backend propose(): non-Website-Topic refs and unknown quality codes are dropped, never guessed; Topic existence stays
+ * the backend's check). The business decision of the
+ * record (quarantine/keep, Skill, Tags) is kept. Every change is counted by kind, never silent.
+ * @param {object} raw one Agent record
+ * @param {{siteId?: number|null, websiteTopicRefs?: Set<string>|null}} opts
+ * @returns {{ raw: object, fixes: string[] }}
+ */
+function normalizeAgentRecord(raw, { siteId = null, websiteTopicRefs = null } = {}) {
+  const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+  const fixes = [];
+  if (item.topic_ref != null && item.topic_ref !== '') {
+    let ref = String(item.topic_ref).trim();
+    const siteKey = /^site:(\d+):(topic:[1-9]\d*)$/.exec(ref);
+    if (siteKey && (siteId == null || Number(siteKey[1]) === Number(siteId))) { ref = siteKey[2]; fixes.push('topic_ref_site_key'); }
+    if (!/^topic:[1-9]\d*$/.test(ref)) { delete item.topic_ref; fixes.push('topic_ref_dropped_not_website_topic'); }
+    else {
+      item.topic_ref = ref;
+      // The pinned Topic list may be a capped read model: existence is the backend's check (propose() validTopics).
+      if (websiteTopicRefs && websiteTopicRefs.size && !websiteTopicRefs.has(ref)) fixes.push('topic_ref_not_in_context');
+    }
+  }
+  const nested = item.skill_mapping && typeof item.skill_mapping === 'object' ? { ...item.skill_mapping } : null;
+  const m = nested || item;
+  if (String(item.decision || '') === 'quarantine' && !SURVEY_CLASSIFICATIONS_K19.includes(String(m.classification || '').toLowerCase())) {
+    m.classification = 'unclassified';
+    delete m.industry_zone;
+    delete m.skill_node_id;
+    fixes.push('quarantine_classification');
+  }
+  if (nested) item.skill_mapping = nested;
+  if (Array.isArray(item.quality_tags)) {
+    const mapped = item.quality_tags.map((c) => String(c || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, '_'));
+    const kept = [...new Set(mapped.filter((c) => QUALITY_CODE_KEYS.includes(c)))];
+    if (mapped.some((c, i) => c !== String(item.quality_tags[i]))) fixes.push('quality_tag_case');
+    if (kept.length < new Set(mapped).size) fixes.push('quality_tag_unknown_dropped');
+    if (kept.length) item.quality_tags = kept; else delete item.quality_tags;
+  }
+  return { raw: item, fixes };
 }
 
 /**
@@ -358,7 +495,13 @@ function contextBytes(value) {
 module.exports = {
   SURVEY_PROMPT_V5,
   SURVEY_PROMPT_V51,
+  SURVEY_PROMPT_V52,
   V5_FAMILY,
+  QUALITY_CODE_KEYS,
+  CORRECTION_HINTS,
+  normalizeAgentRecord,
+  tagIndexForMappingV52,
+  websiteTopicsForMapping,
   K19_DROPPED_FIELDS,
   sanitizeK19Output,
   CONTEXT_PACK_V5,

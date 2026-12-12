@@ -258,6 +258,8 @@ app.whenReady().then(() => {
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
   manager.setTaskRunner((req) => service.runTask(req));
   manager.setProviderPrefs((providerId) => service.providerPrefs(providerId));
+  manager.setProviderValidator((providerId) => service.validateProviderSelection(providerId));
+  manager.setProviderQuotaCheck((providerId, model) => service.quotaBlock(providerId, model));
   manager.workspaceDirForTask = (siteId, dataLanguage, provider, scope = null) => service.workspaceDir(siteId, dataLanguage, provider, scope);
   manager.setConversationReader(({ conversationId, siteId = 0, dataLanguage = 'all', provider, findById = false }) => {
     if (!service || !service.seo || !conversationId) return null;
@@ -576,6 +578,7 @@ app.whenReady().then(() => {
   handle('providers:login', (provider) => service.loginProvider(str(provider, 64)));
   handle('providers:discoverModels', (provider) => service.discoverProviderModels(str(provider, 64)));
   handle('providers:setModelPrefs', (provider, prefs) => service.saveProviderPrefs(str(provider, 64), prefs || {}));
+  handle('providers:quotaClear', (provider, model) => service.clearProviderQuota(str(provider, 64), model == null ? undefined : str(model, 128)));
   handle('conv:list', (siteId, dataLanguage, provider) => service.listConversations(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:create', (siteId, dataLanguage, provider) => service.createConversation(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:get', (siteId, dataLanguage, provider, id) => service.getConversation(int(siteId), str(dataLanguage, 16), str(provider, 64), str(id, 64)));

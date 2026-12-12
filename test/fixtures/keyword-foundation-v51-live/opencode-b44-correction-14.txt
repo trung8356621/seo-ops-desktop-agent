@@ -1,0 +1,16 @@
+<prose redacted>
+{"ref":"keyword:9850","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9860","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9861","relevance":"junk","classification":"quarantine","decision":"quarantine","reason":"<redacted>","quality_tags":["truncated_word"],"evidence_status":"sufficient","confidence":0.9}
+{"ref":"keyword:9866","relevance":"core","classification":"matched","skill_node_id":"node-h","industry_zone":"core","tag_ids":[75],"evidence_status":"sufficient","confidence":0.6}
+{"ref":"keyword:9867","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9875","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[74],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9876","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[74],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9877","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[74],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9878","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9880","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9881","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.7}
+{"ref":"keyword:9882","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9886","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.75}
+{"ref":"keyword:9889","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[69],"evidence_status":"sufficient","confidence":0.75}
+```

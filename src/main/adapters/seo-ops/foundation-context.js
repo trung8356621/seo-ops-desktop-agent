@@ -142,17 +142,23 @@ const SURVEY_PROMPT_V5 = 'kf-survey.v5';
 // Architect A4 (2026-12-12): DEFAULT for NEW runs. A run keeps the version it was pinned to (`promptPin`); runs older
 // than the pin use SURVEY_PROMPT_LEGACY_DEFAULT (what they got before). The Owner Benchmark Kit keeps the v5 snapshot.
 const SURVEY_PROMPT_V51 = 'kf-survey.v5.1';
-const SURVEY_PROMPT_V5_FAMILY = [SURVEY_PROMPT_V5, SURVEY_PROMPT_V51]; // Canonical Tags + Site Context Excerpt pack
-const SURVEY_PROMPT_DEFAULT = SURVEY_PROMPT_V51;
+// kf-survey.v5.2 (2026-12-12, Survey Stability): v5.1 business (K19) with one contract for prompt, context, validator and
+// backend — Website Topic list with exact `topic:N` refs, Quarantine line rule + Quality codes restored, Tag ↔ Topic keys
+// split. DEFAULT for NEW runs; v5.1 runs keep their pin.
+const SURVEY_PROMPT_V52 = 'kf-survey.v5.2';
+const SURVEY_PROMPT_V5_FAMILY = [SURVEY_PROMPT_V5, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52]; // Canonical Tags + Site Context Excerpt pack
+/** K19 business contract (no New Topic / expansion / Outside) — v5.1 and later. */
+const SURVEY_PROMPT_K19_FAMILY = [SURVEY_PROMPT_V51, SURVEY_PROMPT_V52];
+const SURVEY_PROMPT_DEFAULT = SURVEY_PROMPT_V52;
 /** Default before A4: an existing run that never recorded its version resumes with this, never with v5.1. */
 const SURVEY_PROMPT_LEGACY_DEFAULT = SURVEY_PROMPT_V41;
-const SURVEY_PROMPT_VERSIONS = [SURVEY_PROMPT_V3, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V5, SURVEY_PROMPT_V51];
+const SURVEY_PROMPT_VERSIONS = [SURVEY_PROMPT_V3, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V5, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52];
 /** Prompt versions that use the v4 Early Exit flow (bounded batch file, NDJSON, no rules/inventory file). */
-const SURVEY_PROMPT_V4_FAMILY = [SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V5, SURVEY_PROMPT_V51]; // file-backed transport
+const SURVEY_PROMPT_V4_FAMILY = [SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V5, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52]; // file-backed transport
 /** Output of these prompts sets expansion_candidate explicitly; every other (historical) output implies it from Other (B-KF-13). */
-const SURVEY_PROMPT_EXPLICIT_EXPANSION = [SURVEY_PROMPT_V41, SURVEY_PROMPT_V5, SURVEY_PROMPT_V51];
+const SURVEY_PROMPT_EXPLICIT_EXPANSION = [SURVEY_PROMPT_V41, SURVEY_PROMPT_V5, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52];
 /** Context pack written for each prompt version (resume rewrites the pack when the version changes). */
-const CONTEXT_PACK_BY_PROMPT = { [SURVEY_PROMPT_V3]: 'keyword-audit.v3', [SURVEY_PROMPT_V4]: 'keyword-audit.v4', [SURVEY_PROMPT_V41]: 'keyword-audit.v4', [SURVEY_PROMPT_V5]: 'keyword-audit.v5', [SURVEY_PROMPT_V51]: 'keyword-audit.v5' };
+const CONTEXT_PACK_BY_PROMPT = { [SURVEY_PROMPT_V3]: 'keyword-audit.v3', [SURVEY_PROMPT_V4]: 'keyword-audit.v4', [SURVEY_PROMPT_V41]: 'keyword-audit.v4', [SURVEY_PROMPT_V5]: 'keyword-audit.v5', [SURVEY_PROMPT_V51]: 'keyword-audit.v5', [SURVEY_PROMPT_V52]: 'keyword-audit.v5.2' };
 
 function resolveSurveyPromptVersion(requested = null, env = process.env) {
   const pick = requested || (env && env.SEOOPS_KF_SURVEY_PROMPT) || SURVEY_PROMPT_DEFAULT;
@@ -278,7 +284,9 @@ module.exports = {
   SURVEY_PROMPT_V4_FAMILY,
   SURVEY_PROMPT_V5,
   SURVEY_PROMPT_V51,
+  SURVEY_PROMPT_V52,
   SURVEY_PROMPT_V5_FAMILY,
+  SURVEY_PROMPT_K19_FAMILY,
   SURVEY_PROMPT_EXPLICIT_EXPANSION,
   SURVEY_PROMPT_DEFAULT,
   SURVEY_PROMPT_VERSIONS,

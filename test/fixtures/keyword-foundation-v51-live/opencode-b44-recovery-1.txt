@@ -1,0 +1,3 @@
+<prose redacted>
+{"ref":"keyword:9861","relevance":"junk","classification":"quarantine","decision":"quarantine","reason":"<redacted>","quality_tags":["truncated_text","malformed_phrase"],"evidence_status":"sufficient","confidence":0.86}
+```

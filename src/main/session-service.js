@@ -17,6 +17,7 @@ const { ledgerKeyOf } = require('./manager-service');
 const { catalogView, planConfigApply, pinFromCatalog, sanitizeProviderPrefs, selectionError } = require('./provider-session-config');
 const { runInteractiveAuth } = require('./runtime/interactive-auth');
 const { collectEmbeddedInputs, EMBEDDED_NOTE } = require('./acp/embedded-inputs');
+const PQ = require('./provider-quota');
 
 const V2_MARK = /"schema"\s*:\s*"native-manager\.output\.v2"/;
 /** Post-provider steps (validation context, plan view) are bounded; provider reasoning itself has no deadline. */
@@ -177,6 +178,9 @@ class SessionService {
         effectiveModel: effective,
         effectiveError: (rt && rt.effectiveError) || null,
         lastTurnModel: (rt && rt.lastTurn) || null,
+        // Quota holds in force (expired ones drop out on read); quotaBlocked = the saved selection cannot start a task.
+        quota: PQ.activeQuota(this.quotaAll(), p.id),
+        quotaBlocked: this.quotaBlock(p.id, prefs.model || null),
       });
     }
     return out;
@@ -307,6 +311,63 @@ class SessionService {
       rt.effectiveError = err.message;
     }
     return rt.effective;
+  }
+
+  // --- Provider quota holds (B-KF-20 detector; Main checks before every task, never calls the Provider) -------------
+
+  quotaAll() { return PQ.sanitizeProviderQuota((this.settingsStore.get() || {}).providerQuota || {}); }
+
+  /** Hold blocking `model` of a Provider; a null model means the Provider default (the Model it last confirmed). */
+  quotaBlock(providerId, model = null) {
+    const rt = this.runtimes.get(providerId);
+    const resolved = model || (rt && ((rt.effective && rt.effective.model) || (rt.lastTurn && rt.lastTurn.model))) || null;
+    return PQ.quotaFor(this.quotaAll(), providerId, resolved, Date.now(), { selection: model || null });
+  }
+
+  assertQuota(providerId, model = null) {
+    const hold = this.quotaBlock(providerId, model);
+    if (hold) throw tagged('provider_quota_exhausted', PQ.quotaMessage(providerId, hold), { providerQuota: { provider: providerId, ...hold } });
+  }
+
+  recordProviderQuota(providerId, pin, quota, selection = null) {
+    const next = PQ.recordQuota(this.quotaAll(), providerId, { model: (pin && pin.model) || null, modelName: (pin && pin.modelName) || null, selection }, quota);
+    this.settingsStore.update({ providerQuota: next });
+    this.emit({ type: 'provider.quota', provider: providerId, quota: PQ.activeQuota(next, providerId) });
+  }
+
+  /** Owner refresh (upgraded plan / other account): drops the hold(s) without calling the Provider. */
+  clearProviderQuota(providerId, model) {
+    this.provider(providerId);
+    const next = PQ.clearQuota(this.quotaAll(), providerId, model === undefined || model === '*' ? undefined : (model || null));
+    this.settingsStore.update({ providerQuota: next });
+    this.emit({ type: 'provider.quota', provider: providerId, quota: PQ.activeQuota(next, providerId) });
+    return { provider: providerId, quota: PQ.activeQuota(next, providerId) };
+  }
+
+  /**
+   * Resume with another Provider (KF run): checks that the Provider accepts its saved Model/Thinking before the run's
+   * execution pin changes. Uses the discovery session (session/new + set_config_option, never session/prompt).
+   */
+  async validateProviderSelection(providerId) {
+    const p = this.provider(providerId);
+    const prefs = this.providerPrefs(providerId);
+    const hold = this.quotaBlock(providerId, prefs.model || null);
+    if (hold) return { ok: false, prefs, error: PQ.quotaMessage(providerId, hold), providerQuota: { provider: providerId, ...hold } };
+    if (p.kind !== 'acp') return { ok: true, prefs, effective: null };
+    if (!prefs.model && !prefs.thoughtLevel) return { ok: true, prefs, effective: null };
+    for (const t of this.activeTurns.values()) {
+      if (t.provider === providerId) return { ok: false, prefs, error: 'Provider đang chạy một tác vụ khác — chờ xong rồi Retry.' };
+    }
+    const rt0 = this.runtimes.get(providerId);
+    try {
+      if (rt0 && rt0.discoverySessionId && rt0.conn && rt0.conn.running) await this.confirmDiscoveryConfig(providerId);
+      else await this.discoverProviderModels(providerId);
+    } catch (err) {
+      return { ok: false, prefs, error: err.message || String(err) };
+    }
+    const rt = this.runtimes.get(providerId);
+    if (!rt || rt.effectiveError || !rt.effective) return { ok: false, prefs, error: (rt && rt.effectiveError) || 'Provider không xác nhận Model/Thinking đã lưu.' };
+    return { ok: true, prefs, effective: rt.effective };
   }
 
   /**
@@ -855,6 +916,8 @@ class SessionService {
     if (text.trim() === '' || text.length > 400000) throw tagged('unsupported', 'Agent task rỗng hoặc quá lớn.');
     const p = this.provider(provider);
     if (p.kind === 'local' || !(await this.isProviderUsable(p))) throw tagged('unavailable', NO_PROVIDER_NOTE);
+    // Quota hold: refuse before any conversation or Provider session is created.
+    this.assertQuota(provider, (sessionConfig && sessionConfig.model) || this.providerPrefs(provider).model || null);
     const cwd = this.workspaceDir(taskSiteId, dataLanguage, provider, workspaceScope);
     fs.mkdirSync(cwd, { recursive: true });
     if (workspaceScope) this.clearInstructionFiles(cwd);
@@ -953,6 +1016,7 @@ class SessionService {
   async sendViaAcp(conv, turn, plan, { managerContext = true } = {}) {
     const p = this.provider(turn.provider);
     await this.assertUsable(p);
+    this.assertQuota(turn.provider, (turn.sessionConfigPin && turn.sessionConfigPin.model) || this.providerPrefs(turn.provider).model || null);
     const conn = await this.runtime(turn.provider);
     const cwd = this.workspaceDir(turn.siteId, turn.dataLanguage, turn.provider, turn.workspaceScope || null);
     fs.mkdirSync(cwd, { recursive: true });
@@ -1008,7 +1072,14 @@ ${promptText}`;
     const stop = embedded && embedded.resources.length
       ? await conn.prompt(turn.sessionId, promptText, { resources: embedded.resources, note: EMBEDDED_NOTE })
       : await conn.prompt(turn.sessionId, promptText);
-    return stop === 'cancelled' || turn.cancelRequested ? 'cancelled' : 'completed';
+    if (stop === 'cancelled' || turn.cancelRequested) return 'cancelled';
+    // A quota notice ends the turn normally: remember it for this Provider/Model (the caller still gets the text).
+    const quota = PQ.providerQuotaNotice(String(turn.text || '').slice(prefix ? prefix.length : 0));
+    if (quota) {
+      const selection = (turn.sessionConfigPin && turn.sessionConfigPin.model) || this.providerPrefs(turn.provider).model || null;
+      try { this.recordProviderQuota(turn.provider, turn.modelPin, quota, selection); } catch { /* state only; never fails the turn */ }
+    }
+    return 'completed';
   }
 
   /** Calls seo.intent_route once for this turn and records the routing trace. */

@@ -159,5 +159,5 @@ test('K19 v5.1 classify: same pack/flow as v5; New Topic never reaches the propo
   assert.equal(by['keyword:2'].opportunity, undefined);
   assert.equal(by['keyword:3'].skill_mapping.classification, 'other');
   assert.equal(by['keyword:3'].skill_mapping.expansion_candidate, undefined);
-  assert.deepEqual(out.k19Sanitized, { dropped: { new_topic: 1, opportunity: 1, expansion_candidate: 1 }, outside_folded: 1 });
+  assert.deepEqual(out.k19Sanitized, { dropped: { new_topic: 1, opportunity: 1, expansion_candidate: 1 }, outside_folded: 1, normalized: {} });
 });

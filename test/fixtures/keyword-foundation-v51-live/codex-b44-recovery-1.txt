@@ -1,0 +1,3 @@
+```manager-task
+{"ref":"keyword:9861","relevance":"junk","classification":"unclassified","evidence_status":"sufficient","decision":"quarantine","reason":"<redacted>","quality_tags":["malformed_text"]}
+```

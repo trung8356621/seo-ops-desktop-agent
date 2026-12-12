@@ -140,6 +140,19 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
   const [thought, setThought] = useState(prefs.thoughtLevel || '');
   const [billingMode, setBillingMode] = useState(prefs.billingMode || 'free');
   const [busy, setBusy] = useState(false);
+  const holds = provider.quota || [];
+  const providerHold = holds.find((h) => h.scope === 'provider') || null;
+  const holdOf = (value) => providerHold || holds.find((h) => h.model === value) || null;
+  const until = (h) => `${new Date(h.reset_at).toLocaleString()}${h.reset_estimated ? ' (ước tính — Provider không báo giờ reset)' : ''}`;
+  const clearHold = async (h) => {
+    setBusy(true); setNotice(null);
+    try {
+      await unwrap(api.clearProviderQuota(provider.id, h ? (h.model || null) : null));
+      await onSaved();
+      setNotice('Đã làm mới trạng thái quota (không gọi Provider). Nếu vẫn hết quota, lượt tiếp theo sẽ ghi nhận lại.');
+    } catch (e) { setNotice(e.message); }
+    finally { setBusy(false); }
+  };
   useEffect(() => {
     setModel(prefs.model || '');
     setThought(prefs.thoughtLevel || '');
@@ -188,6 +201,17 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
       {lastTurn && (lastTurn.model || lastTurn.thoughtLevel) && (
         <div className="muted small" data-model-last-turn={provider.id}>Lượt gần nhất thực tế: {label(lastTurn)}{lastTurn.pinned ? ' (pin của run)' : ''}</div>
       )}
+      {holds.length > 0 && (
+        <div className="banner warn small stack" data-provider-quota={provider.id}>
+          {holds.map((h) => (
+            <div key={`${h.scope}:${h.model || '*'}`} className="row between">
+              <span>Hết quota: {h.scope === 'provider' ? 'toàn bộ Provider' : (h.modelName || h.model)} — mở lại lúc {until(h)}.{h.notice ? ` Provider: ${h.notice}` : ''}</span>
+              <button onClick={() => clearHold(h)} disabled={busy} data-act="quota-clear">Làm mới</button>
+            </div>
+          ))}
+          <span className="muted">Làm mới khi đã nâng cấp gói hoặc đổi tài khoản. Desktop không tự gọi Provider để kiểm tra và không tự đổi Provider/Model.</span>
+        </div>
+      )}
       {!models && !thoughts && (
         <div className="muted small">Chưa discover catalog ACP. Bấm Refresh Models; thao tác chỉ tạo session/new, không gửi prompt.</div>
       )}
@@ -207,8 +231,8 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
           <select value={model} onChange={(e) => setModel(e.target.value)} data-model-select={provider.id}>
             <option value="">— Mặc định của Provider —</option>
             {(models.values || []).map((v) => (
-              <option key={v.value} value={v.value}>
-                {v.name || v.value}{v.tier === 'free' ? ' · Free' : v.tier === 'go' ? ' · Go' : v.tier === 'payg' ? ' · Pay-as-you-go' : ''}
+              <option key={v.value} value={v.value} disabled={!!holdOf(v.value) && v.value !== model}>
+                {v.name || v.value}{v.tier === 'free' ? ' · Free' : v.tier === 'go' ? ' · Go' : v.tier === 'payg' ? ' · Pay-as-you-go' : ''}{holdOf(v.value) ? ` · hết quota đến ${until(holdOf(v.value))}` : ''}
               </option>
             ))}
           </select>

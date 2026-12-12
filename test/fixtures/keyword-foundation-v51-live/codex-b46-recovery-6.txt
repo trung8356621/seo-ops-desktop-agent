@@ -1,0 +1,8 @@
+```manager-task
+{"ref":"keyword:22214","relevance":"support_traffic","classification":"matched","skill_node_id":"node-h","industry_zone":"discovery","tag_ids":[46],"topic_ref":"catalog:ct-22","reason":"<redacted>","evidence_status":"sufficient","confidence":0.98}
+{"ref":"keyword:23187","relevance":"support_expertise","classification":"matched","skill_node_id":"node-b","industry_zone":"core","topic_ref":"catalog:ct-6","reason":"<redacted>","evidence_status":"sufficient","confidence":0.85}
+{"ref":"keyword:27499","relevance":"core","classification":"matched","skill_node_id":"node-c","industry_zone":"core","tag_ids":[20,77],"topic_ref":"catalog:ct-35","reason":"<redacted>","evidence_status":"sufficient","confidence":0.97}
+{"ref":"keyword:27543","relevance":"core","classification":"matched","skill_node_id":"node-b","industry_zone":"core","tag_ids":[11,12,74],"topic_ref":"catalog:ct-6","reason":"<redacted>","evidence_status":"sufficient","confidence":0.97}
+{"ref":"keyword:28083","relevance":"core","classification":"matched","skill_node_id":"node-b","industry_zone":"core","tag_ids":[86],"topic_ref":"site:2:topic:70","reason":"<redacted>","evidence_status":"sufficient","confidence":0.99}
+{"ref":"keyword:28085","relevance":"core","classification":"matched","skill_node_id":"node-b","industry_zone":"core","tag_ids":[10,68,69],"topic_ref":"catalog:ct-28","reason":"<redacted>","evidence_status":"sufficient","confidence":0.97}
+```
