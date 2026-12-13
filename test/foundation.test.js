@@ -1502,10 +1502,10 @@ test('Deferred Keyword: Retry on a partial batch left by the old behaviour (live
 });
 
 // ---- KF V5.2 Manager Review (Architect 2026-12-13): tabs, decide scope, Nghi vấn, Skill Map structure ----------------
-test('KF V5.2 Manager Review: tabs per current KF (no Topic mới), only Cách ly/Chuyển Topic decidable', () => {
+test('KF Manager Review: current tabs include Case Study and only proposal tabs are decidable', () => {
   const view = fs.readFileSync(path.join(__dirname, '../src/renderer/views/FoundationView.jsx'), 'utf8');
-  assert.ok(view.includes("const CATS = [['all', 'Tất cả'], ['unchanged', 'Giữ nguyên'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['doubt', 'Nghi vấn']];"));
-  assert.ok(view.includes("const DECIDABLE = ['quarantine', 'topic'];"));
+  assert.ok(view.includes("['case_study', 'Case Study']"));
+  assert.ok(view.includes("const DECIDABLE = ['quarantine', 'topic', 'case_study'];"));
   assert.doesNotMatch(view, /TopicProposalGroups|'new_topic'/);
   assert.match(view, /Keyword Giữ nguyên và Nghi vấn không bị tác động/);
   assert.match(view, /data-act="doubt-assign"/);
@@ -1513,7 +1513,7 @@ test('KF V5.2 Manager Review: tabs per current KF (no Topic mới), only Cách l
   assert.match(view, /data-act="view-structure"/);
   assert.match(view, /Survey Preview \(chưa Apply\)/);
   const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
-  assert.ok(main.includes("const CATS = ['all', 'unchanged', 'quarantine', 'topic', 'doubt'];"));
+  assert.ok(main.includes("const CATS = ['all', 'unchanged', 'quarantine', 'topic', 'doubt', 'case_study'];"));
   assert.ok(main.includes("...(sel && DECIDABLE.includes(sel.category) ? { category: sel.category } : {}),"), 'IPC forwards only decidable categories to decide');
   assert.doesNotMatch(main, /group_key/);
   assert.match(main, /handle\('fnd:doubt-resolve'/);

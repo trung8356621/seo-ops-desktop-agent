@@ -33,8 +33,8 @@ const TAG_STEP = {
   review_tags: 'Xử lý Tag Review (giữ hoặc gộp) trước khi khảo sát.',
 };
 // KF V5.2 Manager Review (K19: no "Topic mới" tab). Only Cách ly / Chuyển Topic hold decidable proposals.
-const CATS = [['all', 'Tất cả'], ['unchanged', 'Giữ nguyên'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['doubt', 'Nghi vấn']];
-const DECIDABLE = ['quarantine', 'topic'];
+const CATS = [['all', 'Tất cả'], ['unchanged', 'Giữ nguyên'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['doubt', 'Nghi vấn'], ['case_study', 'Case Study']];
+const DECIDABLE = ['quarantine', 'topic', 'case_study'];
 const LSTATE = {
   retrieved: ['Chưa đánh giá', ''], evaluated: ['Giữ nguyên', ''], proposed: ['Đề xuất', 'pill-partial'], approved: ['Đã duyệt', 'pill-plan-approved'],
   rejected: ['Từ chối', 'pill-unavailable'], applied: ['Đã áp dụng', 'pill-ok'], stale: ['Dữ liệu đã đổi', 'pill-error'], failed: ['Lỗi áp dụng', 'pill-error'],
@@ -572,12 +572,13 @@ const TAB_NOTE = {
   quarantine: 'Đề xuất Cách ly cần Manager duyệt hoặc từ chối.',
   topic: 'Chỉ Keyword có đề xuất chuyển Website Topic (Agent hoặc từ Canonical Tag). Website Topic độc lập với Skill Node / Catalog Topic.',
   doubt: 'Nghi vấn không chặn hoàn thành workflow. Owner xử lý thủ công: Giữ lại, Gán Node/Tag, hoặc Chuyển Cách ly; có thể Mở lại trước khi Apply.',
+  case_study: 'System Tag cố định cho Focus Keyword của Product mang tính định danh mẫu/khách hàng/dự án/đơn hàng. Duyệt để loại khỏi Growth; từ chối để gỡ đề xuất.',
 };
 
 function Proposal({ i }) {
   const p = i.proposal || {};
   const doubt = p.doubt || null;
-  const kind = i.decision === 'quarantine' ? 'Cách ly' : (p.topic_ref ? 'Chuyển Topic' : 'Giữ nguyên');
+  const kind = i.decision === 'quarantine' ? 'Cách ly' : (p.case_study ? 'Case Study' : (p.topic_ref ? 'Chuyển Topic' : 'Giữ nguyên'));
   return (
     <div className="small">
       <div><b>{kind}</b>{p.relevance ? ` · ${RELEVANCE[p.relevance] || p.relevance}` : ''}{typeof p.confidence === 'number' ? ` · tin cậy ${Math.round(p.confidence * 100)}%` : ''}</div>
@@ -589,6 +590,7 @@ function Proposal({ i }) {
         <div data-fnd="doubt-reason">Nghi vấn: <b>{DOUBT_REASON[doubt.reason] || doubt.reason || '—'}</b>
           {doubt.resolution ? <span className="tag">{DOUBT_ACTION[doubt.resolution.action] || doubt.resolution.action}</span> : <span className="tag warn">chưa xử lý</span>}</div>
       )}
+      {p.case_study && <div><span className="tag">Case Study</span> <span className="muted">Semantic group đề xuất · cần User xác nhận</span></div>}
       {(p.quality_tags || []).length > 0 && <div>Chất lượng: {(p.quality_tags || []).map((t) => <span key={t} className="tag warn">{QUALITY[t] || t}</span>)}</div>}
       {p.reason && <div className="muted">{p.reason}</div>}
     </div>
@@ -778,16 +780,24 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
   const [doubtState, setDoubtState] = useState('');
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
+  const [structure, setStructure] = useState(null);
+  const [loading, setLoading] = useState(false);
   const [sel, setSel] = useState({});
   const [err, setErr] = useState(null);
   const load = useCallback(async () => {
-    const r = await unwrap(api.foundation.review(siteId, runRef, {
-      category: cat, state: state || undefined, search: search || undefined, page,
-      topicSource: cat === 'topic' && topicSource ? topicSource : undefined, doubtState: cat === 'doubt' && doubtState ? doubtState : undefined,
-    }));
-    setData(r); setErr(null);
+    setLoading(true); setSel({});
+    try {
+      const r = await unwrap(api.foundation.review(siteId, runRef, {
+        category: cat, state: state || undefined, search: search || undefined, page,
+        topicSource: cat === 'topic' && topicSource ? topicSource : undefined, doubtState: cat === 'doubt' && doubtState ? doubtState : undefined,
+      }));
+      setData(r); setErr(null);
+    } finally { setLoading(false); }
   }, [siteId, runRef, cat, state, search, page, topicSource, doubtState]);
   useEffect(() => { if (view === 'list') load().catch((e) => setErr(e.message)); }, [load, refreshKey, view]);
+  useEffect(() => {
+    unwrap(api.foundation.reviewStructure(siteId, runRef, 'preview')).then(setStructure).catch((e) => setErr(e.message));
+  }, [siteId, runRef, refreshKey]);
   useEffect(() => { setSel({}); }, [cat, state, search, page, topicSource, doubtState]);
   const decidableTab = DECIDABLE.includes(cat);
   const decidable = (i) => ['proposed', 'approved', 'rejected'].includes(i.state) && (i.categories || []).some((c) => DECIDABLE.includes(c))
@@ -818,6 +828,9 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
     (r) => r.saved ? `Đã export Audit: ${r.keywordResults} Keyword · ${r.reviewProposals} proposal (JSON + Excel).` : 'Đã hủy Export Audit.',
   );
 
+  const chartNodes = (structure && structure.nodes) || [];
+  const axes = chartNodes.map((n) => ({ id: n.node_id, fullName: n.name, value: n.coverage && n.coverage.ratio != null ? Number(n.coverage.ratio) : null,
+    numerator: n.coverage && n.coverage.numerator, denominator: n.coverage && n.coverage.denominator }));
   return (
     <div className="card stack" data-fnd="review">
       <div className="row between">
@@ -830,6 +843,18 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
           </div>
         </div>
       </div>
+      <div className="fnd-review-layout">
+      <aside className="fnd-review-charts" data-fnd="review-charts">
+        <b>Survey Preview</b>
+        {structure && structure.available ? <>
+          <RadarChart axes={axes} mode="coverage" size={220} legendCards={false} />
+          <div className="fnd-node-bars">{chartNodes.map((n) => {
+            const count = Number(n.keywords || 0); const max = Math.max(1, ...chartNodes.map((x) => Number(x.keywords || 0)));
+            return <div key={n.node_id} className="fnd-node-bar"><span title={n.name}>{n.name}</span><i><em style={{ width: `${(count / max) * 100}%` }} /></i><b>{count}</b></div>;
+          })}</div>
+        </> : <div className="muted small">Chưa có Survey Preview — không hiển thị Coverage giả.</div>}
+      </aside>
+      <section className="fnd-review-main">
       {view === 'structure' ? <SkillMapStructure siteId={siteId} runRef={runRef} refreshKey={refreshKey} /> : (
         <>
           <div className="row wrap">
@@ -874,14 +899,15 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
             </div>
           )}
           {cat === 'unchanged' && <div className="muted small">{data ? `${data.total} mục` : ''}</div>}
-          <div className="table-wrap">
+          <div className={`table-wrap fnd-review-table${loading ? ' is-loading' : ''}`} aria-busy={loading}>
+            {loading && <div className="fnd-table-loading" data-fnd="review-loading"><div className="skeleton">Đang tải trang…</div></div>}
             <table className="rt-table" data-fnd="items">
               <thead><tr><th style={{ width: 28 }} /><th>Từ khóa</th><th>Vai trò</th><th>Website Topic</th><th>Skill Node · Canonical Tags</th><th>Đề xuất</th><th>Trạng thái</th></tr></thead>
               <tbody>{(data ? data.items : []).map((i) => {
                 const [l, c] = LSTATE[i.state] || [i.state, ''];
                 return (
                   <tr key={i.ledger_id} data-fitem={i.ref}>
-                    <td>{selectable(i) ? <input type="checkbox" checked={!!sel[i.ledger_id]} onChange={() => setSel((s) => ({ ...s, [i.ledger_id]: !s[i.ledger_id] }))} /> : null}</td>
+                    <td>{selectable(i) ? <input disabled={loading} type="checkbox" checked={!!sel[i.ledger_id]} onChange={() => setSel((s) => ({ ...s, [i.ledger_id]: !s[i.ledger_id] }))} /> : null}</td>
                     <td><div>{i.phrase}</div><div className="muted small">lô {i.batch_no ?? '—'} · {seoTarget(i)}</div></td>
                     <td className="small">{roleLabel(i.roles)}</td>
                     <td className="small">{topicCell(i)}</td>
@@ -893,9 +919,10 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
               })}{data && data.items.length === 0 && <tr><td colSpan={7} className="empty">Không có mục trong tab này.</td></tr>}</tbody>
             </table>
           </div>
-          {pages > 1 && <div className="row"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button><span className="small">{page}/{pages}</span><button disabled={page >= pages} onClick={() => setPage(page + 1)}>›</button></div>}
+          {pages > 1 && <div className="row"><button disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>‹</button><span className="small">{page}/{pages}</span><button disabled={loading || page >= pages} onClick={() => setPage(page + 1)}>›</button></div>}
         </>
       )}
+      </section></div>
     </div>
   );
 }
@@ -943,9 +970,10 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
   }, [siteId, refresh]);
 
   const running = !!(task && task.status === 'running');
-  const generate = async () => {
+  const generate = async (mode = 'missing') => {
+    if (mode === 'regenerate_review' && !window.confirm('Generate lại toàn bộ Canonical Tags để rà soát? Tag và mapping hiện tại được giữ nguyên; đề xuất mới phải qua Tag Review.')) return;
     setBusy(true); setMsg(null);
-    try { await unwrap(api.foundation.tagsGenerate({ siteId, dataLanguage, provider })); } catch (e) {
+    try { await unwrap(api.foundation.tagsGenerate({ siteId, dataLanguage, provider, mode })); } catch (e) {
       setMsg(e.message);
       unwrap(api.foundation.taskStatus(siteId, 'tags')).then((s) => setTask(s || null)).catch(() => {});
     } finally { setBusy(false); }
@@ -972,9 +1000,10 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
       <div className="row">
         <button
           disabled={running || busy || !provider || st.next_step === 'migrate' || st.next_step === 'skill_catalog'}
-          onClick={generate}
+          onClick={() => generate('missing')}
           data-act="fnd-tags-generate"
         >{running ? 'Đang Generate Tags…' : untagged ? `Generate Tags (${untagged} Topic)` : 'Generate Tags'}</button>
+        {!untagged && <button disabled={running || busy || !provider || st.review_required > 0} onClick={() => generate('regenerate_review')} data-act="fnd-tags-regenerate">Generate lại để rà soát</button>}
         {running && task.startedAt && <span className="muted small" data-fnd="tags-running">Đang chạy từ {String(task.startedAt).slice(11, 19)} · chuyển menu không hủy tác vụ</span>}
       </div>
       {pendingTopics.length > 0 && (

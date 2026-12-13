@@ -456,8 +456,8 @@ app.whenReady().then(() => {
   handle('fnd:metrics', (siteId) => F().metrics(int(siteId)));
   handle('fnd:topicProposals', (siteId, runRef) => F().topicProposals(int(siteId), runRefArg(runRef)));
   // KF V5.2 Manager Review tabs. Only Cách ly / Chuyển Topic are decidable; Giữ nguyên is view-only (backend enforces too).
-  const CATS = ['all', 'unchanged', 'quarantine', 'topic', 'doubt'];
-  const DECIDABLE = ['quarantine', 'topic'];
+  const CATS = ['all', 'unchanged', 'quarantine', 'topic', 'doubt', 'case_study'];
+  const DECIDABLE = ['quarantine', 'topic', 'case_study'];
   const STATES = ['retrieved', 'evaluated', 'proposed', 'approved', 'rejected', 'applied', 'stale', 'failed'];
   handle('fnd:review', (siteId, runRef, f) => F().review(int(siteId), runRefArg(runRef), {
     page: f && f.page ? int(f.page) : 1, per_page: 50,

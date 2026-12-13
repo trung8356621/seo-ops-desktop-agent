@@ -388,6 +388,19 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .direction-form textarea, .direction-form input, .direction-row textarea, .direction-row input { width: 100%; }
 .quick-fix { padding: 8px; background: #fafbfc; border-radius: 6px; }
 .proposal { border-left: 3px solid var(--brand-soft, #dfe7ff); }
+.fnd-review-layout { display: grid; grid-template-columns: minmax(240px, 30%) minmax(0, 70%); gap: 14px; align-items: start; }
+.fnd-review-charts { position: sticky; top: 8px; min-width: 0; }
+.fnd-review-main { min-width: 0; }
+.fnd-node-bars { display: grid; gap: 6px; margin-top: 8px; }
+.fnd-node-bar { display: grid; grid-template-columns: minmax(80px, 1fr) 2fr 32px; gap: 6px; align-items: center; font-size: 11px; }
+.fnd-node-bar > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fnd-node-bar i { height: 7px; background: #eef0f4; border-radius: 4px; overflow: hidden; }
+.fnd-node-bar em { display: block; height: 100%; background: var(--brand); }
+.fnd-review-table { position: relative; min-height: 420px; }
+.fnd-table-loading { position: absolute; inset: 0; z-index: 3; background: rgba(255,255,255,.86); pointer-events: all; }
+.fnd-table-loading .skeleton { margin-top: 42px; }
+.fnd-review-table.is-loading table { opacity: .28; pointer-events: none; }
+@media (max-width: 980px) { .fnd-review-layout { grid-template-columns: 1fr; } .fnd-review-charts { position: static; } }
 
 /* Industry Knowledge Explorer */
 .ke-dashboard .ke-branch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
