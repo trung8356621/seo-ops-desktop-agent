@@ -23,8 +23,10 @@ const {
   INLINE_THRESHOLD_BYTES, writeSurveyContextPack, writeBatchKeywordsFile, surveyOptPrompt, FILES: CTX_FILES,
   surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, SURVEY_PROMPT_LEGACY_DEFAULT, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V4_FAMILY, SURVEY_PROMPT_DEFAULT,
   SURVEY_PROMPT_V5, SURVEY_PROMPT_V5_FAMILY, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52, SURVEY_PROMPT_K19_FAMILY, SURVEY_PROMPT_EXPLICIT_EXPANSION,
+  SURVEY_PROMPT_V6,
 } = require('./foundation-context');
 const mappingV5 = require('./foundation-mapping-context');
+const groupAudit = require('./foundation-group-audit');
 const { nextGroupAwareBatch, groupContextFor } = require('./foundation-grouping');
 
 const BATCH_SIZE = 50;
@@ -146,7 +148,8 @@ function recoverSurveyItems(text) {
       if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) continue;
       try {
         const item = JSON.parse(trimmed);
-        if (item && item.ref) { recovered.push(item); seenOffsets.add(offset); }
+        // kf-survey.v6 group lines carry group_ref instead of ref (V5.2 answers never have them; ignored there).
+        if (item && (item.ref || item.group_ref)) { recovered.push(item); seenOffsets.add(offset); }
       } catch { /* malformed NDJSON line is independently ignored */ }
     }
     const marker = body.search(/"items"\s*:\s*\[/);
@@ -227,6 +230,8 @@ function normalizeSurveyItem(raw, source = null, { otherImpliesExpansion = true 
     ...(mappingRaw.mapping_confidence != null ? { mapping_confidence: Number(mappingRaw.mapping_confidence) } : {}),
     ...(Array.isArray(mappingRaw.secondary_node_ids) && mappingRaw.secondary_node_ids.length ? { secondary_node_ids: mappingRaw.secondary_node_ids } : {}),
     ...(mappingRaw.topic_idea_ref ? { topic_idea_ref: String(mappingRaw.topic_idea_ref) } : {}),
+    // kf-survey.v6: independent, nullable Catalog Topic (validated against the record's own Skill Node).
+    ...(mappingRaw.catalog_topic_id != null && mappingRaw.catalog_topic_id !== '' ? { catalog_topic_id: String(mappingRaw.catalog_topic_id) } : {}),
     ...(mappingRaw.expansion_candidate === true || (otherImpliesExpansion && (mappingRaw.expansion_candidate || classification === 'other')) ? { expansion_candidate: true } : {}),
     evidence,
   };
@@ -247,6 +252,10 @@ function normalizeSurveyItem(raw, source = null, { otherImpliesExpansion = true 
     ...(Array.isArray(item.quality_tags) && item.quality_tags.length ? { quality_tags: item.quality_tags } : {}),
     ...(opportunity && Object.keys(opportunity).length ? { opportunity } : {}),
     ...(item.confidence != null ? { confidence: Number(item.confidence) } : {}),
+    // kf-survey.v6 Group Expander provenance (trace only; absent on V5.2 records).
+    ...(item.group_ref ? { group_ref: String(item.group_ref) } : {}),
+    ...(item.mapping_source ? { mapping_source: String(item.mapping_source) } : {}),
+    ...(item.exception_reason ? { exception_reason: String(item.exception_reason) } : {}),
   };
 }
 
@@ -804,13 +813,19 @@ class Foundation {
    * P4 / QĐ-5: Semantic groups of the whole run workload (backend → Semantic Engine, no Provider). Cached per run in
    * the checkpoint so resume keeps the same batch identity. Failure ⇒ null ⇒ ID-order batching (logged).
    */
-  async loadSurveyGroups(siteId, runRef, dataLanguage) {
+  async loadSurveyGroups(siteId, runRef, dataLanguage, promptVersion = null) {
     const cp = this.checkpoint(siteId) || {};
-    if (cp.surveyGroups && cp.surveyGroups.run_ref === runRef) return cp.surveyGroups.groups;
+    // kf-survey.v6 asks for Candidate Groups (policy v2); every other version keeps the v1 groups (V5.2 contract).
+    const policy = promptVersion === SURVEY_PROMPT_V6 ? groupAudit.CANDIDATE_GROUP_POLICY : null;
+    if (cp.surveyGroups && cp.surveyGroups.run_ref === runRef
+        && (policy === null || cp.surveyGroups.policy === policy)) return cp.surveyGroups.groups;
     try {
-      const out = await this.call('semantic-groups', 'POST', { site_id: siteId, run_ref: runRef, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
+      const out = await this.call('semantic-groups', 'POST', { site_id: siteId, run_ref: runRef, ...(policy ? { policy } : {}), ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
       const groups = Array.isArray(out && out.groups) ? out.groups : [];
-      this.saveCheckpoint(siteId, { surveyGroups: { run_ref: runRef, groups, policy: out.policy || null, decision_units: out.decision_units || null } });
+      this.saveCheckpoint(siteId, { surveyGroups: {
+        run_ref: runRef, groups, policy: out.policy || null, decision_units: out.decision_units || null,
+        ...(policy ? { singletons: out.singletons && typeof out.singletons === 'object' ? out.singletons : {}, catalog_revision: out.catalog_revision || null, candidates_status: out.candidates_status || null } : {}),
+      } });
       this.surveyProgress(siteId, 'context', `Semantic Grouping — ${groups.length} nhóm, ${out.decision_units || '?'} đơn vị quyết định (${out.policy || ''}).`, {});
       return groups;
     } catch (err) {
@@ -1258,7 +1273,7 @@ class Foundation {
       ctl,
     };
     this.ensureSyncWorker(syncArgs);
-    const surveyGroups = SURVEY_PROMPT_V5_FAMILY.includes(promptVersion) ? await this.loadSurveyGroups(siteId, runRef, dataLanguage) : null;
+    const surveyGroups = SURVEY_PROMPT_V5_FAMILY.includes(promptVersion) ? await this.loadSurveyGroups(siteId, runRef, dataLanguage, promptVersion) : null;
 
     // 4) Reasoning batches — ledger decides next unevaluated set; local results skip Provider re-run.
     this.surveyProgress(siteId, 'survey', `Survey — reasoning batch=${reasoningBatchSize} (pipeline ${SURVEY_PIPELINE})…`, {
@@ -2033,6 +2048,10 @@ class Foundation {
     const v5TagIds = v5 ? new Set((tagIds || (this.checkpoint(siteId) || {}).v5TagIds || []).map(Number)) : null;
     // v5.1+: exact Website Topic refs of the pinned Survey Context (same check as backend propose() validTopics).
     const websiteTopicRefs = new Set((Array.isArray(topics) ? topics : []).map((t) => String((t && t.ref) || '')).filter((r) => /^topic:[1-9]\d*$/.test(r)));
+    // kf-survey.v6: Candidate Groups of the run (policy v2) + the pinned catalog's Catalog Topic → Skill Node map.
+    const v6 = promptVersion === SURVEY_PROMPT_V6;
+    const catalogTopicNode = v6 ? groupAudit.catalogTopicNodeMap(catalogNodes) : null;
+    const groupStats = { group_lines: 0, exception_lines: 0, keyword_lines: 0, expanded_group: 0, expanded_exception: 0, unknown_group: 0, foreign_ref: 0, group_member_missing: 0, topic_not_propagated: 0, conflicts: 0 };
     const outputTemplate = 'NDJSON: one compact JSON object per line, no array wrapper. Example: {"ref":"keyword:1","decision":"keep|quarantine","relevance":"core|support_expertise|support_traffic|peripheral_valuable|off_strategy|junk","classification":"matched|other|outside|unclassified","industry_zone":"core|discovery|breakout|other|outside|unclassified","skill_node_id":null,"evidence_status":"sufficient|insufficient|unavailable","topic_ref":null,"confidence":0.0}';
     const ids = expectedIds || items.map((k) => k.ref);
     const mappedByRef = new Map(items.map((k) => [String(k.ref), this.mapKeywordForClassify(k)]));
@@ -2120,6 +2139,20 @@ class Foundation {
         }
       }
       const pending = new Set(targetIds.map(String));
+      const expanderInvalid = new Map();
+      if (outputPrompt === SURVEY_PROMPT_V6) {
+        // Group Expander: group / exception / keyword lines → one record per ref, checked for missing, duplicate,
+        // foreign ids and exception conflicts BEFORE the unchanged per-ref normalize / validate below.
+        const currentTopicByRef = new Map(targetIds.map((ref) => {
+          const src = mappedByRef.get(String(ref));
+          const t = src && src.topic ? String(src.topic.ref || src.topic) : null;
+          return [String(ref), t];
+        }));
+        const expanded = groupAudit.expandGroupRecords(rawItems, { requestGroups: groupAudit.groupsForRequest(targetIds, groups), targetIds, currentTopicByRef });
+        rawItems = expanded.items;
+        for (const [k, v] of Object.entries(expanded.stats)) groupStats[k] = (groupStats[k] || 0) + v;
+        for (const [ref, reason] of expanded.invalid) if (pending.has(ref) && !accepted.has(ref)) expanderInvalid.set(ref, reason);
+      }
       const byRef = new Map();
       for (const raw of rawItems) {
         const ref = raw && String(raw.ref || '');
@@ -2128,6 +2161,7 @@ class Foundation {
         byRef.get(ref).push(raw);
       }
       const invalid = [];
+      for (const [ref, reason] of expanderInvalid) { invalid.push({ ref, reason }); invalidByRef.set(ref, reason); byRef.delete(ref); }
       for (const [ref, variants] of byRef) {
         if (variants.length > 1) duplicateRecords += variants.length - 1;
         // A repeated identical record counts once; conflicting duplicates are never arbitrated.
@@ -2149,7 +2183,8 @@ class Foundation {
         if (SURVEY_PROMPT_V5_FAMILY.includes(outputPrompt)) Object.assign(normalized, mappingV5.normalizeV5Fields(rawRecord));
         const src = mappedByRef.get(ref);
         const reason = validateSurveyItem(normalized, { catalogNodeIds })
-          || (SURVEY_PROMPT_V5_FAMILY.includes(outputPrompt) ? mappingV5.validateV5Fields({ ...normalized, user_protected_input: !!(src && src.user_protected) }, { tagIds: v5TagIds }) : null);
+          || (SURVEY_PROMPT_V5_FAMILY.includes(outputPrompt) ? mappingV5.validateV5Fields({ ...normalized, user_protected_input: !!(src && src.user_protected) }, { tagIds: v5TagIds }) : null)
+          || (outputPrompt === SURVEY_PROMPT_V6 ? groupAudit.validateCatalogTopic(normalized, catalogTopicNode) : null);
         if (reason) { invalid.push({ ref, reason }); invalidByRef.set(ref, reason); continue; }
         if (surveyZoneOverride(rawRecord)) zoneOverrides += 1;
         accepted.set(ref, normalized);
@@ -2157,7 +2192,7 @@ class Foundation {
         promptByRef[ref] = currentPrompt;
       }
       for (const ref of pending) if (!byRef.has(ref) && !accepted.has(ref) && !invalidByRef.has(ref)) invalidByRef.set(ref, 'missing');
-      return { parseError: byRef.size ? null : parseError, invalid };
+      return { parseError: byRef.size || expanderInvalid.size ? null : parseError, invalid };
     };
     const persistAccepted = () => {
       if (persist && onPartial && accepted.size && accepted.size < ids.length) {
@@ -2174,6 +2209,7 @@ class Foundation {
       duplicateRecords,
       zoneOverrides,
       k19Sanitized,
+      ...(v6 ? { groupAudit: { ...groupStats } } : {}),
       ...extra,
     });
 
@@ -2243,12 +2279,25 @@ class Foundation {
         || this.surveyWorkspaceDir(siteId, dataLanguage, provider, workspaceScope, snapDir);
 
       if (cwd && fs.existsSync(cwd)) {
+        const requestGroups = v6 ? groupAudit.groupsForRequest(pendingIds, groups) : null;
+        const groupOf = new Map();
+        if (requestGroups) for (const g of requestGroups.values()) for (const r of g.members) groupOf.set(r, g.ref);
+        const singletonCandidates = v6 ? ((((this.checkpoint(siteId) || {}).surveyGroups) || {}).singletons || {}) : {};
         const batchFile = writeBatchKeywordsFile(cwd, {
           batch_no: batchNo,
           start_line: startLine,
           end_line: endLine,
           expected_keyword_ids: pendingIds,
-          keywords: v5
+          ...(v6 ? { groups: groupAudit.groupBlock(requestGroups) } : {}),
+          keywords: v6
+            ? pendingKeywords.map((k) => {
+              const flags = reviewFlags(k);
+              const row = mappingV5.v5KeywordRow(k, null);
+              const gref = groupOf.get(String(k.ref));
+              const single = !gref && singletonCandidates[String(k.ref)] ? groupAudit.compactCandidates(singletonCandidates[String(k.ref)].candidates) : null;
+              return { ...row, ...(gref ? { group_ref: gref } : {}), ...(single ? { candidates: single } : {}), ...(flags.length ? { review_flags: flags } : {}) };
+            })
+            : v5
             ? pendingKeywords.map((k) => { const flags = reviewFlags(k); const row = mappingV5.v5KeywordRow(k, groupContextFor(k.ref, groups)); return flags.length ? { ...row, review_flags: flags } : row; })
             : v4
             ? pendingKeywords.map((k) => { const flags = reviewFlags(k); return flags.length ? { ...k, review_flags: flags } : k; })
@@ -2264,7 +2313,9 @@ class Foundation {
           const corrections = phase !== 'initial' && SURVEY_PROMPT_K19_FAMILY.includes(promptVersion)
             ? pendingIds.filter((ref) => invalidByRef.has(String(ref))).map((ref) => ({ ref: String(ref), reason: invalidByRef.get(String(ref)) }))
             : null;
-          prompt = mappingV5.surveyPromptV5({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, files: CTX_FILES, version: promptVersion, corrections });
+          prompt = v6
+            ? mappingV5.surveyPromptV6({ batchNo, expectedIds: pendingIds, groupRefs: [...requestGroups.keys()], keywordCount: pendingKeywords.length, files: CTX_FILES, corrections })
+            : mappingV5.surveyPromptV5({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, files: CTX_FILES, version: promptVersion, corrections });
         } else if (v4) {
           prompt = surveyPromptV4({ batchNo, expectedIds: pendingIds, keywordCount: pendingKeywords.length, version: promptVersion });
         } else {
