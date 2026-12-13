@@ -188,3 +188,24 @@ test('Owner transport experiment: agent without embeddedContext still refuses cl
     assert.equal(err && err.kind, 'unsupported');
   } finally { svc.shutdown(); ldb.close(); }
 });
+
+test('KF V6 live regression: Antigravity task inputs are app-read embedded resources (agy >= 1.5.30 asks for every read_file)', () => {
+  const { buildProviders } = require('../src/main/providers');
+  const dir = tmp('agy-embedded-');
+  const providers = buildProviders({ settings: () => ({}), runtimeDir: dir, devMock: false, platform: 'win32', release: '10.0.19045', env: { PATH: '' } });
+  const agy = providers.find((p) => p.id === 'google-antigravity');
+  assert.equal(agy.taskInputs, 'embedded');
+  // The read_file permission agy 1.5.30 now requests stays rejected: the policy itself is not widened.
+  const params = { toolCall: { title: 'File ../../workspaces/p/site-2/language-vi/google-antigravity-kf-survey/survey-batch-keywords.json', kind: 'read', name: 'read_file', rawInput: { Path: 'C:\\x\\survey-batch-keywords.json' } },
+    options: [{ optionId: 'a', kind: 'allow_once' }, { optionId: 'r', kind: 'reject_once' }] };
+  assert.equal(decidePermission(params, { autoAllowSeoTools: true }).decision, 'reject');
+  // The four survey inputs the V6 prompt references are attached (direct children of the isolated workspace only).
+  const root = tmp('agy-ws-');
+  const ws = path.join(root, 'p', 'site-2', 'language-vi', 'google-antigravity-kf-survey');
+  fs.mkdirSync(ws, { recursive: true });
+  for (const n of ['survey-batch-keywords.json', 'survey-skill-catalog.json', 'survey-master-strategy.json', 'survey-site-context.json']) fs.writeFileSync(path.join(ws, n), '{}');
+  fs.writeFileSync(path.join(ws, '.env'), 'SECRET=1');
+  const prompt = 'Read once:\n- ./survey-batch-keywords.json\n- ./survey-skill-catalog.json\n- ./survey-master-strategy.json\n- ./survey-site-context.json\n.env';
+  const got = collectEmbeddedInputs(ws, prompt, { allowedRoot: root });
+  assert.deepEqual(got.files.map((f) => f.name).sort(), ['survey-batch-keywords.json', 'survey-master-strategy.json', 'survey-site-context.json', 'survey-skill-catalog.json']);
+});

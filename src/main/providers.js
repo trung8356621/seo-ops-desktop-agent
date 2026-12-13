@@ -144,6 +144,11 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     kind: 'acp',
     label: 'Google Antigravity (agy acp)',
     billing: 'Tài khoản Google của bạn, đăng nhập trong agy (Free/Pro/Ultra). Không dùng API trả phí.',
+    // agy >= 1.5.30 honors permissions.ask read_file(*) (B-18 fixed upstream): every workspace read becomes
+    // session/request_permission, which the read-only policy rejects, so the agent gets no input and answers empty
+    // (KF V6 live 2026-12-13: 0/37, "thiếu khối manager-task"). Isolated task inputs are therefore attached as ACP
+    // embedded resources read by the app, as for Codex. Permission policy unchanged; agy advertises embeddedContext.
+    taskInputs: 'embedded',
     async detect() {
       const binary = resolveAgyBinary(settings().agyPath);
       if (!binary) return { available: false, reason: 'agy_not_installed' };
