@@ -73,6 +73,27 @@ const QUALITY_CODES = {
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind, ...extra }); }
 
+/** Semantic groups of the checkpoint's own run only (legacy entries without run_ref predate per-run pinning). */
+function surveyGroupsOfRun(cp) {
+  const sg = cp && cp.surveyGroups;
+  if (!sg) return null;
+  return !sg.run_ref || sg.run_ref === cp.runRef ? sg : null;
+}
+
+/**
+ * Grouping state of the current run for the runner UI. A V6 run never shows "no groups" / V1: it shows Candidate V2
+ * as ready, being prepared, waiting to be prepared (before Provider), or failed (stopped before Provider).
+ */
+function groupingFor(cp, runPrompt, runGroups, live) {
+  if (runGroups) return { policy: runGroups.policy || null, status: 'ready', groups: (runGroups.groups || []).length, decision_units: runGroups.decision_units || null };
+  if (runPrompt !== SURVEY_PROMPT_V6) return null;
+  const g = cp.grouping && cp.grouping.run_ref === cp.runRef ? cp.grouping : null;
+  const status = g && g.status === 'failed' ? 'failed'
+    : g && g.status === 'preparing' && live ? 'preparing'
+      : 'pending';
+  return { policy: groupAudit.CANDIDATE_GROUP_POLICY, status, error: status === 'failed' ? g.error || null : null, started_at: (g && g.started_at) || null };
+}
+
 function validateV6CandidateGroups(out, { siteId, runRef, inventoryRows, policy }) {
   if (!out || out.policy !== policy) throw tagged('rejected', `Grouping policy mismatch: expected ${policy}, got ${(out && out.policy) || 'missing'}.`);
   if (String(out.run_ref || '') !== String(runRef)) throw tagged('rejected', `Grouping run mismatch: expected ${runRef}, got ${(out && out.run_ref) || 'missing'}.`);
@@ -851,6 +872,12 @@ class Foundation {
     if (cp.surveyGroups && cp.surveyGroups.run_ref === runRef
         && (policy === null || (cp.surveyGroups.site_id === Number(siteId)
           && cp.surveyGroups.inventory_revision === inventoryRevision && cp.surveyGroups.policy === policy))) return cp.surveyGroups.groups;
+    const startedAt = Date.now();
+    if (policy) {
+      // Runner/UI state for this run: Candidate V2 is being built server-side; no Provider request before it is ready.
+      this.saveCheckpoint(siteId, { grouping: { run_ref: runRef, policy, status: 'preparing', started_at: new Date(startedAt).toISOString() } });
+      this.surveyProgress(siteId, 'context', `V6 Candidate Grouping (${policy}) — đang chuẩn bị trên SEO-OPS Semantic, có thể mất vài phút; chưa gọi Provider.`, {});
+    }
     try {
       const out = await this.call('semantic-groups', 'POST', { site_id: siteId, run_ref: runRef, ...(policy ? { policy } : {}), ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
       const groups = Array.isArray(out && out.groups) ? out.groups : [];
@@ -859,11 +886,19 @@ class Foundation {
         site_id: Number(siteId), run_ref: runRef, inventory_revision: inventoryRevision || null,
         groups, policy: out.policy || null, decision_units: out.decision_units || null,
         ...(policy ? { singletons: out.singletons && typeof out.singletons === 'object' ? out.singletons : {}, catalog_revision: out.catalog_revision || null, candidates_status: out.candidates_status || null } : {}),
-      } });
+      },
+      ...(policy ? { grouping: {
+        run_ref: runRef, policy, status: 'ready', started_at: new Date(startedAt).toISOString(), ready_at: new Date().toISOString(),
+        duration_ms: Date.now() - startedAt, groups: groups.length, decision_units: out.decision_units || null,
+      } } : {}) });
       this.surveyProgress(siteId, 'context', `Semantic Grouping — ${groups.length} nhóm, ${out.decision_units || '?'} đơn vị quyết định (${out.policy || ''}).`, {});
       return groups;
     } catch (err) {
       if (policy) {
+        this.saveCheckpoint(siteId, { grouping: {
+          run_ref: runRef, policy, status: 'failed', started_at: new Date(startedAt).toISOString(),
+          duration_ms: Date.now() - startedAt, error: String(err.message || err).slice(0, 300),
+        } });
         this.surveyProgress(siteId, 'context', `V6 Candidate Grouping thất bại (${err.message || err}) — dừng trước Provider.`, {});
         throw tagged(err.kind || 'unavailable', `V6 yêu cầu ${policy}; không fallback V1/ID batching: ${err.message || err}`);
       }
@@ -918,7 +953,7 @@ class Foundation {
       schema: 'seo-ops.keyword-foundation.audit-export.v1', exported_at: new Date().toISOString(), site_id: siteId, run_ref: runRef,
       summary: {
         run_state: status.state, prompt_pin: cp.promptPin || cp.surveyPromptVersion || null,
-        grouping_policy: cp.surveyGroups && cp.surveyGroups.policy, batches: batchNos.length,
+        grouping_policy: (surveyGroupsOfRun(cp) || {}).policy || null, batches: batchNos.length,
         batch_providers: batchProviders,
         keyword_results: keywordResults.length, review_proposals: reviewProposals.length,
         skill_node_results: keywordResults.filter((x) => x.skill_mapping && x.skill_mapping.skill_node_id).length,
@@ -930,7 +965,7 @@ class Foundation {
       master_strategy: survey.strategy || liveStrategy,
       skill_catalog: survey.skillCatalog || null,
       canonical_tags: canonicalTags,
-      semantic_groups: cp.surveyGroups || null,
+      semantic_groups: surveyGroupsOfRun(cp),
       keyword_results: keywordResults,
       review_proposals: reviewProposals,
       skill_map_preview: preview,
@@ -1009,6 +1044,8 @@ class Foundation {
     const nextRunPrompt = resolveSurveyPromptVersion();
     // Orphan "running" after process death must not block Continue or fake live execution.
     const status = (cp.status === 'running' && !live) ? 'interrupted' : (cp.status || 'idle');
+    const currentRunPrompt = cp.promptPin || cp.surveyPromptVersion || null;
+    const runGroups = surveyGroupsOfRun(cp);
     return {
       ...cp,
       status,
@@ -1017,8 +1054,10 @@ class Foundation {
       orphaned: cp.status === 'running' && !live,
       nextRunPrompt,
       nextGroupingPolicy: nextRunPrompt === SURVEY_PROMPT_V6 ? groupAudit.CANDIDATE_GROUP_POLICY : 'kf.grouping.hybrid+intent_guard.v1',
-      currentRunPrompt: cp.promptPin || cp.surveyPromptVersion || null,
-      currentGroupingPolicy: (cp.surveyGroups && cp.surveyGroups.policy) || null,
+      currentRunPrompt,
+      // Only groups pinned to THIS run are "current" — a previous run's V1 groups left in the checkpoint never are.
+      currentGroupingPolicy: (runGroups && runGroups.policy) || null,
+      currentGrouping: groupingFor(cp, currentRunPrompt, runGroups, live),
     };
   }
 
@@ -1192,7 +1231,8 @@ class Foundation {
       ...(coverageAtStart ? { coverage: coverageAtStart } : {}),
       // Restart clears pinned survey context; resume keeps snapshot for the same run_ref.
       ...(restart ? { surveyContext: null, pinned_catalog_revision: null, snapshot: null, contextPackWritten: false } : {}),
-      ...(!sameRun ? { deferredRefs: {}, deferredCount: 0 } : {}),
+      // A new run never inherits the previous run's Semantic groups (V1 or V2) or their grouping state.
+      ...(!sameRun ? { deferredRefs: {}, deferredCount: 0, surveyGroups: null, grouping: null, batches: 0, lastBatch: null } : {}),
       ...(sameRun && prev.surveyContext ? { surveyContext: prev.surveyContext } : {}),
       ...(sameRun && prev.snapshot ? { snapshot: prev.snapshot } : {}),
       ...(sameRun && prev.batches != null ? { batches: prev.batches } : {}),
@@ -2394,7 +2434,7 @@ class Foundation {
         const requestGroups = v6 ? groupAudit.groupsForRequest(pendingIds, groups) : null;
         const groupOf = new Map();
         if (requestGroups) for (const g of requestGroups.values()) for (const r of g.members) groupOf.set(r, g.ref);
-        const singletonCandidates = v6 ? ((((this.checkpoint(siteId) || {}).surveyGroups) || {}).singletons || {}) : {};
+        const singletonCandidates = v6 ? ((surveyGroupsOfRun(this.checkpoint(siteId) || {}) || {}).singletons || {}) : {};
         const batchFile = writeBatchKeywordsFile(cwd, {
           batch_no: batchNo,
           start_line: startLine,

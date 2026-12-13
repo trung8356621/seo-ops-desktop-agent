@@ -57,6 +57,16 @@ const WEBSITE_TYPE = { news: 'News', production: 'Manufacturer', 'e-commerce': '
 const sum = (o) => Object.values(o || {}).reduce((a, b) => a + b, 0);
 const n = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+/** Grouping of the CURRENT run only: V6 shows Candidate V2 ready / preparing / waiting / failed — never V1 by default. */
+function groupingLabel(runner) {
+  const g = runner && runner.currentGrouping;
+  if (!g) return (runner && runner.currentGroupingPolicy) || 'chưa tạo groups';
+  if (g.status === 'ready') return `${g.policy} — sẵn sàng (${g.groups} nhóm${g.decision_units ? `, ${g.decision_units} đơn vị quyết định` : ''})`;
+  if (g.status === 'preparing') return `${g.policy} — đang chuẩn bị Candidate Groups (chưa gọi Provider)…`;
+  if (g.status === 'failed') return `${g.policy} — tạo thất bại, đã dừng trước Provider${g.error ? `: ${g.error}` : ''}`;
+  return `${g.policy} — sẽ tạo trước request Provider đầu tiên`;
+}
+
 function roleLabel(roles) {
   if (!roles || !roles.length) return '—';
   const set = new Set(roles.map((r) => String(r).toLowerCase()));
@@ -456,7 +466,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
               {displayRunRef ? ` · run ${displayRunRef}` : ''}. Chọn Provider ở thanh trên; Model/Thinking + Batch Size tại Settings. Không đổi Provider của run đang chạy.
             </div>
             <div className="banner small" data-fnd="survey-version-policy">
-              <div>Run hiện tại: Prompt Version <b>{(runner && runner.currentRunPrompt) || 'chưa có'}</b> · Grouping Policy <b>{(runner && runner.currentGroupingPolicy) || 'chưa tạo groups'}</b>.</div>
+              <div>Run hiện tại: Prompt Version <b>{(runner && runner.currentRunPrompt) || 'chưa có'}</b> · Grouping Policy <b data-fnd="current-grouping">{groupingLabel(runner)}</b>.</div>
               <div>Run mới: Prompt Version <b>{(runner && runner.nextRunPrompt) || '—'}</b> · Grouping Policy <b>{(runner && runner.nextGroupingPolicy) || '—'}</b>.</div>
             </div>
             <div className="muted small">Agent tự khảo sát toàn bộ inventory theo batch — không cần Manager duyệt từng lô. Retrieved ≠ Evaluated. Manager Review chỉ sau full survey + synthesis.</div>

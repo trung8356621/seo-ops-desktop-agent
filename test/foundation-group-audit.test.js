@@ -387,3 +387,66 @@ test('V6 fail-closed: website/cache mismatch, Semantic error and wrong policy st
   const wrong = new Foundation({ store: () => memStore(), call: async () => ({ ...valid, policy: 'kf.grouping.hybrid+intent_guard.v1' }) });
   await assert.rejects(wrong.loadSurveyGroups(2, 'fnd_b', 'vi', V6, { revision: 'inv', rows }), /Grouping policy mismatch/);
 });
+
+test('Owner regression: new V6 run never displays the previous run V1 groups; grouping state is per run', async () => {
+  const store = memStore();
+  // Live checkpoint shape seen 2026-12-13 (site 2): new V6 run, surveyGroups still from the previous V5.2 run.
+  store.save('site-2', { runRef: 'fnd_new', promptPin: V6, surveyPromptVersion: V6, status: 'error',
+    surveyGroups: { run_ref: 'fnd_old', policy: 'kf.grouping.hybrid+intent_guard.v1', groups: [{ ref: 'g1' }] },
+    grouping: { run_ref: 'fnd_new', policy: GA.CANDIDATE_GROUP_POLICY, status: 'failed', error: 'timeout' } });
+  const f = new Foundation({ store: () => store });
+  let r = f.runnerState(2);
+  assert.equal(r.currentGroupingPolicy, null, 'V1 groups of another run are not current');
+  assert.equal(r.currentGrouping.policy, GA.CANDIDATE_GROUP_POLICY);
+  assert.equal(r.currentGrouping.status, 'failed');
+
+  store.save('site-2', { ...store.load('site-2'), grouping: null, status: 'interrupted' });
+  assert.equal(f.runnerState(2).currentGrouping.status, 'pending', 'V6 without groups yet = prepared before Provider, never V1');
+
+  // Preparing state is visible while the Semantic call is in flight; ready + pinned to the run afterwards.
+  const rows = [{ ref: 'keyword:1' }, { ref: 'keyword:2' }];
+  const v2 = { run_ref: 'fnd_new', policy: GA.CANDIDATE_GROUP_POLICY, cap: 25, keywords: 2,
+    groups: [{ ref: 'cg:0001', members: ['keyword:1', 'keyword:2'], size: 2 }], singletons: {},
+    group_count: 1, grouped_keywords: 2, singleton_count: 0, decision_units: 1 };
+  let seenDuringCall = null;
+  const g = new Foundation({ store: () => store, call: async () => { seenDuringCall = store.load('site-2').grouping; return v2; } });
+  g.loops.set(g.key(2), {});
+  await g.loadSurveyGroups(2, 'fnd_new', 'vi', V6, { revision: 'inv', rows });
+  assert.equal(seenDuringCall.status, 'preparing');
+  assert.equal(seenDuringCall.run_ref, 'fnd_new');
+  r = g.runnerState(2);
+  assert.equal(r.currentGroupingPolicy, GA.CANDIDATE_GROUP_POLICY);
+  assert.deepEqual([r.currentGrouping.status, r.currentGrouping.groups], ['ready', 1]);
+  assert.equal(store.load('site-2').surveyGroups.run_ref, 'fnd_new');
+  assert.equal(store.load('site-2').grouping.status, 'ready');
+
+  const view = fs.readFileSync(path.join(__dirname, '../src/renderer/views/FoundationView.jsx'), 'utf8');
+  assert.match(view, /data-fnd="current-grouping"/);
+  assert.match(view, /đang chuẩn bị Candidate Groups/);
+});
+
+test('New run starts clean: previous run groups, grouping state and batch counter are not inherited', async () => {
+  const store = memStore();
+  store.save('site-2', { runRef: 'fnd_old', promptPin: 'kf-survey.v5.2', status: 'done', lastBatch: 116, batches: 116,
+    surveyGroups: { run_ref: 'fnd_old', policy: 'kf.grouping.hybrid+intent_guard.v1', groups: [{ ref: 'g1' }] } });
+  const calls = [];
+  const f = new Foundation({
+    store: () => store,
+    call: async (wf, action) => {
+      calls.push(action);
+      if (action === 'status') return { state: 'surveying', run_ref: 'fnd_old', strategy_init: { can_start_keyword_audit: true }, coverage: { inventory_total: 1, pending: 1 } };
+      if (action === 'tags-status') return { ready: true };
+      if (action === 'start') return { run_ref: 'fnd_new', coverage: { inventory_total: 1, pending: 1 } };
+      throw Object.assign(new Error('stop after init'), { kind: 'rejected' });
+    },
+    runTask: async () => { throw new Error('Provider must not be called'); },
+  });
+  f.loop = async () => {}; // checkpoint initialization only
+  await f.run({ siteId: 2, dataLanguage: 'vi', provider: 'p', providerKind: 'acp', restart: true }).catch(() => {});
+  const cp = store.load('site-2');
+  assert.equal(cp.runRef, 'fnd_new', `run init reached start: ${JSON.stringify(calls)}`);
+  assert.equal(cp.surveyGroups, null);
+  assert.equal(cp.grouping, null);
+  assert.equal(cp.lastBatch, null);
+  assert.equal(cp.batches, 0);
+});

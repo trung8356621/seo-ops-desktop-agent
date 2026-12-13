@@ -37,6 +37,7 @@ test('manager transport: network failure names path; heavy foundation reads use 
   });
   assert.equal(client.resolveTimeoutMs('workflows/foundation/overview'), 45000);
   assert.equal(client.resolveTimeoutMs('workflows/foundation/batch'), 20000);
+  assert.equal(client.resolveTimeoutMs('workflows/foundation/semantic-groups'), 600000, 'V6 Candidate Grouping V2 is a long server-side Semantic job');
   await assert.rejects(
     () => client.manager('POST', 'workflows/foundation/batch', { body: { site_id: 2 } }),
     (e) => e.kind === 'offline' && /network error/i.test(e.message) && /foundation\/batch/.test(e.message),
