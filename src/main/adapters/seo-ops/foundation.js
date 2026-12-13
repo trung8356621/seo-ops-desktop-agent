@@ -693,7 +693,7 @@ class Foundation {
 
   // ---- B1 Canonical Tags (production): plan → Generate Tags V3 (Provider) → save → Review. Tracked in Main.
 
-  tagsPendingKey(siteId) { return `tags-pending-${this.key(siteId)}`; }
+  tagsPendingKey(siteId, mode = 'missing') { return `tags-pending-${this.key(siteId)}-${mode}`; }
 
   /**
    * Generate Tags for a website: the backend plan lists only Topics without a Tag (full the first time, incremental
@@ -701,14 +701,15 @@ class Foundation {
    * dedup, Semantic old-vs-new Review and the K19 Semantic Scan. A parsed answer is kept locally (K18) until the save
    * succeeds, so a retry after a save failure never asks the Provider again. One run per site at a time (Main).
    */
-  async generateTags({ siteId, dataLanguage, provider }) {
+  async generateTags({ siteId, dataLanguage, provider, mode = 'missing' }) {
     return this.runTracked('tags', siteId, { provider: provider || null }, async () => {
       const store = this.store();
-      let pending = store.load(this.tagsPendingKey(siteId));
+      const regenerate = mode === 'regenerate_review';
+      let pending = store.load(this.tagsPendingKey(siteId, mode));
       let generated = null;
       if (!pending) {
         if (!provider) throw tagged('unavailable', 'Chọn Provider trước khi Generate Tags.');
-        const plan = await this.call('tags-plan', 'GET', { site_id: siteId });
+        const plan = await this.call('tags-plan', 'GET', { site_id: siteId, ...(regenerate ? { mode } : {}) });
         const planned = (plan.catalog_topics || []).length + (plan.website_topics || []).length;
         if (!planned) return { skipped: 'nothing_to_generate', mode: plan.mode, status: plan.status };
         const out = await this.runTask({
@@ -726,10 +727,10 @@ class Foundation {
           conversation_id: (out && out.conversationId) || null, effective_model: effectiveModelOf(out && out.model),
         };
         pending = { siteId, request_ref: `tags_${Date.now().toString(36)}`, lines: parsed.records, generated, at: new Date().toISOString() };
-        store.save(this.tagsPendingKey(siteId), pending);
+        store.save(this.tagsPendingKey(siteId, mode), pending);
       }
-      const saved = await this.call('tags-save', 'POST', { site_id: siteId, lines: pending.lines, request_ref: pending.request_ref });
-      store.save(this.tagsPendingKey(siteId), null);
+      const saved = await this.call('tags-save', 'POST', { site_id: siteId, lines: pending.lines, request_ref: pending.request_ref, ...(regenerate ? { mode } : {}) });
+      store.save(this.tagsPendingKey(siteId, mode), null);
       return {
         mode: pending.generated.mode, generated: pending.generated, resumed_save: !generated,
         saved: {

@@ -118,6 +118,17 @@ test('B1 visibility: the Topics still without a Tag are read by name from the pl
   assert.equal(tasks.length, 0);
 });
 
+test('Generate lại requests the full review plan and saves proposals in review mode without replacing current mappings', async () => {
+  const plan = { ...PLAN, mode: 'regenerate_review', status: { ready: true } };
+  const { f, calls, tasks } = fixture({ plan });
+  const r = await f.generateTags({ siteId: 2, dataLanguage: 'vi', provider: 'opencode', mode: 'regenerate_review' });
+  assert.equal(tasks.length, 1);
+  assert.deepEqual(calls.find((c) => c[0] === 'tags-plan')[2], { site_id: 2, mode: 'regenerate_review' });
+  assert.equal(calls.find((c) => c[0] === 'tags-save')[2].mode, 'regenerate_review');
+  assert.equal(r.mode, 'regenerate_review');
+  assert.equal(f.store().load(f.tagsPendingKey(2, 'regenerate_review')), null);
+});
+
 test('B1 lifecycle: Generate Tags state lives in Main — menu change restores it, a second start is refused, the result survives', async () => {
   let release;
   const gate = new Promise((r) => { release = r; });
