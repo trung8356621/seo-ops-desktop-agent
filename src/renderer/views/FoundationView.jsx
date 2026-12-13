@@ -32,7 +32,9 @@ const TAG_STEP = {
   generate_tags: 'Chạy Generate Tags cho các Topic chưa có Tag.',
   review_tags: 'Xử lý Tag Review (giữ hoặc gộp) trước khi khảo sát.',
 };
-const CATS = [['', 'Tất cả'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['new_topic', 'Topic mới']];
+// KF V5.2 Manager Review (K19: no "Topic mới" tab). Only Cách ly / Chuyển Topic hold decidable proposals.
+const CATS = [['all', 'Tất cả'], ['unchanged', 'Giữ nguyên'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['doubt', 'Nghi vấn']];
+const DECIDABLE = ['quarantine', 'topic'];
 const LSTATE = {
   retrieved: ['Chưa đánh giá', ''], evaluated: ['Giữ nguyên', ''], proposed: ['Đề xuất', 'pill-partial'], approved: ['Đã duyệt', 'pill-plan-approved'],
   rejected: ['Từ chối', 'pill-unavailable'], applied: ['Đã áp dụng', 'pill-ok'], stale: ['Dữ liệu đã đổi', 'pill-error'], failed: ['Lỗi áp dụng', 'pill-error'],
@@ -129,7 +131,8 @@ function SkillMetricsStrip({ metrics, surveyPartial = false }) {
   const ic = metrics.industry_coverage || {};
   const exp = metrics.expansion || {};
   const ia = metrics.industry_alignment || {};
-  const survey = metrics.survey || {};
+  const survey = metrics.survey_coverage || metrics.survey || {};
+  const pv = (metrics.skill_coverage && metrics.skill_coverage.preview) || {};
   if (survey.status === 'unavailable' || !metrics.run_ref) {
     return <div className="banner warn small" data-fnd="skill-metrics-unavailable">SEO Skill Map: Unavailable — run hiện tại chưa có assessment. Không dùng Coverage lịch sử và không giả lập 0%.</div>;
   }
@@ -138,13 +141,18 @@ function SkillMetricsStrip({ metrics, surveyPartial = false }) {
     <div className="card stack small" data-fnd="skill-metrics">
       <b>SEO Skill / Alignment Metrics</b>
       <div className="muted small" data-fnd="skill-survey-coverage">
-        {survey.status === 'complete' ? 'Coverage chính thức' : 'Partial Coverage'} · {survey.evaluated ?? 0}/{survey.inventory_total ?? '—'} Keyword đã đánh giá
+        Survey Coverage: {survey.evaluated ?? 0}/{survey.inventory_total ?? '—'} Keyword đã đánh giá{survey.status === 'complete' ? ' (Survey hoàn tất — chưa phải dữ liệu chính thức)' : ' (partial)'}
       </div>
       <div className="row wrap gap">
         <Stat
-          label="Industry Coverage"
+          label="Skill Coverage chính thức"
           value={ic.available && ic.ratio != null ? `${Math.round(ic.ratio * 100)}%` : 'chưa có'}
-          hint={ic.available ? `${ic.numerator}/${ic.denominator}${partial ? ' · partial' : ''}` : (ic.reason || 'unavailable')}
+          hint={ic.available ? `${ic.numerator}/${ic.denominator} Catalog Topic` : 'cần Apply Keyword ↔ Tag (≠ 0%)'}
+        />
+        <Stat
+          label="Skill Coverage (Survey Preview)"
+          value={pv.available && pv.ratio != null ? `${Math.round(pv.ratio * 100)}%` : 'chưa có'}
+          hint={pv.available ? `${pv.numerator}/${pv.denominator} Catalog Topic · chưa Apply` : (pv.reason || 'unavailable')}
         />
         <Stat label="Core" value={ia.available ? (ia.counts?.core ?? '—') : '—'} />
         <Stat label="Discovery" value={ia.available ? (ia.counts?.discovery ?? '—') : '—'} />
@@ -190,7 +198,7 @@ export function WebsiteOverview({ overview, status, runner, loading, skillMetric
       <SkillMetricsStrip metrics={skillMetrics} surveyPartial={!surveyDone} />
       {skillMetrics && skillMetrics.run_ref && skillMetrics.node_coverage && (skillMetrics.node_coverage.nodes || []).filter((n) => n.applicable !== false && n.coverage != null).length >= 3 && (
         <div className="stack small" data-fnd="overview-radar">
-          <b>SEO Skill Map (Coverage thực — Skill Node)</b>
+          <b>SEO Skill Map (Skill Coverage chính thức — sau Apply)</b>
           <RadarChart
             axes={(skillMetrics.node_coverage.nodes || [])
               .filter((n) => n.applicable !== false)
@@ -204,6 +212,9 @@ export function WebsiteOverview({ overview, status, runner, loading, skillMetric
               }))}
           />
         </div>
+      )}
+      {skillMetrics && skillMetrics.run_ref && skillMetrics.node_coverage && skillMetrics.node_coverage.available === false && (
+        <div className="muted small" data-fnd="overview-radar-unavailable">Skill Map chính thức chưa có (cần Apply Keyword ↔ Canonical Tag) — không hiển thị 0%. Xem Survey Preview tại Manager Review › Cấu trúc Skill Map.</div>
       )}
       <ClassificationBuckets metrics={skillMetrics} scope="website-overview" />
       <div className="row wrap gap" data-fnd="overview-identity">
@@ -538,159 +549,320 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
   );
 }
 
-function Proposal({ p, directions }) {
-  if (!p) return null;
-  const sm = p.skill_mapping || null;
-  const opportunity = p.opportunity || p.article_opportunity || null;
+const DOUBT_REASON = { ambiguous_scope: 'Phạm vi mơ hồ', multiple_nodes: 'Nhiều Skill Node', unclear_meaning: 'Nghĩa không rõ', brand_unconfirmed: 'Thương hiệu chưa xác nhận' };
+const DOUBT_ACTION = { keep: 'Đã giữ lại', assign: 'Đã gán Node/Tag', quarantine: 'Đã chuyển Cách ly' };
+const CLASS = { matched: 'Khớp Skill Node', other: 'Other', outside: 'Outside', unclassified: 'Unclassified' };
+const TAB_NOTE = {
+  all: 'Toàn bộ Keyword của run. Duyệt/Từ chối theo dòng chỉ áp dụng cho đề xuất hợp lệ (Cách ly, Chuyển Topic).',
+  unchanged: 'Chỉ xem — Keyword không có đề xuất, không cần duyệt. Canonical Tags của các Keyword này vẫn được ghi khi Apply.',
+  quarantine: 'Đề xuất Cách ly cần Manager duyệt hoặc từ chối.',
+  topic: 'Chỉ Keyword có đề xuất chuyển Website Topic (Agent hoặc từ Canonical Tag). Website Topic độc lập với Skill Node / Catalog Topic.',
+  doubt: 'Nghi vấn không chặn hoàn thành workflow. Owner xử lý thủ công: Giữ lại, Gán Node/Tag, hoặc Chuyển Cách ly; có thể Mở lại trước khi Apply.',
+};
+
+function Proposal({ i }) {
+  const p = i.proposal || {};
+  const doubt = p.doubt || null;
+  const kind = i.decision === 'quarantine' ? 'Cách ly' : (p.topic_ref ? 'Chuyển Topic' : 'Giữ nguyên');
   return (
     <div className="small">
-      <div><b>{p.decision === 'quarantine' ? 'Cách ly' : 'Giữ'}</b>{p.relevance ? ` · ${RELEVANCE[p.relevance] || p.relevance}` : ''}{typeof p.confidence === 'number' ? ` · tin cậy ${Math.round(p.confidence * 100)}%` : ''}</div>
-      {p.topic_ref && <div>Topic → <b>{p.topic_name || 'Topic không còn'}</b>{p.topic_from_name ? <span className="muted"> (từ {p.topic_from_name})</span> : null}</div>}
-      {p.new_topic && <div>Topic mới: <b>{p.new_topic}</b></div>}
-      {sm && (
-        <div className="muted">
-          Skill Map: {sm.industry_zone || '—'}
-          {sm.skill_node_id ? ` · node ${sm.skill_node_id}` : ''}
-          {sm.topic_idea_ref ? ` · idea ${sm.topic_idea_ref}` : ''}
-          {sm.evidence_status ? ` · evidence ${sm.evidence_status}` : ''}
-          {sm.expansion_candidate ? ' · ứng viên mở rộng' : ''}
-        </div>
+      <div><b>{kind}</b>{p.relevance ? ` · ${RELEVANCE[p.relevance] || p.relevance}` : ''}{typeof p.confidence === 'number' ? ` · tin cậy ${Math.round(p.confidence * 100)}%` : ''}</div>
+      {p.topic_ref && (
+        <div>Topic → <b>{p.topic_name || 'Topic không còn'}</b>{p.topic_from_name ? <span className="muted"> (từ {p.topic_from_name})</span> : null}
+          {' '}<span className="tag">{p.topic_source === 'canonical_tag' ? 'từ Canonical Tag' : 'Agent'}</span></div>
       )}
-      {opportunity && (
-        <div className="stack" data-fnd="opportunity">
-          <div><b>Cơ hội viết bài</b>{opportunity.direction_name || opportunity.direction_id ? ` · hướng ${opportunity.direction_name || opportunity.direction_id}` : ''}</div>
-          {opportunity.skill_node_id && <div className="muted">Node: {opportunity.skill_node_id}</div>}
-          {opportunity.gap && <div className="muted">Khoảng trống: {opportunity.gap}</div>}
-          {opportunity.idea && <div>Idea: {opportunity.idea}</div>}
-          {opportunity.evidence_note && <div className="muted">{opportunity.evidence_note}</div>}
-          {opportunity.cannibalization_risk && <div className="warn">Cảnh báo cannibalization — không bắt buộc viết thêm bài.</div>}
-        </div>
+      {doubt && (
+        <div data-fnd="doubt-reason">Nghi vấn: <b>{DOUBT_REASON[doubt.reason] || doubt.reason || '—'}</b>
+          {doubt.resolution ? <span className="tag">{DOUBT_ACTION[doubt.resolution.action] || doubt.resolution.action}</span> : <span className="tag warn">chưa xử lý</span>}</div>
       )}
-      {(p.semantic_tags || []).length > 0 && <div className="muted">Tags (tự áp dụng): {(p.semantic_tags || []).map((t) => <span key={t} className="tag">{t}</span>)}</div>}
       {(p.quality_tags || []).length > 0 && <div>Chất lượng: {(p.quality_tags || []).map((t) => <span key={t} className="tag warn">{QUALITY[t] || t}</span>)}</div>}
       {p.reason && <div className="muted">{p.reason}</div>}
     </div>
   );
 }
 
-function TopicProposalGroups({ siteId, runRef, busy, act, onRefresh }) {
-  const [groups, setGroups] = useState(null);
-  const [err, setErr] = useState(null);
-  useEffect(() => {
-    setGroups(null); setErr(null);
-    unwrap(api.foundation.topicProposals(siteId, runRef))
-      .then((r) => setGroups(r.groups || r.items || r))
-      .catch((e) => {
-        if (e.kind === 'capability_required' || /404|not found/i.test(e.message)) setErr('Backend chưa trả nhóm Topic mới — dùng bảng chi tiết.');
-        else setErr(e.message);
-      });
-  }, [siteId, runRef, onRefresh]);
-  if (err) return <div className="banner small">{err}</div>;
-  if (!groups) return <div className="muted small">Đang tải nhóm Topic mới…</div>;
-  const list = Array.isArray(groups) ? groups : [];
-  if (!list.length) return <div className="muted small">Không có nhóm Topic mới chờ duyệt.</div>;
-  const approveGroup = (g) => act(async () => {
-    const ledgerIds = Array.isArray(g.ledger_ids) ? g.ledger_ids.filter((x) => Number(x) > 0) : [];
-    const selection = ledgerIds.length ? { ledgerIds } : { category: 'new_topic', group_key: g.group_key || g.name || g.new_topic };
-    const r = await unwrap(api.foundation.decide(siteId, runRef, selection, true));
-    await onRefresh();
-    return r;
-  }, (r) => `Đã duyệt nhóm “${g.name || g.new_topic}”: ${r.changed} mục.`);
+function SkillCell({ i }) {
+  const s = i.skill || {};
   return (
-    <div className="stack" data-fnd="topic-groups">
-      {list.map((g, i) => (
-        <div key={g.group_key || g.name || g.new_topic || i} className="card stack small" data-fnd="topic-opportunity">
-          <div className="row between">
-            <b>{g.name || g.new_topic}</b>
-            <button className="primary" disabled={busy || !(g.pending > 0 || (g.ledger_ids || []).length)} onClick={() => approveGroup(g)} data-act="approve-topic-group">Duyệt nhóm{g.pending ? ` (${g.pending})` : ''}</button>
-          </div>
-          <div className="muted small">{(g.keywords || []).length} từ khóa: {(g.keywords || []).slice(0, 12).map((k) => (typeof k === 'string' ? k : (k.phrase || k.ref))).filter(Boolean).join(', ')}{(g.keywords || []).length > 12 ? '…' : ''}</div>
-          {(g.skill_node_id || g.skill_node_name) && (
-            <div className="small">Skill Node: <b>{g.skill_node_name || g.skill_node_id}</b></div>
-          )}
-          {(g.direction_name || g.direction_id) && (
-            <div className="small">Direction: {g.direction_name || g.direction_id}</div>
-          )}
-          {g.existing_content_note && <div className="muted small">Nội dung hiện có: {g.existing_content_note}</div>}
-          {g.knowledge_gap && <div className="muted small">Khoảng trống: {g.knowledge_gap}</div>}
-          {(g.article_ideas || g.ideas || []).length > 0 && (
-            <div className="stack small">
-              <b>Idea viết bài tiềm năng</b>
-              {(g.article_ideas || g.ideas).slice(0, 5).map((idea, j) => (
-                <div key={j} className="muted">{typeof idea === 'string' ? idea : (idea.name || idea.title || JSON.stringify(idea))}</div>
-              ))}
-            </div>
-          )}
-          {g.evidence && <div className="muted small">Evidence: {typeof g.evidence === 'string' ? g.evidence : (g.evidence.note || 'có')}</div>}
-          <div className="muted small">Duyệt Topic không tự tạo Article hàng loạt — triển khai qua Plan/Content Project.</div>
-        </div>
-      ))}
+    <div className="small" data-fnd="skill-cell">
+      <div>{s.node_name || s.node_id || <span className="muted">{CLASS[s.classification] || s.classification || '—'}</span>}</div>
+      <div>{(i.canonical_tags || []).map((t) => <span key={t.id} className="tag">{t.label || `Tag #${t.id}`}</span>)}</div>
     </div>
   );
 }
 
-function Review({ siteId, runRef, directions, busy, act, refreshKey }) {
+/** Owner assigns a Skill Node and/or up to 3 Canonical Tags of that Node to the selected Nghi vấn. */
+function DoubtAssign({ siteId, runRef, disabled, onAssign }) {
+  const [open, setOpen] = useState(false);
+  const [nodes, setNodes] = useState(null);
+  const [tags, setTags] = useState([]);
+  const [node, setNode] = useState('');
+  const [picked, setPicked] = useState([]);
+  const [err, setErr] = useState(null);
+  useEffect(() => {
+    if (!open || nodes) return;
+    Promise.all([unwrap(api.foundation.reviewStructure(siteId, runRef, 'preview')), unwrap(api.foundation.tagIndex(siteId))])
+      .then(([st, ti]) => { setNodes(st.nodes || []); setTags((ti && ti.tags) || []); })
+      .catch((e) => setErr(e.message));
+  }, [open, nodes, siteId, runRef]);
+  const nodeTopics = useMemo(() => {
+    const n = (nodes || []).find((x) => x.node_id === node);
+    return new Set(n ? n.catalog_topics.map((c) => `catalog:${c.catalog_topic_id}`) : []);
+  }, [nodes, node]);
+  const nodeTags = useMemo(() => tags.filter((t) => (t.topics || []).some((k) => nodeTopics.has(k))), [tags, nodeTopics]);
+  if (!open) return <button disabled={disabled} onClick={() => setOpen(true)} data-act="doubt-assign-open">Gán Node/Tag…</button>;
+  return (
+    <div className="card stack small" data-fnd="doubt-assign">
+      {err && <div className="banner danger small">{err}</div>}
+      {!nodes ? <div className="muted">Đang tải Skill Node / Tag…</div> : (
+        <>
+          <select value={node} onChange={(e) => { setNode(e.target.value); setPicked([]); }} data-fnd="doubt-node">
+            <option value="">— Chọn Skill Node —</option>
+            {nodes.map((n) => <option key={n.node_id} value={n.node_id}>{n.name}</option>)}
+          </select>
+          {node && (
+            <div className="stack" data-fnd="doubt-tags">
+              <span className="muted">Canonical Tags của Node (tối đa 3, không bắt buộc):</span>
+              <div className="row wrap">{nodeTags.map((t) => (
+                <label key={t.id} className="tag">
+                  <input type="checkbox" checked={picked.includes(t.id)} disabled={!picked.includes(t.id) && picked.length >= 3}
+                    onChange={() => setPicked((p) => (p.includes(t.id) ? p.filter((x) => x !== t.id) : [...p, t.id]))} /> {t.label}
+                </label>
+              ))}{!nodeTags.length && <span className="muted">Node chưa có Canonical Tag.</span>}</div>
+            </div>
+          )}
+          <div className="row">
+            <button className="primary" disabled={disabled || !node} onClick={() => { onAssign({ skillNodeId: node, tagIds: picked }); setOpen(false); }} data-act="doubt-assign">Gán</button>
+            <button onClick={() => setOpen(false)}>Đóng</button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+function KwList({ block, match }) {
+  const items = (block.items || []).filter(match);
+  if (!items.length) return <div className="muted small">Không có Keyword.</div>;
+  return (
+    <ul className="compact-list small">
+      {items.map((it) => (
+        <li key={it.ref}>{it.phrase || it.ref}{' '}
+          {it.topic ? <span className="tag">Website Topic: {it.topic.name}</span> : <span className="muted">· không có Website Topic</span>}
+          {it.proposed_topic ? <span className="tag">→ {it.proposed_topic.name}</span> : null}
+        </li>
+      ))}
+      {block.truncated && <li className="muted">… chỉ hiển thị {block.items.length}/{block.keywords}</li>}
+    </ul>
+  );
+}
+
+/** Skill Node → Catalog Topic → Canonical Tag → Keyword. Website Topic is an independent filter, never a Skill level. */
+export function SkillMapStructure({ siteId, runRef, refreshKey }) {
+  const [mode, setMode] = useState('preview');
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState(null);
+  const [wt, setWt] = useState('');
+  useEffect(() => {
+    setData(null); setErr(null);
+    unwrap(api.foundation.reviewStructure(siteId, runRef, mode)).then(setData).catch((e) => setErr(e.message));
+  }, [siteId, runRef, mode, refreshKey]);
+  const match = useCallback((it) => (wt === '' ? true : wt === 'none' ? !it.topic : !!(it.topic && String(it.topic.id) === wt)), [wt]);
+  const count = (block) => (wt === '' ? block.keywords : (block.items || []).filter(match).length);
+  const pct = (c) => (c && c.ratio != null ? `${c.numerator}/${c.denominator} Catalog Topic (${Math.round(c.ratio * 100)}%)` : 'chưa có');
+  return (
+    <div className="stack" data-fnd="skill-structure">
+      <div className="row wrap between">
+        <div className="tabs" data-fnd="structure-mode">
+          <button className={mode === 'preview' ? 'on' : ''} onClick={() => setMode('preview')} data-mode="preview">Survey Preview (chưa Apply)</button>
+          <button className={mode === 'official' ? 'on' : ''} onClick={() => setMode('official')} data-mode="official">Chính thức (sau Apply/Verify)</button>
+        </div>
+        {data && data.website_topics && (
+          <select value={wt} onChange={(e) => setWt(e.target.value)} data-fnd="structure-website-topic">
+            <option value="">Mọi Website Topic</option>
+            {data.website_topics.map((t) => <option key={t.id ?? 'none'} value={t.id == null ? 'none' : String(t.id)}>{t.name} ({t.keywords})</option>)}
+          </select>
+        )}
+      </div>
+      {err && <div className="banner danger small">{err}</div>}
+      {!data && !err && <div className="muted small">Đang tải cấu trúc Skill Map…</div>}
+      {data && (
+        <>
+          <div className="banner small" data-fnd="structure-label">
+            <b>{data.label}</b>{data.catalog_revision ? ` · Skill Catalog r${data.catalog_revision}` : ''}. {data.formula}.
+            {!data.available && <div>Skill Coverage {mode === 'official' ? 'chính thức' : 'Survey'}: chưa có ({data.reason === 'no_applied_mapping' ? 'chưa Apply Keyword ↔ Tag' : data.reason}) — không hiển thị 0%.</div>}
+          </div>
+          {data.excluded && <div className="muted small">Loại khỏi Skill Map: Cách ly {data.excluded.quarantine || 0} · Pending {data.excluded.pending || 0}{data.excluded.stale_or_failed ? ` · lỗi/đổi ${data.excluded.stale_or_failed}` : ''}.</div>}
+          {(data.nodes || []).map((n) => (
+            <details key={n.node_id} className="card" data-fnd="skill-node" data-node={n.node_id}>
+              <summary><b>{n.name}</b> · {wt === '' ? n.keywords : '—'} Keyword · Skill Coverage: {data.available ? pct(n.coverage) : 'chưa có'}{n.applicable === false ? ' · ngoài Strategy' : ''}</summary>
+              {(n.catalog_topics || []).map((ct) => (
+                <details key={ct.catalog_topic_id} style={{ marginLeft: 16 }} data-fnd="catalog-topic">
+                  <summary>{ct.name} · {wt === '' ? ct.keywords : '—'} Keyword{ct.status !== 'active' ? ` · ${ct.status}` : ''}{!ct.tagged ? ' · chưa có Canonical Tag' : ''}</summary>
+                  {(ct.tags || []).map((tg) => (
+                    <details key={tg.tag_id} style={{ marginLeft: 16 }} data-fnd="canonical-tag">
+                      <summary><span className="tag">{tg.label}</span> {count(tg)} Keyword</summary>
+                      <KwList block={tg} match={match} />
+                    </details>
+                  ))}
+                </details>
+              ))}
+              {n.without_tag && n.without_tag.keywords > 0 && (
+                <details style={{ marginLeft: 16 }} data-fnd="node-without-tag">
+                  <summary className="muted">Khớp Node nhưng không có Tag dẫn tới Catalog Topic của Node: {count(n.without_tag)}</summary>
+                  <KwList block={n.without_tag} match={match} />
+                </details>
+              )}
+            </details>
+          ))}
+          {data.buckets && (
+            <div className="stack small" data-fnd="structure-buckets">
+              {[['other', 'Other (không khớp Skill Node)'], ['unclassified', 'Unclassified'], ['doubt_open', 'Nghi vấn chưa xử lý']].map(([k, l]) => (data.buckets[k] && data.buckets[k].keywords > 0 ? (
+                <details key={k}><summary>{l}: {count(data.buckets[k])}</summary><KwList block={data.buckets[k]} match={match} /></details>
+              ) : null))}
+              {(data.buckets.tags_without_catalog_topic || []).length > 0 && (
+                <details><summary>Tag chưa gắn Catalog Topic (không tính Coverage): {data.buckets.tags_without_catalog_topic.length}</summary>
+                  {data.buckets.tags_without_catalog_topic.map((tg) => (
+                    <details key={tg.tag_id} style={{ marginLeft: 16 }}><summary><span className="tag">{tg.label}</span> {count(tg)} Keyword</summary><KwList block={tg} match={match} /></details>
+                  ))}
+                </details>
+              )}
+            </div>
+          )}
+          {data.data_quality && (
+            <div className="muted small" data-fnd="structure-quality">
+              Dữ liệu: {data.data_quality.keywords_reaching_catalog_topic}/{data.data_quality.keywords_considered} Keyword tới được Catalog Topic qua Tag
+              {' '}· {data.data_quality.tags_without_catalog_topic} Tag chưa gắn Catalog Topic
+              {' '}· {data.data_quality.active_catalog_topics_without_any_tag} Catalog Topic chưa có Tag
+              {data.data_quality.node_tag_mismatch ? ` · ${data.data_quality.node_tag_mismatch} Keyword có Node khác Node của Tag` : ''}.
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Review({ siteId, runRef, busy, act, refreshKey }) {
+  const [view, setView] = useState('list');
   const [cat, setCat] = useState('quarantine');
   const [state, setState] = useState('');
   const [search, setSearch] = useState('');
+  const [topicSource, setTopicSource] = useState('');
+  const [doubtState, setDoubtState] = useState('');
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
   const [sel, setSel] = useState({});
   const [err, setErr] = useState(null);
   const load = useCallback(async () => {
-    const r = await unwrap(api.foundation.review(siteId, runRef, { category: cat || undefined, state: state || undefined, search: search || undefined, page }));
+    const r = await unwrap(api.foundation.review(siteId, runRef, {
+      category: cat, state: state || undefined, search: search || undefined, page,
+      topicSource: cat === 'topic' && topicSource ? topicSource : undefined, doubtState: cat === 'doubt' && doubtState ? doubtState : undefined,
+    }));
     setData(r); setErr(null);
-  }, [siteId, runRef, cat, state, search, page]);
-  useEffect(() => { load().catch((e) => setErr(e.message)); }, [load, refreshKey]);
-  useEffect(() => { setSel({}); }, [cat, state, search, page]);
-  const chosen = useMemo(() => (data ? data.items.filter((i) => sel[i.ledger_id]) : []), [data, sel]);
-  const decidable = (i) => ['evaluated', 'proposed', 'approved', 'rejected'].includes(i.state);
+  }, [siteId, runRef, cat, state, search, page, topicSource, doubtState]);
+  useEffect(() => { if (view === 'list') load().catch((e) => setErr(e.message)); }, [load, refreshKey, view]);
+  useEffect(() => { setSel({}); }, [cat, state, search, page, topicSource, doubtState]);
+  const decidableTab = DECIDABLE.includes(cat);
+  const decidable = (i) => ['proposed', 'approved', 'rejected'].includes(i.state) && (i.categories || []).some((c) => DECIDABLE.includes(c))
+    && (!decidableTab || (i.categories || []).includes(cat));
+  const isDoubt = (i) => !!(i.proposal && i.proposal.doubt) && ['evaluated', 'proposed', 'approved', 'rejected'].includes(i.state);
+  const selectable = cat === 'doubt' ? isDoubt : decidable;
+  const chosen = useMemo(() => (data ? data.items.filter((i) => sel[i.ledger_id] && selectable(i)) : []), [data, sel, cat]); // eslint-disable-line react-hooks/exhaustive-deps
   const pages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1;
   const counts = (k) => (data && data.summary && data.summary[k]) || {};
-  const decide = (selection, approve, label) => act(async () => { const r = await unwrap(api.foundation.decide(siteId, runRef, selection, approve)); await load(); return r; }, (r) => `${label}: ${r.changed} mục.`);
+  const label = (CATS.find(([k]) => k === cat) || [cat, cat])[1];
+  const decide = (selection, approve, done) => act(async () => { const r = await unwrap(api.foundation.decide(siteId, runRef, selection, approve)); await load(); return r; },
+    (r) => `${done}: ${r.changed} mục${r.skipped ? ` · bỏ qua ${r.skipped} (không phải đề xuất hợp lệ của tab)` : ''}.`);
+  const bulk = (approve) => {
+    const c = counts(cat);
+    const n = approve ? (c.proposed || 0) + (c.rejected || 0) : (c.proposed || 0) + (c.approved || 0);
+    if (!n) return;
+    if (!window.confirm(`${approve ? 'Duyệt' : 'Từ chối'} ${n} đề xuất trong tab “${label}” (run ${runRef})?\nKeyword Giữ nguyên và Nghi vấn không bị tác động.`)) return;
+    decide({ category: cat }, approve, approve ? `Đã duyệt “${label}”` : `Đã từ chối “${label}”`);
+  };
+  const resolve = (action, extra = {}) => act(async () => {
+    const r = await unwrap(api.foundation.doubtResolve(siteId, runRef, { ledgerIds: chosen.map((i) => i.ledger_id), action, ...extra }));
+    await load();
+    return r;
+  }, (r) => `Nghi vấn: ${r.changed} mục${r.skipped && r.skipped.length ? ` · bỏ qua ${r.skipped.length}` : ''}.`);
+  const bulkCount = (approve) => { const c = counts(cat); return approve ? (c.proposed || 0) + (c.rejected || 0) : (c.proposed || 0) + (c.approved || 0); };
 
   return (
     <div className="card stack" data-fnd="review">
       <div className="row between">
-        <b>Initialization Plan</b>
-        <div className="row"><input placeholder="Tìm từ khóa…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} data-fnd="search" />
-          <select value={state} onChange={(e) => { setState(e.target.value); setPage(1); }} data-fnd="state-filter"><option value="">Mọi trạng thái</option>{Object.entries(LSTATE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></div>
+        <b>Manager Review</b>
+        <div className="tabs" data-fnd="review-view">
+          <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')} data-act="view-list">Danh sách</button>
+          <button className={view === 'structure' ? 'on' : ''} onClick={() => setView('structure')} data-act="view-structure">Cấu trúc Skill Map</button>
+        </div>
       </div>
-      <div className="tabs" data-fnd="cats">{CATS.map(([k, l]) => {
-        const c = k ? counts(k) : null;
-        const pending = c ? (c.proposed || 0) + (c.evaluated || 0) : null;
-        return <button key={k || 'all'} className={cat === k ? 'on' : ''} onClick={() => { setCat(k); setPage(1); }} data-cat={k || 'all'}>{l}{c ? ` (${sum(c)}${pending ? ` · ${pending} chờ` : ''})` : ''}</button>;
-      })}</div>
-      {cat === 'new_topic' && <TopicProposalGroups siteId={siteId} runRef={runRef} busy={busy} act={act} onRefresh={load} />}
-      {err && <div className="banner danger small">{err}</div>}
-      <div className="row wrap">
-        <button disabled={busy || !chosen.some(decidable)} onClick={() => decide({ ledgerIds: chosen.filter(decidable).map((i) => i.ledger_id) }, true, 'Đã duyệt')} data-act="approve-selected">Duyệt đã chọn ({chosen.filter(decidable).length})</button>
-        <button disabled={busy || !chosen.some(decidable)} onClick={() => decide({ ledgerIds: chosen.filter(decidable).map((i) => i.ledger_id) }, false, 'Đã từ chối')} data-act="reject-selected">Từ chối đã chọn</button>
-        {cat && <button disabled={busy} onClick={() => decide({ category: cat }, true, `Đã duyệt “${CATS.find(([k]) => k === cat)[1]}”`)} data-act="approve-category">Duyệt cả nhóm</button>}
-        {cat && <button disabled={busy} onClick={() => decide({ category: cat }, false, 'Đã từ chối cả nhóm')} data-act="reject-category">Từ chối cả nhóm</button>}
-        <span className="muted small">{data ? `${data.total} mục` : ''}</span>
-      </div>
-      <div className="table-wrap">
-        <table className="rt-table" data-fnd="items">
-          <thead><tr><th style={{ width: 28 }} /><th>Từ khóa</th><th>Vai trò</th><th>SEO target</th><th>Loại trang</th><th>Topic</th><th>Đề xuất</th><th>Trạng thái</th></tr></thead>
-          <tbody>{(data ? data.items : []).map((i) => {
-            const [l, c] = LSTATE[i.state] || [i.state, ''];
-            return (
-              <tr key={i.ledger_id} data-fitem={i.ref}>
-                <td><input type="checkbox" checked={!!sel[i.ledger_id]} onChange={() => setSel((s) => ({ ...s, [i.ledger_id]: !s[i.ledger_id] }))} /></td>
-                <td><div>{i.phrase}</div><div className="muted small">lô {i.batch_no ?? '—'}</div></td>
-                <td className="small">{roleLabel(i.roles)}</td>
-                <td className="small">{seoTarget(i)}</td>
-                <td className="small">{pageTypeOf(i)}</td>
-                <td className="small">{topicCell(i)}</td>
-                <td><Proposal p={i.proposal} directions={directions} /></td>
-                <td><span className={`pill ${c}`}>{l}</span>{i.error && <div className="small danger-text">{ERR[i.error] || i.error}</div>}</td>
-              </tr>
-            );
-          })}{data && data.items.length === 0 && <tr><td colSpan={8} className="empty">Không có mục trong nhóm này.</td></tr>}</tbody>
-        </table>
-      </div>
-      {pages > 1 && <div className="row"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button><span className="small">{page}/{pages}</span><button disabled={page >= pages} onClick={() => setPage(page + 1)}>›</button></div>}
+      {view === 'structure' ? <SkillMapStructure siteId={siteId} runRef={runRef} refreshKey={refreshKey} /> : (
+        <>
+          <div className="row wrap">
+            <input placeholder="Tìm từ khóa…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} data-fnd="search" />
+            <select value={state} onChange={(e) => { setState(e.target.value); setPage(1); }} data-fnd="state-filter"><option value="">Mọi trạng thái</option>{Object.entries(LSTATE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
+            {cat === 'topic' && (
+              <select value={topicSource} onChange={(e) => { setTopicSource(e.target.value); setPage(1); }} data-fnd="topic-source">
+                <option value="">Mọi nguồn đề xuất</option><option value="agent">Agent</option><option value="canonical_tag">Từ Canonical Tag</option>
+              </select>
+            )}
+            {cat === 'doubt' && (
+              <select value={doubtState} onChange={(e) => { setDoubtState(e.target.value); setPage(1); }} data-fnd="doubt-state">
+                <option value="">Mọi Nghi vấn</option><option value="open">Chưa xử lý</option><option value="resolved">Đã xử lý</option>
+              </select>
+            )}
+          </div>
+          <div className="tabs" data-fnd="cats">{CATS.map(([k, l]) => {
+            const c = counts(k);
+            let hint = '';
+            if (DECIDABLE.includes(k) && c.proposed) hint = ` · ${c.proposed} chờ duyệt`;
+            if (k === 'doubt' && data && data.doubt_open) hint = ` · ${data.doubt_open} chưa xử lý`;
+            return <button key={k} className={cat === k ? 'on' : ''} onClick={() => { setCat(k); setPage(1); }} data-cat={k}>{l}{data ? ` (${sum(c)}${hint})` : ''}</button>;
+          })}</div>
+          <div className="muted small" data-fnd="tab-note">{TAB_NOTE[cat]}</div>
+          {err && <div className="banner danger small">{err}</div>}
+          {cat !== 'unchanged' && cat !== 'doubt' && (
+            <div className="row wrap" data-fnd="decide-actions">
+              <button disabled={busy || !chosen.length} onClick={() => decide({ ledgerIds: chosen.map((i) => i.ledger_id), ...(decidableTab ? { category: cat } : {}) }, true, 'Đã duyệt')} data-act="approve-selected">Duyệt đã chọn ({chosen.length})</button>
+              <button disabled={busy || !chosen.length} onClick={() => decide({ ledgerIds: chosen.map((i) => i.ledger_id), ...(decidableTab ? { category: cat } : {}) }, false, 'Đã từ chối')} data-act="reject-selected">Từ chối đã chọn</button>
+              {decidableTab && <button disabled={busy || !bulkCount(true)} onClick={() => bulk(true)} data-act="approve-category">Duyệt cả tab ({bulkCount(true)})</button>}
+              {decidableTab && <button disabled={busy || !bulkCount(false)} onClick={() => bulk(false)} data-act="reject-category">Từ chối cả tab ({bulkCount(false)})</button>}
+              <span className="muted small">{data ? `${data.total} mục` : ''}</span>
+            </div>
+          )}
+          {cat === 'doubt' && (
+            <div className="row wrap" data-fnd="doubt-actions">
+              <button disabled={busy || !chosen.length} onClick={() => resolve('keep')} data-act="doubt-keep">Giữ lại ({chosen.length})</button>
+              <DoubtAssign siteId={siteId} runRef={runRef} disabled={busy || !chosen.length} onAssign={(extra) => resolve('assign', extra)} />
+              <button disabled={busy || !chosen.length} onClick={() => { if (window.confirm(`Chuyển ${chosen.length} Nghi vấn sang Cách ly (đã duyệt, áp dụng khi Apply)?`)) resolve('quarantine'); }} data-act="doubt-quarantine">Chuyển Cách ly</button>
+              <button disabled={busy || !chosen.length} onClick={() => resolve('reopen')} data-act="doubt-reopen">Mở lại</button>
+              <span className="muted small">{data ? `${data.total} mục` : ''}</span>
+            </div>
+          )}
+          {cat === 'unchanged' && <div className="muted small">{data ? `${data.total} mục` : ''}</div>}
+          <div className="table-wrap">
+            <table className="rt-table" data-fnd="items">
+              <thead><tr><th style={{ width: 28 }} /><th>Từ khóa</th><th>Vai trò</th><th>Website Topic</th><th>Skill Node · Canonical Tags</th><th>Đề xuất</th><th>Trạng thái</th></tr></thead>
+              <tbody>{(data ? data.items : []).map((i) => {
+                const [l, c] = LSTATE[i.state] || [i.state, ''];
+                return (
+                  <tr key={i.ledger_id} data-fitem={i.ref}>
+                    <td>{selectable(i) ? <input type="checkbox" checked={!!sel[i.ledger_id]} onChange={() => setSel((s) => ({ ...s, [i.ledger_id]: !s[i.ledger_id] }))} /> : null}</td>
+                    <td><div>{i.phrase}</div><div className="muted small">lô {i.batch_no ?? '—'} · {seoTarget(i)}</div></td>
+                    <td className="small">{roleLabel(i.roles)}</td>
+                    <td className="small">{topicCell(i)}</td>
+                    <td><SkillCell i={i} /></td>
+                    <td><Proposal i={i} /></td>
+                    <td><span className={`pill ${c}`}>{l}</span>{i.error && <div className="small danger-text">{ERR[i.error] || i.error}</div>}</td>
+                  </tr>
+                );
+              })}{data && data.items.length === 0 && <tr><td colSpan={7} className="empty">Không có mục trong tab này.</td></tr>}</tbody>
+            </table>
+          </div>
+          {pages > 1 && <div className="row"><button disabled={page <= 1} onClick={() => setPage(page - 1)}>‹</button><span className="small">{page}/{pages}</span><button disabled={page >= pages} onClick={() => setPage(page + 1)}>›</button></div>}
+        </>
+      )}
     </div>
   );
 }

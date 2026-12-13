@@ -822,6 +822,11 @@ class Foundation {
   orientationConfirm(siteId, draft = null) { return this.call('orientation-confirm', 'POST', { site_id: siteId, ...(draft || {}) }); }
   topicProposals(siteId, runRef) { return this.call('topic-proposals', 'GET', { site_id: siteId, run_ref: runRef }); }
   review(siteId, runRef, filter = {}) { return this.call('review', 'GET', { site_id: siteId, run_ref: runRef, ...filter }); }
+  /** KF V5.2 Manager Review: Skill Node → Catalog Topic → Canonical Tag → Keyword (preview = Survey, official = after Apply). */
+  reviewStructure(siteId, runRef, mode = 'preview') {
+    return this.call('review-structure', 'GET', { site_id: siteId, mode: mode === 'official' ? 'official' : 'preview', ...(mode === 'official' ? {} : { run_ref: runRef }) });
+  }
+  tagIndex(siteId) { return this.call('tag-index', 'GET', { site_id: siteId }); }
   scope(siteId, dataLanguage) { return this.call('scope', 'GET', { site_id: siteId, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) }); }
   remediation(siteId, dataLanguage, page = 1, linksPage = 1) {
     return this.call('remediation', 'GET', { site_id: siteId, page, links_page: linksPage, per_page: 50, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
@@ -836,6 +841,13 @@ class Foundation {
   // ---- writes (Manager actions; the backend re-checks Manager scope on each) --------------------------
   async decide(siteId, runRef, selection, approve = true) {
     const r = await this.call('decide', 'POST', { site_id: siteId, run_ref: runRef, approve, ...selection });
+    this.forget(siteId);
+    return r;
+  }
+  /** Manual handling of Nghi vấn: keep | assign (Skill Node and/or Canonical Tags) | quarantine | reopen. */
+  async doubtResolve(siteId, runRef, { ledgerIds, action, skillNodeId = null, tagIds = [] }) {
+    const r = await this.call('doubt-resolve', 'POST', { site_id: siteId, run_ref: runRef, ledger_ids: ledgerIds, action,
+      ...(skillNodeId ? { skill_node_id: skillNodeId } : {}), ...(tagIds && tagIds.length ? { tag_ids: tagIds } : {}) });
     this.forget(siteId);
     return r;
   }

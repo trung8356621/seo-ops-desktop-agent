@@ -1160,8 +1160,12 @@ test('WP4: Agent context carries the Master Strategy, the selected Direction and
 test('KF Skill Map UI: run status and zero-count classification buckets render below Radar', () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/renderer/views/FoundationView.jsx'), 'utf8');
   assert.match(source, /SEO Skill Map: Unavailable/);
-  assert.match(source, /Partial Coverage/);
-  assert.match(source, /Coverage chính thức/);
+  // KF V5.2: a finished Survey is Survey Coverage, not official Coverage; Skill Coverage official ≠ Survey Preview.
+  assert.match(source, /Survey Coverage:/);
+  assert.match(source, /Survey hoàn tất — chưa phải dữ liệu chính thức/);
+  assert.match(source, /Skill Coverage chính thức/);
+  assert.match(source, /Skill Coverage \(Survey Preview\)/);
+  assert.doesNotMatch(source, /'Coverage chính thức' : 'Partial Coverage'/);
   // Bucket labels/data live in the shared component; rendered parents are covered in classification-buckets.test.js.
   assert.ok(source.includes("import { ClassificationBuckets } from './ClassificationBuckets';"));
   assert.match(source, /skillMetrics && skillMetrics\.run_ref && skillMetrics\.node_coverage/);
@@ -1495,4 +1499,39 @@ test('Deferred Keyword: Retry on a partial batch left by the old behaviour (live
   assert.deepEqual(Object.keys(cp.deferredRefs), ['keyword:1']);
   assert.equal(h.be.state.proposals.length, 119, 'the partial batch valid records were synced and the rest of the inventory surveyed');
   assert.equal(rs.incompleteBatch(runRef), null);
+});
+
+// ---- KF V5.2 Manager Review (Architect 2026-12-13): tabs, decide scope, Nghi vấn, Skill Map structure ----------------
+test('KF V5.2 Manager Review: tabs per current KF (no Topic mới), only Cách ly/Chuyển Topic decidable', () => {
+  const view = fs.readFileSync(path.join(__dirname, '../src/renderer/views/FoundationView.jsx'), 'utf8');
+  assert.ok(view.includes("const CATS = [['all', 'Tất cả'], ['unchanged', 'Giữ nguyên'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['doubt', 'Nghi vấn']];"));
+  assert.ok(view.includes("const DECIDABLE = ['quarantine', 'topic'];"));
+  assert.doesNotMatch(view, /TopicProposalGroups|'new_topic'/);
+  assert.match(view, /Keyword Giữ nguyên và Nghi vấn không bị tác động/);
+  assert.match(view, /data-act="doubt-assign"/);
+  assert.match(view, /data-act="doubt-quarantine"/);
+  assert.match(view, /data-act="view-structure"/);
+  assert.match(view, /Survey Preview \(chưa Apply\)/);
+  const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
+  assert.ok(main.includes("const CATS = ['all', 'unchanged', 'quarantine', 'topic', 'doubt'];"));
+  assert.ok(main.includes("...(sel && DECIDABLE.includes(sel.category) ? { category: sel.category } : {}),"), 'IPC forwards only decidable categories to decide');
+  assert.doesNotMatch(main, /group_key/);
+  assert.match(main, /handle\('fnd:doubt-resolve'/);
+  assert.match(main, /handle\('fnd:review-structure'/);
+});
+
+test('KF V5.2 Manager Review: adapter calls review-structure / doubt-resolve with the run', async () => {
+  const { Foundation: FoundationAdapter } = require('../src/main/adapters/seo-ops/foundation');
+  const calls = [];
+  const a = Object.create(FoundationAdapter.prototype);
+  a.call = async (action, method, body) => { calls.push([action, method, body]); return { ok: true }; };
+  a.forget = () => {};
+  await a.reviewStructure(2, 'fnd_abcdefgh', 'preview');
+  await a.reviewStructure(2, 'fnd_abcdefgh', 'official');
+  await a.doubtResolve(2, 'fnd_abcdefgh', { ledgerIds: [5], action: 'assign', skillNodeId: 'node_a', tagIds: [7] });
+  assert.deepEqual(calls, [
+    ['review-structure', 'GET', { site_id: 2, mode: 'preview', run_ref: 'fnd_abcdefgh' }],
+    ['review-structure', 'GET', { site_id: 2, mode: 'official' }],
+    ['doubt-resolve', 'POST', { site_id: 2, run_ref: 'fnd_abcdefgh', ledger_ids: [5], action: 'assign', skill_node_id: 'node_a', tag_ids: [7] }],
+  ]);
 });

@@ -451,17 +451,32 @@ app.whenReady().then(() => {
   handle('fnd:overview', (siteId) => F().overview(int(siteId)));
   handle('fnd:metrics', (siteId) => F().metrics(int(siteId)));
   handle('fnd:topicProposals', (siteId, runRef) => F().topicProposals(int(siteId), runRefArg(runRef)));
-  const CATS = ['quarantine', 'topic', 'new_topic'];
+  // KF V5.2 Manager Review tabs. Only Cách ly / Chuyển Topic are decidable; Giữ nguyên is view-only (backend enforces too).
+  const CATS = ['all', 'unchanged', 'quarantine', 'topic', 'doubt'];
+  const DECIDABLE = ['quarantine', 'topic'];
   const STATES = ['retrieved', 'evaluated', 'proposed', 'approved', 'rejected', 'applied', 'stale', 'failed'];
   handle('fnd:review', (siteId, runRef, f) => F().review(int(siteId), runRefArg(runRef), {
     page: f && f.page ? int(f.page) : 1, per_page: 50,
     ...(f && CATS.includes(f.category) ? { category: f.category } : {}), ...(f && STATES.includes(f.state) ? { state: f.state } : {}), ...(f && f.search ? { search: str(f.search, 120) } : {}),
+    ...(f && f.skillNodeId ? { skill_node_id: str(f.skillNodeId, 80) } : {}), ...(f && f.tagId ? { tag_id: int(f.tagId) } : {}),
+    ...(f && ['canonical_tag', 'agent'].includes(f.topicSource) ? { topic_source: f.topicSource } : {}),
+    ...(f && ['open', 'resolved'].includes(f.doubtState) ? { doubt_state: f.doubtState } : {}),
   }));
   handle('fnd:decide', (siteId, runRef, sel, approve) => F().decide(int(siteId), runRefArg(runRef), {
     ...(sel && Array.isArray(sel.ledgerIds) ? { ledger_ids: ids(sel.ledgerIds) } : {}),
-    ...(sel && CATS.includes(sel.category) ? { category: sel.category } : {}),
-    ...(sel && sel.group_key ? { group_key: str(sel.group_key, 160) } : {}),
+    ...(sel && DECIDABLE.includes(sel.category) ? { category: sel.category } : {}),
   }, approve !== false).then(after(int(siteId))));
+  handle('fnd:review-structure', (siteId, runRef, mode) => F().reviewStructure(int(siteId), runRefArg(runRef), mode === 'official' ? 'official' : 'preview'));
+  handle('fnd:tag-index', (siteId) => F().tagIndex(int(siteId)));
+  const DOUBT_ACTIONS = ['keep', 'assign', 'quarantine', 'reopen'];
+  handle('fnd:doubt-resolve', (siteId, runRef, req) => {
+    if (!req || !DOUBT_ACTIONS.includes(req.action)) throw new Error('invalid action');
+    return F().doubtResolve(int(siteId), runRefArg(runRef), {
+      ledgerIds: ids(req.ledgerIds), action: req.action,
+      skillNodeId: req.skillNodeId ? str(req.skillNodeId, 80) : null,
+      tagIds: Array.isArray(req.tagIds) ? ids(req.tagIds).slice(0, 3) : [],
+    }).then(after(int(siteId)));
+  });
   handle('fnd:apply', (siteId, runRef) => F().apply(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
   handle('fnd:retry', (siteId, runRef) => F().retry(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
   handle('fnd:verify', (siteId, runRef) => F().verify(int(siteId), runRefArg(runRef)).then(after(int(siteId))));

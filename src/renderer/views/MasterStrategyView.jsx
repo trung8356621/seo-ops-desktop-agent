@@ -187,7 +187,7 @@ export function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
         <span className="pill skill-map-totals">{strategicIds.length} / {industryNodes.length} lãnh địa chiến lược</span>
       </div>
       <div className="muted small">
-        Industry · Strategic{hasActual ? ' · Actual Coverage' : ' · Actual chưa khảo sát (≠ 0%)'}.
+        Industry · Strategic{hasActual ? ' · Actual (Skill Coverage chính thức, sau Apply)' : ' · Actual chưa có Coverage chính thức — cần Apply (≠ 0%)'}.
       </div>
       <RadarChart axes={axes} mode={hasActual ? 'auto' : 'knowledge'} />
     </div>
