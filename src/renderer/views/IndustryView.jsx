@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
+import { GroupDirections } from './industry/GroupDirections';
 import { SetupWizard, ManageWorkspace } from './industry/SetupWizard';
 import {
   allBranchesActive,
@@ -960,6 +961,14 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
           runner={runner}
         />
       )}
+      <GroupDirections
+        industryKey={workspace?.key || workspaceKey}
+        provider={provider}
+        dataLanguage={dataLanguage}
+        enabled={!!(workspace?.skill_catalog?.semantic_ready || workspace?.skill_catalog?.active)}
+        busy={actionLocked || runnerLive}
+        runAction={runAction}
+      />
     </div>
   );
 }

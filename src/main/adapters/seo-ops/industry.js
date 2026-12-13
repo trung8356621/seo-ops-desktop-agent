@@ -264,6 +264,36 @@ class Industry {
   skillCatalogActivate(key, catalogRevision) {
     return this.call('skill-catalog-activate', 'POST', { key, catalog_revision: catalogRevision });
   }
+  directionContext(key) { return this.call('direction-context', 'GET', { key }); }
+  saveDirectionDrafts(key, items) { return this.call('direction-draft-save', 'POST', { key, items }); }
+  confirmDirections(key, items) { return this.call('direction-confirm', 'POST', { key, items }); }
+
+  async generateGroupDirections({ key, dataLanguage, provider }) {
+    if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
+    const context = await this.directionContext(key);
+    const sites = Array.isArray(context.sites) ? context.sites : [];
+    if (!sites.length) throw tagged('unsupported', 'Nhóm Industry không có website trong phạm vi được cấp quyền.');
+    const payload = { ...context, output_template: { directions: sites.map((s) => ({ site_id: s.site_id, direction: '' })) } };
+    const rules = [
+      'Return exactly one concise Vietnamese development-direction sentence for every site_id, in one JSON object: {"directions":[{"site_id":1,"direction":"..."}]}.',
+      'Evaluate all websites together. The existing seo_is_main primary domain is the ecosystem anchor.',
+      'The primary domain develops the overall brand and capabilities; supporting websites differentiate by positioning and customer need.',
+      'Skill Nodes, Catalog Topics and Tags may overlap. Do not create a Portfolio Manager, strategic anchor, keyword filter, tag mapping or hierarchy.',
+      'Use only supplied Official Site Context, Industry Context and Skill Catalog. Do not invent facts.',
+    ];
+    const out = await this.runTask({ siteId: null, dataLanguage: dataLanguage || 'all', provider,
+      kind: 'industry.group_directions', title: 'Industry · Định hướng theo nhóm website', prompt: taskPrompt('industry.group_directions', payload, rules) });
+    const parsed = parseIndustryResult(out.text);
+    const got = Array.isArray(parsed.directions) ? parsed.directions : [];
+    const allowed = new Set(sites.map((s) => Number(s.site_id)));
+    const items = got.map((x) => ({ site_id: Number(x && x.site_id), direction: String((x && x.direction) || '').trim() }))
+      .filter((x) => allowed.has(x.site_id) && x.direction).slice(0, sites.length);
+    if (items.length !== sites.length || new Set(items.map((x) => x.site_id)).size !== sites.length) {
+      throw tagged('unsupported', 'Agent phải trả đúng một câu định hướng cho mỗi website trong nhóm.');
+    }
+    await this.saveDirectionDrafts(key, items);
+    return { items, conversationId: out.conversationId };
+  }
 
   /**
    * Semantic Skill Catalog (shared Prompt System). Provider chosen explicitly — no API fallback.
