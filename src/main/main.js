@@ -467,6 +467,20 @@ app.whenReady().then(() => {
     ...(sel && DECIDABLE.includes(sel.category) ? { category: sel.category } : {}),
   }, approve !== false).then(after(int(siteId))));
   handle('fnd:review-structure', (siteId, runRef, mode) => F().reviewStructure(int(siteId), runRefArg(runRef), mode === 'official' ? 'official' : 'preview'));
+  handle('fnd:audit-export', async (siteId, runRef) => {
+    const sid = int(siteId); const run = runRefArg(runRef);
+    const payload = await F().auditExport(sid, run);
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Chọn thư mục lưu Export Audit', properties: ['openDirectory', 'createDirectory'] });
+    if (canceled || !filePaths || !filePaths[0]) return { saved: false };
+    const out = filePaths[0];
+    const base = `keyword-foundation-audit-site-${sid}-${run}`;
+    const jsonPath = path.join(out, `${base}.json`);
+    const xlsxPath = path.join(out, `${base}.xlsx`);
+    const { workbookBuffer, sections } = require('./adapters/seo-ops/foundation-audit-export');
+    require('node:fs').writeFileSync(jsonPath, JSON.stringify(payload, null, 2));
+    require('node:fs').writeFileSync(xlsxPath, workbookBuffer(sections(payload)));
+    return { saved: true, jsonPath, xlsxPath, keywordResults: payload.keyword_results.length, reviewProposals: payload.review_proposals.length };
+  });
   handle('fnd:tag-index', (siteId) => F().tagIndex(int(siteId)));
   const DOUBT_ACTIONS = ['keep', 'assign', 'quarantine', 'reopen'];
   handle('fnd:doubt-resolve', (siteId, runRef, req) => {

@@ -126,9 +126,9 @@ test('validateCatalogTopic: Catalog Topic must belong to the record\'s own Skill
   assert.equal(GA.validateCatalogTopic({ skill_mapping: { classification: 'unclassified', catalog_topic_id: NODE_A.topics[0].id } }, map), 'catalog_topic_without_node');
 });
 
-test('v6 is opt-in for new runs; v5.2 stays the default and keeps its prompt byte-for-byte family checks', () => {
-  assert.equal(ctx.SURVEY_PROMPT_DEFAULT, 'kf-survey.v5.2');
-  assert.equal(ctx.resolveSurveyPromptVersion(null, {}), 'kf-survey.v5.2');
+test('v6 is the default for new runs; v5.2 remains an explicit rollback and keeps its prompt family checks', () => {
+  assert.equal(ctx.SURVEY_PROMPT_DEFAULT, V6);
+  assert.equal(ctx.resolveSurveyPromptVersion(null, {}), V6);
   assert.equal(ctx.resolveSurveyPromptVersion(null, { SEOOPS_KF_SURVEY_PROMPT: V6 }), V6);
   for (const fam of [ctx.SURVEY_PROMPT_V5_FAMILY, ctx.SURVEY_PROMPT_K19_FAMILY, ctx.SURVEY_PROMPT_V4_FAMILY]) assert.ok(fam.includes(V6));
   assert.equal(ctx.CONTEXT_PACK_BY_PROMPT[V6], 'keyword-audit.v6');
@@ -140,6 +140,21 @@ test('v6 is opt-in for new runs; v5.2 stays the default and keeps its prompt byt
   assert.ok(!/new_topic/.test(p), 'K19: no New Topic in v6');
   const v52 = m.surveyPromptV5({ batchNo: 3, expectedIds: ['keyword:1'], keywordCount: 1, files: ctx.FILES, version: 'kf-survey.v5.2' });
   assert.ok(!/catalog_topic_id|group_ref/.test(v52), 'v5.2 prompt untouched');
+});
+
+test('Keyword Survey exposes current pinned config separately from the effective new-run V6 config', () => {
+  const store = memStore();
+  store.save('site-2', { runRef: 'fnd_old', promptPin: 'kf-survey.v5.2', surveyGroups: { policy: 'kf.grouping.hybrid+intent_guard.v1' }, status: 'done' });
+  const runner = new Foundation({ store: () => store }).runnerState(2);
+  assert.equal(runner.currentRunPrompt, 'kf-survey.v5.2');
+  assert.equal(runner.currentGroupingPolicy, 'kf.grouping.hybrid+intent_guard.v1');
+  assert.equal(runner.nextRunPrompt, V6);
+  assert.equal(runner.nextGroupingPolicy, GA.CANDIDATE_GROUP_POLICY);
+  assert.equal(store.load('site-2').promptPin, 'kf-survey.v5.2', 'read-only config display never rewrites the old pin');
+  const view = fs.readFileSync(path.join(__dirname, '../src/renderer/views/FoundationView.jsx'), 'utf8');
+  assert.match(view, /data-fnd="survey-version-policy"/);
+  assert.match(view, /Prompt Version/);
+  assert.match(view, /Grouping Policy/);
 });
 
 // ---------------------------------------------------------------- classify() with a scripted Agent
@@ -325,22 +340,50 @@ test('Catalog Topic of another Node is a per-record correction, never moved; v5.
   } finally { cleanup(); }
 });
 
-test('loadSurveyGroups: v6 asks for Candidate Groups (policy v2) and never reuses cached v1 groups; v5.2 unchanged', async () => {
+test('V5.2 → new V6: Candidate V2 cache is exact by site/run/inventory/policy; resume reuses it', async () => {
   const calls = [];
   const store = memStore();
+  const rows = [{ ref: 'keyword:1' }, { ref: 'keyword:2' }, { ref: 'keyword:9' }];
+  const v2 = {
+    run_ref: 'fnd_a', policy: GA.CANDIDATE_GROUP_POLICY, cap: 25, keywords: 3,
+    groups: [{ ...FX.groups[0], ref: 'cg:0001', members: ['keyword:1', 'keyword:2'], size: 2 }],
+    singletons: { 'keyword:9': { intent: 'general' } }, group_count: 1, grouped_keywords: 2, singleton_count: 1, decision_units: 2,
+  };
   const f = new Foundation({
     store: () => store,
-    call: async (workflow, action, method, body) => { calls.push(body); return body.policy ? { policy: body.policy, groups: [FX.groups[0]], singletons: { 'keyword:9': { intent: 'general' } }, decision_units: 2 } : { policy: 'kf.grouping.hybrid+intent_guard.v1', groups: [{ ref: 'g1', members: ['keyword:1', 'keyword:2'] }] }; },
+    call: async (workflow, action, method, body) => { calls.push(body); return body.policy ? v2 : { policy: 'kf.grouping.hybrid+intent_guard.v1', groups: [{ ref: 'g1', members: ['keyword:1', 'keyword:2'] }] }; },
   });
   const v1 = await f.loadSurveyGroups(2, 'fnd_a', 'vi', 'kf-survey.v5.2');
   assert.equal(calls[0].policy, undefined, 'v5.2 request is byte-identical to before');
   assert.equal(v1[0].ref, 'g1');
   assert.deepEqual(await f.loadSurveyGroups(2, 'fnd_a', 'vi', 'kf-survey.v5.2'), v1);
   assert.equal(calls.length, 1, 'v1 cached per run');
-  const v2 = await f.loadSurveyGroups(2, 'fnd_a', 'vi', V6);
+  const got = await f.loadSurveyGroups(2, 'fnd_a', 'vi', V6, { revision: 'inv-a', rows });
   assert.equal(calls[1].policy, GA.CANDIDATE_GROUP_POLICY, 'cached v1 groups are not reused for v6');
-  assert.equal(v2[0].ref, FX.groups[0].ref);
+  assert.equal(got[0].ref, 'cg:0001');
   assert.deepEqual(f.checkpoint(2).surveyGroups.singletons, { 'keyword:9': { intent: 'general' } });
-  await f.loadSurveyGroups(2, 'fnd_a', 'vi', V6);
+  assert.equal(f.checkpoint(2).surveyGroups.site_id, 2);
+  assert.equal(f.checkpoint(2).surveyGroups.inventory_revision, 'inv-a');
+  await f.loadSurveyGroups(2, 'fnd_a', 'vi', V6, { revision: 'inv-a', rows });
   assert.equal(calls.length, 2, 'v2 cached per run');
+  await f.loadSurveyGroups(2, 'fnd_a', 'vi', V6, { revision: 'inv-b', rows });
+  assert.equal(calls.length, 3, 'inventory revision drift recomputes Candidate V2');
+});
+
+test('V6 fail-closed: website/cache mismatch, Semantic error and wrong policy stop before Provider', async () => {
+  const rows = [{ ref: 'keyword:1' }, { ref: 'keyword:2' }];
+  const valid = { run_ref: 'fnd_b', policy: GA.CANDIDATE_GROUP_POLICY, cap: 25, keywords: 2,
+    groups: [{ ref: 'cg:0001', members: ['keyword:1', 'keyword:2'], size: 2 }], singletons: {},
+    group_count: 1, grouped_keywords: 2, singleton_count: 0, decision_units: 1 };
+  const store = memStore();
+  store.save('site-3', { surveyGroups: { site_id: 2, run_ref: 'fnd_b', inventory_revision: 'inv', policy: GA.CANDIDATE_GROUP_POLICY, groups: [{ ref: 'stale' }] } });
+  let calls = 0;
+  const good = new Foundation({ store: () => store, call: async () => { calls++; return valid; } });
+  assert.equal((await good.loadSurveyGroups(3, 'fnd_b', 'vi', V6, { revision: 'inv', rows }))[0].ref, 'cg:0001');
+  assert.equal(calls, 1, 'cache from another website is never reused');
+
+  const broken = new Foundation({ store: () => memStore(), call: async () => { throw new Error('Semantic offline'); } });
+  await assert.rejects(broken.loadSurveyGroups(2, 'fnd_b', 'vi', V6, { revision: 'inv', rows }), /không fallback V1\/ID batching/);
+  const wrong = new Foundation({ store: () => memStore(), call: async () => ({ ...valid, policy: 'kf.grouping.hybrid+intent_guard.v1' }) });
+  await assert.rejects(wrong.loadSurveyGroups(2, 'fnd_b', 'vi', V6, { revision: 'inv', rows }), /Grouping policy mismatch/);
 });

@@ -156,6 +156,7 @@ contextBridge.exposeInMainWorld('agent', {
     review: (siteId, runRef, filter) => call('fnd:review', siteId, runRef, filter),
     decide: (siteId, runRef, sel, approve) => call('fnd:decide', siteId, runRef, sel, approve),
     reviewStructure: (siteId, runRef, mode) => call('fnd:review-structure', siteId, runRef, mode),
+    auditExport: (siteId, runRef) => call('fnd:audit-export', siteId, runRef),
     tagIndex: (siteId) => call('fnd:tag-index', siteId),
     doubtResolve: (siteId, runRef, req) => call('fnd:doubt-resolve', siteId, runRef, req),
     apply: (siteId, runRef) => call('fnd:apply', siteId, runRef),

@@ -137,7 +137,7 @@ test('B1 lifecycle: Generate Tags state lives in Main — menu change restores i
   assert.deepEqual(events.filter((e) => e.type === 'foundation.task').map((e) => `${e.kind}:${e.state.status}`), ['tags:running', 'tags:done']);
 });
 
-test('B2 guard: a new v5.1 run needs ready Tags (checked before start); resume of an existing run is never gated', async () => {
+test('B2 guard: a new Canonical Tag run needs ready Tags (checked before start); resume of an existing run is never gated', async () => {
   const startRun = async ({ tags, gateRun = null, startRunRef = 'fnd_new', restart = false, prev = null }) => {
     const store = memStore();
     if (prev) store.save('site-2', prev);
@@ -157,15 +157,15 @@ test('B2 guard: a new v5.1 run needs ready Tags (checked before start); resume o
   };
   const notReady = await startRun({ tags: { ready: false, next_step: 'review_tags', review_required: 2 } });
   assert.equal(notReady.err && notReady.err.kind, 'rejected');
-  assert.match(notReady.err.message, /kf-survey\.v5\.2.*2 Tag cần xử lý trong Tag Review/);
+  assert.match(notReady.err.message, /kf-survey\.v6.*2 Tag cần xử lý trong Tag Review/);
   assert.ok(!notReady.calls.some((c) => c[0] === 'start'), 'refused before the backend could replace the run');
   const untagged = await startRun({ tags: { ready: false, next_step: 'generate_tags', untagged_catalog_topics: 1, untagged_website_topics: 2 } });
   assert.match(untagged.err.message, /Generate Tags trước: 3 Topic/);
 
   const ok = await startRun({ tags: { ready: true } });
   assert.equal(ok.err, null);
-  assert.equal(ok.calls.find((c) => c[0] === 'start')[1].survey_prompt, 'kf-survey.v5.2', 'backend re-checks with the prompt of the new run');
-  assert.equal(ok.store.load('site-2').promptPin, 'kf-survey.v5.2');
+  assert.equal(ok.calls.find((c) => c[0] === 'start')[1].survey_prompt, 'kf-survey.v6', 'backend re-checks with the prompt of the new run');
+  assert.equal(ok.store.load('site-2').promptPin, 'kf-survey.v6');
 
   const frozen = { runRef: 'fnd_old', contextPackRunRef: 'fnd_old', surveyPromptVersion: 'kf-survey.v4.1' };
   const resume = await startRun({ tags: { ready: false, next_step: 'migrate' }, gateRun: 'fnd_old', startRunRef: 'fnd_old', prev: frozen });

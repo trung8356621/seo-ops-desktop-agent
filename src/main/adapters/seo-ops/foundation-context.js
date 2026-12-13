@@ -147,13 +147,13 @@ const SURVEY_PROMPT_V51 = 'kf-survey.v5.1';
 // split. DEFAULT for NEW runs; v5.1 runs keep their pin.
 const SURVEY_PROMPT_V52 = 'kf-survey.v5.2';
 // kf-survey.v6 (2026-12-13, Semantic-assisted Group Audit): the v5.2 contract + Candidate Groups (group / exception /
-// keyword lines expanded deterministically by the Group Expander) + catalog_topic_id. Opt-in for NEW runs only
-// (env SEOOPS_KF_SURVEY_PROMPT=kf-survey.v6); a v5.2 run keeps its pin and is never resumed as v6 (QĐ-8 guard).
+// keyword lines expanded deterministically by the Group Expander) + catalog_topic_id. DEFAULT for NEW runs;
+// an older run keeps its recorded pin and is never resumed as v6 (QĐ-8 guard).
 const SURVEY_PROMPT_V6 = 'kf-survey.v6';
 const SURVEY_PROMPT_V5_FAMILY = [SURVEY_PROMPT_V5, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52, SURVEY_PROMPT_V6]; // Canonical Tags + Site Context Excerpt pack
 /** K19 business contract (no New Topic / expansion / Outside) — v5.1 and later. */
 const SURVEY_PROMPT_K19_FAMILY = [SURVEY_PROMPT_V51, SURVEY_PROMPT_V52, SURVEY_PROMPT_V6];
-const SURVEY_PROMPT_DEFAULT = SURVEY_PROMPT_V52;
+const SURVEY_PROMPT_DEFAULT = SURVEY_PROMPT_V6;
 /** Default before A4: an existing run that never recorded its version resumes with this, never with v5.1. */
 const SURVEY_PROMPT_LEGACY_DEFAULT = SURVEY_PROMPT_V41;
 const SURVEY_PROMPT_VERSIONS = [SURVEY_PROMPT_V3, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V5, SURVEY_PROMPT_V51, SURVEY_PROMPT_V52, SURVEY_PROMPT_V6];

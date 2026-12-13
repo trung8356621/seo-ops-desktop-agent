@@ -73,6 +73,36 @@ const QUALITY_CODES = {
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind, ...extra }); }
 
+function validateV6CandidateGroups(out, { siteId, runRef, inventoryRows, policy }) {
+  if (!out || out.policy !== policy) throw tagged('rejected', `Grouping policy mismatch: expected ${policy}, got ${(out && out.policy) || 'missing'}.`);
+  if (String(out.run_ref || '') !== String(runRef)) throw tagged('rejected', `Grouping run mismatch: expected ${runRef}, got ${(out && out.run_ref) || 'missing'}.`);
+  const expected = new Set(inventoryRows.map((row) => String(row && row.ref || '')).filter(Boolean));
+  if (Number(out.keywords) !== expected.size) throw tagged('rejected', `Grouping inventory mismatch: expected ${expected.size}, got ${out.keywords}.`);
+  const seen = new Set();
+  for (const group of out.groups || []) {
+    const members = Array.isArray(group && group.members) ? group.members.map(String) : [];
+    if (!/^cg:\d{4}$/.test(String(group && group.ref || '')) || members.length < 2 || members.length > Number(out.cap || 25)) {
+      throw tagged('rejected', `Candidate Group không hợp lệ: ${(group && group.ref) || 'missing'}.`);
+    }
+    for (const ref of members) {
+      if (!expected.has(ref) || seen.has(ref)) throw tagged('rejected', `Candidate Group member sai/trùng: ${ref}.`);
+      seen.add(ref);
+    }
+  }
+  const singletons = out.singletons && typeof out.singletons === 'object' ? Object.keys(out.singletons) : [];
+  for (const ref of singletons) {
+    if (!expected.has(ref) || seen.has(ref)) throw tagged('rejected', `Candidate singleton sai/trùng: ${ref}.`);
+    seen.add(ref);
+  }
+  if (seen.size !== expected.size || Number(out.grouped_keywords) + Number(out.singleton_count) !== expected.size) {
+    throw tagged('rejected', `Candidate Group coverage mismatch: expected ${expected.size}, got ${seen.size}.`);
+  }
+  if (Number(out.group_count) !== (out.groups || []).length || Number(out.singleton_count) !== singletons.length) {
+    throw tagged('rejected', 'Candidate Group counters không khớp payload.');
+  }
+  return true;
+}
+
 const { providerQuotaNotice } = require('../../provider-quota');
 
 const TASK_FENCE = /```manager-task\s*\n([\s\S]*?)```/g;
@@ -809,26 +839,34 @@ class Foundation {
   synthesize(siteId, runRef) { return this.call('synthesize', 'POST', { site_id: siteId, run_ref: runRef }); }
   mergePending(siteId, runRef) { return this.call('merge-pending', 'POST', { site_id: siteId, run_ref: runRef }); }
 
-  /**
-   * P4 / QĐ-5: Semantic groups of the whole run workload (backend → Semantic Engine, no Provider). Cached per run in
-   * the checkpoint so resume keeps the same batch identity. Failure ⇒ null ⇒ ID-order batching (logged).
-   */
-  async loadSurveyGroups(siteId, runRef, dataLanguage, promptVersion = null) {
+  /** Semantic groups are cacheable only for the exact Site / Run / inventory snapshot / policy tuple. */
+  async loadSurveyGroups(siteId, runRef, dataLanguage, promptVersion = null, inventory = {}) {
     const cp = this.checkpoint(siteId) || {};
-    // kf-survey.v6 asks for Candidate Groups (policy v2); every other version keeps the v1 groups (V5.2 contract).
     const policy = promptVersion === SURVEY_PROMPT_V6 ? groupAudit.CANDIDATE_GROUP_POLICY : null;
+    const inventoryRevision = String(inventory.revision || '');
+    const inventoryRows = Array.isArray(inventory.rows) ? inventory.rows : [];
+    if (policy && (!inventoryRevision || !inventoryRows.length)) {
+      throw tagged('unavailable', 'V6 Candidate Grouping thiếu inventory revision/snapshot — dừng trước Provider.');
+    }
     if (cp.surveyGroups && cp.surveyGroups.run_ref === runRef
-        && (policy === null || cp.surveyGroups.policy === policy)) return cp.surveyGroups.groups;
+        && (policy === null || (cp.surveyGroups.site_id === Number(siteId)
+          && cp.surveyGroups.inventory_revision === inventoryRevision && cp.surveyGroups.policy === policy))) return cp.surveyGroups.groups;
     try {
       const out = await this.call('semantic-groups', 'POST', { site_id: siteId, run_ref: runRef, ...(policy ? { policy } : {}), ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
       const groups = Array.isArray(out && out.groups) ? out.groups : [];
+      if (policy) validateV6CandidateGroups(out, { siteId, runRef, inventoryRows, policy });
       this.saveCheckpoint(siteId, { surveyGroups: {
-        run_ref: runRef, groups, policy: out.policy || null, decision_units: out.decision_units || null,
+        site_id: Number(siteId), run_ref: runRef, inventory_revision: inventoryRevision || null,
+        groups, policy: out.policy || null, decision_units: out.decision_units || null,
         ...(policy ? { singletons: out.singletons && typeof out.singletons === 'object' ? out.singletons : {}, catalog_revision: out.catalog_revision || null, candidates_status: out.candidates_status || null } : {}),
       } });
       this.surveyProgress(siteId, 'context', `Semantic Grouping — ${groups.length} nhóm, ${out.decision_units || '?'} đơn vị quyết định (${out.policy || ''}).`, {});
       return groups;
     } catch (err) {
+      if (policy) {
+        this.surveyProgress(siteId, 'context', `V6 Candidate Grouping thất bại (${err.message || err}) — dừng trước Provider.`, {});
+        throw tagged(err.kind || 'unavailable', `V6 yêu cầu ${policy}; không fallback V1/ID batching: ${err.message || err}`);
+      }
       this.surveyProgress(siteId, 'context', `Semantic Grouping unavailable (${err.message || err}) — chia lô theo thứ tự ID.`, {});
       return null;
     }
@@ -840,6 +878,70 @@ class Foundation {
   /** KF V5.2 Manager Review: Skill Node → Catalog Topic → Canonical Tag → Keyword (preview = Survey, official = after Apply). */
   reviewStructure(siteId, runRef, mode = 'preview') {
     return this.call('review-structure', 'GET', { site_id: siteId, mode: mode === 'official' ? 'official' : 'preview', ...(mode === 'official' ? {} : { run_ref: runRef }) });
+  }
+  /** Complete, read-only evidence package for independent Manager Review audit. Never calls a Provider or mutates a run. */
+  async auditExport(siteId, runRef) {
+    const cp = this.checkpoint(siteId) || {};
+    if (cp.runRef !== runRef) throw tagged('rejected', 'Run export không khớp checkpoint local hiện tại.');
+    const resultStore = this.results();
+    const q = resultStore.store.load(`syncq.${runRef}`) || { pending: [], synced: [], partial: [] };
+    const batchNos = [...new Set([...(q.synced || []), ...(q.pending || []), ...(q.partial || [])])].sort((a, b) => a - b);
+    const phrases = new Map();
+    if (cp.snapshot && cp.snapshot.inventoryPath && fs.existsSync(cp.snapshot.inventoryPath)) {
+      for (const line of fs.readFileSync(cp.snapshot.inventoryPath, 'utf8').split(/\r?\n/).filter(Boolean)) {
+        const item = JSON.parse(line);
+        if (item && item.ref) phrases.set(String(item.ref), item.phrase || null);
+      }
+    }
+    const batchProviders = [];
+    const keywordResults = batchNos.flatMap((batchNo) => {
+      const row = resultStore.getBatch(runRef, batchNo);
+      if (row) batchProviders.push({ batch_no: batchNo, provider: row.provider || null, model: row.model || null, thinking: row.thinking || null, keyword_count: (row.items || []).length });
+      return (row && Array.isArray(row.items) ? row.items : []).map((item) => ({
+        batch_no: batchNo, provider: row.provider || null, model: row.model || null, thinking: row.thinking || null,
+        phrase: phrases.get(String(item.ref)) || null, ...item,
+      }));
+    });
+    const reviewProposals = [];
+    for (let page = 1; ; page++) {
+      const r = await this.review(siteId, runRef, { category: 'all', page, per_page: 200 });
+      reviewProposals.push(...(r.items || []));
+      if (reviewProposals.length >= Number(r.total || 0) || !(r.items || []).length) break;
+    }
+    const [status, canonicalTags, preview, official, metrics, liveContext, liveStrategy] = await Promise.all([
+      this.status(siteId, { fresh: true }), this.tagIndex(siteId), this.reviewStructure(siteId, runRef, 'preview'),
+      this.reviewStructure(siteId, runRef, 'official'), this.metrics(siteId), this.siteContext(siteId), this.strategy(siteId),
+    ]);
+    const survey = cp.surveyContext || {};
+    const catalogTopics = keywordResults.filter((x) => x.skill_mapping && x.skill_mapping.catalog_topic_id).length;
+    return {
+      schema: 'seo-ops.keyword-foundation.audit-export.v1', exported_at: new Date().toISOString(), site_id: siteId, run_ref: runRef,
+      summary: {
+        run_state: status.state, prompt_pin: cp.promptPin || cp.surveyPromptVersion || null,
+        grouping_policy: cp.surveyGroups && cp.surveyGroups.policy, batches: batchNos.length,
+        batch_providers: batchProviders,
+        keyword_results: keywordResults.length, review_proposals: reviewProposals.length,
+        skill_node_results: keywordResults.filter((x) => x.skill_mapping && x.skill_mapping.skill_node_id).length,
+        catalog_topic_results: catalogTopics,
+        preview_available: preview.available, official_available: official.available,
+        preview_note: 'Survey/ledger projection before Apply.', official_note: 'Applied Skill Mapping + applied Canonical Tags only.',
+      },
+      industry_context: survey.siteContext || liveContext,
+      master_strategy: survey.strategy || liveStrategy,
+      skill_catalog: survey.skillCatalog || null,
+      canonical_tags: canonicalTags,
+      semantic_groups: cp.surveyGroups || null,
+      keyword_results: keywordResults,
+      review_proposals: reviewProposals,
+      skill_map_preview: preview,
+      skill_map_official: official,
+      skill_map_metrics: metrics,
+      provenance: {
+        local_checkpoint_updated_at: cp.updatedAt || null, pinned_catalog_revision: cp.pinned_catalog_revision || null,
+        pinned_strategy_version: cp.pinned_strategy_version || null, local_sync_queue: q,
+        batch_providers: batchProviders,
+      },
+    };
   }
   tagIndex(siteId) { return this.call('tag-index', 'GET', { site_id: siteId }); }
   scope(siteId, dataLanguage) { return this.call('scope', 'GET', { site_id: siteId, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) }); }
@@ -904,6 +1006,7 @@ class Foundation {
   runnerState(siteId) {
     const cp = this.checkpoint(siteId) || { status: 'idle' };
     const live = this.loops.has(this.key(siteId));
+    const nextRunPrompt = resolveSurveyPromptVersion();
     // Orphan "running" after process death must not block Continue or fake live execution.
     const status = (cp.status === 'running' && !live) ? 'interrupted' : (cp.status || 'idle');
     return {
@@ -912,6 +1015,10 @@ class Foundation {
       live,
       kind: 'foundation.survey',
       orphaned: cp.status === 'running' && !live,
+      nextRunPrompt,
+      nextGroupingPolicy: nextRunPrompt === SURVEY_PROMPT_V6 ? groupAudit.CANDIDATE_GROUP_POLICY : 'kf.grouping.hybrid+intent_guard.v1',
+      currentRunPrompt: cp.promptPin || cp.surveyPromptVersion || null,
+      currentGroupingPolicy: (cp.surveyGroups && cp.surveyGroups.policy) || null,
     };
   }
 
@@ -1046,7 +1153,7 @@ class Foundation {
       ? [...(prev.pinHistory || []), { at: new Date().toISOString(), from: { provider: pinProvider, ...prev.modelPin }, to: modelPin, from_batch: (prev.lastBatch || null) }].slice(-20)
       : (sameRun ? (prev.pinHistory || []) : []);
     // A4: survey prompt version is pinned per run. A run_ref the backend just created gets the current default
-    // (v5.1); an existing run keeps its pin, else the version it recorded, else the pre-A4 default (v4.1).
+    // (currently v6); an existing run keeps its pin, else the version it recorded, else the pre-A4 default (v4.1).
     const newRun = !gate.run_ref || gate.run_ref !== st.run_ref;
     const promptPin = newRun
       ? resolveSurveyPromptVersion()
@@ -1273,7 +1380,12 @@ class Foundation {
       ctl,
     };
     this.ensureSyncWorker(syncArgs);
-    const surveyGroups = SURVEY_PROMPT_V5_FAMILY.includes(promptVersion) ? await this.loadSurveyGroups(siteId, runRef, dataLanguage, promptVersion) : null;
+    const surveyGroups = SURVEY_PROMPT_V5_FAMILY.includes(promptVersion) ? await this.loadSurveyGroups(siteId, runRef, dataLanguage, promptVersion, {
+      revision: snap.inventory_identity_hash, rows: inventoryRows,
+    }) : null;
+    if (promptVersion === SURVEY_PROMPT_V6 && !surveyGroups) {
+      throw tagged('unavailable', `V6 yêu cầu ${groupAudit.CANDIDATE_GROUP_POLICY}; dừng trước Provider.`);
+    }
 
     // 4) Reasoning batches — ledger decides next unevaluated set; local results skip Provider re-run.
     this.surveyProgress(siteId, 'survey', `Survey — reasoning batch=${reasoningBatchSize} (pipeline ${SURVEY_PIPELINE})…`, {

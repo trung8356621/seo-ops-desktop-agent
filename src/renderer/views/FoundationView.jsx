@@ -455,6 +455,10 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
               Provider thực thi: {execProvider || '—'}{runner && runner.reasoningBatchSize ? ` · batch ${runner.reasoningBatchSize}` : ''}
               {displayRunRef ? ` · run ${displayRunRef}` : ''}. Chọn Provider ở thanh trên; Model/Thinking + Batch Size tại Settings. Không đổi Provider của run đang chạy.
             </div>
+            <div className="banner small" data-fnd="survey-version-policy">
+              <div>Run hiện tại: Prompt Version <b>{(runner && runner.currentRunPrompt) || 'chưa có'}</b> · Grouping Policy <b>{(runner && runner.currentGroupingPolicy) || 'chưa tạo groups'}</b>.</div>
+              <div>Run mới: Prompt Version <b>{(runner && runner.nextRunPrompt) || '—'}</b> · Grouping Policy <b>{(runner && runner.nextGroupingPolicy) || '—'}</b>.</div>
+            </div>
             <div className="muted small">Agent tự khảo sát toàn bộ inventory theo batch — không cần Manager duyệt từng lô. Retrieved ≠ Evaluated. Manager Review chỉ sau full survey + synthesis.</div>
             {runner && runner.reconnecting ? <div className="banner warn small" data-fnd="reconnecting">Đang thử kết nối lại SEO-OPS…</div> : null}
             {runner && runner.message ? <div className="small" data-fnd="run-msg">{runner.message}</div> : null}
@@ -799,14 +803,21 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
     return r;
   }, (r) => `Nghi vấn: ${r.changed} mục${r.skipped && r.skipped.length ? ` · bỏ qua ${r.skipped.length}` : ''}.`);
   const bulkCount = (approve) => { const c = counts(cat); return approve ? (c.proposed || 0) + (c.rejected || 0) : (c.proposed || 0) + (c.approved || 0); };
+  const exportAudit = () => act(
+    () => unwrap(api.foundation.auditExport(siteId, runRef)),
+    (r) => r.saved ? `Đã export Audit: ${r.keywordResults} Keyword · ${r.reviewProposals} proposal (JSON + Excel).` : 'Đã hủy Export Audit.',
+  );
 
   return (
     <div className="card stack" data-fnd="review">
       <div className="row between">
         <b>Manager Review</b>
-        <div className="tabs" data-fnd="review-view">
-          <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')} data-act="view-list">Danh sách</button>
-          <button className={view === 'structure' ? 'on' : ''} onClick={() => setView('structure')} data-act="view-structure">Cấu trúc Skill Map</button>
+        <div className="row wrap">
+          <button disabled={busy} onClick={exportAudit} data-act="export-audit">Export Audit (Excel + JSON)</button>
+          <div className="tabs" data-fnd="review-view">
+            <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')} data-act="view-list">Danh sách</button>
+            <button className={view === 'structure' ? 'on' : ''} onClick={() => setView('structure')} data-act="view-structure">Cấu trúc Skill Map</button>
+          </div>
         </div>
       </div>
       {view === 'structure' ? <SkillMapStructure siteId={siteId} runRef={runRef} refreshKey={refreshKey} /> : (

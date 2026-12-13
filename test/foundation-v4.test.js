@@ -43,11 +43,11 @@ const b23Source = (ref) => ({ ref, phrase: 'redacted', topic: B23.current_topics
 
 // ---- Prompt -----------------------------------------------------------------------------------------------
 test('V4 prompt: default version, rules stated once, Security block, Architect adjustments', () => {
-  assert.equal(SURVEY_PROMPT_DEFAULT, 'kf-survey.v5.2', 'Survey Stability: v5.2 = default for new runs');
-  assert.equal(resolveSurveyPromptVersion(null, {}), 'kf-survey.v5.2');
+  assert.equal(SURVEY_PROMPT_DEFAULT, 'kf-survey.v6', 'V6 acceptance: v6 = default for new runs');
+  assert.equal(resolveSurveyPromptVersion(null, {}), 'kf-survey.v6');
   assert.equal(resolveSurveyPromptVersion(null, { SEOOPS_KF_SURVEY_PROMPT: 'kf-survey.v4' }), 'kf-survey.v4', 'rollback to v4');
   assert.equal(resolveSurveyPromptVersion(null, { SEOOPS_KF_SURVEY_PROMPT: 'kf-survey.v3' }), 'kf-survey.v3', 'rollback switch');
-  assert.equal(resolveSurveyPromptVersion('bogus', {}), 'kf-survey.v5.2');
+  assert.equal(resolveSurveyPromptVersion('bogus', {}), 'kf-survey.v6');
   const p = surveyPromptV4({ batchNo: 24, expectedIds: ['keyword:1', 'keyword:2'], keywordCount: 2 });
   assert.match(p, /prompt_version: kf-survey\.v4/);
   assert.match(p, /Security \(always\):/);
@@ -938,7 +938,7 @@ test('KF kit Effort experiment (Owner opt-in): same Provider uses its saved Effo
   assert.equal(noIndex.calls.length, 0);
 });
 
-test('A4 prompt pin: a new run gets v5.1; an existing run keeps its recorded version; an older run without one keeps v4.1', async () => {
+test('prompt pin: a new run gets v6; an existing run keeps its recorded version; an older run without one keeps v4.1', async () => {
   const start = async ({ prev, gateRun, startRun, restart = false }) => {
     const store = memStore();
     if (prev) store.save('site-2', prev);
@@ -958,8 +958,8 @@ test('A4 prompt pin: a new run gets v5.1; an existing run keeps its recorded ver
   assert.equal(await start({ prev: { runRef: 'fnd_old5', contextPackRunRef: 'fnd_old5', surveyPromptVersion: 'kf-survey.v5' }, gateRun: 'fnd_old5', startRun: 'fnd_old5' }), 'kf-survey.v5');
   assert.equal(await start({ prev: { runRef: 'fnd_legacy', lastBatch: 4 }, gateRun: 'fnd_legacy', startRun: 'fnd_legacy' }), 'kf-survey.v4.1', 'no recorded version → pre-A4 default');
   assert.equal(await start({ prev: null, gateRun: 'fnd_srv', startRun: 'fnd_srv' }), 'kf-survey.v4.1', 'existing backend run with an empty Desktop profile is not treated as new');
-  assert.equal(await start({ prev: { ...frozen, promptPin: 'kf-survey.v4.1' }, gateRun: 'fnd_old', startRun: 'fnd_new', restart: true }), 'kf-survey.v5.2', 'new run_ref → v5.2 (default)');
-  assert.equal(await start({ prev: null, gateRun: null, startRun: 'fnd_first' }), 'kf-survey.v5.2', 'first run of a site → v5.2');
+  assert.equal(await start({ prev: { ...frozen, promptPin: 'kf-survey.v4.1' }, gateRun: 'fnd_old', startRun: 'fnd_new', restart: true }), 'kf-survey.v6', 'new run_ref → v6 (default)');
+  assert.equal(await start({ prev: null, gateRun: null, startRun: 'fnd_first' }), 'kf-survey.v6', 'first run of a site → v6');
 });
 
 test('B-KF-19 Master Strategy tasks tracked in Main: one per site/kind, restore running + result, failure kept', async () => {
