@@ -690,7 +690,7 @@ export function SkillMapStructure({ siteId, runRef, refreshKey }) {
         <>
           <div className="banner small" data-fnd="structure-label">
             <b>{data.label}</b>{data.catalog_revision ? ` · Skill Catalog r${data.catalog_revision}` : ''}. {data.formula}.
-            {!data.available && <div>Skill Coverage {mode === 'official' ? 'chính thức' : 'Survey'}: chưa có ({data.reason === 'no_applied_mapping' ? 'chưa Apply Keyword ↔ Tag' : data.reason}) — không hiển thị 0%.</div>}
+            {!data.available && <div>Skill Coverage {mode === 'official' ? 'chính thức' : 'Survey'}: chưa có ({data.reason === 'no_applied_mapping' ? 'chưa Apply Skill Mapping' : data.reason}) — không hiển thị 0%.</div>}
           </div>
           {data.excluded && <div className="muted small">Loại khỏi Skill Map: Cách ly {data.excluded.quarantine || 0} · Pending {data.excluded.pending || 0}{data.excluded.stale_or_failed ? ` · lỗi/đổi ${data.excluded.stale_or_failed}` : ''}.</div>}
           {(data.nodes || []).map((n) => (
@@ -698,7 +698,13 @@ export function SkillMapStructure({ siteId, runRef, refreshKey }) {
               <summary><b>{n.name}</b> · {wt === '' ? n.keywords : '—'} Keyword · Skill Coverage: {data.available ? pct(n.coverage) : 'chưa có'}{n.applicable === false ? ' · ngoài Strategy' : ''}</summary>
               {(n.catalog_topics || []).map((ct) => (
                 <details key={ct.catalog_topic_id} style={{ marginLeft: 16 }} data-fnd="catalog-topic">
-                  <summary>{ct.name} · {wt === '' ? ct.keywords : '—'} Keyword{ct.status !== 'active' ? ` · ${ct.status}` : ''}{!ct.tagged ? ' · chưa có Canonical Tag' : ''}</summary>
+                  <summary>{ct.name} · {ct.has_keywords === false ? <span className="muted" data-fnd="catalog-topic-empty">chưa có Keyword</span> : `${wt === '' ? ct.keywords : '—'} Keyword`}{ct.status !== 'active' ? ` · ${ct.status}` : ''}{!ct.tagged ? ' · chưa có Canonical Tag' : ''}</summary>
+                  {ct.direct && ct.direct.keywords > 0 && (
+                    <details style={{ marginLeft: 16 }} data-fnd="catalog-topic-direct">
+                      <summary>Audit gán trực tiếp Catalog Topic (V6): {count(ct.direct)} Keyword</summary>
+                      <KwList block={ct.direct} match={match} />
+                    </details>
+                  )}
                   {(ct.tags || []).map((tg) => (
                     <details key={tg.tag_id} style={{ marginLeft: 16 }} data-fnd="canonical-tag">
                       <summary><span className="tag">{tg.label}</span> {count(tg)} Keyword</summary>
@@ -707,12 +713,15 @@ export function SkillMapStructure({ siteId, runRef, refreshKey }) {
                   ))}
                 </details>
               ))}
-              {n.without_tag && n.without_tag.keywords > 0 && (
-                <details style={{ marginLeft: 16 }} data-fnd="node-without-tag">
-                  <summary className="muted">Khớp Node nhưng không có Tag dẫn tới Catalog Topic của Node: {count(n.without_tag)}</summary>
-                  <KwList block={n.without_tag} match={match} />
-                </details>
-              )}
+              {(() => {
+                const block = n.catalog_topic_unspecified || n.without_tag;
+                return block && block.keywords > 0 ? (
+                  <details style={{ marginLeft: 16 }} data-fnd="node-without-tag">
+                    <summary className="muted">Catalog Topic chưa xác định (khớp Node, chưa có Catalog Topic từ Audit hoặc Tag): {count(block)}</summary>
+                    <KwList block={block} match={match} />
+                  </details>
+                ) : null;
+              })()}
             </details>
           ))}
           {data.buckets && (
@@ -731,7 +740,10 @@ export function SkillMapStructure({ siteId, runRef, refreshKey }) {
           )}
           {data.data_quality && (
             <div className="muted small" data-fnd="structure-quality">
-              Dữ liệu: {data.data_quality.keywords_reaching_catalog_topic}/{data.data_quality.keywords_considered} Keyword tới được Catalog Topic qua Tag
+              Dữ liệu: {data.data_quality.keywords_reaching_catalog_topic}/{data.data_quality.keywords_considered} Keyword tới được Catalog Topic
+              {data.data_quality.keywords_with_audit_catalog_topic ? ` (${data.data_quality.keywords_with_audit_catalog_topic} do Audit gán trực tiếp)` : ''}
+              {data.data_quality.keywords_catalog_topic_unspecified ? ` · ${data.data_quality.keywords_catalog_topic_unspecified} Keyword chưa xác định Catalog Topic` : ''}
+              {data.data_quality.active_catalog_topics_without_keyword != null ? ` · ${data.data_quality.active_catalog_topics_without_keyword} Catalog Topic chưa có Keyword` : ''}
               {' '}· {data.data_quality.tags_without_catalog_topic} Tag chưa gắn Catalog Topic
               {' '}· {data.data_quality.active_catalog_topics_without_any_tag} Catalog Topic chưa có Tag
               {data.data_quality.node_tag_mismatch ? ` · ${data.data_quality.node_tag_mismatch} Keyword có Node khác Node của Tag` : ''}.
