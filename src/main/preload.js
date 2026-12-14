@@ -163,6 +163,7 @@ contextBridge.exposeInMainWorld('agent', {
     auditExport: (siteId, runRef) => call('fnd:audit-export', siteId, runRef),
     tagIndex: (siteId) => call('fnd:tag-index', siteId),
     doubtResolve: (siteId, runRef, req) => call('fnd:doubt-resolve', siteId, runRef, req),
+    editReviewKeyword: (siteId, runRef, req) => call('fnd:keyword-edit', siteId, runRef, req),
     apply: (siteId, runRef) => call('fnd:apply', siteId, runRef),
     retry: (siteId, runRef) => call('fnd:retry', siteId, runRef),
     verify: (siteId, runRef) => call('fnd:verify', siteId, runRef),

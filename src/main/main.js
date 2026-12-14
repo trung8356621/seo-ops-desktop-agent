@@ -495,6 +495,7 @@ app.whenReady().then(() => {
       tagIds: Array.isArray(req.tagIds) ? ids(req.tagIds).slice(0, 3) : [],
     }).then(after(int(siteId)));
   });
+  handle('fnd:keyword-edit', (siteId, runRef, req) => F().editReviewKeyword(int(siteId), runRefArg(runRef), int(req && req.ledgerId), str(req && req.phrase, 500)).then(after(int(siteId))));
   handle('fnd:apply', (siteId, runRef) => F().apply(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
   handle('fnd:retry', (siteId, runRef) => F().retry(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
   handle('fnd:verify', (siteId, runRef) => F().verify(int(siteId), runRefArg(runRef)).then(after(int(siteId))));

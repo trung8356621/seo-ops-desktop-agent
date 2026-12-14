@@ -1019,6 +1019,11 @@ class Foundation {
     this.forget(siteId);
     return r;
   }
+  async editReviewKeyword(siteId, runRef, ledgerId, phrase) {
+    const r = await this.call('keyword-edit', 'POST', { site_id: siteId, run_ref: runRef, ledger_id: ledgerId, phrase });
+    this.forget(siteId);
+    return r;
+  }
   async apply(siteId, runRef) { const r = await this.call('apply', 'POST', { site_id: siteId, run_ref: runRef }); this.forget(siteId); return r; }
   async retry(siteId, runRef) { const r = await this.call('retry', 'POST', { site_id: siteId, run_ref: runRef }); this.forget(siteId); return r; }
   async verify(siteId, runRef) { const r = await this.call('verify', 'POST', { site_id: siteId, run_ref: runRef }); this.forget(siteId); return r; }

@@ -1509,7 +1509,10 @@ test('KF Manager Review: current tabs include Case Study and only proposal tabs 
   assert.doesNotMatch(view, /TopicProposalGroups|'new_topic'/);
   assert.match(view, /Keyword Giữ nguyên và Nghi vấn không bị tác động/);
   assert.match(view, /data-act="doubt-assign"/);
-  assert.match(view, /data-act="doubt-quarantine"/);
+  assert.match(view, /data-fnd="doubt-row-actions"/);
+  assert.match(view, /data-fnd="quarantine-row-actions"/);
+  assert.match(view, /cat !== 'quarantine' && cat !== 'doubt' && selectable/);
+  assert.match(view, /editReviewKeyword/);
   assert.match(view, /data-act="view-structure"/);
   assert.match(view, /Survey Preview \(chưa Apply\)/);
   const main = fs.readFileSync(path.join(__dirname, '../src/main/main.js'), 'utf8');
@@ -1517,6 +1520,7 @@ test('KF Manager Review: current tabs include Case Study and only proposal tabs 
   assert.ok(main.includes("...(sel && DECIDABLE.includes(sel.category) ? { category: sel.category } : {}),"), 'IPC forwards only decidable categories to decide');
   assert.doesNotMatch(main, /group_key/);
   assert.match(main, /handle\('fnd:doubt-resolve'/);
+  assert.match(main, /handle\('fnd:keyword-edit'/);
   assert.match(main, /handle\('fnd:review-structure'/);
 });
 

@@ -569,9 +569,9 @@ const CLASS = { matched: 'Khớp Skill Node', other: 'Other', outside: 'Outside'
 const TAB_NOTE = {
   all: 'Toàn bộ Keyword của run. Duyệt/Từ chối theo dòng chỉ áp dụng cho đề xuất hợp lệ (Cách ly, Chuyển Topic).',
   unchanged: 'Chỉ xem — Keyword không có đề xuất, không cần duyệt. Canonical Tags của các Keyword này vẫn được ghi khi Apply.',
-  quarantine: 'Đề xuất Cách ly cần Manager duyệt hoặc từ chối.',
+  quarantine: 'Đề xuất Cách ly phải được xử lý từng Keyword: duyệt, từ chối hoặc sửa Keyword.',
   topic: 'Chỉ Keyword có đề xuất chuyển Website Topic (Agent hoặc từ Canonical Tag). Website Topic độc lập với Skill Node / Catalog Topic.',
-  doubt: 'Nghi vấn không chặn hoàn thành workflow. Owner xử lý thủ công: Giữ lại, Gán Node/Tag, hoặc Chuyển Cách ly; có thể Mở lại trước khi Apply.',
+  doubt: 'Nghi vấn xử lý từng Keyword: Giữ lại, Gán Node/Tag, Chuyển Cách ly, Mở lại hoặc sửa Keyword.',
   case_study: 'System Tag cố định cho Focus Keyword của Product mang tính định danh mẫu/khách hàng/dự án/đơn hàng. Duyệt để loại khỏi Growth; từ chối để gỡ đề xuất.',
 };
 
@@ -824,6 +824,16 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
     await load();
     return r;
   }, (r) => `Nghi vấn: ${r.changed} mục${r.skipped && r.skipped.length ? ` · bỏ qua ${r.skipped.length}` : ''}.`);
+  const resolveOne = (item, action, extra = {}) => act(async () => {
+    const r = await unwrap(api.foundation.doubtResolve(siteId, runRef, { ledgerIds: [item.ledger_id], action, ...extra }));
+    await load(); return r;
+  }, () => `Đã xử lý Nghi vấn “${item.phrase}”.`);
+  const editKeyword = (item) => {
+    const phrase = window.prompt('Sửa Keyword. Keyword ID và các liên kết hiện tại được giữ nguyên:', item.phrase);
+    if (phrase == null || phrase.trim() === '' || phrase.trim() === item.phrase) return;
+    act(async () => { const r = await unwrap(api.foundation.editReviewKeyword(siteId, runRef, { ledgerId: item.ledger_id, phrase: phrase.trim() })); await load(); return r; },
+      (r) => `Đã sửa Keyword #${r.keyword_id}; mục này cần đánh giá lại riêng lẻ.`);
+  };
   const bulkCount = (approve) => { const c = counts(cat); return approve ? (c.proposed || 0) + (c.rejected || 0) : (c.proposed || 0) + (c.approved || 0); };
   const exportAudit = () => act(
     () => unwrap(api.foundation.auditExport(siteId, runRef)),
@@ -882,7 +892,7 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
           })}</div>
           <div className="muted small" data-fnd="tab-note">{TAB_NOTE[cat]}</div>
           {err && <div className="banner danger small">{err}</div>}
-          {cat !== 'unchanged' && cat !== 'doubt' && (
+          {cat !== 'unchanged' && cat !== 'doubt' && cat !== 'quarantine' && (
             <div className="row wrap" data-fnd="decide-actions">
               <button disabled={busy || !chosen.length} onClick={() => decide({ ledgerIds: chosen.map((i) => i.ledger_id), ...(decidableTab ? { category: cat } : {}) }, true, 'Đã duyệt')} data-act="approve-selected">Duyệt đã chọn ({chosen.length})</button>
               <button disabled={busy || !chosen.length} onClick={() => decide({ ledgerIds: chosen.map((i) => i.ledger_id), ...(decidableTab ? { category: cat } : {}) }, false, 'Đã từ chối')} data-act="reject-selected">Từ chối đã chọn</button>
@@ -891,15 +901,7 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
               <span className="muted small">{data ? `${data.total} mục` : ''}</span>
             </div>
           )}
-          {cat === 'doubt' && (
-            <div className="row wrap" data-fnd="doubt-actions">
-              <button disabled={busy || !chosen.length} onClick={() => resolve('keep')} data-act="doubt-keep">Giữ lại ({chosen.length})</button>
-              <DoubtAssign siteId={siteId} runRef={runRef} disabled={busy || !chosen.length} onAssign={(extra) => resolve('assign', extra)} />
-              <button disabled={busy || !chosen.length} onClick={() => { if (window.confirm(`Chuyển ${chosen.length} Nghi vấn sang Cách ly (đã duyệt, áp dụng khi Apply)?`)) resolve('quarantine'); }} data-act="doubt-quarantine">Chuyển Cách ly</button>
-              <button disabled={busy || !chosen.length} onClick={() => resolve('reopen')} data-act="doubt-reopen">Mở lại</button>
-              <span className="muted small">{data ? `${data.total} mục` : ''}</span>
-            </div>
-          )}
+          {(cat === 'doubt' || cat === 'quarantine') && <div className="muted small">{data ? `${data.total} mục · xử lý từng Keyword` : ''}</div>}
           {cat === 'unchanged' && <div className="muted small">{data ? `${data.total} mục` : ''}</div>}
           <div className={`table-wrap fnd-review-table${loading ? ' is-loading' : ''}`} aria-busy={loading}>
             {loading && <div className="fnd-table-loading" data-fnd="review-loading"><div className="skeleton">Đang tải trang…</div></div>}
@@ -909,12 +911,27 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
                 const [l, c] = LSTATE[i.state] || [i.state, ''];
                 return (
                   <tr key={i.ledger_id} data-fitem={i.ref}>
-                    <td>{selectable(i) ? <input disabled={loading} type="checkbox" checked={!!sel[i.ledger_id]} onChange={() => setSel((s) => ({ ...s, [i.ledger_id]: !s[i.ledger_id] }))} /> : null}</td>
+                    <td>{cat !== 'quarantine' && cat !== 'doubt' && selectable(i) ? <input disabled={loading} type="checkbox" checked={!!sel[i.ledger_id]} onChange={() => setSel((s) => ({ ...s, [i.ledger_id]: !s[i.ledger_id] }))} /> : null}</td>
                     <td><div>{i.phrase}</div><div className="muted small">lô {i.batch_no ?? '—'} · {seoTarget(i)}</div></td>
                     <td className="small">{roleLabel(i.roles)}</td>
                     <td className="small">{topicCell(i)}</td>
                     <td><SkillCell i={i} /></td>
-                    <td><Proposal i={i} /></td>
+                    <td><Proposal i={i} />
+                      {cat === 'quarantine' && <div className="row wrap small" data-fnd="quarantine-row-actions">
+                        <button disabled={busy || loading} onClick={() => decide({ ledgerIds: [i.ledger_id], category: 'quarantine' }, true, 'Đã duyệt')}>Duyệt</button>
+                        <button disabled={busy || loading} onClick={() => decide({ ledgerIds: [i.ledger_id], category: 'quarantine' }, false, 'Đã từ chối')}>Từ chối</button>
+                        <button disabled={busy || loading} onClick={() => editKeyword(i)}>Sửa Keyword</button>
+                      </div>}
+                      {cat === 'doubt' && <div className="stack small" data-fnd="doubt-row-actions">
+                        <div className="row wrap">
+                          <button disabled={busy || loading} onClick={() => resolveOne(i, 'keep')}>Giữ lại</button>
+                          <DoubtAssign siteId={siteId} runRef={runRef} disabled={busy || loading} onAssign={(extra) => resolveOne(i, 'assign', extra)} />
+                          <button disabled={busy || loading} onClick={() => resolveOne(i, 'quarantine')}>Chuyển Cách ly</button>
+                          <button disabled={busy || loading} onClick={() => resolveOne(i, 'reopen')}>Mở lại</button>
+                          <button disabled={busy || loading} onClick={() => editKeyword(i)}>Sửa Keyword</button>
+                        </div>
+                      </div>}
+                    </td>
                     <td><span className={`pill ${c}`}>{l}</span>{i.error && <div className="small danger-text">{ERR[i.error] || i.error}</div>}</td>
                   </tr>
                 );
