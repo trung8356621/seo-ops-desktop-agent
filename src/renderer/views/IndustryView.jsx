@@ -395,8 +395,8 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     } finally {
       if (token === hydrateGen.current) setHydrating(false);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: reload on site/provider/lang
-  }, [siteId, provider, dataLanguage, applyRunner, refreshWorkspace, refreshSkillCatalog]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: reload on site/lang only (changing Provider must not reload/hydrate)
+  }, [siteId, dataLanguage, applyRunner, refreshWorkspace, refreshSkillCatalog]);
 
   useEffect(() => { load({ initial: true }); }, [load]);
 

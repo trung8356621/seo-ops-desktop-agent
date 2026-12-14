@@ -528,6 +528,8 @@ app.whenReady().then(() => {
     return F().runTracked('directions', req.siteId, { provider: req.provider, goal: req.goal }, () => F().proposeDirections(req));
   });
   handle('fnd:task-status', (siteId, kind) => F().taskStatus({ siteId: int(siteId), kind: str(kind, 32) }));
+  handle('fnd:task-cancel', (siteId, kind) => F().cancelTrackedTask({ siteId: int(siteId), kind: str(kind, 32) }));
+  handle('fnd:orientations-cancel', (siteId) => F().cancelOrientations({ siteId: int(siteId) }));
   // B1 Canonical Tags: Generate Tags is tracked in Main ('tags'); status / review / resolve are website-scoped backend calls.
   handle('fnd:tags-generate', (r) => F().generateTags({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), mode: (r && r.mode) === 'regenerate_review' ? 'regenerate_review' : 'missing' }));
   handle('fnd:tags-status', (siteId) => F().tagsStatus({ siteId: int(siteId) }));

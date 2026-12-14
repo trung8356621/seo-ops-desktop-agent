@@ -503,7 +503,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
                 Có {((cov.retrieved || 0) - (cov.evaluated || 0))} Keyword đã lấy nhưng chưa đánh giá — chưa hoàn thành survey, chưa vào Manager Review.
               </div>
             )}
-            <CanonicalTags siteId={siteId} dataLanguage={dataLanguage} provider={provider} />
+            <CanonicalTags key={`tags-${siteId}`} siteId={siteId} dataLanguage={dataLanguage} provider={provider} />
             <div className="row">
               {!running && (
                 <button
@@ -680,8 +680,12 @@ export function SkillMapStructure({ siteId, runRef, refreshKey }) {
   const [err, setErr] = useState(null);
   const [wt, setWt] = useState('');
   useEffect(() => {
+    let live = true;
     setData(null); setErr(null);
-    unwrap(api.foundation.reviewStructure(siteId, runRef, mode)).then(setData).catch((e) => setErr(e.message));
+    unwrap(api.foundation.reviewStructure(siteId, runRef, mode))
+      .then((d) => { if (live) setData(d); })
+      .catch((e) => { if (live) setErr(e.message); });
+    return () => { live = false; };
   }, [siteId, runRef, mode, refreshKey]);
   const match = useCallback((it) => (wt === '' ? true : wt === 'none' ? !it.topic : !!(it.topic && String(it.topic.id) === wt)), [wt]);
   const count = (block) => (wt === '' ? block.keywords : (block.items || []).filter(match).length);
@@ -962,30 +966,40 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
   const [task, setTask] = useState(null);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
+  const refreshGen = useRef(0);
   const refresh = useCallback(async () => {
+    const gen = ++refreshGen.current;
     try {
       const r = await unwrap(api.foundation.tagsReview(siteId));
+      if (gen !== refreshGen.current) return;
       setSt(r.status || null); setReview(r.tags || []);
       const s = r.status || {};
       // Topics still without a Tag, by name (read-only plan; the next Generate Tags covers exactly these).
       if ((s.untagged_catalog_topics || 0) + (s.untagged_website_topics || 0) > 0) {
         const p = await unwrap(api.foundation.tagsPlan(siteId)).catch(() => null);
+        if (gen !== refreshGen.current) return;
         setPendingTopics(p ? [
           ...(p.catalog_topics || []).map((t) => ({ key: `catalog:${t.id}`, name: t.name || t.id, kind: 'Catalog' })),
           ...(p.website_topics || []).map((t) => ({ key: t.id, name: t.name || t.id, kind: 'Website' })),
         ] : []);
       } else setPendingTopics([]);
-    } catch (e) { setSt({ error: e.message }); setReview([]); setPendingTopics([]); }
+    } catch (e) {
+      if (gen !== refreshGen.current) return;
+      setSt({ error: e.message }); setReview([]); setPendingTopics([]);
+    }
   }, [siteId]);
   useEffect(() => {
+    let live = true;
+    refreshGen.current += 1;
     setSt(null); setReview([]); setPendingTopics([]); setTask(null); setMsg(null);
     refresh();
-    unwrap(api.foundation.taskStatus(siteId, 'tags')).then((s) => setTask(s || null)).catch(() => {});
-    return api.onEvent((ev) => {
+    unwrap(api.foundation.taskStatus(siteId, 'tags')).then((s) => { if (live) setTask(s || null); }).catch(() => {});
+    const off = api.onEvent((ev) => {
       if (ev.type !== 'foundation.task' || ev.kind !== 'tags' || ev.siteId !== siteId) return;
       setTask(ev.state);
       if (ev.state.status !== 'running') refresh();
     });
+    return () => { live = false; if (typeof off === 'function') off(); };
   }, [siteId, refresh]);
 
   const running = !!(task && task.status === 'running');

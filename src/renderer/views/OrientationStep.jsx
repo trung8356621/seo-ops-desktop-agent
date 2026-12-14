@@ -21,6 +21,7 @@ const PHASE_LABEL = {
   validating: 'Validating',
   persisting: 'Persisting',
   review: 'Review',
+  cancelled: 'Đã dừng',
   error: 'Error',
   parse_error: 'Parse error',
 };
@@ -214,9 +215,9 @@ export function OrientationStep({
   const phaseKey = orientRunner && orientRunner.phase ? orientRunner.phase : (busy || orientLive ? 'agent_running' : null);
   const phaseMsg = (orientRunner && orientRunner.message)
     || (phaseKey ? PHASE_LABEL[phaseKey] : null);
-  const errText = localError
-    || (orientRunner && (orientRunner.error || orientRunner.parseError))
-    || null;
+  const errText = orientLive
+    ? null
+    : (localError || (orientRunner && (orientRunner.error || orientRunner.parseError)) || null);
   const activity = (orientRunner && Array.isArray(orientRunner.activity) ? orientRunner.activity : []).slice(-8);
 
   const exportPayload = useMemo(() => buildMasterStrategyExport({
@@ -241,6 +242,10 @@ export function OrientationStep({
   }).catch((e) => {
     if (onLocalError) onLocalError(e.message || String(e));
     throw e;
+  });
+
+  const runCancel = () => unwrap(api.foundation.orientationsCancel(siteId)).catch((e) => {
+    if (onLocalError) onLocalError(e.message || String(e));
   });
 
   const runRecover = () => act(
@@ -333,6 +338,11 @@ export function OrientationStep({
         >
           {dirs.length ? 'Generate lại 5 chủ đề' : 'Generate 5 chủ đề'}
         </button>
+        {(busy || orientLive) && (
+          <button type="button" onClick={runCancel} data-act="cancel-orientations">
+            Dừng
+          </button>
+        )}
         <button
           disabled={busy || orientLive || confirmed || !dirs.length}
           onClick={() => act(() => unwrap(api.foundation.orientationSave(siteId, draftPayload())), 'Đã lưu bản nháp định hướng.').then((r) => r && onRefresh && onRefresh({ keepMsg: true }))}
@@ -411,7 +421,7 @@ export function OrientationStep({
         ))}
         {!dirs.length && !errText && <div className="muted">Chưa có chủ đề chiến lược — bấm Generate 5 chủ đề.</div>}
       </div>
-      {catalogNodes.length >= 3 && (
+      {dirs.length > 0 && strategicIds.length > 0 && catalogNodes.length >= 3 && (
         <div className="card stack small" data-ms="strategy-scope-radar">
           <div className="row between wrap">
             <b>Strategic Skill Map</b>
@@ -420,7 +430,7 @@ export function OrientationStep({
             </span>
           </div>
           <div className="muted small">
-            Ba lớp: <b>Industry</b> (toàn ngành) · <b>Strategic</b> (Directions đang chọn, dedupe node) · <b>Actual</b> (Coverage sau Keyword Foundation — hiện chưa khảo sát, không phải 0%).
+            Ba lớp: <b>Industry</b> (toàn ngành) · <b>{confirmed ? 'Strategic chính thức' : 'Strategic Preview (chưa xác nhận)'}</b> (Directions đang chọn, dedupe node) · <b>Actual</b> (Coverage sau Keyword Foundation — hiện chưa khảo sát, không phải 0%).
           </div>
           <RadarChart axes={radarAxes} mode="knowledge" />
           {scopeReasons.length > 0 && (

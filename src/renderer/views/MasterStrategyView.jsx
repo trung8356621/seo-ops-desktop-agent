@@ -159,7 +159,7 @@ function StrategyPreview({ body, title }) {
   );
 }
 
-export function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
+export function StrategyScopeRadar({ body, metrics, catalogNodes = [], confirmed = false }) {
   const fromDirs = strategicNodeIdsFromDirections(body?.directions || []);
   const strategicIds = fromDirs.length
     ? fromDirs
@@ -179,7 +179,14 @@ export function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
     coverageNodes: hasActual ? nodeCov : null,
   });
   const buckets = <ClassificationBuckets metrics={metrics} scope="master-strategy" />;
-  if (axes.length < 3) return buckets;
+  if (strategicIds.length === 0 || axes.length < 3) return buckets;
+  const strategicStage = confirmed ? 'Strategic chính thức' : 'Strategic Preview (chưa xác nhận)';
+  const surveyStatus = metrics && metrics.survey && metrics.survey.status;
+  const actualStage = hasActual
+    ? 'Actual chính thức (sau Apply + Verify)'
+    : (surveyStatus === 'partial' || surveyStatus === 'complete'
+      ? 'Survey Preview đang có tại Keyword Foundation — Actual chính thức cần Apply + Verify'
+      : 'Actual chưa có Coverage chính thức — cần Apply + Verify (≠ 0%)');
   return (
     <div className="stack">
     <div className="card stack small" data-ms="skill-radar">
@@ -188,7 +195,7 @@ export function StrategyScopeRadar({ body, metrics, catalogNodes = [] }) {
         <span className="pill skill-map-totals">{strategicIds.length} / {industryNodes.length} lãnh địa chiến lược</span>
       </div>
       <div className="muted small">
-        Industry · Strategic{hasActual ? ' · Actual (Skill Coverage chính thức, sau Apply)' : ' · Actual chưa có Coverage chính thức — cần Apply (≠ 0%)'}.
+        Industry · {strategicStage} · {actualStage}.
       </div>
       <RadarChart axes={axes} mode={hasActual ? 'auto' : 'knowledge'} />
     </div>
@@ -263,6 +270,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   const [busy, setBusy] = useState(false);
   const [editDraft, setEditDraft] = useState(false);
   const [orientError, setOrientError] = useState(null);
+  const [overviewError, setOverviewError] = useState(null);
   const [exportMsg, setExportMsg] = useState(null);
   const loadGen = useRef(0);
   const reloadTimer = useRef(null);
@@ -275,15 +283,17 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
     const gen = ++loadGen.current;
     if (!soft) setLoading(true);
     if (!soft && !keepMsg) setMsg(null);
+    let ovErr = null;
     const [d, ov, st, rn, mx] = await Promise.all([
       unwrap(api.foundation.strategy(siteId)),
-      unwrap(api.foundation.overview(siteId)).catch(() => null),
+      unwrap(api.foundation.overview(siteId)).catch((e) => { ovErr = (e && e.message) || 'Không tải được Overview'; return null; }),
       unwrap(api.foundation.status(siteId)).catch(() => null),
       unwrap(api.foundation.runner(siteId)).catch(() => null),
       unwrap(api.foundation.metrics(siteId)).catch(() => null),
     ]);
     if (gen !== loadGen.current) return d;
     setData(d);
+    setOverviewError(ovErr);
     setSiteContext(normalizeSiteContext((ov && ov.site_context) || (d && d.site_context) || null));
     setFndStatus(st);
     setRunner(rn);
@@ -293,30 +303,43 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   }, [siteId]);
 
   useEffect(() => {
-    loadGen.current += 1;
-    setData(null); setSiteContext(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null); setExportMsg(null);
-    load().then(() => unwrap(api.foundation.hydrateOrientations({ siteId, dataLanguage, provider })).catch(() => null))
+    const gen = ++loadGen.current;
+    setData(null); setSiteContext(null); setOverviewError(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null); setExportMsg(null);
+    load().then(() => {
+      if (gen + 1 !== loadGen.current) return null;
+      return unwrap(api.foundation.hydrateOrientations({ siteId, dataLanguage, provider })).catch(() => null);
+    })
       .then((hyd) => {
-        if (hyd && hyd.runner) setRunner(hyd.runner);
-        if (hyd && hyd.recoverError) {
+        if (!hyd || gen + 1 !== loadGen.current) return null;
+        if (hyd.runner) setRunner(hyd.runner);
+        if (hyd.recoverError) {
           setOrientError(hyd.recoverError);
           setMsg(hyd.recoverError);
         }
-        if (hyd && hyd.recovered) return load({ soft: true, keepMsg: true });
+        if (hyd.recovered) return load({ soft: true, keepMsg: true });
         return null;
       })
-      .catch((e) => { setMsg(e.message); setLoading(false); });
+      .catch((e) => {
+        if (gen + 1 !== loadGen.current) return;
+        setMsg(e.message);
+        setLoading(false);
+      });
     return () => clearTimeout(reloadTimer.current);
-  }, [siteId, load, dataLanguage, provider]);
+  }, [siteId, load, dataLanguage]); // eslint-disable-line react-hooks/exhaustive-deps -- changing Provider must not reload or hydrate
 
   useEffect(() => api.onEvent((ev) => {
     // B-KF-19: a redraft that finished in the background (view remounted meanwhile) shows its new draft.
     if (ev.type === 'foundation.task' && ev.kind === 'redraft' && ev.siteId === siteId && ev.state && ev.state.status === 'done') {
       load({ soft: true, keepMsg: true }).catch(() => {});
     }
-    if (ev.type === 'foundation.progress' && ev.siteId === siteId) {
+    if (ev.type === 'foundation.progress' && ev.siteId === siteId && (!ev.checkpoint?.kind || ev.checkpoint.kind === 'foundation.orientations')) {
       setRunner((cur) => ({ ...(cur || {}), ...ev.checkpoint, live: ev.checkpoint.status === 'running' || !!ev.checkpoint.live }));
-      if (ev.checkpoint && (ev.checkpoint.error || ev.checkpoint.parseError)) {
+      if (ev.checkpoint && ev.checkpoint.status === 'running' && !ev.checkpoint.error && !ev.checkpoint.parseError) {
+        setOrientError(null);
+      } else if (ev.checkpoint && ev.checkpoint.status === 'cancelled') {
+        setOrientError(null);
+        setMsg(ev.checkpoint.message || 'Đã dừng tác vụ.');
+      } else if (ev.checkpoint && (ev.checkpoint.error || ev.checkpoint.parseError)) {
         setOrientError(ev.checkpoint.error || ev.checkpoint.parseError);
         setMsg(ev.checkpoint.error || ev.checkpoint.parseError);
       }
@@ -413,7 +436,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
         </div>
       )}
       <OfficialProfilePanel siteContext={siteContext} />
-      <WebsiteStrategySummaryCard siteContext={siteContext} onGo={onGo} />
+      <WebsiteStrategySummaryCard siteContext={siteContext} overviewError={overviewError} onGo={onGo} />
 
       {tab === 'lifecycle' && (
         <div className="stack" data-ms="lifecycle">
@@ -453,7 +476,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
               <b>Đã xác nhận Master Strategy (Step 1)</b>
               <div className="muted">Growth Agent vẫn khóa cho đến khi Step 2 (Keyword Foundation) hoàn tất Verify.</div>
               {currentActive && <StrategyPreview body={currentActive.body} title={`Directions đã xác nhận · v${currentActive.version}`} />}
-              <StrategyScopeRadar body={(currentActive && currentActive.body) || (fndStatus?.strategy_init?.draft) || {}} metrics={skillMetrics} catalogNodes={catalogNodes} />
+              <StrategyScopeRadar body={(currentActive && currentActive.body) || (fndStatus?.strategy_init?.draft) || {}} metrics={skillMetrics} catalogNodes={catalogNodes} confirmed />
               {onGo && <button className="primary" onClick={() => onGo('foundation')} data-act="next-foundation">Tiếp theo · Keyword Foundation →</button>}
             </div>
           )}
@@ -492,15 +515,15 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
           {lifecycle === 'active' && currentActive && (
             <div className="stack">
               <div className="banner small ok">Đang hiệu lực · revision v{currentActive.version}</div>
-              <StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} />
-              <ActiveStrategy s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
+              <StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} confirmed />
+              <ActiveStrategy key={`active-${siteId}`} s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
             </div>
           )}
         </div>
       )}
 
       {tab === 'active' && !loading && (currentActive
-        ? <div className="stack"><StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} /><ActiveStrategy s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
+        ? <div className="stack"><StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} confirmed /><ActiveStrategy key={`active-tab-${siteId}`} s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
         : <div className="card">Chưa có revision hiệu lực. {currentDraft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Generate và xác nhận 5 Directions ở tab Vòng đời (Step 1).'}</div>)}
 
       {tab === 'draft' && !loading && (
@@ -558,7 +581,7 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
           ))}{b.directions.length === 0 && <tr><td colSpan={5} className="empty">Chưa có chủ đề chiến lược.</td></tr>}</tbody>
         </table>
       </div>
-      <GenDirections siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} />
+      <GenDirections key={`gen-dir-${siteId}`} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} />
     </div>
   );
 }
@@ -624,7 +647,7 @@ function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
     setErr(st.status === 'failed' ? st.error : null);
     if (st.status === 'done') setRes(st.result);
     if (st.startedAt !== lastStart.current) { lastStart.current = st.startedAt; setDone({}); } // a new run resets approvals
-    if (st.status === 'running') setRes(null);
+    if (st.status === 'running' || st.status === 'cancelled') setRes(null);
   }, []);
   useMainTaskState(siteId, 'directions', applyState);
   const run = async () => {
@@ -639,7 +662,10 @@ function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
     <div className="card stack" data-ms="gen-directions">
       <b>Generate chủ đề mới</b>
       <textarea rows={2} placeholder="Mục tiêu (tùy chọn)" value={goal} onChange={(e) => setGoal(e.target.value)} />
-      <button className="primary" disabled={running || busy || !provider} onClick={run}>{running ? 'Đang nghiên cứu…' : 'Generate chủ đề mới'}</button>
+      <div className="row wrap">
+        <button className="primary" disabled={running || busy || !provider} onClick={run}>{running ? 'Đang nghiên cứu…' : 'Generate chủ đề mới'}</button>
+        {running && <button type="button" onClick={() => unwrap(api.foundation.taskCancel(siteId, 'directions')).catch(() => {})} data-act="cancel-directions">Dừng</button>}
+      </div>
       {err && <div className="banner danger small">{err}</div>}
       {res && res.proposals.map((p, i) => (
         <div key={i} className="card stack proposal">
@@ -733,7 +759,10 @@ function DraftEditor({ base, isDraft, hydrated, siteId, siteContext, dataLanguag
       </div>
       <details className="card" ref={redraftRef}><summary>Nhờ Agent soạn lại</summary>
         <div className="stack"><textarea rows={2} value={redraftNote} onChange={(e) => setRedraftNote(e.target.value)} />
-          <button disabled={busy || redraftRunning || !provider} onClick={() => act(() => unwrap(api.foundation.redraftStrategy({ siteId, dataLanguage, provider, note: redraftNote })), 'Agent đã soạn lại bản nháp.')} data-act="ms-redraft">{redraftRunning ? 'Agent đang soạn lại…' : 'Soạn lại bằng Agent'}</button>
+          <div className="row wrap">
+            <button disabled={busy || redraftRunning || !provider} onClick={() => act(() => unwrap(api.foundation.redraftStrategy({ siteId, dataLanguage, provider, note: redraftNote })), 'Agent đã soạn lại bản nháp.')} data-act="ms-redraft">{redraftRunning ? 'Agent đang soạn lại…' : 'Soạn lại bằng Agent'}</button>
+            {redraftRunning && <button type="button" onClick={() => unwrap(api.foundation.taskCancel(siteId, 'redraft')).catch(() => {})} data-act="cancel-redraft">Dừng</button>}
+          </div>
           {redraft && redraft.status === 'done' && !busy && <span className="muted small" data-ms="redraft-done">Agent đã soạn lại bản nháp ({String(redraft.finishedAt || '').slice(11, 19)}).</span>}
           {redraft && redraft.status === 'failed' && !busy && <div className="banner danger small" data-ms="redraft-error">{redraft.error}</div>}</div>
       </details>
@@ -760,7 +789,7 @@ function History({ siteId, history }) {
   );
 }
 
-function WebsiteStrategySummaryCard({ siteContext, onGo }) {
+function WebsiteStrategySummaryCard({ siteContext, overviewError, onGo }) {
   const ind = siteContext && siteContext.industry_context;
   const ws = ind && ind.confirmed_website_strategy;
   const direction = (ws && ws.direction) || (ind && ind.confirmed_group_direction) || null;
@@ -772,7 +801,7 @@ function WebsiteStrategySummaryCard({ siteContext, onGo }) {
         <div className="row" style={{ gap: 8, alignItems: 'center' }}>
           <b>Định hướng website đang áp dụng</b>
           <span className={`pill ${direction ? 'pill-ok' : 'pill-partial'}`}>
-            {direction ? 'Đã xác nhận' : 'Chưa xác nhận'}
+            {overviewError ? 'Lỗi tải ngữ cảnh' : (direction ? 'Đã xác nhận' : 'Chưa xác nhận')}
           </span>
         </div>
         {onGo && (
@@ -781,7 +810,9 @@ function WebsiteStrategySummaryCard({ siteContext, onGo }) {
           </button>
         )}
       </div>
-      {!direction ? (
+      {overviewError ? (
+        <div className="banner warn small">Không tải được Official Site Context ({overviewError}) — không suy diễn trạng thái Website Strategy.</div>
+      ) : !direction ? (
         <div className="muted small">Chưa có Website Strategy được xác nhận cho website này.</div>
       ) : (
         <>

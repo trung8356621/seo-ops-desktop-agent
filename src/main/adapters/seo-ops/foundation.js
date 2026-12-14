@@ -649,6 +649,8 @@ class Foundation {
     this.loops = new Map(); // key → { stop: boolean, promise }
     this.statusCache = new Map(); // siteId → { at, value }
     this.orientBusy = new Set(); // siteId — duplicate Generate suppression
+    this.orientControls = new Map(); // siteId → { cancelled, tasks: Map<conversationId, cancel>, conversationId }
+    this.trackedControls = new Map(); // `${kind}:${site key}` → { cancelled, tasks: Map<conversationId, cancel> }
     this._refIndexCache = new Map();
     this.syncWorkers = new Map(); // site/run → one background PostgreSQL sync worker
     this.benchmarks = new Map(); // site key → { cancelled, tasks: Map<conversationId, cancel> } (one per run, never reused)
@@ -672,6 +674,35 @@ class Foundation {
 
   setBenchmarkState(siteId, state) { this.setTaskState('benchmark', siteId, state); }
 
+  /** Attach cancellation tracking to a tracked task's runTask request. */
+  attachTracked(kind, siteId, req) {
+    const k = `${kind}:${this.key(siteId)}`;
+    const ctl = this.trackedControls.get(k);
+    if (!ctl) return req;
+    if (ctl.cancelled) throw tagged('cancelled', 'Đã dừng tác vụ.');
+    return {
+      ...req,
+      onStart: ({ conversationId, cancel }) => {
+        ctl.tasks.set(conversationId, cancel);
+        if (ctl.cancelled) cancel();
+      },
+    };
+  }
+
+  cancelTrackedTask({ siteId, kind }) {
+    const k = `${kind}:${this.key(siteId)}`;
+    const ctl = this.trackedControls.get(k);
+    if (!ctl) return { cancelled: false, reason: 'not_running' };
+    ctl.cancelled = true;
+    let tasks = 0;
+    for (const cancel of ctl.tasks.values()) { try { if (cancel()) tasks += 1; } catch { /* already finished */ } }
+    const cur = this.taskStatus({ siteId, kind });
+    if (cur && cur.status === 'running') {
+      this.setTaskState(kind, siteId, { ...cur, status: 'cancelled', finishedAt: new Date().toISOString(), error: null });
+    }
+    return { cancelled: true, tasks };
+  }
+
   /**
    * Runs one task of `kind` per site at a time, tracked in Main. A second start while one runs is rejected here
    * (not only by a disabled button) and never overwrites the running state.
@@ -679,15 +710,25 @@ class Foundation {
   async runTracked(kind, siteId, inputs, fn) {
     const cur = this.taskStatus({ siteId, kind });
     if (cur && cur.status === 'running') throw tagged('busy', 'Tác vụ này của website đang chạy — chờ xong rồi chạy lại.');
+    const k = `${kind}:${this.key(siteId)}`;
+    const ctl = { cancelled: false, tasks: new Map() };
+    this.trackedControls.set(k, ctl);
     const base = { siteId, kind, ...inputs, startedAt: new Date().toISOString() };
     this.setTaskState(kind, siteId, { ...base, status: 'running' });
     try {
-      const result = await fn();
+      const result = await fn(ctl);
+      if (ctl.cancelled) throw tagged('cancelled', 'Đã dừng tác vụ.');
       this.setTaskState(kind, siteId, { ...base, status: 'done', finishedAt: new Date().toISOString(), result });
       return result;
     } catch (err) {
+      if (ctl.cancelled || (err && err.kind === 'cancelled')) {
+        this.setTaskState(kind, siteId, { ...base, status: 'cancelled', finishedAt: new Date().toISOString(), error: null });
+        throw tagged('cancelled', 'Đã dừng tác vụ.');
+      }
       this.setTaskState(kind, siteId, { ...base, status: 'failed', finishedAt: new Date().toISOString(), error: err.message || String(err) });
       throw err;
+    } finally {
+      this.trackedControls.delete(k);
     }
   }
 
@@ -710,10 +751,18 @@ class Foundation {
       };
       const store = this.store();
       const regenerate = mode === 'regenerate_review';
-      progress('quality_tags', 'running');
-      const scans = await this.call('tags-scan', 'POST', { site_id: siteId });
-      progress('quality_tags', 'done', scans.quality || {});
-      progress('case_study', 'done', scans.case_study || {});
+      const st = await this.status(siteId, { fresh: true });
+      const runRef = st && st.run_ref ? String(st.run_ref) : null;
+      let scans = null;
+      if (runRef) {
+        progress('quality_tags', 'running');
+        scans = await this.call('tags-scan', 'POST', { site_id: siteId, run_ref: runRef });
+        progress('quality_tags', 'done', scans.quality || {});
+        progress('case_study', 'done', scans.case_study || {});
+      } else {
+        progress('quality_tags', 'skipped', { reason: 'no_active_run' });
+        progress('case_study', 'skipped', { reason: 'no_active_run' });
+      }
       let pending = store.load(this.tagsPendingKey(siteId, mode));
       let generated = null;
       if (!pending) {
@@ -2837,7 +2886,7 @@ class Foundation {
       'Propose as many growth Directions as the evidence supports (no fixed number); each Direction is a distinct growth line, not a topic copy.',
       'core_topics / support_topics prefer existing topic names and major product_cat / Domain Link themes that survey evidence supports. Write in Vietnamese.',
     ];
-    const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.strategy', title: 'Master Strategy · bản nháp sau khảo sát', prompt: taskPrompt('foundation.strategy', payload, rules) }));
+    const out = await this.withRetry(() => this.runTask(this.attachTracked('redraft', siteId, { siteId, dataLanguage, provider, kind: 'foundation.strategy', title: 'Master Strategy · bản nháp sau khảo sát', prompt: taskPrompt('foundation.strategy', payload, rules) })));
     const p = parseTaskResult(out.text);
     const body = { ...this.officialProfileFromContext(sc) };
     for (const f of ['audiences', 'goals', 'focus', 'content_scope', 'restrictions', 'foundation_summary']) if (typeof p[f] === 'string' && p[f].trim()) body[f] = p[f];
@@ -2916,6 +2965,27 @@ class Foundation {
     };
   }
 
+  /** Cancel an in-flight Step 1 Master Strategy AI task for a site without touching saved drafts/data. */
+  cancelOrientations({ siteId }) {
+    const ctl = this.orientControls.get(siteId);
+    if (!ctl) return { cancelled: false, reason: 'not_running' };
+    ctl.cancelled = true;
+    let tasks = 0;
+    for (const cancel of ctl.tasks.values()) { try { if (cancel()) tasks += 1; } catch { /* already finished */ } }
+    this.saveOrientationCheckpoint(siteId, {
+      status: 'cancelled',
+      phase: 'cancelled',
+      live: false,
+      error: null,
+      parseError: null,
+      parseErrorCode: null,
+      recoverError: null,
+      pendingPersist: false,
+      message: 'Đang dừng tác vụ…',
+    });
+    return { cancelled: true, tasks };
+  }
+
   /** Step 1 — Agent proposes Directions × Content Ideas (does not start Keyword Audit). */
   async proposeOrientations({
     siteId, dataLanguage, provider, providerKind = null,
@@ -2926,6 +2996,8 @@ class Foundation {
     const kind = this.providerKind(provider, providerKind);
     const want = (replaceIndex != null || extra) ? 1 : 5;
     this.orientBusy.add(siteId);
+    const ctl = { cancelled: false, tasks: new Map(), conversationId: null };
+    this.orientControls.set(siteId, ctl);
     this.saveOrientationCheckpoint(siteId, {
       status: 'running',
       phase: 'preparing',
@@ -2934,6 +3006,7 @@ class Foundation {
       providerKind: kind,
       startedAt: new Date().toISOString(),
       error: null,
+      recoverError: null,
       conversationId: null,
       pendingPersist: false,
       recoverExhausted: false,
@@ -3018,6 +3091,7 @@ class Foundation {
       }
       this.orientationProgress(siteId, 'connecting_provider', { message: `Connecting Provider ${provider}…`, provider });
       this.orientationProgress(siteId, 'agent_running', { message: 'Agent running — đề xuất Directions…', provider });
+      if (ctl.cancelled) throw tagged('cancelled', 'Đã dừng tác vụ Master Strategy.');
       const out = await this.withRetry(() => this.runTask({
         siteId, dataLanguage, provider,
         kind: 'foundation.orientations',
@@ -3025,7 +3099,14 @@ class Foundation {
         prompt,
         workspaceFiles,
         workspaceScope: 'ms-orientations',
+        onStart: ({ conversationId, cancel }) => {
+          ctl.conversationId = conversationId;
+          ctl.tasks.set(conversationId, cancel);
+          this.saveOrientationCheckpoint(siteId, { conversationId, lastConversationId: conversationId });
+          if (ctl.cancelled) cancel();
+        },
       }));
+      if (ctl.cancelled) throw tagged('cancelled', 'Đã dừng tác vụ Master Strategy.');
       this.saveOrientationCheckpoint(siteId, { conversationId: out.conversationId, lastConversationId: out.conversationId });
       this.orientationProgress(siteId, 'validating', { message: 'Validating Orientation JSON…', conversationId: out.conversationId });
       let parsed;
@@ -3072,6 +3153,21 @@ class Foundation {
       });
       return { ...draft, conversationId: out.conversationId, fileBacked: !!(workspaceFiles && workspaceFiles.length) };
     } catch (err) {
+      if (ctl.cancelled || (err && err.kind === 'cancelled')) {
+        this.saveOrientationCheckpoint(siteId, {
+          status: 'cancelled',
+          phase: 'cancelled',
+          error: null,
+          recoverError: null,
+          parseError: null,
+          parseErrorCode: null,
+          pendingPersist: false,
+          recoverExhausted: false,
+          live: false,
+          message: 'Đã dừng tác vụ.',
+        });
+        throw tagged('cancelled', 'Đã dừng tác vụ Master Strategy.');
+      }
       const cur = this.orientationCheckpoint(siteId) || {};
       const phase = (err.parseErrorCode || cur.phase === 'parse_error') ? 'parse_error' : 'error';
       this.saveOrientationCheckpoint(siteId, {
@@ -3086,6 +3182,7 @@ class Foundation {
       });
       throw err;
     } finally {
+      this.orientControls.delete(siteId);
       this.orientBusy.delete(siteId);
       this.saveOrientationCheckpoint(siteId, { live: false });
     }
@@ -3196,6 +3293,9 @@ class Foundation {
     if (this.orientBusy.has(siteId) || cp.status === 'running') {
       return { runner: this.orientationRunnerState(siteId), recoverSkipped: true };
     }
+    if (cp.status === 'cancelled') {
+      return { runner: this.orientationRunnerState(siteId), recoverSkipped: true };
+    }
     const pending = !!(cp.pendingPersist || cp.phase === 'parse_error');
     try {
       const st = await this.status(siteId, { fresh: true });
@@ -3206,7 +3306,7 @@ class Foundation {
       if (cp.recoverExhausted && cp.parseErrorCode === 'empty_assistant_text') {
         return { runner: this.orientationRunnerState(siteId), recoverSkipped: true };
       }
-      if (!pending && !cp.lastConversationId && !cp.conversationId) {
+      if (!pending || !(cp.lastConversationId || cp.conversationId)) {
         return { runner: this.orientationRunnerState(siteId) };
       }
       const recovered = await this.recoverOrientationFromConversation({
@@ -3248,6 +3348,8 @@ class Foundation {
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
+      website_type: (siteContext && siteContext.website_type) || null,
+      website_type_label: (siteContext && siteContext.website_type_label) || null,
       confirmed_group_direction: (indCtx && indCtx.confirmed_group_direction) || null,
       confirmed_website_strategy: (indCtx && indCtx.confirmed_website_strategy) || null,
       strategy: { business_profile: s.body.business_profile, goals: s.body.goals, audiences: s.body.audiences, restrictions: s.body.restrictions, core_topics: s.body.core_topics },
@@ -3281,14 +3383,14 @@ class Foundation {
         'Return ONE ```manager-task JSON block matching output_template in the assistant reply.',
       ].join('\n');
     }
-    const out = await this.withRetry(() => this.runTask({
+    const out = await this.withRetry(() => this.runTask(this.attachTracked('directions', siteId, {
       siteId, dataLanguage, provider,
       kind: 'foundation.directions',
       title: 'Generate chủ đề mới',
       prompt,
       workspaceFiles,
       workspaceScope: 'ms-directions',
-    }));
+    })));
     const p = parseTaskResult(out.text);
     const proposals = (Array.isArray(p.proposals) ? p.proposals : []).filter((d) => d && d.name).map((d) => {
       let dup = null;
