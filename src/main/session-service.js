@@ -172,6 +172,7 @@ class SessionService {
         prefs,
         authOptional: !!p.authOptional,
         freeDataWarning: p.freeDataWarning || null,
+        thirdPartyWarning: p.thirdPartyWarning || null,
         models: catalog && catalog.model ? catalog.model : null,
         thoughtLevels: catalog && catalog.thoughtLevel ? catalog.thoughtLevel : null,
         activeModel: effective,
@@ -272,7 +273,7 @@ class SessionService {
   /** Creates a dedicated ACP session and reads configOptions only; never calls session/prompt. */
   async discoverProviderModels(providerId) {
     const p = this.provider(providerId);
-    if (p.kind !== 'acp') throw tagged('unsupported', 'Provider này không hỗ trợ ACP model discovery.');
+    if (!['acp', 'api'].includes(p.kind)) throw tagged('unsupported', 'Provider này không hỗ trợ model discovery.');
     const conn = await this.runtime(providerId);
     const created = await conn.newSession({ cwd: path.resolve(this.workspaceRoot), mcpServers: [] });
     const sessionId = typeof created === 'string' ? created : created.sessionId;
@@ -465,7 +466,7 @@ class SessionService {
       this.runtimes.delete(providerId);
     }
     const p = this.provider(providerId);
-    if (p.kind !== 'acp') throw tagged('unsupported', 'Provider này không chạy native runtime.');
+    if (!['acp', 'api'].includes(p.kind)) throw tagged('unsupported', 'Provider này không chạy Agent runtime.');
     await this.assertUsable(p);
     const detected = await p.detect();
     if (!detected.available) throw tagged('not_installed', 'Native runtime chưa được cài đặt.');

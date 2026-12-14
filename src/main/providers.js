@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('./acp/acp-proxy');
+const { OpenAiResponsesConnection } = require('./api/openai-responses-connection');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
   resolveCodexBinary, resolveCodexAcpEntry, resolveBundledCodexNative,
@@ -128,7 +129,7 @@ function codexLoginBinary(detected, { resolveNative = resolveBundledCodexNative 
   return resolveNative() || configured || null;
 }
 
-function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AGENT_DEV_MOCK === '1', platform = process.platform, release, env = process.env }) {
+function buildProviders({ settings, secret = () => null, fetchImpl = globalThis.fetch, runtimeDir, devMock = process.env.DESKTOP_AGENT_DEV_MOCK === '1', platform = process.platform, release, env = process.env }) {
   const providers = [];
 
   providers.push({
@@ -137,6 +138,16 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     label: 'SEO-OPS dữ liệu (không dùng model)',
     billing: 'Không gọi model nào. Desktop hiển thị dữ liệu SEO-OPS đã định tuyến; câu cần phân tích cần một native provider.',
     async availability() { return { status: STATUS.AVAILABLE, version: 'output-layer' }; },
+  });
+
+  providers.push({
+    id: 'fosta', kind: 'api', label: 'Fosta (Experimental · Third-party)',
+    billing: 'OpenAI-compatible third-party API. Prompt và dữ liệu task được gửi đến máy chủ Fosta; chỉ dùng cho thử nghiệm local ít nhạy cảm.',
+    taskInputs: 'embedded',
+    thirdPartyWarning: 'Không dùng cho production, deployment, SSH/VPS, credential, dữ liệu khách hàng hoặc bí mật kinh doanh.',
+    async detect() { return { available: !!secret('fosta'), version: 'Responses API' }; },
+    async availability() { return secret('fosta') ? { status: STATUS.AVAILABLE, version: 'Responses API' } : { status: STATUS.AUTH_REQUIRED, reason: 'Chưa cấu hình API Key Fosta trong Settings.' }; },
+    connect() { const s = settings(); return new OpenAiResponsesConnection({ baseUrl: s.fostaBaseUrl, apiKey: secret('fosta'), model: s.fostaModel, fetchImpl }); },
   });
 
   providers.push({
