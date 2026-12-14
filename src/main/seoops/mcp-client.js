@@ -19,6 +19,9 @@ class SeoOpsMcpClient {
     if (override != null) return override;
     const path = String(relPath || '');
     if (/workflows\/foundation\/(overview|site-context)\b/.test(path)) return Math.max(this.timeoutMs, 45000);
+    if (/workflows\/industry\/(overview|workspace|skill-catalog|direction-context|direction-draft-save|direction-confirm)\b/.test(path)) {
+      return Math.max(this.timeoutMs, 120000);
+    }
     // KF V6 Candidate Grouping V2 embeds the whole run inventory + Tag/Catalog concept matches server-side (no
     // Provider) — minutes on a 1k+ inventory, never 20s. Still below nginx 900s.
     if (/workflows\/foundation\/semantic-groups\b/.test(path)) return Math.max(this.timeoutMs, 600000);

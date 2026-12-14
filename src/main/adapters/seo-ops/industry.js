@@ -291,8 +291,23 @@ class Industry {
     if (items.length !== sites.length || new Set(items.map((x) => x.site_id)).size !== sites.length) {
       throw tagged('unsupported', 'Agent phải trả đúng một câu định hướng cho mỗi website trong nhóm.');
     }
-    await this.saveDirectionDrafts(key, items);
-    return { items, conversationId: out.conversationId };
+    const saved = await this.saveDirectionDrafts(key, items);
+    const savedCount = Array.isArray(saved && saved.drafts) ? saved.drafts.length : 0;
+    if (savedCount !== sites.length) {
+      throw tagged('rejected', 'Chưa xác nhận lưu đầy đủ định hướng cho tất cả website trong nhóm.');
+    }
+    const byId = new Map(sites.map((s) => [Number(s.site_id), s]));
+    const fullItems = items.map((x) => {
+      const s = byId.get(Number(x.site_id)) || {};
+      return {
+        site_id: Number(x.site_id),
+        domain: s.domain || `Site ${x.site_id}`,
+        is_primary_domain: s.is_primary_domain === true,
+        direction: x.direction,
+        confirmed: false,
+      };
+    });
+    return { items: fullItems, saved: true, conversationId: out.conversationId };
   }
 
   /**

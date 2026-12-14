@@ -4,6 +4,7 @@ import {
   DiscoveryBreakoutExplorer,
   MatchExplorer,
 } from './KnowledgeExplorer';
+import { GroupDirections } from './GroupDirections';
 import {
   WIZARD_STEPS,
   BRANCH_STEP_IDS,
@@ -17,9 +18,8 @@ import {
 import { selectedRevisionHelpers } from './branchActions';
 import { buttonBusyLabel, showStepSkeleton } from './wizardLifecycle';
 import { AlignmentMap } from './charts/AlignmentMap';
-import { RadarChart } from './charts/RadarChart';
 import { SkillTree } from './charts/SkillTree';
-import { catalogTreeCounts, knowledgeAxesFromNodes } from './charts/chartUtils';
+import { catalogTreeCounts } from './charts/chartUtils';
 
 const {
   selectedRevision, fullJson, copyText, exportJsonFile,
@@ -277,9 +277,9 @@ function isScopedActionError(scope, prefixes) {
 }
 
 function GroupStep({
-  overview, proposal, pendingInit, workspace, displayName,
-  busy, pendingAction, actionError, actionErrorScope, runnerLive, provider, phase, phaseMsg, activity, elapsed,
-  onAutoGroup, onConfirmProposal, onContinue, onCancel, runner = null,
+  overview, proposal, pendingInit, workspace, workspaceKey, displayName, siteStep0, completeness,
+  busy, hydrating, pendingAction, actionError, actionErrorScope, runnerLive, provider, dataLanguage, phase, phaseMsg, activity, elapsed,
+  onAutoGroup, onConfirmProposal, onContinue, onCancel, runAction, runner = null,
 }) {
   const step = WIZARD_STEPS[0];
   const confirmed = proposal?.status === 'confirmed' || !!workspace?.key || !!pendingInit?.key;
@@ -287,6 +287,14 @@ function GroupStep({
   const members = memberSitesFromWorkspace(workspace, overview, pendingInit);
   const groupExec = runnerLive && /auto_group|auto-group/i.test(String(runner?.kind || pendingAction || ''));
   const showGroupError = actionError && isScopedActionError(actionErrorScope || pendingAction, ['auto-group', 'confirm-group']);
+  const catalog = workspace?.skill_catalog || siteStep0?.skill_catalog || null;
+  const knowledgeComplete = BRANCH_STEP_IDS.every((t) => workspace?.branches?.[t]?.active_id)
+    || !!(completeness?.complete)
+    || !!(siteStep0?.knowledge_complete)
+    || !!(siteStep0?.completeness?.complete);
+  const catalogReady = !!(catalog?.semantic_ready || catalog?.confirmed || siteStep0?.catalog_ready);
+  const industryKey = workspace?.key || workspaceKey || pendingInit?.key || '';
+  const directionsEnabled = !!(confirmed && industryKey && knowledgeComplete && catalogReady);
 
   return (
     <div className="stack" data-wiz-branch="group">
@@ -354,15 +362,30 @@ function GroupStep({
             <b>{displayName !== '—' ? displayName : (workspace?.name || pendingInit?.name || 'Nhóm ngành')}</b>
             <span className="pill pill-ok">Đã xác nhận</span>
           </div>
-          <div className="stack small">
-            {members.length === 0 ? (
+          <div className="stack small" data-wiz-group-members="1">
+            {directionsEnabled && runAction ? (
+              <GroupDirections
+                industryKey={industryKey}
+                provider={provider}
+                dataLanguage={dataLanguage}
+                enabled={directionsEnabled}
+                hydrating={hydrating}
+                busy={busy || runnerLive}
+                runAction={runAction}
+              />
+            ) : members.length === 0 ? (
               <div className="muted">Chưa có danh sách website thành viên.</div>
-            ) : members.map((s) => (
-              <div key={s.site_id} className="muted">
+            ) : [...members].sort((a, b) => Number(!!b.main) - Number(!!a.main)).map((s) => (
+              <div key={s.site_id} className="muted" data-member-line="1">
                 {s.domain}{s.main ? ' — domain chính' : ''}
               </div>
             ))}
           </div>
+          {!directionsEnabled && (
+            <div className="muted small">
+              Định hướng phát triển cho từng website mở tại đây sau khi có đủ 4 nhánh Industry Context và Skill Map đã xác nhận.
+            </div>
+          )}
           <div className="row">
             <button className="primary" type="button" onClick={onContinue}>Tiếp theo — Hiểu ngành nghề →</button>
           </div>
@@ -411,7 +434,6 @@ function DoneStep({
     || null;
   const reviewNodes = Array.isArray(reviewCatalog?.nodes) ? reviewCatalog.nodes : [];
   const [selectedNodeId, setSelectedNodeId] = React.useState(null);
-  const radarAxes = knowledgeAxesFromNodes(reviewNodes);
   const treeCounts = catalogTreeCounts(reviewNodes);
   const selectedNode = reviewNodes.find((n) => String(n.id) === String(selectedNodeId))
     || reviewNodes[0]
@@ -603,51 +625,53 @@ function DoneStep({
           </div>
         </div>
       )}
-      <ExecutionStrip
-        runnerLive={runnerLive || pendingAction === 'semantic-catalog' || pendingAction === 'recover-catalog'}
-        phase={phase || (pendingAction === 'semantic-catalog' ? 'preparing' : (draftSemantic ? 'catalog_draft_ready' : null))}
-        phaseMsg={phaseMsg || (draftSemantic ? 'Đã lưu bản nháp Skill Map — chờ Manager xác nhận.' : null)}
-        activity={activity}
-        elapsed={elapsed}
-        onCancel={onCancel}
-        busy={busy}
-      />
+      {(runnerLive || pendingAction === 'semantic-catalog' || pendingAction === 'recover-catalog' || phase === 'error' || (draftSemantic && !catalogReady)) && (
+        <ExecutionStrip
+          runnerLive={runnerLive || pendingAction === 'semantic-catalog' || pendingAction === 'recover-catalog'}
+          phase={phase || (pendingAction === 'semantic-catalog' ? 'preparing' : (draftSemantic ? 'catalog_draft_ready' : null))}
+          phaseMsg={phaseMsg || (draftSemantic ? 'Đã lưu bản nháp Skill Map — chờ Manager xác nhận.' : null)}
+          activity={activity}
+          elapsed={elapsed}
+          onCancel={onCancel}
+          busy={busy}
+        />
+      )}
       {showDoneActionError && (
         <div className="banner error small" data-wiz-action-error="done">{actionError}</div>
       )}
-      <div className={`banner ${knowledgeComplete ? 'ok' : 'warn'} small`}>
-        {knowledgeComplete
-          ? (catalogReady
-            ? 'Đã có đủ 4 nhánh và Skill Map đã xác nhận.'
-            : draftSemantic
-              ? 'Đã có đủ 4 nhánh — đang chờ xác nhận Skill Map (chưa coi là hoàn tất Setup).'
-              : 'Đã có đủ Core, Discovery, Breakout và Match.')
-          : 'Chưa đủ 4 phần kiến thức — quay lại các bước còn thiếu.'}
-      </div>
-      <div className="card stack" data-wiz-catalog="1">
-        <b>Skill Map ngành (chuẩn chung)</b>
-        <div className="muted small">
-          Agent tổng hợp lãnh địa nội dung từ Industry Context — dùng chung cho mọi website cùng ngành.
-          Generate không phụ thuộc website đang chọn. Không Generate lại 4 nhánh kiến thức.
+      {!knowledgeComplete && (
+        <div className="banner warn small">
+          Chưa đủ 4 phần kiến thức — quay lại các bước còn thiếu.
         </div>
+      )}
+      <div className="card stack" data-wiz-catalog="1">
+        <b>Skill Map ngành (định hướng kiến thức)</b>
+        {!catalogReady && (
+          <div className="muted small">
+            Agent tổng hợp lãnh địa nội dung từ Industry Context — dùng chung cho mọi website cùng ngành.
+          </div>
+        )}
         {catalogCta}
         {reviewNodes.length > 0 && (
           <div className="stack small" data-wiz-catalog-review="1">
-            <b>Review Skill Map{draftSemantic ? ' (bản nháp)' : ''}</b>
+            <b>Cây kiến thức Skill Map{draftSemantic ? ' (bản nháp)' : ''}</b>
             <div className="row wrap gap skill-map-totals" data-wiz-catalog-totals="1">
               <span className="pill">{treeCounts.nodes} nodes</span>
               <span className="pill">{treeCounts.topics} topics</span>
               <span className="pill">{treeCounts.ideas} ideas</span>
             </div>
-            <div className="muted small">
-              Bản đồ kiến thức ngành · chọn node để xem Skill Tree — không vẽ Coverage giả.
+            <div className="row wrap gap">
+              {reviewNodes.map((n) => (
+                <button
+                  key={n.id}
+                  type="button"
+                  className={String(selectedNode?.id) === String(n.id) ? 'primary' : ''}
+                  onClick={() => setSelectedNodeId(n.id)}
+                >
+                  {n.name}
+                </button>
+              ))}
             </div>
-            <RadarChart
-              axes={radarAxes}
-              mode="knowledge"
-              selectedId={selectedNode?.id || null}
-              onSelect={(a) => setSelectedNodeId(a?.id || null)}
-            />
             <SkillTree node={selectedNode} />
             <div className="row wrap gap">
               <button
@@ -709,27 +733,17 @@ function DoneStep({
           ))}
         </div>
         <div className="stack small">
-          <div className="muted small">
-            Membership: {members.length} website trong nhóm
-            {siteId ? <> · đang xem <b>{siteLabel || `site:${siteId}`}</b></> : ' · chế độ Global'}
-            {' · '}
-            {groupSummary.readyCount}/{groupSummary.memberCount || members.length} Step 0 Ready
-            {' '}
-            {groupSummary.groupComplete || step0Ready
-              ? <span className="pill pill-ok">Step 0 sẵn sàng</span>
-              : <span className="pill pill-partial">Chưa hoàn tất Setup nhóm</span>}
-          </div>
           {groupSummary.groupComplete ? (
             <div className="banner ok small">
-              Đã hoàn tất Industry Setup cho cả nhóm · {groupSummary.readyCount} website sẵn sàng Master Strategy.
+              Đã sẵn sàng Master Strategy cho {groupSummary.readyCount} website trong nhóm.
             </div>
           ) : (
             <button className="primary" disabled={!canCompleteSetup} onClick={onConfirmIndustrySetup}>
-              {buttonBusyLabel(pendingAction, 'confirm-setup', 'Hoàn tất Industry Setup cho nhóm', 'Đang xác nhận nhóm…')}
+              {buttonBusyLabel(pendingAction, 'confirm-setup', 'Xác nhận sẵn sàng cho nhóm website', 'Đang xác nhận nhóm…')}
             </button>
           )}
           {!groupSummary.groupComplete && setupBlockers.map((r) => (
-            <div key={r} className="muted small">Chưa hoàn tất Setup: {r}</div>
+            <div key={r} className="muted small">Cần xử lý trước khi tiếp tục: {r}</div>
           ))}
           {siteId && (
             <details>
@@ -743,7 +757,7 @@ function DoneStep({
             </details>
           )}
         </div>
-        <div className="row">
+        <div className="row wrap">
           {onGo && (
             <button
               className="primary"
@@ -755,18 +769,9 @@ function DoneStep({
           )}
           <button type="button" onClick={onManage}>Quản lý kiến thức ngành</button>
         </div>
-        <div className="muted small">
-          {draftSemantic
-            ? 'Chưa coi là hoàn tất Industry Setup khi Skill Map còn bản nháp — Export JSON để GPT đánh giá trước khi Xác nhận.'
-            : 'Master Strategy là module theo website — chọn website tại Domain Selector sau khi rời Industry. Mỗi website Generate/xác nhận 5×5 riêng; không bắt buộc làm hết cùng lúc.'}
-        </div>
         {strategyBlockers.map((r) => (
-          <div key={r} className="muted small">Gợi ý trước khi sang Strategy: {r}</div>
+          <div key={r} className="muted small">Cần xử lý trước khi sang Strategy: {r}</div>
         ))}
-        <div className="muted small">
-          Industry Context dùng chung cho cả nhóm — không lặp lại quy trình cho từng website đã thuộc nhóm.
-          {completeness ? ` · Trạng thái: C${completeness.core ? '✓' : '·'} D${completeness.discovery ? '✓' : '·'} B${completeness.breakout ? '✓' : '·'} M${completeness.match ? '✓' : '·'}` : ''}
-        </div>
       </div>
     </div>
   );
@@ -776,12 +781,12 @@ export function SetupWizard({
   stepId, setStepId, setModeManage,
   overview, proposal, pendingInit, workspace, workspaceMeta,
   displayName, siteId, siteLabel, siteStep0, completeness,
-  busy, hydrating, pendingAction, actionError, actionErrorScope, runnerLive, provider, coreActive, activeBranch,
+  busy, hydrating, pendingAction, actionError, actionErrorScope, runnerLive, provider, dataLanguage, coreActive, activeBranch,
   phase, phaseMsg, activity, elapsed, managerNotes, setManagerNotes, copyMsg,
   industries = [], workspaceKey = '', onSelectIndustry,
   onAutoGroup, onConfirmProposal, onGenerate, onActivateNext, onRegenerate,
   onCancel, onConfirmSite, onConfirmIndustrySetup, onGo, onCopyFeedback, onRefresh,
-  onGenerateSemanticCatalog, onActivateCatalog, onRecoverPersist,
+  onGenerateSemanticCatalog, onActivateCatalog, onRecoverPersist, runAction,
   runner = null,
 }) {
   const progressId = workspace?.branches?.match?.active_id ? 'done'
@@ -823,14 +828,19 @@ export function SetupWizard({
           proposal={proposal}
           pendingInit={pendingInit}
           workspace={workspace}
+          workspaceKey={workspaceKey}
           displayName={displayName}
+          siteStep0={siteStep0}
+          completeness={completeness}
           busy={busy}
+          hydrating={hydrating}
           pendingAction={pendingAction}
           actionError={actionError}
           actionErrorScope={actionErrorScope}
           runnerLive={runnerLive}
           runner={runner}
           provider={provider}
+          dataLanguage={dataLanguage}
           phase={phase}
           phaseMsg={phaseMsg}
           activity={activity}
@@ -839,6 +849,7 @@ export function SetupWizard({
           onConfirmProposal={onConfirmProposal}
           onContinue={() => setStepId('core')}
           onCancel={onCancel}
+          runAction={runAction}
         />
       )}
 
@@ -960,7 +971,6 @@ export function ManageWorkspace({
   const catalogNodes = (catalogReady && workspace?.skill_catalog?.active?.nodes)
     || (draftSemantic && catalogDraft?.nodes)
     || [];
-  const radarAxes = knowledgeAxesFromNodes(catalogNodes);
   const treeCounts = catalogTreeCounts(catalogNodes);
   const selectedNode = catalogNodes.find((n) => String(n.id) === String(selectedNodeId))
     || catalogNodes[0]
@@ -1010,28 +1020,35 @@ export function ManageWorkspace({
       {strategyBlockers.map((r) => (
         <div key={r} className="banner warn small">Chưa sang Master Strategy: {r}</div>
       ))}
-      <div className="card stack small">
-        <b>Industry Alignment Map</b>
-        <AlignmentMap sites={alignmentSites} />
-      </div>
+      {alignmentSites.some((s) => s.available) && (
+        <div className="card stack small">
+          <b>Industry Alignment Map</b>
+          <AlignmentMap sites={alignmentSites} />
+        </div>
+      )}
       {catalogNodes.length > 0 && (
         <div className="card stack">
-          <b>SEO Skill Map ({draftSemantic && !catalogReady ? 'bản nháp' : 'kiến thức ngành'})</b>
+          <b>Skill Map ngành ({draftSemantic && !catalogReady ? 'bản nháp' : 'định hướng kiến thức'})</b>
           <div className="row wrap gap skill-map-totals">
             <span className="pill">{treeCounts.nodes} nodes</span>
             <span className="pill">{treeCounts.topics} topics</span>
             <span className="pill">{treeCounts.ideas} ideas</span>
           </div>
-          <div className="muted small">Bản đồ kiến thức — Coverage website chỉ sau Keyword Foundation với metric thực.</div>
-          <RadarChart
-            axes={radarAxes}
-            mode="knowledge"
-            selectedId={selectedNode?.id || null}
-            onSelect={(a) => setSelectedNodeId(a?.id || null)}
-          />
+          <div className="row wrap gap">
+            {catalogNodes.map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                className={String(selectedNode?.id) === String(n.id) ? 'primary' : ''}
+                onClick={() => setSelectedNodeId(n.id)}
+              >
+                {n.name}
+              </button>
+            ))}
+          </div>
           <SkillTree node={selectedNode} />
           {draftSemantic && !catalogReady && (
-            <div className="muted small">Quay lại bước Hoàn tất để Export JSON / Xác nhận Skill Map.</div>
+            <div className="muted small">Quay lại bước Sẵn sàng Master Strategy để Export JSON / Xác nhận Skill Map.</div>
           )}
         </div>
       )}

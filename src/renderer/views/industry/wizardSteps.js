@@ -28,8 +28,8 @@ export const WIZARD_STEPS = [
   },
   {
     id: 'done',
-    title: 'Hoàn tất',
-    blurb: 'Industry Context đã sẵn sàng. Xác nhận cho website (nếu cần) rồi sang Master Strategy.',
+    title: 'Sẵn sàng Master Strategy',
+    blurb: 'Industry Context đã sẵn sàng. Tiếp tục thiết lập chiến lược cho từng website.',
   },
 ];
 

@@ -40,6 +40,13 @@ function taskReply(text) {
     if (/xóa bài|delete/i.test(p.goal)) caps.push('wordpress.article.delete');
     return fence({ content: { ...p.current, instructions: `${p.current.instructions}\n- Cập nhật theo ${src}: kiểm tra Search Intent trước khi viết lại tiêu đề.`, required_capabilities: caps }, source_findings: p.sources.map((s, i) => ({ ref: s.ref || s.title, assessment: i === 0 ? 'supports' : 'not_used', note: 'mock' })), note: `Research: ${p.goal}` });
   }
+  if (kind === 'industry.group_directions') {
+    // One sentence per site_id, in the order the Desktop sent them (primary may not be first).
+    const sites = Array.isArray(p.sites) ? p.sites : [];
+    return fence({ directions: sites.map((s) => ({ site_id: s.site_id, direction: s.is_primary_domain
+      ? `${s.domain} phát triển thương hiệu và năng lực tổng thể của nhóm (mock).`
+      : `${s.domain} phân hóa theo nhu cầu khách hàng riêng (mock).` })) });
+  }
   return null;
 }
 
