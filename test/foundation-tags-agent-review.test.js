@@ -2,6 +2,8 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { Foundation } = require('../src/main/adapters/seo-ops/foundation');
 const mappingV5 = require('../src/main/adapters/seo-ops/foundation-mapping-context');
 
@@ -162,5 +164,19 @@ describe('KF-02: Automated Canonical Tag Review', () => {
     await f.reviewTags({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp' });
     assert.equal(f.taskStatus({ siteId: 2, kind: 'tags-review' }).status, 'failed');
     assert.equal(f.taskStatus({ siteId: 3, kind: 'tags-review' }).status, 'done');
+  });
+
+  it('CanonicalTags UI exposes one unified primary action button orchestrating all 5 states', () => {
+    const fndView = fs.readFileSync(path.join(__dirname, '../src/renderer/views/FoundationView.jsx'), 'utf8');
+    assert.match(fndView, /data-act="fnd-tags-action"/);
+    assert.doesNotMatch(fndView, /data-act="fnd-tags-generate"/);
+    assert.doesNotMatch(fndView, /data-act="fnd-tags-regenerate"/);
+    assert.doesNotMatch(fndView, /data-act="fnd-tags-review-run"/);
+    assert.doesNotMatch(fndView, /data-act="fnd-tags-review-retry"/);
+    assert.match(fndView, /Generate Tags & Review/);
+    assert.match(fndView, /Chạy Agent Review/);
+    assert.match(fndView, /Retry Agent Review/);
+    assert.match(fndView, /Retry Generate Tags/);
+    assert.match(fndView, /Rà soát lại Canonical Tags/);
   });
 });

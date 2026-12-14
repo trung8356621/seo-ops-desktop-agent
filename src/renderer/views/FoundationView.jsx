@@ -1009,7 +1009,9 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
     return () => { live = false; if (typeof off === 'function') off(); };
   }, [siteId, refresh]);
 
-  const running = !!(task && task.status === 'running') || !!(reviewTask && reviewTask.status === 'running');
+  const genRunning = !!(task && task.status === 'running');
+  const reviewRunning = !!(reviewTask && reviewTask.status === 'running');
+  const running = genRunning || reviewRunning;
   const generate = async (mode = 'missing') => {
     if (mode === 'regenerate_review' && !window.confirm('Generate lại toàn bộ Canonical Tags để rà soát? Tag và mapping hiện tại được giữ nguyên; đề xuất mới phải qua Tag Review.')) return;
     setBusy(true); setMsg(null);
@@ -1037,7 +1039,53 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
   const res = task && task.status === 'done' ? task.result : null;
   const reviewReport = (reviewTask && reviewTask.status === 'done' && reviewTask.result) || (res && res.review_report) || null;
   const reviewError = (reviewTask && reviewTask.status === 'failed' && reviewTask.error) || (res && res.review_error) || null;
+  const genFailed = !!(task && task.status === 'failed');
   const moved = res && res.saved ? res.saved.semantic_scan.reduce((n, s) => n + (s.moved || 0), 0) : 0;
+
+  const primaryAction = (() => {
+    if (running) {
+      return {
+        label: reviewRunning ? 'Đang Agent Review…' : 'Đang Generate Tags & Review…',
+        onClick: () => {},
+        mode: 'running',
+      };
+    }
+    if (reviewError && review.length > 0 && !untagged) {
+      return {
+        label: `Retry Agent Review (${review.length})`,
+        onClick: runAgentReview,
+        mode: 'retry_review',
+      };
+    }
+    if (genFailed && untagged > 0) {
+      return {
+        label: `Retry Generate Tags (${untagged} Topic)`,
+        onClick: () => generate('missing'),
+        mode: 'retry_generate',
+      };
+    }
+    if (untagged > 0) {
+      return {
+        label: `Generate Tags & Review (${untagged} Topic)`,
+        onClick: () => generate('missing'),
+        mode: 'generate',
+      };
+    }
+    if (review.length > 0) {
+      return {
+        label: `Chạy Agent Review (${review.length})`,
+        onClick: runAgentReview,
+        mode: 'review',
+      };
+    }
+    return {
+      label: 'Rà soát lại Canonical Tags',
+      onClick: () => generate('regenerate_review'),
+      mode: 'regenerate',
+    };
+  })();
+
+  const blockedBySetup = st.next_step === 'migrate' || st.next_step === 'skill_catalog';
   return (
     <div className="card stack" data-fnd="canonical-tags">
       <div className="row">
@@ -1048,43 +1096,29 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
       {!st.ready && st.next_step && <div className="banner warn small" data-fnd="tags-next-step">Bước tiếp theo: {TAG_STEP[st.next_step] || st.next_step}</div>}
       <div className="row wrap">
         <button
-          disabled={running || busy || ((!!untagged || review.length > 0) && !provider) || st.next_step === 'migrate' || st.next_step === 'skill_catalog'}
-          onClick={() => generate('missing')}
-          data-act="fnd-tags-generate"
-        >{task && task.status === 'running' ? 'Đang Generate Tags…' : untagged ? `Generate Tags (${untagged} Topic)` : 'Generate Tags'}</button>
-        {!untagged && <button disabled={running || busy || !provider || st.review_required > 0} onClick={() => generate('regenerate_review')} data-act="fnd-tags-regenerate">Generate lại để rà soát</button>}
-        {review.length > 0 && (
-          <button
-            className="primary"
-            disabled={running || busy || !provider}
-            onClick={runAgentReview}
-            data-act="fnd-tags-review-run"
-          >{reviewTask && reviewTask.status === 'running' ? 'Đang Agent Review…' : (reviewError ? `Retry Agent Review (${review.length})` : `Chạy Agent Review (${review.length})`)}</button>
-        )}
-        {running && (task?.startedAt || reviewTask?.startedAt) && <span className="muted small" data-fnd="tags-running">Đang chạy từ {String((task?.status === 'running' ? task.startedAt : reviewTask?.startedAt) || '').slice(11, 19)} · chuyển menu không hủy tác vụ</span>}
+          className="primary"
+          disabled={running || busy || !provider || blockedBySetup}
+          onClick={primaryAction.onClick}
+          data-act="fnd-tags-action"
+          data-mode={primaryAction.mode}
+        >{primaryAction.label}</button>
+        {running && (task?.startedAt || reviewTask?.startedAt) && <span className="muted small" data-fnd="tags-running">Đang chạy từ {String((genRunning ? task.startedAt : reviewTask?.startedAt) || '').slice(11, 19)} · chuyển menu không hủy tác vụ</span>}
       </div>
       {task && task.progress && <div className="muted small" data-fnd="tags-progress">
         Quality Tag: {task.progress.steps?.quality_tags?.state || 'chờ'} · Case Study: {task.progress.steps?.case_study?.state || 'chờ'} · Canonical Tags: {task.progress.steps?.canonical_tags?.state || 'chờ'} · Agent Review: {task.progress.steps?.tag_review?.state || 'chờ'}
       </div>}
       {pendingTopics.length > 0 && (
         <details data-fnd="tags-pending-topics">
-          <summary>Topic chưa có Tag ({pendingTopics.length}) — lần Generate Tags tiếp theo chỉ xử lý các Topic này</summary>
+          <summary>Topic chưa có Tag ({pendingTopics.length}) — lần chạy tiếp theo chỉ xử lý các Topic này</summary>
           <ul className="compact-list">{pendingTopics.slice(0, 200).map((t) => (
             <li key={t.key}>{t.name} <span className="muted small">· {t.kind}</span></li>
           ))}</ul>
         </details>
       )}
-      {task && task.status === 'failed' && <div className="banner danger small" data-fnd="tags-error">{task.error}</div>}
+      {genFailed && <div className="banner danger small" data-fnd="tags-error">{task.error}</div>}
       {reviewError && (
-        <div className="banner warn small stack" data-fnd="tags-review-error">
-          <div><b>Agent Review chưa hoàn tất:</b> {reviewError} (các Tag đã tạo vẫn được giữ nguyên).</div>
-          {review.length > 0 && (
-            <div className="row">
-              <button className="primary" disabled={running || busy || !provider} onClick={runAgentReview} data-act="fnd-tags-review-retry">
-                Retry Agent Review ({review.length})
-              </button>
-            </div>
-          )}
+        <div className="banner warn small" data-fnd="tags-review-error">
+          <b>Agent Review chưa hoàn tất:</b> {reviewError} (các Tag đã tạo vẫn được giữ nguyên — bấm nút chính phía trên để Retry Agent Review).
         </div>
       )}
       {res && res.saved && (
