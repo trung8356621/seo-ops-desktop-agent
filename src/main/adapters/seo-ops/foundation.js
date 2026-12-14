@@ -3235,11 +3235,15 @@ class Foundation {
   async proposeDirections({ siteId, dataLanguage, provider, goal = '' }) {
     const strat = await this.strategy(siteId);
     const s = strat.active;
-    if (!s) throw tagged('rejected', 'Cần một Master Strategy đang hiệu lực trước khi tạo hướng mới.');
+    if (!s) throw tagged('rejected', 'Cần một Master Strategy đang hiệu lực trước khi tạo chủ đề mới.');
     const [overview, scope] = await Promise.all([this.overview(siteId), this.scope(siteId, dataLanguage).catch(() => null)]);
+    const siteContext = await this.loadSiteContext(siteId, overview);
+    const indCtx = (siteContext && siteContext.industry_context) || null;
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
+      confirmed_group_direction: (indCtx && indCtx.confirmed_group_direction) || null,
+      confirmed_website_strategy: (indCtx && indCtx.confirmed_website_strategy) || null,
       strategy: { business_profile: s.body.business_profile, goals: s.body.goals, audiences: s.body.audiences, restrictions: s.body.restrictions, core_topics: s.body.core_topics },
       existing_directions: s.body.directions.map((d) => ({ id: d.id, name: d.name, goal: d.goal, status: d.status })),
       topics: (overview.topics || []).slice(0, 200),
@@ -3249,11 +3253,12 @@ class Foundation {
     };
     const rules = [
       'Propose new growth Directions that are NOT already covered by existing_directions (paused ones count as covered).',
+      'Treat confirmed_group_direction and confirmed_website_strategy (overall direction, 5 criteria directions and weights) as the confirmed development strategy for THIS website. Every proposed Direction must support it and respect its weight priorities; do not rewrite or infer another group role.',
       'Weakly covered topics (few keywords/articles) are opportunities. Cite evidence refs from `topics`.',
       'Trend research must cite each source with url and date; never fabricate search volumes or numbers. Without a source, leave trend_sources empty.',
       'As many proposals as the evidence supports (0 is a valid answer). Write in Vietnamese.',
     ];
-    const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.directions', title: 'Gen hướng mới', prompt: taskPrompt('foundation.directions', payload, rules) }));
+    const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.directions', title: 'Generate chủ đề mới', prompt: taskPrompt('foundation.directions', payload, rules) }));
     const p = parseTaskResult(out.text);
     const proposals = (Array.isArray(p.proposals) ? p.proposals : []).filter((d) => d && d.name).map((d) => {
       let dup = null;

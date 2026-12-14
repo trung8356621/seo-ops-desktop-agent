@@ -26,7 +26,7 @@ const PHASE_LABEL = {
 };
 
 const DIR_FIELDS = [
-  ['name', 'Tên định hướng'],
+  ['name', 'Tên chủ đề chiến lược'],
   ['objective', 'Mục tiêu SEO (GEO/Traffic/Conversion/Other)'],
   ['audience', 'Đối tượng mục tiêu'],
   ['goal', 'Mục tiêu phát triển'],
@@ -51,7 +51,7 @@ function DirectionCard({
       <div className="row between">
         <label className="row small">
           <input type="checkbox" checked={d.selected !== false} disabled={confirmed} onChange={(e) => onToggleSelect(e.target.checked)} />
-          Chọn hướng vào Strategic Skill Map
+          Chọn chủ đề chiến lược vào Strategic Skill Map
         </label>
         <div className="row wrap">
           {!confirmed && (
@@ -64,7 +64,7 @@ function DirectionCard({
             onClick={onRegen}
             data-act={`regen-orientation-${index}`}
           >
-            Gen lại hướng
+            Generate lại chủ đề
           </button>
           <button onClick={onToggleIdeas} data-act={`toggle-ideas-${index}`}>
             {ideasOpen ? 'Thu gọn Ideas' : 'Xem 5 Ideas'}
@@ -258,16 +258,16 @@ export function OrientationStep({
   return (
     <div className="card stack" data-ms="orientation-step" data-fnd="step1" data-orient-phase={phase}>
       <div className="row between">
-        <b>Bước 1 · Master Strategy — 5 Directions × 5 Ideas</b>
+        <b>Bước 1 · Master Strategy — 5 Chủ đề chiến lược × 5 Ideas</b>
         <span className="pill">{confirmed ? `Đã xác nhận · v${status.strategy_init.confirmed_version}` : (busy || orientLive ? 'Đang Generate…' : (dirs.length ? 'Chờ xác nhận' : 'Chưa Generate'))}</span>
       </div>
       <div className="muted small">
-        Agent đề xuất 5 hướng × 5 Content Ideas + Skill Nodes từ Official Site Context, Industry Context và Skill Catalog.
+        Agent đề xuất 5 chủ đề chiến lược × 5 Content Ideas + Skill Nodes từ Official Site Context, Industry Context, Website Strategy và Skill Catalog.
         Xác nhận tại đây để mở khóa Keyword Foundation (Step 2). Không tạo Article/Keyword/Topic từ Idea mẫu.
       </div>
       {!canStart && !confirmed && (
         <div className="banner warn small">
-          Chưa đủ điều kiện Generate Directions — cần Industry Context + Skill Map ngành đã xác nhận (Step 0).
+          Chưa đủ điều kiện Generate chủ đề chiến lược — cần Industry Context + Skill Map ngành đã xác nhận (Step 0).
           {onGo && <button className="primary" style={{ marginLeft: 8 }} onClick={() => onGo('industry')}>Mở Industry Context</button>}
         </div>
       )}
@@ -307,10 +307,10 @@ export function OrientationStep({
         <button
           className="primary"
           disabled={busy || orientLive || !provider || confirmed || !canStart}
-          onClick={() => { if (onLocalError) onLocalError(null); return runGenerate({}, 'Đã Generate 5 Direction.'); }}
+          onClick={() => { if (onLocalError) onLocalError(null); return runGenerate({}, 'Đã Generate 5 chủ đề chiến lược.'); }}
           data-act="gen-orientations"
         >
-          {dirs.length ? 'Generate lại 5 hướng' : 'Generate 5 hướng ban đầu'}
+          {dirs.length ? 'Generate lại 5 chủ đề' : 'Generate 5 chủ đề'}
         </button>
         <button
           disabled={busy || orientLive || confirmed || !dirs.length}
@@ -334,10 +334,10 @@ export function OrientationStep({
         >
           {confirmLabel}
         </button>
-        <button disabled={busy || orientLive || confirmed} onClick={() => setDirs((list) => [...list, emptyOrientation()])}>+ Thêm hướng thủ công</button>
+        <button disabled={busy || orientLive || confirmed} onClick={() => setDirs((list) => [...list, emptyOrientation()])}>+ Thêm chủ đề</button>
         <button
           disabled={busy || orientLive || confirmed || !provider}
-          onClick={() => runGenerate({ extra: true }, 'Đã thêm hướng mới.').then(async (r) => {
+          onClick={() => runGenerate({ extra: true }, 'Đã thêm chủ đề chiến lược mới.').then(async (r) => {
             if (r && r.directions) {
               const more = (r.directions || []).slice(0, 1).map((x) => ({ ...x, selected: true }));
               setDirs((list) => [...list, ...more]);
@@ -346,7 +346,7 @@ export function OrientationStep({
           })}
           data-act="gen-extra-orientation"
         >
-          Gen hướng mới
+          Generate chủ đề mới
         </button>
         <button disabled={!dirs.length} onClick={copyMd} data-act="copy-ms-md">Copy Markdown</button>
         <button disabled={!dirs.length} onClick={copyJson} data-act="copy-ms-json">Copy JSON</button>
@@ -388,7 +388,7 @@ export function OrientationStep({
             })}
           />
         ))}
-        {!dirs.length && !errText && <div className="muted">Chưa có Direction — bấm Generate 5 hướng ban đầu.</div>}
+        {!dirs.length && !errText && <div className="muted">Chưa có chủ đề chiến lược — bấm Generate 5 chủ đề.</div>}
       </div>
       {catalogNodes.length >= 3 && (
         <div className="card stack small" data-ms="strategy-scope-radar">
