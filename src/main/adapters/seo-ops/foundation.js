@@ -2892,6 +2892,7 @@ class Foundation {
         .map((r) => ({ node_id: String(r.node_id), reason: String(r.reason).slice(0, 500) }))
         .filter((r) => !allowed.size || allowed.has(r.node_id))
         .slice(0, 20),
+      supports_product: typeof d.supports_product === 'boolean' ? d.supports_product : null,
       selected: true,
     }));
     if (want === 5 && directions.length < 3) throw tagged('unsupported', 'Agent chưa đề xuất đủ Direction cho Step 1.');
@@ -2963,7 +2964,7 @@ class Foundation {
           })),
         };
       }
-      const outputTemplate = '{"directions":[{"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","reason":"","content_ideas":["","","","",""],"skill_node_ids":["node_id"],"skill_node_reasons":[{"node_id":"","reason":""}]}],"skill_node_ids":[],"skill_node_reasons":[]}';
+      const outputTemplate = '{"directions":[{"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","reason":"","supports_product":false,"content_ideas":["","","","",""],"skill_node_ids":["node_id"],"skill_node_reasons":[{"node_id":"","reason":""}]}],"skill_node_ids":[],"skill_node_reasons":[]}';
       const payload = {
         website: `site:${siteId}`,
         data_language: dataLanguage,
@@ -2995,6 +2996,7 @@ class Foundation {
         'Use industry_context.match (taxonomy / topic rules / ambiguities) when matching product families, audiences, and alias boundaries. Match aliases are NOT automatic merge rules.',
         'Inherit Official Site Configuration; do NOT regenerate company/industry. Directions may include Traffic, GEO, B2B, fashion, product, usage knowledge — conversion is not required for every Direction.',
         'Treat confirmed_group_direction and confirmed_website_strategy (overall direction, 5 criteria directions and weights) as the confirmed development strategy for THIS website. Every proposed Direction must support it; do not rewrite or infer another group role.',
+        'Set boolean supports_product (true or false) for each Direction based on its semantics and site_context.website_type / website_type_label. Do NOT default every Direction to true (e.g. OEM/ODM outsourcing, material/technical knowledge is usually false; specific product lines like school or office backpacks can be true).',
         'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
       ];
       let prompt = taskPrompt('foundation.orientations', payload, rules);
@@ -3242,7 +3244,7 @@ class Foundation {
     const [overview, scope] = await Promise.all([this.overview(siteId), this.scope(siteId, dataLanguage).catch(() => null)]);
     const siteContext = await this.loadSiteContext(siteId, overview);
     const indCtx = (siteContext && siteContext.industry_context) || null;
-    const outputTemplate = '{"proposals":[{"name":"","goal":"","audience":"","content_scope":"","limits":"","keywords_hint":[""],"focus":"","evidence":[{"kind":"topic|keyword|trend","ref":"","note":""}],"trend_sources":[{"title":"","url":"","date":"YYYY-MM-DD"}]}]}';
+    const outputTemplate = '{"proposals":[{"name":"","goal":"","audience":"","content_scope":"","limits":"","keywords_hint":[""],"focus":"","supports_product":false,"evidence":[{"kind":"topic|keyword|trend","ref":"","note":""}],"trend_sources":[{"title":"","url":"","date":"YYYY-MM-DD"}]}]}';
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
@@ -3258,6 +3260,7 @@ class Foundation {
     const rules = [
       'Propose new growth Directions that are NOT already covered by existing_directions (paused ones count as covered).',
       'Treat confirmed_group_direction and confirmed_website_strategy (overall direction, 5 criteria directions and weights) as the confirmed development strategy for THIS website. Every proposed Direction must support it and respect its weight priorities; do not rewrite or infer another group role.',
+      'Set boolean supports_product (true or false) for each proposed Direction based on its semantics and Official Site Context website type. Do NOT default every proposal to true (e.g. OEM/ODM outsourcing, material/technical knowledge is usually false; specific product lines can be true).',
       'Weakly covered topics (few keywords/articles) are opportunities. Cite evidence refs from `topics`.',
       'Trend research must cite each source with url and date; never fabricate search volumes or numbers. Without a source, leave trend_sources empty.',
       'As many proposals as the evidence supports (0 is a valid answer). Write in Vietnamese.',
@@ -3294,7 +3297,7 @@ class Foundation {
         if (sc >= 0.5 && (!dup || sc > dup.score)) dup = { id: e.id, name: e.name, status: e.status, score: Math.round(sc * 100) / 100 };
       }
       const sources = (Array.isArray(d.trend_sources) ? d.trend_sources : []).filter((x) => x && /^https?:\/\//i.test(String(x.url || '')) && /^\d{4}-\d{2}(-\d{2})?$/.test(String(x.date || '')));
-      return { ...d, trend_sources: sources, duplicate_of: dup };
+      return { ...d, supports_product: typeof d.supports_product === 'boolean' ? d.supports_product : null, trend_sources: sources, duplicate_of: dup };
     });
     return { proposals, strategyVersion: s.version, conversationId: out.conversationId };
   }

@@ -10,7 +10,7 @@ import {
 } from '../../shared/master-strategy-presentation.js';
 
 function emptyOrientation() {
-  return { name: '', goal: '', objective: 'Traffic', audience: '', content_scope: '', reason: '', content_ideas: ['', '', '', '', ''], selected: true };
+  return { name: '', goal: '', objective: 'Traffic', audience: '', content_scope: '', reason: '', supports_product: false, content_ideas: ['', '', '', '', ''], selected: true };
 }
 
 const PHASE_LABEL = {
@@ -86,6 +86,27 @@ function DirectionCard({
           )}
         </div>
       ))}
+
+      <div className="stack" style={{ gap: 2 }}>
+        <FieldLabel>Hỗ trợ phát triển sản phẩm</FieldLabel>
+        {canEdit ? (
+          <label className="row small" style={{ gap: 6 }}>
+            <input
+              type="checkbox"
+              checked={d.supports_product === true}
+              onChange={(e) => onPatch({ supports_product: e.target.checked })}
+              data-orient-supports-product={index}
+            />
+            Hỗ trợ phát triển sản phẩm
+          </label>
+        ) : (
+          <div className="ms-field-value">
+            {d.supports_product === true
+              ? <span className="pill pill-ok">Có</span>
+              : (d.supports_product === false ? <span className="pill">Không</span> : <span className="muted">Chưa thiết lập</span>)}
+          </div>
+        )}
+      </div>
 
       <div className="stack" style={{ gap: 4 }}>
         <FieldLabel>Skill Nodes liên quan</FieldLabel>

@@ -108,6 +108,7 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     assert.equal(captured.length, 1);
     assert.equal(captured[0].workspaceScope, 'ms-orientations');
     const prompt = captured[0].prompt;
+    assert.match(prompt, /supports_product/);
     assert.match(prompt, /confirmed_group_direction/);
     assert.match(prompt, /confirmed_website_strategy/);
     assert.match(prompt, /maytuicanvas\.com chuyên sâu túi canvas doanh nghiệp\./);
@@ -125,6 +126,7 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     assert.equal(captured.length, 1);
     assert.equal(captured[0].workspaceScope, 'ms-directions');
     const prompt = captured[0].prompt;
+    assert.match(prompt, /supports_product/);
     assert.match(prompt, /confirmed_group_direction/);
     assert.match(prompt, /confirmed_website_strategy/);
     assert.match(prompt, /maytuicanvas\.com chuyên sâu túi canvas doanh nghiệp\./);
@@ -157,5 +159,15 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     assert.equal(captured[1].workspaceScope, 'ms-directions');
     assert.equal(captured[1].workspaceFiles[0].path, 'foundation-directions-input.json');
     assert.ok(captured[1].prompt.includes('foundation-directions-input.json'));
+
+    // normalizeOrientationDraft preserves explicit boolean and keeps omitted as null (never defaults to true)
+    const draft = f.normalizeOrientationDraft({
+      directions: [
+        { name: 'OEM B2B', supports_product: false, content_ideas: ['a', 'b', 'c', 'd', 'e'] },
+        { name: 'Balo học đường', supports_product: true, content_ideas: ['a', 'b', 'c', 'd', 'e'] },
+        { name: 'Legacy hướng', content_ideas: ['a', 'b', 'c', 'd', 'e'] },
+      ],
+    }, { skill_catalog: null }, { want: 5, provider: 'mock', conversationId: 'c1' });
+    assert.deepEqual(draft.directions.map((d) => d.supports_product), [false, true, null]);
   });
 });

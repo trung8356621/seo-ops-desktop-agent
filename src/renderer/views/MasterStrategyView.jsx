@@ -29,7 +29,7 @@ const WEBSITE_TYPE = { news: 'News', production: 'Manufacturer', 'e-commerce': '
 const PHASE = {
   context: 'Tải ngữ cảnh website', survey: 'Khảo sát từ khóa', synthesize: 'Tổng hợp bằng chứng', strategy: 'Soạn bản nháp Strategy', review: 'Chờ duyệt',
 };
-const emptyDir = () => ({ name: '', goal: '', audience: '', content_scope: '', limits: '', focus: '', keywords_hint: [], status: 'active' });
+const emptyDir = () => ({ name: '', goal: '', audience: '', content_scope: '', limits: '', focus: '', keywords_hint: [], supports_product: false, status: 'active' });
 const listText = (v) => (Array.isArray(v) ? v.join(', ') : v || '');
 const toList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
 
@@ -542,7 +542,7 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
           <tbody>{b.directions.map((d) => (
             <React.Fragment key={d.id}>
               <tr data-direction={d.id}>
-                <td><b>{d.name}</b>{d.keywords_hint && d.keywords_hint.length ? <div className="muted small">{d.keywords_hint.slice(0, 6).join(', ')}</div> : null}{(d.skill_node_ids || []).length ? <div className="muted small">Nodes: {d.skill_node_ids.join(', ')}</div> : null}</td>
+                <td><b>{d.name}</b>{d.keywords_hint && d.keywords_hint.length ? <div className="muted small">{d.keywords_hint.slice(0, 6).join(', ')}</div> : null}{(d.skill_node_ids || []).length ? <div className="muted small">Nodes: {d.skill_node_ids.join(', ')}</div> : null}<div className="small" style={{ marginTop: 2 }}>{d.supports_product === true ? <span className="pill pill-ok">Hỗ trợ sản phẩm</span> : (d.supports_product === false ? <span className="pill">Không hỗ trợ sản phẩm</span> : <span className="muted">Sản phẩm: Chưa thiết lập</span>)}</div></td>
                 <td className="small">{d.goal}</td>
                 <td className="small">{ORIGIN[d.origin] || d.origin}</td>
                 <td><span className={`pill ${d.status === 'active' ? 'pill-ok' : 'pill-unavailable'}`}>{d.status === 'active' ? 'Hoạt động' : 'Tạm dừng'}</span></td>
@@ -589,6 +589,10 @@ function DirectionForm({ d, onSave, onCancel, busy }) {
             : <textarea rows={k === 'keywords_hint' ? 1 : 2} value={k === 'keywords_hint' ? listText(x.keywords_hint) : x[k] || ''} onChange={(e) => setX({ ...x, [k]: k === 'keywords_hint' ? toList(e.target.value) : e.target.value })} />}
         </label>
       ))}
+      <label className="row small" style={{ gap: 6 }}>
+        <input type="checkbox" checked={x.supports_product === true} onChange={(e) => setX({ ...x, supports_product: e.target.checked })} data-mf-supports-product="1" />
+        Hỗ trợ phát triển sản phẩm
+      </label>
       <div className="row"><button className="primary" disabled={busy || !x.name.trim()} onClick={() => onSave(x)}>Lưu</button><button onClick={onCancel}>Hủy</button></div>
     </div>
   );
@@ -641,6 +645,7 @@ function GenDirections({ siteId, dataLanguage, provider, busy, act }) {
         <div key={i} className="card stack proposal">
           <div className="row between"><b>{p.name}</b>{p.duplicate_of && <span className="pill pill-error">Trùng “{p.duplicate_of.name}”</span>}</div>
           {p.goal && <div className="small">{p.goal}</div>}
+          <div className="small">{p.supports_product === true ? <span className="pill pill-ok">Hỗ trợ sản phẩm</span> : (p.supports_product === false ? <span className="pill">Không hỗ trợ sản phẩm</span> : <span className="muted">Sản phẩm: Chưa thiết lập</span>)}</div>
           {done[i] ? <span className="pill pill-ok">{done[i]}</span> : (
             <div className="row">
               <button className="primary" disabled={busy} onClick={() => act(() => unwrap(api.foundation.addDirection(siteId, p, { provider, conversationId: res.conversationId })), `Đã thêm “${p.name}”.`).then((r) => r && setDone((d) => ({ ...d, [i]: 'Đã duyệt' })))}>Duyệt chủ đề này</button>
@@ -713,6 +718,10 @@ function DraftEditor({ base, isDraft, hydrated, siteId, siteContext, dataLanguag
             <div className="row"><input value={d.name} placeholder="Tên chủ đề chiến lược" onChange={(e) => setDir(i, { name: e.target.value })} style={{ flex: 1 }} />
               <select value={d.status || 'active'} onChange={(e) => setDir(i, { status: e.target.value })}><option value="active">Hoạt động</option><option value="paused">Tạm dừng</option></select></div>
             <textarea rows={2} value={d.goal || ''} placeholder="Mục tiêu" onChange={(e) => setDir(i, { goal: e.target.value })} />
+            <label className="row small" style={{ gap: 6 }}>
+              <input type="checkbox" checked={d.supports_product === true} onChange={(e) => setDir(i, { supports_product: e.target.checked })} />
+              Hỗ trợ phát triển sản phẩm
+            </label>
           </div>
         ))}
       </div>
