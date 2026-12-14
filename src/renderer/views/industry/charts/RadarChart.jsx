@@ -15,6 +15,7 @@ export function RadarChart({
   selectedId = null,
   legend = true,
   legendCards = true,
+  coverageLegend = 'Actual Skill Map — Coverage thực (sau Keyword Foundation)',
 }) {
   const [hover, setHover] = useState(null);
 
@@ -160,7 +161,7 @@ export function RadarChart({
         <div className="muted small row wrap gap radar-legend-meta">
           {isKnowledge
             ? <span>Industry Skill Map · Strategic nodes nổi bật · không vẽ Coverage giả</span>
-            : <span>■ Actual Skill Map — Coverage thực (sau Keyword Foundation)</span>}
+            : <span>■ {coverageLegend}</span>}
           <span>Unavailable / chưa khảo sát ≠ 0%</span>
         </div>
       )}

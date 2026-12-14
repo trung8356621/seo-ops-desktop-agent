@@ -389,7 +389,7 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .quick-fix { padding: 8px; background: #fafbfc; border-radius: 6px; }
 .proposal { border-left: 3px solid var(--brand-soft, #dfe7ff); }
 .fnd-review-layout { display: grid; grid-template-columns: minmax(240px, 30%) minmax(0, 70%); gap: 14px; align-items: start; }
-.fnd-review-charts { position: sticky; top: 8px; min-width: 0; }
+.fnd-review-charts { min-width: 0; }
 .fnd-review-main { min-width: 0; }
 .fnd-node-bars { display: grid; gap: 6px; margin-top: 8px; }
 .fnd-node-bar { display: grid; grid-template-columns: minmax(80px, 1fr) 2fr 32px; gap: 6px; align-items: center; font-size: 11px; }

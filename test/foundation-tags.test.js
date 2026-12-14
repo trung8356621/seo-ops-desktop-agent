@@ -145,7 +145,10 @@ test('B1 lifecycle: Generate Tags state lives in Main — menu change restores i
   const done = f.taskStatus({ siteId: 2, kind: 'tags' });
   assert.equal(done.status, 'done');
   assert.equal(done.result.saved.created, 2, 'result available to a view mounted after completion');
-  assert.deepEqual(events.filter((e) => e.type === 'foundation.task').map((e) => `${e.kind}:${e.state.status}`), ['tags:running', 'tags:done']);
+  const taskEvents = events.filter((e) => e.type === 'foundation.task').map((e) => `${e.kind}:${e.state.status}`);
+  assert.equal(taskEvents[0], 'tags:running');
+  assert.equal(taskEvents.at(-1), 'tags:done');
+  assert.ok(taskEvents.slice(1, -1).every((e) => e === 'tags:running'), 'step progress preserves the running task');
 });
 
 test('B2 guard: a new Canonical Tag run needs ready Tags (checked before start); resume of an existing run is never gated', async () => {

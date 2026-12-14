@@ -516,7 +516,7 @@ app.whenReady().then(() => {
   });
   handle('fnd:task-status', (siteId, kind) => F().taskStatus({ siteId: int(siteId), kind: str(kind, 32) }));
   // B1 Canonical Tags: Generate Tags is tracked in Main ('tags'); status / review / resolve are website-scoped backend calls.
-  handle('fnd:tags-generate', (r) => F().generateTags({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
+  handle('fnd:tags-generate', (r) => F().generateTags({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64), mode: (r && r.mode) === 'regenerate_review' ? 'regenerate_review' : 'missing' }));
   handle('fnd:tags-status', (siteId) => F().tagsStatus({ siteId: int(siteId) }));
   handle('fnd:tags-plan', (siteId) => F().tagsPlan({ siteId: int(siteId) }));
   handle('fnd:tags-review', (siteId) => F().tagReview({ siteId: int(siteId) }));

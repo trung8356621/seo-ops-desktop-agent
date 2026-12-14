@@ -703,15 +703,29 @@ class Foundation {
    */
   async generateTags({ siteId, dataLanguage, provider, mode = 'missing' }) {
     return this.runTracked('tags', siteId, { provider: provider || null }, async () => {
+      const progress = (step, state, result = null) => {
+        const cur = this.taskStatus({ siteId, kind: 'tags' }) || {};
+        const steps = { ...(cur.progress && cur.progress.steps), [step]: { state, ...(result ? { result } : {}) } };
+        this.setTaskState('tags', siteId, { ...cur, progress: { current: step, steps } });
+      };
       const store = this.store();
       const regenerate = mode === 'regenerate_review';
+      progress('quality_tags', 'running');
+      const scans = await this.call('tags-scan', 'POST', { site_id: siteId });
+      progress('quality_tags', 'done', scans.quality || {});
+      progress('case_study', 'done', scans.case_study || {});
       let pending = store.load(this.tagsPendingKey(siteId, mode));
       let generated = null;
       if (!pending) {
-        if (!provider) throw tagged('unavailable', 'Chọn Provider trước khi Generate Tags.');
+        progress('canonical_tags', 'planning');
         const plan = await this.call('tags-plan', 'GET', { site_id: siteId, ...(regenerate ? { mode } : {}) });
         const planned = (plan.catalog_topics || []).length + (plan.website_topics || []).length;
-        if (!planned) return { skipped: 'nothing_to_generate', mode: plan.mode, status: plan.status };
+        if (!planned) {
+          progress('canonical_tags', 'skipped', { reason: 'nothing_to_generate' });
+          return { skipped: 'nothing_to_generate', mode: plan.mode, status: plan.status, scans };
+        }
+        if (!provider) throw tagged('unavailable', 'Chọn Provider trước khi Generate Canonical Tags.');
+        progress('canonical_tags', 'running', { topics: planned });
         const out = await this.runTask({
           siteId, dataLanguage, provider, kind: 'foundation.tags.generate', title: `Generate Tags · ${plan.mode} · ${planned} Topic`,
           prompt: mappingV5.GENERATE_TAGS_PROMPT_V3, workspaceFiles: mappingV5.generateTagsFiles(plan),
@@ -733,6 +747,7 @@ class Foundation {
       store.save(this.tagsPendingKey(siteId, mode), null);
       return {
         mode: pending.generated.mode, generated: pending.generated, resumed_save: !generated,
+        scans,
         saved: {
           created: saved.created || 0, reused_exact: saved.reused_exact || 0, reused: saved.reused || 0, review: saved.review || 0,
           relations: saved.relations || 0, rejected: (saved.rejected || []).length, semantic_scan: saved.semantic_scan || [],

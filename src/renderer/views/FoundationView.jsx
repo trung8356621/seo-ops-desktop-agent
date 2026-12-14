@@ -800,7 +800,9 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
   }, [siteId, runRef, refreshKey]);
   useEffect(() => { setSel({}); }, [cat, state, search, page, topicSource, doubtState]);
   const decidableTab = DECIDABLE.includes(cat);
-  const decidable = (i) => ['proposed', 'approved', 'rejected'].includes(i.state) && (i.categories || []).some((c) => DECIDABLE.includes(c))
+  const decidable = (i) => (cat === 'case_study'
+    ? ['proposed', 'approved', 'rejected'].includes(i.proposal?.case_study?.review_state || 'proposed')
+    : ['proposed', 'approved', 'rejected'].includes(i.state) && (i.categories || []).some((c) => DECIDABLE.includes(c)))
     && (!decidableTab || (i.categories || []).includes(cat));
   const isDoubt = (i) => !!(i.proposal && i.proposal.doubt) && ['evaluated', 'proposed', 'approved', 'rejected'].includes(i.state);
   const selectable = cat === 'doubt' ? isDoubt : decidable;
@@ -847,7 +849,7 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
       <aside className="fnd-review-charts" data-fnd="review-charts">
         <b>Survey Preview</b>
         {structure && structure.available ? <>
-          <RadarChart axes={axes} mode="coverage" size={220} legendCards={false} />
+          <RadarChart axes={axes} mode="coverage" size={220} legendCards={false} coverageLegend="Survey Preview — Coverage của run đang review" />
           <div className="fnd-node-bars">{chartNodes.map((n) => {
             const count = Number(n.keywords || 0); const max = Math.max(1, ...chartNodes.map((x) => Number(x.keywords || 0)));
             return <div key={n.node_id} className="fnd-node-bar"><span title={n.name}>{n.name}</span><i><em style={{ width: `${(count / max) * 100}%` }} /></i><b>{count}</b></div>;
@@ -999,13 +1001,16 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
       {!st.ready && st.next_step && <div className="banner warn small" data-fnd="tags-next-step">Bước tiếp theo: {TAG_STEP[st.next_step] || st.next_step}</div>}
       <div className="row">
         <button
-          disabled={running || busy || !provider || st.next_step === 'migrate' || st.next_step === 'skill_catalog'}
+          disabled={running || busy || (!!untagged && !provider) || st.next_step === 'migrate' || st.next_step === 'skill_catalog'}
           onClick={() => generate('missing')}
           data-act="fnd-tags-generate"
         >{running ? 'Đang Generate Tags…' : untagged ? `Generate Tags (${untagged} Topic)` : 'Generate Tags'}</button>
         {!untagged && <button disabled={running || busy || !provider || st.review_required > 0} onClick={() => generate('regenerate_review')} data-act="fnd-tags-regenerate">Generate lại để rà soát</button>}
         {running && task.startedAt && <span className="muted small" data-fnd="tags-running">Đang chạy từ {String(task.startedAt).slice(11, 19)} · chuyển menu không hủy tác vụ</span>}
       </div>
+      {task && task.progress && <div className="muted small" data-fnd="tags-progress">
+        Quality Tag: {task.progress.steps?.quality_tags?.state || 'chờ'} · Case Study: {task.progress.steps?.case_study?.state || 'chờ'} · Canonical Tags: {task.progress.steps?.canonical_tags?.state || 'chờ'}
+      </div>}
       {pendingTopics.length > 0 && (
         <details data-fnd="tags-pending-topics">
           <summary>Topic chưa có Tag ({pendingTopics.length}) — lần Generate Tags tiếp theo chỉ xử lý các Topic này</summary>
@@ -1023,6 +1028,7 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
         </div>
       )}
       {res && res.skipped && <div className="muted small" data-fnd="tags-result">Không có Topic nào cần Generate Tags.</div>}
+      {res && res.scans && <div className="banner small" data-fnd="tags-scan-result">Quality Tag: {res.scans.quality?.processed || 0}/{res.scans.quality?.total || 0} Keyword · Case Study: {res.scans.case_study?.proposed || 0} chờ Review, {res.scans.case_study?.matched || 0} nhận diện</div>}
       {msg && <div className="banner danger small">{msg}</div>}
       {review.length > 0 && (
         <details open data-fnd="tags-review">
