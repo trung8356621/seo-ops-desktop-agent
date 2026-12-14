@@ -1,6 +1,7 @@
 'use strict';
 
 const { compactDirectionContext, MAX_PAYLOAD_CHARS } = require('./industry-direction-payload');
+const { WEBSITE_STRATEGY_CRITERIA, validateAgentStrategyOutput } = require('../../../shared/website-strategy');
 const { taskPrompt, parseTaskResult } = require('./foundation');
 const {
   isActivePhase,
@@ -312,24 +313,35 @@ class Industry {
     if (compact.chars > MAX_PAYLOAD_CHARS) {
       throw tagged('unsupported', `Context định hướng nhóm vẫn quá lớn sau khi rút gọn (${compact.chars} ký tự).`);
     }
-    const payload = { ...compact.payload, output_template: { directions: sites.map((s) => ({ site_id: s.site_id, direction: '' })) } };
+    const criteriaTemplate = WEBSITE_STRATEGY_CRITERIA.map((c) => ({ id: c.id, direction: '', weight: 0 }));
+    const payload = {
+      ...compact.payload,
+      criteria_definitions: WEBSITE_STRATEGY_CRITERIA.map((c) => ({ id: c.id, name: c.label, meaning: c.description })),
+      output_template: {
+        directions: sites.map((s) => ({
+          site_id: s.site_id,
+          direction: '',
+          criteria: criteriaTemplate,
+        })),
+      },
+    };
     const rules = [
-      'Return exactly one concise Vietnamese development-direction sentence for every site_id, in one JSON object: {"directions":[{"site_id":1,"direction":"..."}]}.',
-      'Evaluate all websites together. The existing seo_is_main primary domain is the ecosystem anchor.',
-      'The primary domain develops the overall brand and capabilities; supporting websites differentiate by positioning and customer need.',
-      'Skill Nodes, Catalog Topics and Tags may overlap. Do not create a Portfolio Manager, strategic anchor, keyword filter, tag mapping or hierarchy.',
+      'Return one JSON object {"directions":[{"site_id":1,"direction":"...","criteria":[{"id":"core","direction":"...","weight":35},...]}]} covering EVERY site_id in the group.',
+      'For each site_id, provide: (1) one concise Vietnamese overall development-direction sentence ("direction"), and (2) all 5 criteria using exact fixed ids: core, geo, traffic, engagement, expansion.',
+      'Each criterion MUST have one concise Vietnamese direction sentence ("direction") and an integer percentage ("weight", 0-100). The 5 weights of each website MUST sum to exactly 100.',
+      'Evaluate all websites together. The existing seo_is_main primary domain is the ecosystem anchor (e.g. industry-wide production/brand authority), while supporting websites differentiate by positioning, niche, and customer need.',
+      'Differentiate both the direction sentences AND the weight distribution across websites according to each website positioning — do NOT apply identical default weights to all websites.',
+      'Skill Nodes, Catalog Topics and Canonical Tags may overlap across websites. Do not forbid overlap and do not create a keyword filter, tag mapping, or content plan.',
       'Use only the supplied industry summary, Skill Nodes and website positioning. Do not invent facts.',
     ];
     const out = await this.runTask({ siteId: null, dataLanguage: dataLanguage || 'all', provider,
-      kind: 'industry.group_directions', title: 'Industry · Định hướng theo nhóm website', prompt: taskPrompt('industry.group_directions', payload, rules) });
+      kind: 'industry.group_directions', title: 'Website Strategy · Định hướng nhóm website', prompt: taskPrompt('industry.group_directions', payload, rules) });
     const parsed = parseIndustryResult(out.text);
-    const got = Array.isArray(parsed.directions) ? parsed.directions : [];
-    const allowed = new Set(sites.map((s) => Number(s.site_id)));
-    const items = got.map((x) => ({ site_id: Number(x && x.site_id), direction: String((x && x.direction) || '').trim() }))
-      .filter((x) => allowed.has(x.site_id) && x.direction).slice(0, sites.length);
-    if (items.length !== sites.length || new Set(items.map((x) => x.site_id)).size !== sites.length) {
-      throw tagged('unsupported', 'Agent phải trả đúng một câu định hướng cho mỗi website trong nhóm.');
+    const checked = validateAgentStrategyOutput(parsed, sites);
+    if (!checked.ok) {
+      throw tagged('unsupported', checked.error);
     }
+    const items = checked.items;
     const saved = await this.saveDirectionDrafts(key, items);
     const savedCount = Array.isArray(saved && saved.drafts) ? saved.drafts.length : 0;
     if (savedCount !== sites.length) {
@@ -343,6 +355,7 @@ class Industry {
         domain: s.domain || `Site ${x.site_id}`,
         is_primary_domain: s.is_primary_domain === true,
         direction: x.direction,
+        criteria: x.criteria,
         confirmed: false,
       };
     });

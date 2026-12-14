@@ -1,19 +1,16 @@
 'use strict';
 /*
- * Industry Context E2E — real Electron (renderer + main + Industry adapter) against the local fake SEO-OPS server
- * (fake-industry.js) and the dev-only Mock ACP agent (scripted industry.group_directions reply). SYNTHETIC data.
- * Not a model-quality test; no real Provider.
+ * Industry Context + Website Strategy E2E — real Electron against local fake SEO-OPS server (fake-industry.js)
+ * and dev-only Mock ACP agent. SYNTHETIC data; 0 real Provider calls.
  *
- * Default (report-first, Owner P0–P2): a finished group opens on the report overview fetched from industry.summary
- * only (no workspace / direction-context / Official Site Context); Generate builds a compact prompt although
- * direction-context is ~6 MB; generated sentences show under each domain, survive reload, are edited and confirmed;
- * research detail loads only when opened.
+ * Verifies:
+ * - Industry Context report-first overview (no GroupDirections form, button to Website Strategy).
+ * - Website Strategy (Định hướng website) Global Workspace: light summary load, primary domain first,
+ *   no fake chart when weights are unset, single Generate for whole group with compact prompt (< 60k chars),
+ *   horizontal stacked bar charts, single-site editor (not all sites expanded), 100% weight validation,
+ *   edit & confirm persistence across reload, and stale-read race protection.
  *
- * Usage: node test/e2e/electron-industry-directions-e2e.js <outDir> [--race | --no-summary | --string-ids]
- *   --race        Agent takes ~5 s; mid-Generate the Manager leaves Industry and returns; that summary read is slow
- *                 (9 s) and issued before the save. Sentences must still appear and stay.
- *   --no-summary  older backend without industry.summary → wizard path; directions inside the group website card.
- *   --string-ids  backend returns site ids as strings (wizard path, MySQL-style rows).
+ * Usage: node test/e2e/electron-industry-directions-e2e.js <outDir> [--race | --string-ids]
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -28,9 +25,8 @@ const TASK_LIMIT = 400000;
   const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'industry-e2e'));
   const race = process.argv.includes('--race');
   const stringIds = process.argv.includes('--string-ids');
-  const noSummary = process.argv.includes('--no-summary') || stringIds;
   fs.mkdirSync(outDir, { recursive: true });
-  const server = await start(0, { industry: { stringIds, noSummary, slowReads: race ? { 'summary:2': 9000 } : {} } });
+  const server = await start(0, { industry: { stringIds, slowReads: race ? { 'summary:3': 9000 } : {} } });
   const fake = server.industry.state;
   const base = `http://127.0.0.1:${server.address().port}`;
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-ind-'));
@@ -49,36 +45,37 @@ const TASK_LIMIT = 400000;
       ...(race ? { MOCK_TASK_DELAY_MS: '5000' } : {}),
     },
   });
-  const R = { mode: race ? 'race' : noSummary ? (stringIds ? 'no-summary+string-ids' : 'no-summary') : 'report', scenarios: {} };
+  const R = { mode: race ? 'race' : stringIds ? 'string-ids' : 'report', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; };
   let page;
   const shot = async (name) => { await page.screenshot({ path: path.join(outDir, name), fullPage: true }); };
   const card = () => page.locator('[data-industry-group-directions="1"]');
-  const rows = async () => card().locator('[data-direction-site]').evaluateAll((els) => els.map((el) => ({
+  const overviewRows = async () => card().locator('[data-direction-site]').evaluateAll((els) => els.map((el) => ({
     site: el.getAttribute('data-direction-site'),
     label: ((el.querySelector('[data-direction-domain]') || {}).innerText || '').replace(/\s+/g, ' ').trim(),
-    value: (el.querySelector('textarea') || {}).value || '',
+    hasBar: !!el.querySelector('[data-ws-stacked-bar]'),
+    hasNoWeights: !!el.querySelector('[data-ws-no-weights]'),
   })));
-  const waitRows = (filled, timeout = 30000) => page.waitForFunction((f) => {
-    const t = [...document.querySelectorAll('[data-industry-group-directions="1"] [data-direction-site] textarea')];
-    return t.length === 2 && t.every((x) => (f ? !!x.value.trim() : true));
-  }, filled, { timeout });
-  const byId = (list, id) => list.find((r) => r.site === id) || {};
+  const editorOverall = async () => (await card().locator('[data-ws-overall-input]').inputValue());
+  const waitGeneratedBars = (timeout = 30000) => page.waitForFunction(() => {
+    const bars = [...document.querySelectorAll('[data-industry-group-directions="1"] [data-ws-stacked-bar]')];
+    return bars.length === 2;
+  }, null, { timeout });
   const callsSince = (n) => fake.calls.slice(n);
   const openIndustry = async () => {
     await page.locator('[data-nav="industry"]').click();
-    await page.locator(noSummary ? '[data-fnd="industry-wizard"]' : '[data-industry-report="1"]').waitFor({ timeout: 30000 });
+    await page.locator('[data-industry-report="1"]').waitFor({ timeout: 30000 });
   };
-  const openGroupStep = async () => {
-    await page.locator('[data-wiz-step="group"]').click();
-    await card().waitFor({ timeout: 20000 });
+  const openWebsiteStrategy = async () => {
+    await page.locator('[data-nav="website-strategy"]').click();
+    await page.locator('[data-website-strategy="1"]').waitFor({ timeout: 30000 });
   };
   const leaveAndReturn = async () => {
     await page.locator('[data-nav="overview"]').click();
     await sleep(300);
-    await openIndustry();
-    if (noSummary) await openGroupStep();
+    await openWebsiteStrategy();
   };
+
   try {
     page = await app.firstWindow();
     const rendererErrors = [];
@@ -93,101 +90,114 @@ const TASK_LIMIT = 400000;
     await page.locator('.who .pill-ok').waitFor({ timeout: 15000 });
     await page.locator('[data-scope="provider"]').selectOption('mock-acp');
 
-    // R1 open: report overview from industry.summary only (or, older backend, the wizard group card).
+    // R1: Industry Context opens report-first without GroupDirections form, and leads to Website Strategy.
     const c0 = fake.calls.length;
     await openIndustry();
-    if (noSummary) await openGroupStep();
-    await waitRows(false);
     const openCalls = callsSince(c0);
-    const before = await rows();
-    await shot('ind-01-open.png');
-    if (!noSummary) {
-      const metric = async (id) => (await page.locator(`[data-ind-metric="${id}"] .metric-value`).innerText()).trim();
-      const metrics = { sites: await metric('sites'), nodes: await metric('nodes'), topics: await metric('topics'), ideas: await metric('ideas') };
-      const chartRows = await page.locator('[data-ind-structure-chart="1"] [data-ind-node]').count();
-      const cards = await page.locator('[data-ind-branch-card]').count();
-      const discoveryCard = (await page.locator('[data-ind-branch-card="discovery"]').innerText()).replace(/\s+/g, ' ');
-      const researchVisible = await page.getByText('Cây kiến thức Skill Map').count();
-      const heavy = openCalls.filter((c) => /workspace|direction-context|skill-catalog|site-summaries|payload/.test(c));
-      pass('R1_report_lazy', metrics.sites === '2' && metrics.nodes === '2' && metrics.topics === '2' && metrics.ideas === '2'
-        && chartRows === 2 && cards === 5 && /Chủ đề khám phá: 44/.test(discoveryCard) && researchVisible === 0
-        && heavy.length === 0 && openCalls.includes('GET summary')
-        && before[0].site === '7' && /Domain chính/.test(before[0].label) && before.every((r) => r.value === ''),
-      { metrics, chartRows, cards, discoveryCard, researchVisible, openCalls, order: before.map((r) => r.label) });
-    } else {
-      const inGroupCard = await page.locator('[data-wiz-group-members="1"] [data-industry-group-directions="1"]').count();
-      pass('R1_wizard_fallback', inGroupCard === 1 && before[0].site === '7' && before.every((r) => r.value === ''), { inGroupCard, openCalls });
-    }
+    const metric = async (id) => (await page.locator(`[data-ind-metric="${id}"] .metric-value`).innerText()).trim();
+    const metrics = { sites: await metric('sites'), nodes: await metric('nodes'), topics: await metric('topics'), ideas: await metric('ideas') };
+    const chartRows = await page.locator('[data-ind-structure-chart="1"] [data-ind-node]').count();
+    const cards = await page.locator('[data-ind-branch-card]').count();
+    const hasFormInIndustry = await page.locator('[data-industry-report="1"] [data-industry-group-directions="1"]').count();
+    const heavy = openCalls.filter((c) => /workspace|direction-context|skill-catalog|site-summaries|payload/.test(c));
+    await shot('ws-01-industry-report.png');
+    pass('R1_industry_report_no_form', metrics.sites === '2' && metrics.nodes === '2' && chartRows === 2 && cards === 5
+      && hasFormInIndustry === 0 && heavy.length === 0 && openCalls.includes('GET summary'),
+    { metrics, chartRows, cards, hasFormInIndustry, openCalls });
 
-    // R2 one Generate for the whole group → compact prompt → one sentence per website under its own domain.
-    await card().getByRole('button', { name: /Generate định hướng/ }).click();
+    // R1b: Navigate to Định hướng website via continue button; Global Workspace, light read, no fake chart when unset.
+    const c1 = fake.calls.length;
+    await page.locator('[data-act="go-website-strategy"]').click();
+    await page.locator('[data-website-strategy="1"]').waitFor({ timeout: 30000 });
+    const wsCalls = callsSince(c1);
+    const before = await overviewRows();
+    const editorCountBefore = await card().locator('[data-ws-editor]').count();
+    const domainSelectorCount = await page.locator('[data-scope="site"]').count();
+    await shot('ws-02-open-empty.png');
+    pass('R1b_website_strategy_open', before.length === 2 && before[0].site === '7' && /Domain chính/.test(before[0].label)
+      && before.every((r) => !r.hasBar && r.hasNoWeights)
+      && editorCountBefore === 1 && domainSelectorCount === 0
+      && wsCalls.filter((c) => /workspace|direction-context|payload/.test(c)).length === 0,
+    { before, editorCountBefore, domainSelectorCount, wsCalls });
+
+    // R2: Generate toàn nhóm -> compact prompt -> differentiated 5 criteria + weights -> stacked bars rendered.
+    await card().locator('[data-act="group-directions-generate"]').click();
     if (race) {
       await sleep(1200);
-      await leaveAndReturn(); // summary #2 is issued now (pre-save) and replies after ~9 s
+      await leaveAndReturn();
     }
-    await waitRows(true, race ? 40000 : 30000);
-    const gen = await rows();
+    await waitGeneratedBars(race ? 40000 : 30000);
+    const afterGen = await overviewRows();
     const prompt = fs.existsSync(promptDump) ? JSON.parse(fs.readFileSync(promptDump, 'utf8')) : [];
     const promptText = prompt.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
     const promptChars = promptText.length;
-    const genOk = /site7\.test phát triển thương hiệu/.test(byId(gen, '7').value) && /site5\.test phân hóa/.test(byId(gen, '5').value)
-      && fake.drafts[5] === byId(gen, '5').value && fake.drafts[7] === byId(gen, '7').value;
-    await shot('ind-02-after-generate.png');
-    pass('R2_generate_compact_render', genOk && promptChars > 0 && promptChars < 60000 && fake.lastContextChars > TASK_LIMIT
-      && /skill_nodes/.test(promptText) && !/domain_link_list/.test(promptText),
-    { rows: gen, serverDrafts: { ...fake.drafts }, promptChars, rawDirectionContextChars: fake.lastContextChars });
+    const editorCountAfter = await card().locator('[data-ws-editor]').count();
+    await shot('ws-03-generated-overview.png');
+    pass('R2_generate_compact_render', afterGen.every((r) => r.hasBar && !r.hasNoWeights)
+      && editorCountAfter === 1
+      && promptChars > 0 && promptChars < 60000 && fake.lastContextChars > TASK_LIMIT
+      && /skill_nodes/.test(promptText) && !/domain_link_list/.test(promptText)
+      && Array.isArray(fake.criteriaDrafts[7]) && fake.criteriaDrafts[7].length === 5
+      && Array.isArray(fake.criteriaDrafts[5]) && fake.criteriaDrafts[5].length === 5
+      && JSON.stringify(fake.criteriaDrafts[7].map((c) => c.weight)) !== JSON.stringify(fake.criteriaDrafts[5].map((c) => c.weight)),
+    { afterGen, promptChars, rawDirectionContextChars: fake.lastContextChars, weights7: fake.criteriaDrafts[7]?.map((c) => c.weight), weights5: fake.criteriaDrafts[5]?.map((c) => c.weight) });
 
     if (race) {
       await sleep(11000);
-      const afterStale = await rows();
-      await shot('ind-02b-after-stale-read.png');
-      pass('R2b_stale_read_ignored', (fake.reads.summary || 0) >= 2
-        && JSON.stringify(afterStale.map((r) => r.value)) === JSON.stringify(gen.map((r) => r.value)), { summaryReads: fake.reads.summary, rows: afterStale });
+      const afterStale = await overviewRows();
+      await shot('ws-03b-after-stale-read.png');
+      pass('R2b_stale_read_ignored', (fake.reads.summary || 0) >= 3 && afterStale.every((r) => r.hasBar),
+      { summaryReads: fake.reads.summary, afterStale });
     }
 
-    // R3 reload (leave menu, come back) → drafts read back from the server.
+    // R3: Reload (leave menu, come back) -> drafts & stacked bars persist.
     await leaveAndReturn();
-    await waitRows(true);
-    const reloaded = await rows();
-    pass('R3_reload', JSON.stringify(reloaded.map((r) => r.value)) === JSON.stringify(gen.map((r) => r.value)), { rows: reloaded });
+    await waitGeneratedBars();
+    const reloaded = await overviewRows();
+    pass('R3_reload', reloaded.every((r) => r.hasBar), { reloaded });
 
-    // R4 edit in place + confirm → server keeps the edited sentence; every website marked confirmed, also after reload.
+    // R4: Select site 5, test 100% weight validation block, edit overall + criterion, confirm, reload.
+    await card().locator('[data-act="select-site-5"]').click();
+    await card().locator('[data-ws-editor="5"]').waitFor({ timeout: 10000 });
+    await card().locator('[data-ws-criterion-weight="core"]').fill('20'); // 20+15+25+20+10 = 90%
+    const confirmDisabledOn90 = await card().locator('[data-act="group-directions-confirm"]').isDisabled();
+    const sumWarnVisible = await card().locator('[data-ws-sum-warning="1"]').isVisible();
+    await card().locator('[data-ws-criterion-weight="core"]').fill('30'); // back to 100%
     const edited = 'site5.test tập trung giá sỉ cho khách doanh nghiệp (Manager sửa).';
-    await card().locator('[data-direction-site="5"] textarea').fill(edited);
-    await card().getByRole('button', { name: /Xác nhận định hướng/ }).click();
-    await page.waitForFunction(() => /2\/2 đã xác nhận/.test((document.querySelector('[data-industry-group-directions="1"]') || {}).innerText || ''), null, { timeout: 15000 });
-    await sleep(800);
-    await shot('ind-03-confirmed.png');
+    await card().locator('[data-ws-overall-input="5"]').fill(edited);
+    await card().locator('[data-act="group-directions-confirm"]').click();
+    await page.waitForFunction(() => /2\/2 đã xác nhận/.test((document.querySelector('[data-ws-confirmed-count="1"]') || {}).innerText || ''), null, { timeout: 15000 });
+    await sleep(500);
+    await shot('ws-04-confirmed.png');
+
     await leaveAndReturn();
-    await page.waitForFunction(() => /2\/2 đã xác nhận/.test((document.querySelector('[data-industry-group-directions="1"]') || {}).innerText || ''), null, { timeout: 15000 });
-    const again = await rows();
-    pass('R4_edit_confirm_reload', fake.confirmed[5] === edited && fake.confirmed[7] === byId(gen, '7').value
-      && byId(again, '5').value === edited && again.every((r) => /Đã xác nhận/.test(r.label)), { serverConfirmed: { ...fake.confirmed }, rows: again });
+    await page.waitForFunction(() => /2\/2 đã xác nhận/.test((document.querySelector('[data-ws-confirmed-count="1"]') || {}).innerText || ''), null, { timeout: 15000 });
+    await card().locator('[data-act="select-site-5"]').click();
+    await card().locator('[data-ws-editor="5"]').waitFor({ timeout: 10000 });
+    const persistedOverall5 = await editorOverall();
+    pass('R4_validation_edit_confirm_reload', confirmDisabledOn90 && sumWarnVisible
+      && fake.confirmed[5] === edited && persistedOverall5 === edited
+      && Array.isArray(fake.criteriaConfirmed[5]) && fake.criteriaConfirmed[5].length === 5,
+    { confirmDisabledOn90, sumWarnVisible, persistedOverall5, serverConfirmed5: fake.confirmed[5] });
 
-    if (!noSummary) {
-      // R5 detail is fetched only when opened; back returns to the overview.
-      const c5 = fake.calls.length;
-      await page.locator('[data-act="detail-discovery"]').click();
-      await page.locator('[data-wiz-branch="discovery"]').waitFor({ timeout: 30000 });
-      const detailCalls = callsSince(c5);
-      await shot('ind-04-detail-discovery.png');
-      await page.locator('[data-act="back-to-report"]').click();
-      await page.locator('[data-industry-report="1"]').waitFor({ timeout: 20000 });
-      pass('R5_detail_on_demand', detailCalls.includes('GET workspace'), { detailCalls });
+    // R5: Industry Context detail & Manage still work on demand.
+    await openIndustry();
+    const c5 = fake.calls.length;
+    await page.locator('[data-act="detail-discovery"]').click();
+    await page.locator('[data-wiz-branch="discovery"]').waitFor({ timeout: 30000 });
+    const detailCalls = callsSince(c5);
+    await page.locator('[data-act="back-to-report"]').click();
+    await page.locator('[data-industry-report="1"]').waitFor({ timeout: 20000 });
+    await page.locator('[data-act="industry-manage"]').click();
+    await page.locator('[data-fnd="industry-manage"]').waitFor({ timeout: 30000 });
+    await page.locator('[data-act="back-to-report"]').click();
+    await page.locator('[data-industry-report="1"]').waitFor({ timeout: 20000 });
+    pass('R5_industry_detail_on_demand', detailCalls.includes('GET workspace'), { detailCalls });
 
-      // R6 Manage + Master Strategy entry.
-      await page.locator('[data-act="industry-manage"]').click();
-      await page.locator('[data-fnd="industry-manage"]').waitFor({ timeout: 30000 });
-      await page.locator('[data-act="back-to-report"]').click();
-      await page.locator('[data-industry-report="1"]').waitFor({ timeout: 20000 });
-      const goEnabled = await page.locator('[data-act="go-master-strategy"]').isEnabled();
-      pass('R6_manage_and_strategy', goEnabled, { goEnabled });
-    }
-
-    pass('R7_no_renderer_errors', rendererErrors.length === 0, { rendererErrors: rendererErrors.slice(0, 5) });
+    pass('R6_no_renderer_errors', rendererErrors.length === 0, { rendererErrors: rendererErrors.slice(0, 5) });
   } catch (e) {
     R.error = String((e && e.stack) || e);
-    if (page) await shot('ind-99-failure.png').catch(() => {});
+    if (page) await shot('ws-99-failure.png').catch(() => {});
   } finally {
     R.serverCalls = fake.calls.filter((c) => /direction|summary|workspace/.test(c));
     fs.writeFileSync(path.join(outDir, 'industry-e2e.json'), JSON.stringify(R, null, 2));

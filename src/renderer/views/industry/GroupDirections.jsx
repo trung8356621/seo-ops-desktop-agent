@@ -1,27 +1,33 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../../api';
-import { directionRows } from './groupDirectionRows';
+import { WEBSITE_STRATEGY_CRITERIA } from '../../../shared/website-strategy.js';
+import { directionRows, isRowValid, rowWeightSum } from './groupDirectionRows';
 
 /**
- * §12 Group Directions, rendered inside the group's website card (Phân nhóm website): one row per website —
- * domain, then its direction textarea. One Generate for the whole group; edit and confirm in place.
- * Reads and mutations are numbered: only the latest read is applied, and never when a mutation (Generate,
- * Confirm or a manual edit) started after that read did — direction-context can take a minute on production, so a
- * read issued before the save must not wipe what Generate just returned.
+ * §12 Website Strategy (Định hướng website): overview stacked bar chart + per-website 5-criteria editor.
+ * Reads and mutations are numbered so a slow read never overwrites a newer Generate/Confirm/edit.
  */
 export function GroupDirections({
   industryKey, provider, dataLanguage, enabled, hydrating = false, busy, runAction,
   initialSites = null, loadSites = null,
 }) {
-  // Report overview passes the rows it already has (industry.summary) and a light re-read; the wizard falls back to
-  // direction-context.
   const [items, setItems] = useState(() => (initialSites ? directionRows(initialSites) : []));
+  const [selectedSiteId, setSelectedSiteId] = useState(() => {
+    const rows = initialSites ? directionRows(initialSites) : [];
+    return rows[0] ? rows[0].site_id : null;
+  });
   const skipMountRead = useRef(!!initialSites);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const readSeq = useRef(0);
   const mutSeq = useRef(0);
   const wasBusy = useRef(busy);
+
+  const syncRows = (sites) => {
+    const next = directionRows(sites);
+    setItems(next);
+    setSelectedSiteId((prev) => (next.some((r) => r.site_id === prev) ? prev : (next[0] ? next[0].site_id : null)));
+  };
 
   const load = async () => {
     if (!industryKey || !enabled || hydrating) return;
@@ -32,35 +38,64 @@ export function GroupDirections({
     setError(null);
     try {
       const sites = loadSites ? await loadSites() : (await unwrap(api.industry.directionContext(industryKey))).sites;
-      if (current()) setItems(directionRows(sites));
+      if (current()) syncRows(sites);
     } catch (e) {
       if (current()) setError(e.message || String(e));
     } finally {
       if (read === readSeq.current) setLoading(false);
     }
   };
+
   useEffect(() => {
     if (skipMountRead.current) { skipMountRead.current = false; return; }
     load();
   }, [industryKey, enabled, hydrating]);
-  // Generate finished in the main process (maybe started from a view that was left meanwhile): re-read saved drafts.
+
   useEffect(() => api.onEvent((ev) => {
     if (ev && ev.type === 'industry.directions_saved' && (!ev.key || ev.key === industryKey)) load();
   }), [industryKey, enabled, hydrating, loadSites]);
-  // An action that finished while this view was unmounted/remounted (e.g. Generate, then menu away and back):
-  // re-read the server once the shared action lock is released.
+
   useEffect(() => {
     if (wasBusy.current && !busy) load();
     wasBusy.current = busy;
   }, [busy]);
+
   if (!enabled) return null;
 
-  const patch = (siteId, direction) => {
-    mutSeq.current += 1; // a manual edit wins over any read still in flight
-    setItems((xs) => xs.map((x) => (x.site_id === siteId ? { ...x, direction, confirmed: false } : x)));
+  const patchSite = (siteId, updater) => {
+    mutSeq.current += 1;
+    setItems((xs) => xs.map((x) => (x.site_id === siteId ? updater(x) : x)));
   };
-  const payload = () => items.map(({ site_id, direction }) => ({ site_id, direction: String(direction || '').trim() }));
-  const valid = items.length > 0 && items.every((x) => x.direction.trim());
+
+  const patchOverall = (siteId, direction) => {
+    patchSite(siteId, (x) => ({ ...x, direction, confirmed: false }));
+  };
+
+  const patchCriterion = (siteId, criterionId, field, value) => {
+    patchSite(siteId, (x) => {
+      const nextCriteria = x.criteria.map((c) => {
+        if (c.id !== criterionId) return c;
+        if (field === 'weight') {
+          const clean = value === '' ? '' : Math.max(0, Math.min(100, parseInt(String(value), 10) || 0));
+          return { ...c, weight: clean };
+        }
+        return { ...c, direction: value };
+      });
+      return { ...x, criteria: nextCriteria, has_criteria: true, confirmed: false };
+    });
+  };
+
+  const payload = () => items.map(({ site_id, direction, criteria }) => ({
+    site_id,
+    direction: String(direction || '').trim(),
+    criteria: criteria.map((c) => ({
+      id: c.id,
+      direction: String(c.direction || '').trim(),
+      weight: Number(c.weight),
+    })),
+  }));
+
+  const valid = items.length > 0 && items.every(isRowValid);
   const act = async (key, fn) => {
     const mine = ++mutSeq.current;
     setError(null);
@@ -71,59 +106,262 @@ export function GroupDirections({
       if (mine === mutSeq.current) setError(e.message || String(e));
     }
   };
+
   const merge = (saved, extra) => {
-    const byId = new Map((saved || []).map((x) => [Number(x.site_id), String(x.direction || '')]));
-    return items.map((x) => (byId.has(x.site_id) ? { ...x, direction: byId.get(x.site_id), ...extra } : x));
+    const byId = new Map((saved || []).map((x) => [Number(x.site_id), x]));
+    return items.map((x) => {
+      const s = byId.get(x.site_id);
+      if (!s) return x;
+      return {
+        ...x,
+        direction: String(s.direction || ''),
+        criteria: Array.isArray(s.criteria) ? s.criteria : x.criteria,
+        has_criteria: Array.isArray(s.criteria) ? true : x.has_criteria,
+        ...extra,
+      };
+    });
   };
+
   const confirmedCount = items.filter((x) => x.confirmed).length;
+  const selected = items.find((x) => x.site_id === selectedSiteId) || items[0] || null;
+  const selectedSum = selected ? rowWeightSum(selected) : 0;
 
   return (
     <div className="stack" data-industry-group-directions="1">
-      <div className="row between">
-        <b>Định hướng phát triển</b>
-        {items.length > 0 && <span className={`pill ${confirmedCount === items.length ? 'pill-ok' : ''}`}>{confirmedCount}/{items.length} đã xác nhận</span>}
+      <div className="card stack">
+        <div className="row between wrap">
+          <div>
+            <b>Tổng quan tỷ trọng chiến lược theo website</b>
+            <div className="muted small">Chọn một website để xem và điều chỉnh câu định hướng cùng tỷ trọng 5 tiêu chí.</div>
+          </div>
+          {items.length > 0 && (
+            <span className={`pill ${confirmedCount === items.length ? 'pill-ok' : ''}`} data-ws-confirmed-count="1">
+              {confirmedCount}/{items.length} đã xác nhận
+            </span>
+          )}
+        </div>
+
+        <div className="row wrap small muted" style={{ gap: 12 }} data-ws-legend="1">
+          {WEBSITE_STRATEGY_CRITERIA.map((c) => (
+            <span key={c.id} className="row" style={{ gap: 5, alignItems: 'center' }}>
+              <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: c.color }} />
+              <span>{c.label}</span>
+            </span>
+          ))}
+        </div>
+
+        {loading && items.length === 0 && <div className="muted small">Đang tải danh sách website trong nhóm…</div>}
+        {error && (
+          <div className="banner error small row between" data-group-directions-error="1">
+            <span>{error}</span>
+            <button type="button" disabled={busy || loading} onClick={() => load()}>Tải lại</button>
+          </div>
+        )}
+
+        <div className="stack small" data-ws-overview-list="1">
+          {items.map((x) => {
+            const isSelected = selected && selected.site_id === x.site_id;
+            const sum = rowWeightSum(x);
+            const hasWeights = x.has_criteria && sum > 0;
+            const statusLabel = x.confirmed ? 'Đã xác nhận' : (hasWeights ? 'Chưa xác nhận' : 'Chưa thiết lập tỷ trọng');
+            const statusClass = x.confirmed ? 'pill-ok' : 'pill-partial';
+
+            return (
+              <div
+                key={x.site_id}
+                data-direction-site={x.site_id}
+                onClick={() => setSelectedSiteId(x.site_id)}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 8,
+                  border: isSelected ? '1px solid var(--brand)' : '1px solid var(--border, #e2e8f0)',
+                  background: isSelected ? 'rgba(59, 130, 246, 0.04)' : 'transparent',
+                  cursor: 'pointer',
+                }}
+              >
+                <div className="row between wrap" style={{ marginBottom: 6 }}>
+                  <span data-direction-domain="1">
+                    <b>{x.domain}</b>
+                    {x.is_primary_domain && <span className="pill" style={{ marginLeft: 6 }}>Domain chính</span>}
+                  </span>
+                  <div className="row" style={{ gap: 8, alignItems: 'center' }}>
+                    <span className={`pill ${statusClass}`}>{statusLabel}</span>
+                    <button
+                      type="button"
+                      className="link"
+                      data-act={`select-site-${x.site_id}`}
+                      onClick={(e) => { e.stopPropagation(); setSelectedSiteId(x.site_id); }}
+                    >
+                      {isSelected ? 'Đang chỉnh sửa' : 'Chỉnh sửa'}
+                    </button>
+                  </div>
+                </div>
+
+                {hasWeights ? (
+                  <div
+                    data-ws-stacked-bar={x.site_id}
+                    style={{
+                      display: 'flex',
+                      height: 18,
+                      borderRadius: 6,
+                      overflow: 'hidden',
+                      background: '#f1f5f9',
+                    }}
+                  >
+                    {WEBSITE_STRATEGY_CRITERIA.map((meta) => {
+                      const c = x.criteria.find((it) => it.id === meta.id);
+                      const w = c && Number.isFinite(Number(c.weight)) ? Number(c.weight) : 0;
+                      if (w <= 0) return null;
+                      return (
+                        <div
+                          key={meta.id}
+                          title={`${meta.label}: ${w}%`}
+                          style={{
+                            width: `${w}%`,
+                            background: meta.color,
+                            color: '#fff',
+                            fontSize: 11,
+                            fontWeight: 600,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {w >= 10 ? `${w}%` : ''}
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="muted small" data-ws-no-weights={x.site_id}>
+                    Chưa thiết lập tỷ trọng 5 tiêu chí.
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
       </div>
-      {loading && items.length === 0 && <div className="muted small">Đang tải website trong nhóm…</div>}
-      {error && (
-        <div className="banner error small row between" data-group-directions-error="1">
-          <span>{error}</span>
-          <button type="button" disabled={busy || loading} onClick={() => load()}>Tải lại</button>
+
+      {selected && (
+        <div className="card stack" data-ws-editor={selected.site_id}>
+          <div className="row between wrap">
+            <div>
+              <b>{selected.domain}</b>
+              {selected.is_primary_domain && <span className="pill" style={{ marginLeft: 6 }}>Domain chính</span>}
+              {selected.confirmed && <span className="pill pill-ok" style={{ marginLeft: 6 }}>Đã xác nhận</span>}
+            </div>
+            <span className={`pill ${selectedSum === 100 ? 'pill-ok' : 'pill-partial'}`} data-ws-weight-sum="1">
+              Tổng tỷ trọng: {selectedSum}%
+            </span>
+          </div>
+
+          <div className="stack small">
+            <label className="small"><b>Định hướng tổng thể</b></label>
+            <textarea
+              rows={2}
+              value={selected.direction}
+              disabled={busy}
+              placeholder="Một câu định hướng tổng thể cho website này"
+              aria-label={`Định hướng tổng thể ${selected.domain}`}
+              data-ws-overall-input={selected.site_id}
+              onChange={(e) => patchOverall(selected.site_id, e.target.value)}
+              maxLength={1000}
+            />
+          </div>
+
+          <div className="stack small">
+            <b className="small">5 tiêu chí chiến lược</b>
+            {WEBSITE_STRATEGY_CRITERIA.map((meta) => {
+              const row = selected.criteria.find((c) => c.id === meta.id) || { id: meta.id, direction: '', weight: '' };
+              return (
+                <div
+                  key={meta.id}
+                  data-ws-criterion={meta.id}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'minmax(160px, 24%) 1fr 90px',
+                    gap: 10,
+                    alignItems: 'start',
+                    padding: '8px 0',
+                    borderTop: '1px solid var(--border, #e2e8f0)',
+                  }}
+                >
+                  <div>
+                    <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                      <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: meta.color }} />
+                      <b>{meta.label}</b>
+                    </div>
+                    <div className="muted small">{meta.description}</div>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={row.direction}
+                    disabled={busy}
+                    placeholder={`Định hướng ${meta.label.toLowerCase()} cho ${selected.domain}`}
+                    aria-label={`${meta.label} ${selected.domain}`}
+                    data-ws-criterion-text={meta.id}
+                    onChange={(e) => patchCriterion(selected.site_id, meta.id, 'direction', e.target.value)}
+                    maxLength={1000}
+                  />
+                  <div className="row" style={{ gap: 4, alignItems: 'center' }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={row.weight}
+                      disabled={busy}
+                      aria-label={`Tỷ trọng ${meta.label} ${selected.domain}`}
+                      data-ws-criterion-weight={meta.id}
+                      onChange={(e) => patchCriterion(selected.site_id, meta.id, 'weight', e.target.value)}
+                      style={{ width: 64 }}
+                    />
+                    <span className="muted small">%</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {selectedSum !== 100 && (
+            <div className="muted small" data-ws-sum-warning="1">
+              Tổng tỷ trọng 5 tiêu chí phải bằng 100% trước khi xác nhận (hiện tại: {selectedSum}%).
+            </div>
+          )}
         </div>
       )}
-      {items.map((x) => (
-        <div className="stack small" key={x.site_id} data-direction-site={x.site_id}>
-          <span data-direction-domain="1">
-            <b>{x.domain}</b>
-            {x.is_primary_domain && <span className="pill" style={{ marginLeft: 6 }}>Domain chính</span>}
-            {x.confirmed && <span className="pill pill-ok" style={{ marginLeft: 6 }}>Đã xác nhận</span>}
-          </span>
-          <textarea
-            rows={2}
-            value={x.direction}
-            disabled={busy}
-            placeholder="Một câu định hướng cho website này"
-            aria-label={`Định hướng ${x.domain}`}
-            onChange={(e) => patch(x.site_id, e.target.value)}
-            maxLength={1000}
-          />
-        </div>
-      ))}
+
       {items.length > 0 && (
         <div className="row wrap">
-          <button className="primary" disabled={busy || !provider} data-act="group-directions-generate" onClick={() => act('group-directions-generate', async () => {
-            const r = await unwrap(api.industry.generateGroupDirections({ key: industryKey, provider, dataLanguage }));
-            if (!r || !r.saved || !Array.isArray(r.items) || r.items.length !== items.length) {
-              throw new Error('Server chưa xác nhận lưu kết quả Generate.');
-            }
-            return merge(r.items, { confirmed: false });
-          })}>{busy ? 'Đang xử lý…' : 'Generate định hướng'}</button>
-          <button disabled={busy || !valid} data-act="group-directions-confirm" onClick={() => act('group-directions-confirm', async () => {
-            const r = await unwrap(api.industry.confirmDirections(industryKey, payload()));
-            if (!r || !Array.isArray(r.confirmed) || r.confirmed.length !== items.length) {
-              throw new Error('Server chưa xác nhận lưu định hướng.');
-            }
-            return merge(r.confirmed, { confirmed: true });
-          })}>Xác nhận định hướng</button>
+          <button
+            className="primary"
+            disabled={busy || !provider}
+            data-act="group-directions-generate"
+            onClick={() => act('group-directions-generate', async () => {
+              const r = await unwrap(api.industry.generateGroupDirections({ key: industryKey, provider, dataLanguage }));
+              if (!r || !r.saved || !Array.isArray(r.items) || r.items.length !== items.length) {
+                throw new Error('Server chưa xác nhận lưu kết quả Generate.');
+              }
+              return merge(r.items, { confirmed: false });
+            })}
+          >
+            {busy ? 'Đang xử lý…' : 'Generate toàn nhóm'}
+          </button>
+          <button
+            disabled={busy || !valid}
+            data-act="group-directions-confirm"
+            onClick={() => act('group-directions-confirm', async () => {
+              const r = await unwrap(api.industry.confirmDirections(industryKey, payload()));
+              if (!r || !Array.isArray(r.confirmed) || r.confirmed.length !== items.length) {
+                throw new Error('Server chưa xác nhận lưu định hướng.');
+              }
+              return merge(r.confirmed, { confirmed: true });
+            })}
+          >
+            Xác nhận định hướng
+          </button>
           {!provider && <span className="muted small">Chọn AI Provider trên thanh công cụ để Generate.</span>}
         </div>
       )}

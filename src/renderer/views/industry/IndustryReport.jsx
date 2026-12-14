@@ -1,5 +1,4 @@
 import React from 'react';
-import { GroupDirections } from './GroupDirections';
 import { branchCardLines } from './industryReportModel';
 
 const BRANCHES = [
@@ -121,21 +120,8 @@ export function IndustryReport({
         </div>
       </div>
 
-      <div className="card stack" data-wiz-group-members="1">
-        <GroupDirections
-          industryKey={summary?.key}
-          provider={provider}
-          dataLanguage={dataLanguage}
-          enabled={!!(summary?.key && catalog.semantic_ready)}
-          busy={busy || !!summary?.directions_generating}
-          runAction={runAction}
-          initialSites={sites}
-          loadSites={reloadSites}
-        />
-      </div>
-
       <div className="row">
-        <button className="primary" disabled={!allReady} onClick={() => onGo('master-strategy')} data-act="go-master-strategy">Sang Master Strategy →</button>
+        <button className="primary" disabled={!allReady} onClick={() => onGo('website-strategy')} data-act="go-website-strategy">Sang Định hướng website →</button>
         {!allReady && (
           <span className="muted small">
             Còn website chưa xác nhận Industry Context —{' '}

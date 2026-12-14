@@ -41,11 +41,26 @@ function taskReply(text) {
     return fence({ content: { ...p.current, instructions: `${p.current.instructions}\n- Cập nhật theo ${src}: kiểm tra Search Intent trước khi viết lại tiêu đề.`, required_capabilities: caps }, source_findings: p.sources.map((s, i) => ({ ref: s.ref || s.title, assessment: i === 0 ? 'supports' : 'not_used', note: 'mock' })), note: `Research: ${p.goal}` });
   }
   if (kind === 'industry.group_directions') {
-    // One sentence per site_id, in the order the Desktop sent them (primary may not be first).
+    // Overall direction + 5 criteria with differentiated weights per site (sum === 100%).
     const sites = Array.isArray(p.sites) ? p.sites : [];
-    return fence({ directions: sites.map((s) => ({ site_id: s.site_id, direction: s.is_primary_domain
-      ? `${s.domain} phát triển thương hiệu và năng lực tổng thể của nhóm (mock).`
-      : `${s.domain} phân hóa theo nhu cầu khách hàng riêng (mock).` })) });
+    return fence({
+      directions: sites.map((s) => {
+        const w = s.is_primary_domain ? [35, 25, 15, 15, 10] : [30, 15, 25, 20, 10];
+        return {
+          site_id: s.site_id,
+          direction: s.is_primary_domain
+            ? `${s.domain} phát triển thương hiệu và năng lực tổng thể của nhóm (mock).`
+            : `${s.domain} phân hóa theo nhu cầu khách hàng riêng (mock).`,
+          criteria: [
+            { id: 'core', direction: `${s.domain} chủ lực sản phẩm cốt lõi (mock).`, weight: w[0] },
+            { id: 'geo', direction: `${s.domain} chuyên môn để AI trích dẫn (mock).`, weight: w[1] },
+            { id: 'traffic', direction: `${s.domain} mở rộng traffic tự nhiên (mock).`, weight: w[2] },
+            { id: 'engagement', direction: `${s.domain} hướng dẫn, so sánh hữu ích (mock).`, weight: w[3] },
+            { id: 'expansion', direction: `${s.domain} mở rộng cơ hội mới (mock).`, weight: w[4] },
+          ],
+        };
+      }),
+    });
   }
   return null;
 }

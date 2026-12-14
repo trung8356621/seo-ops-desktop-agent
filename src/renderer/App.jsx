@@ -13,12 +13,14 @@ import { SkillsView } from './views/SkillsView';
 import { FoundationView } from './views/FoundationView';
 import { MasterStrategyView } from './views/MasterStrategyView';
 import { IndustryView } from './views/IndustryView';
+import { WebsiteStrategyView } from './views/WebsiteStrategyView';
 import { deriveLifecycle, viewAllowed } from './lifecycle';
 
 // V0.6 WP7 navigation. "Content Plans" is gone as a menu (its services live on under Content Projects).
 const NAV = [
   ['overview', 'Overview', '◧'],
   ['industry', 'Industry Context', '◎'],
+  ['website-strategy', 'Định hướng website', '◐'],
   ['master-strategy', 'Master Strategy', '◈'],
   ['foundation', 'Keyword Foundation', '▦'],
   ['quarantine', 'Quarantine', '⊘'],
@@ -144,8 +146,8 @@ export default function App() {
     pendingLanguage.current = lang || null;
     setSiteId(id);
   }, [resources, siteId, dataLanguage]);
-  // Site-scoped areas need one website. Industry Context is a Global Workspace (hide domain/lang selectors).
-  const isIndustryGlobal = view === 'industry';
+  // Site-scoped areas need one website. Industry Context & Website Strategy are Global Workspaces (hide domain/lang selectors).
+  const isIndustryGlobal = view === 'industry' || view === 'website-strategy';
   const needsSite = ['reports', 'agent', 'content-projects', 'link-pool', 'foundation', 'master-strategy', 'quarantine'].includes(view);
   useEffect(() => {
     if (isIndustryGlobal) {
@@ -246,7 +248,7 @@ export default function App() {
           <div className="scope">
             {isIndustryGlobal ? (
               <div className="muted small" data-scope="industry-global">
-                Industry Context · Global Workspace · {resources.length} website trong phạm vi Manager (không phụ thuộc Domain Selector)
+                {view === 'website-strategy' ? 'Định hướng website' : 'Industry Context'} · Global Workspace · {resources.length} website trong phạm vi Manager (không phụ thuộc Domain Selector)
               </div>
             ) : (
               <>
@@ -297,7 +299,7 @@ export default function App() {
         {session.connected && session.managerApi === false && view !== 'settings' && (
           <div className="banner warn small">Backend SEO-OPS này chưa có Native Manager API: Manager-only access, Operations, Members và một số chỉ số hiển thị “không khả dụng” (capability gap). Không dùng số liệu giả.</div>
         )}
-        {session.connected && lifeSiteId && life.banner && view !== 'settings' && view !== 'industry' && (
+        {session.connected && lifeSiteId && life.banner && view !== 'settings' && !isIndustryGlobal && (
           <div className={`banner ${life.banner.tone || 'warn'} lock-banner`} data-lock={life.phase}>
             <b>{life.banner.title}</b> {life.banner.body}
             {life.cta && view !== life.cta.view && (
@@ -305,8 +307,12 @@ export default function App() {
             )}
           </div>
         )}
-        {session.connected && view === 'industry' && (
-          <div className="banner small" data-lock="industry-global">Industry Context là Global Workspace — Generate / Catalog / hoàn tất nhóm không phụ thuộc website đang chọn ở module khác. Sang Master Strategy sẽ khôi phục Domain Selector để chọn website cần chiến lược.</div>
+        {session.connected && isIndustryGlobal && (
+          <div className="banner small" data-lock="industry-global">
+            {view === 'website-strategy'
+              ? 'Định hướng website là Global Workspace theo nhóm Industry — phân hóa vai trò và tỷ trọng cho toàn nhóm. Sang Master Strategy sẽ khôi phục Domain Selector.'
+              : 'Industry Context là Global Workspace — Generate / Catalog / hoàn tất nhóm không phụ thuộc website đang chọn ở module khác. Sang Định hướng website hoặc Master Strategy sẽ tiếp tục luồng.'}
+          </div>
         )}
         <main className="content">
           {session.connected && lifeSiteId && !viewAllowed(life, view) ? (
@@ -339,6 +345,7 @@ export default function App() {
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
           {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
           {view === 'industry' && session.connected && <IndustryView siteId={null} dataLanguage="all" provider={provider} providers={providers} siteLabel="Phạm vi Manager (global)" resourceCount={resources.length} onGo={(v) => goLifecycle(v)} onLifecycleChanged={loadLife} />}
+          {view === 'website-strategy' && session.connected && <WebsiteStrategyView dataLanguage="all" provider={provider} onGo={(v) => goLifecycle(v)} />}
           {view === 'foundation' && session.connected && siteId && <FoundationView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={(v) => goLifecycle(v)} onUnlocked={loadLife} />}
           {view === 'master-strategy' && session.connected && siteId && <MasterStrategyView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={(v) => goLifecycle(v)} onLifecycleChanged={loadLife} />}
           {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}

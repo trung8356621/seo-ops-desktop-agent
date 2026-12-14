@@ -23,7 +23,7 @@ function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = fal
     { site_id: 7, domain: 'site7.test', is_primary_domain: true },
   ];
   const id = (n) => (stringIds ? String(n) : n); // MySQL-style string ids when requested
-  const state = { drafts: {}, confirmed: {}, confirmedAt: {}, calls: [], reads: {} };
+  const state = { drafts: {}, confirmed: {}, criteriaDrafts: {}, criteriaConfirmed: {}, confirmedAt: {}, calls: [], reads: {} };
   const node = (nid, name) => ({ id: nid, name, scope: `${name} (fake)`, topics: [{ id: `${nid}.t1`, name: `${name} topic`, ideas: [{ id: `${nid}.t1.i1`, title: `${name} idea` }] }] });
   const catalog = { available: true, semantic_ready: true, confirmed: true, status: 'active', synthesis_mode_active: 'semantic',
     active: { revision: 1, nodes: [node('n1', 'Chuyên môn ngành'), node('n2', 'Quà tặng')] }, draft: null, can_activate: false };
@@ -50,8 +50,16 @@ function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = fal
     for (const x of items) {
       const sentence = String(x.direction || '').trim().slice(0, 1000);
       if (!sentence) return err(422, 'group_direction_invalid', 'GROUP_DIRECTION_INVALID: Mỗi website trong nhóm cần đúng một câu định hướng.');
+      let criteria = null;
+      if (x.criteria !== undefined && x.criteria !== null) {
+        if (!Array.isArray(x.criteria) || x.criteria.length !== 5) return err(422, 'website_strategy_criteria_invalid', 'Cần đủ 5 tiêu chí.');
+        const sum = x.criteria.reduce((a, c) => a + Number(c.weight || 0), 0);
+        if (sum !== 100) return err(422, 'website_strategy_weight_sum_invalid', 'Tổng tỷ trọng phải bằng 100%.');
+        criteria = x.criteria.map((c) => ({ id: String(c.id), direction: String(c.direction || '').trim(), weight: Number(c.weight) }));
+        state.criteriaDrafts[Number(x.site_id)] = criteria;
+      }
       state.drafts[Number(x.site_id)] = sentence;
-      saved.push({ site_id: Number(x.site_id), direction: sentence });
+      saved.push({ site_id: Number(x.site_id), direction: sentence, criteria });
     }
     return { saved };
   }
@@ -87,7 +95,8 @@ function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = fal
         if (input.key && input.key !== KEY) return err(404, 'industry_not_found', 'Industry Context not found.');
         const nodes = catalog.active.nodes.map((n) => ({ id: n.id, name: n.name, topic_count: n.topics.length, idea_count: n.topics.reduce((a, t) => a + t.ideas.length, 0) }));
         const sites = SITES.map((s) => ({ site_id: id(s.site_id), domain: s.domain, is_primary_domain: s.is_primary_domain, step0_ready: true,
-          direction_draft: state.drafts[s.site_id] ?? null, direction: state.confirmed[s.site_id] ?? null, direction_confirmed_at: state.confirmedAt[s.site_id] ?? null }))
+          direction_draft: state.drafts[s.site_id] ?? null, direction: state.confirmed[s.site_id] ?? null, direction_confirmed_at: state.confirmedAt[s.site_id] ?? null,
+          criteria_draft: state.criteriaDrafts[s.site_id] ?? null, criteria: state.criteriaConfirmed[s.site_id] ?? null }))
           .sort((a, b) => Number(b.is_primary_domain) - Number(a.is_primary_domain));
         const b = (n, stats) => ({ active_id: n, updated_at: '2026-12-10T08:00:00Z', expiry_status: 'fresh', stale: false, stats });
         return ok({ available: true, key: KEY, name: 'Balo túi xách', industries: [{ key: KEY, name: 'Balo túi xách' }], completeness: step0.completeness,
@@ -104,7 +113,8 @@ function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = fal
           sites: SITES.map((s) => ({ site_id: id(s.site_id), domain: s.domain, is_primary_domain: s.is_primary_domain,
             official_site_context: heavySiteContext(s),
             direction_draft: state.drafts[s.site_id] ?? null, direction: state.confirmed[s.site_id] ?? null,
-            direction_confirmed_at: state.confirmedAt[s.site_id] ?? null })) };
+            direction_confirmed_at: state.confirmedAt[s.site_id] ?? null,
+            criteria_draft: state.criteriaDrafts[s.site_id] ?? null, criteria: state.criteriaConfirmed[s.site_id] ?? null })) };
         state.lastContextChars = JSON.stringify(body).length;
         return ok(body);
       }
@@ -115,7 +125,11 @@ function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = fal
       case 'direction-confirm': {
         const r = saveDrafts(input.items);
         if (!r.saved) return r;
-        for (const x of r.saved) { state.confirmed[x.site_id] = x.direction; state.confirmedAt[x.site_id] = new Date().toISOString(); }
+        for (const x of r.saved) {
+          state.confirmed[x.site_id] = x.direction;
+          if (x.criteria) state.criteriaConfirmed[x.site_id] = x.criteria;
+          state.confirmedAt[x.site_id] = new Date().toISOString();
+        }
         return ok({ industry_key: KEY, confirmed: r.saved });
       }
       default:

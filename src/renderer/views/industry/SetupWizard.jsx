@@ -4,7 +4,6 @@ import {
   DiscoveryBreakoutExplorer,
   MatchExplorer,
 } from './KnowledgeExplorer';
-import { GroupDirections } from './GroupDirections';
 import {
   WIZARD_STEPS,
   BRANCH_STEP_IDS,
@@ -363,17 +362,7 @@ function GroupStep({
             <span className="pill pill-ok">Đã xác nhận</span>
           </div>
           <div className="stack small" data-wiz-group-members="1">
-            {directionsEnabled && runAction ? (
-              <GroupDirections
-                industryKey={industryKey}
-                provider={provider}
-                dataLanguage={dataLanguage}
-                enabled={directionsEnabled}
-                hydrating={hydrating}
-                busy={busy || runnerLive}
-                runAction={runAction}
-              />
-            ) : members.length === 0 ? (
+            {members.length === 0 ? (
               <div className="muted">Chưa có danh sách website thành viên.</div>
             ) : [...members].sort((a, b) => Number(!!b.main) - Number(!!a.main)).map((s) => (
               <div key={s.site_id} className="muted" data-member-line="1">
@@ -381,11 +370,9 @@ function GroupStep({
               </div>
             ))}
           </div>
-          {!directionsEnabled && (
-            <div className="muted small">
-              Định hướng phát triển cho từng website mở tại đây sau khi có đủ 4 nhánh Industry Context và Skill Map đã xác nhận.
-            </div>
-          )}
+          <div className="muted small">
+            Định hướng và tỷ trọng 5 tiêu chí của từng website được thiết lập tại module Định hướng website sau khi hoàn tất Industry Context.
+          </div>
           <div className="row">
             <button className="primary" type="button" onClick={onContinue}>Tiếp theo — Hiểu ngành nghề →</button>
           </div>

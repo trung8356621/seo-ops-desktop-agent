@@ -2970,6 +2970,7 @@ class Foundation {
         site_context: this.siteContextForAgent(siteContext),
         industry_context: (siteContext && siteContext.industry_context) || null,
         confirmed_group_direction: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_group_direction) || null,
+        confirmed_website_strategy: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_website_strategy) || null,
         existing_directions: Array.isArray(current) ? current.map((d) => ({ name: d.name, goal: d.goal, objective: d.objective })) : null,
         mode: replaceIndex != null ? 'replace_one' : (extra ? 'add_one' : 'initial_five'),
         overview: {
@@ -2993,7 +2994,7 @@ class Foundation {
         'Use industry_context.discovery and industry_context.breakout to recognize valuable expanded topics (attention bridges) — do NOT auto-keep every unrelated keyword just because Discovery/Breakout exist.',
         'Use industry_context.match (taxonomy / topic rules / ambiguities) when matching product families, audiences, and alias boundaries. Match aliases are NOT automatic merge rules.',
         'Inherit Official Site Configuration; do NOT regenerate company/industry. Directions may include Traffic, GEO, B2B, fashion, product, usage knowledge — conversion is not required for every Direction.',
-        'Treat confirmed_group_direction as the confirmed development direction for THIS website. Every proposed Direction must support it; do not rewrite or infer another group role.',
+        'Treat confirmed_group_direction and confirmed_website_strategy (overall direction, 5 criteria directions and weights) as the confirmed development strategy for THIS website. Every proposed Direction must support it; do not rewrite or infer another group role.',
         'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
       ];
       let prompt = taskPrompt('foundation.orientations', payload, rules);

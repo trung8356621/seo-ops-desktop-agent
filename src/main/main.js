@@ -413,8 +413,19 @@ app.whenReady().then(() => {
   handle('ind:summary', (key) => I().summary(key ? str(key, 120) : null));
   handle('ind:directionContext', (key) => I().directionContext(str(key, 120)));
   handle('ind:generateGroupDirections', (r) => I().generateGroupDirections({ key: str(r && r.key, 120), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
-  handle('ind:saveDirectionDrafts', (key, items) => I().saveDirectionDrafts(str(key, 120), Array.isArray(items) ? items.map((x) => ({ site_id: int(x.site_id), direction: str(x.direction, 1000) })) : []));
-  handle('ind:confirmDirections', (key, items) => I().confirmDirections(str(key, 120), Array.isArray(items) ? items.map((x) => ({ site_id: int(x.site_id), direction: str(x.direction, 1000) })) : []));
+  const directionItems = (items) => (Array.isArray(items) ? items.map((x) => ({
+    site_id: int(x.site_id),
+    direction: str(x.direction, 1000),
+    ...(Array.isArray(x.criteria) ? {
+      criteria: x.criteria.slice(0, 5).map((c) => ({
+        id: str(c && c.id, 32),
+        direction: str(c && c.direction, 1000),
+        weight: int(c && c.weight),
+      })),
+    } : {}),
+  })) : []);
+  handle('ind:saveDirectionDrafts', (key, items) => I().saveDirectionDrafts(str(key, 120), directionItems(items)));
+  handle('ind:confirmDirections', (key, items) => I().confirmDirections(str(key, 120), directionItems(items)));
   handle('ind:generateSemanticCatalog', (r) => I().generateSemanticCatalog({
     key: str(r && r.key, 120),
     provider: str(r && r.provider, 64),
