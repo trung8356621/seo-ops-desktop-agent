@@ -3022,6 +3022,7 @@ class Foundation {
         title: want === 5 ? 'Step 1 · Định hướng phát triển' : 'Step 1 · Gen hướng',
         prompt,
         workspaceFiles,
+        workspaceScope: 'ms-orientations',
       }));
       this.saveOrientationCheckpoint(siteId, { conversationId: out.conversationId, lastConversationId: out.conversationId });
       this.orientationProgress(siteId, 'validating', { message: 'Validating Orientation JSON…', conversationId: out.conversationId });
@@ -3232,13 +3233,16 @@ class Foundation {
    * "Gen hướng mới" (WP6): research → proposals with duplicate check against the active Directions. Nothing is
    * saved: the Manager approves each proposal, which becomes a new strategy revision through `direction add`.
    */
-  async proposeDirections({ siteId, dataLanguage, provider, goal = '' }) {
+  async proposeDirections({ siteId, dataLanguage, provider, providerKind = null, goal = '' }) {
+    if (!provider) throw tagged('unavailable', 'Chưa chọn Agent Provider.');
+    const kind = this.providerKind(provider, providerKind);
     const strat = await this.strategy(siteId);
     const s = strat.active;
     if (!s) throw tagged('rejected', 'Cần một Master Strategy đang hiệu lực trước khi tạo chủ đề mới.');
     const [overview, scope] = await Promise.all([this.overview(siteId), this.scope(siteId, dataLanguage).catch(() => null)]);
     const siteContext = await this.loadSiteContext(siteId, overview);
     const indCtx = (siteContext && siteContext.industry_context) || null;
+    const outputTemplate = '{"proposals":[{"name":"","goal":"","audience":"","content_scope":"","limits":"","keywords_hint":[""],"focus":"","evidence":[{"kind":"topic|keyword|trend","ref":"","note":""}],"trend_sources":[{"title":"","url":"","date":"YYYY-MM-DD"}]}]}';
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
@@ -3249,7 +3253,7 @@ class Foundation {
       topics: (overview.topics || []).slice(0, 200),
       growth_scope: scope,
       manager_goal: goal || null,
-      output_template: '{"proposals":[{"name":"","goal":"","audience":"","content_scope":"","limits":"","keywords_hint":[""],"focus":"","evidence":[{"kind":"topic|keyword|trend","ref":"","note":""}],"trend_sources":[{"title":"","url":"","date":"YYYY-MM-DD"}]}]}',
+      output_template: outputTemplate,
     };
     const rules = [
       'Propose new growth Directions that are NOT already covered by existing_directions (paused ones count as covered).',
@@ -3258,7 +3262,30 @@ class Foundation {
       'Trend research must cite each source with url and date; never fabricate search volumes or numbers. Without a source, leave trend_sources empty.',
       'As many proposals as the evidence supports (0 is a valid answer). Write in Vietnamese.',
     ];
-    const out = await this.withRetry(() => this.runTask({ siteId, dataLanguage, provider, kind: 'foundation.directions', title: 'Generate chủ đề mới', prompt: taskPrompt('foundation.directions', payload, rules) }));
+    let prompt = taskPrompt('foundation.directions', payload, rules);
+    let workspaceFiles = null;
+    if (this.isNativeProvider(kind) && Buffer.byteLength(prompt, 'utf8') > ACP_INLINE_PROMPT_SOFT_LIMIT) {
+      const inputFile = 'foundation-directions-input.json';
+      workspaceFiles = [{ path: inputFile, content: JSON.stringify(payload) }];
+      prompt = [
+        'task: foundation.directions',
+        `input_file: ./${inputFile}`,
+        `READ the full Directions context JSON from workspace file ./${inputFile} before answering.`,
+        'Do not read transcript/brain logs or search outside the workspace.',
+        'rules:',
+        ...rules.map((r) => `- ${r}`),
+        `output_template: ${outputTemplate}`,
+        'Return ONE ```manager-task JSON block matching output_template in the assistant reply.',
+      ].join('\n');
+    }
+    const out = await this.withRetry(() => this.runTask({
+      siteId, dataLanguage, provider,
+      kind: 'foundation.directions',
+      title: 'Generate chủ đề mới',
+      prompt,
+      workspaceFiles,
+      workspaceScope: 'ms-directions',
+    }));
     const p = parseTaskResult(out.text);
     const proposals = (Array.isArray(p.proposals) ? p.proposals : []).filter((d) => d && d.name).map((d) => {
       let dup = null;

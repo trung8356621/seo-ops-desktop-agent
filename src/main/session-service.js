@@ -428,7 +428,9 @@ class SessionService {
   }
 
   provider(providerId) {
-    const p = this.providers.find((x) => x.id === providerId);
+    const id = typeof providerId === 'string' ? providerId.trim() : '';
+    if (!id) throw tagged('unavailable', 'Chưa chọn Agent Provider.');
+    const p = this.providers.find((x) => x.id === id);
     if (!p) throw tagged('unsupported', 'Provider không tồn tại.');
     return p;
   }

@@ -65,10 +65,7 @@ export default function App() {
     setProviders(list);
     // Keep the current Provider when still listed (even if temporarily unusable) so a live Keyword Foundation
     // / Agent turn is never auto-switched to another Provider.
-    setProvider((cur) => {
-      if (cur && list.some((p) => p.id === cur)) return cur;
-      return (list.find((p) => p.usable && p.kind === 'acp') || list.find((p) => p.usable) || {}).id || '';
-    });
+    setProvider((cur) => (cur && list.some((p) => p.id === cur) ? cur : ''));
   }, []);
 
   const pendingLanguage = useRef(null);
@@ -89,7 +86,6 @@ export default function App() {
         const ui = await unwrap(api.ui.get()).catch(() => ({}));
         const ids = (s.resources || []).map((r) => r.id);
         if (ui.siteId && ids.includes(ui.siteId)) { pendingLanguage.current = ui.dataLanguage || null; setSiteId(ui.siteId); }
-        if (ui.provider) setProvider((cur) => cur || ui.provider);
         const v = LEGACY_VIEW[ui.view] || ui.view;
         if (v && ALL_VIEWS.some(([k]) => k === v) && v !== 'settings') setView(v);
       }
@@ -124,11 +120,11 @@ export default function App() {
   }, [providers, refreshProviders]);
   useEffect(() => { if (settings && settings.keyConfigured && !session.connected) connect(0); }, [settings]); // eslint-disable-line
 
-  // Persist the selection so a restart (npm start, update) reopens the same website / language / area.
+  // Persist website / language / view (never restore Provider across restarts).
   useEffect(() => {
     if (!session.connected || !restored.current || !api.ui) return;
-    api.ui.set({ siteId: siteId || null, dataLanguage: dataLanguage || null, provider: provider || null, view }).catch(() => {});
-  }, [session.connected, siteId, dataLanguage, provider, view]);
+    api.ui.set({ siteId: siteId || null, dataLanguage: dataLanguage || null, provider: null, view }).catch(() => {});
+  }, [session.connected, siteId, dataLanguage, view]);
 
   const resources = session.resources || [];
   const site = useMemo(() => resources.find((r) => r.id === siteId) || null, [resources, siteId]);
@@ -275,7 +271,7 @@ export default function App() {
                 data-scope="provider"
                 title="Ưu tiên Provider toàn cục — pin khi bắt đầu run/turn mới; không đổi run đang chạy"
               >
-                {provider === '' && <option value="">— Chưa có provider khả dụng —</option>}
+                <option value="">Chọn Agent Provider</option>
                 {providers.map((p) => (
                   <option key={p.id} value={p.id} disabled={!p.usable || (!!p.quotaBlocked && p.id !== provider)}>
                     {p.label} · {p.status}{p.quotaBlocked ? ` · hết quota${p.quotaBlocked.scope === 'model' ? ` (${p.quotaBlocked.modelName || p.quotaBlocked.model})` : ''} đến ${new Date(p.quotaBlocked.reset_at).toLocaleString()}${p.quotaBlocked.reset_estimated ? ' (ước tính)' : ''}` : ''}

@@ -106,6 +106,7 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     const f = makeFoundation(captured);
     await f.proposeOrientations({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', providerKind: 'api' });
     assert.equal(captured.length, 1);
+    assert.equal(captured[0].workspaceScope, 'ms-orientations');
     const prompt = captured[0].prompt;
     assert.match(prompt, /confirmed_group_direction/);
     assert.match(prompt, /confirmed_website_strategy/);
@@ -122,6 +123,7 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     const f = makeFoundation(captured);
     await f.proposeDirections({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', goal: 'Mở rộng GEO' });
     assert.equal(captured.length, 1);
+    assert.equal(captured[0].workspaceScope, 'ms-directions');
     const prompt = captured[0].prompt;
     assert.match(prompt, /confirmed_group_direction/);
     assert.match(prompt, /confirmed_website_strategy/);
@@ -131,5 +133,29 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
       assert.ok(prompt.includes(c.direction), `prompt includes direction for ${c.id}`);
       assert.ok(prompt.includes(`"weight":${c.weight}`), `prompt includes weight ${c.weight} for ${c.id}`);
     }
+  });
+
+  it('both proposeOrientations and proposeDirections use file-backed workspaceFiles + workspaceScope on large ACP context and reject empty provider', async () => {
+    const captured = [];
+    const f = makeFoundation(captured);
+    await assert.rejects(() => f.proposeDirections({ siteId: 3, dataLanguage: 'vi', provider: '' }), /Chưa chọn Agent Provider/);
+
+    // Inflate topics so inline prompt > 120KB for both flows
+    const origOverview = f.overview.bind(f);
+    f.overview = async (sid) => {
+      const r = await origOverview(sid);
+      r.topics = Array.from({ length: 200 }, (_, i) => ({ id: i + 1, name: `Chủ đề dài ${i} ` + 'x'.repeat(1800) }));
+      return r;
+    };
+
+    await f.proposeOrientations({ siteId: 3, dataLanguage: 'vi', provider: 'google-antigravity', providerKind: 'acp' });
+    await f.proposeDirections({ siteId: 3, dataLanguage: 'vi', provider: 'google-antigravity', providerKind: 'acp' });
+    assert.equal(captured.length, 2);
+    assert.equal(captured[0].workspaceScope, 'ms-orientations');
+    assert.equal(captured[0].workspaceFiles[0].path, 'foundation-orientations-input.json');
+    assert.ok(captured[0].prompt.includes('foundation-orientations-input.json'));
+    assert.equal(captured[1].workspaceScope, 'ms-directions');
+    assert.equal(captured[1].workspaceFiles[0].path, 'foundation-directions-input.json');
+    assert.ok(captured[1].prompt.includes('foundation-directions-input.json'));
   });
 });

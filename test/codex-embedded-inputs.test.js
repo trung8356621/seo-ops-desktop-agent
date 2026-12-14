@@ -209,3 +209,21 @@ test('KF V6 live regression: Antigravity task inputs are app-read embedded resou
   const got = collectEmbeddedInputs(ws, prompt, { allowedRoot: root });
   assert.deepEqual(got.files.map((f) => f.name).sort(), ['survey-batch-keywords.json', 'survey-master-strategy.json', 'survey-site-context.json', 'survey-skill-catalog.json']);
 });
+
+test('Master Strategy file-backed inputs attach as embedded resources under isolated workspaceScope; empty provider is rejected', async () => {
+  const { svc, ldb, dump } = service({ env: {} });
+  process.env.MOCK_DUMP_PROMPT = dump;
+  try {
+    await svc.connectSeoOps();
+    const err = await svc.runTask(req({ provider: '' })).then(() => null, (e) => e);
+    assert.equal(err && err.kind, 'unavailable');
+    assert.match(err.message, /Chưa chọn Agent Provider/);
+
+    const out = await svc.runTask(req({
+      workspaceScope: 'ms-orientations',
+      workspaceFiles: [{ path: 'foundation-orientations-input.json', content: '{"ok":true}' }],
+      prompt: 'READ ./foundation-orientations-input.json before answering.',
+    }));
+    assert.deepEqual(out.metrics.embeddedInputs.files, [{ name: 'foundation-orientations-input.json', bytes: 11 }]);
+  } finally { delete process.env.MOCK_DUMP_PROMPT; svc.shutdown(); ldb.close(); }
+});
