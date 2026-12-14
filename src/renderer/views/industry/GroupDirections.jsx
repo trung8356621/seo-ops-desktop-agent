@@ -9,8 +9,14 @@ import { directionRows } from './groupDirectionRows';
  * Confirm or a manual edit) started after that read did — direction-context can take a minute on production, so a
  * read issued before the save must not wipe what Generate just returned.
  */
-export function GroupDirections({ industryKey, provider, dataLanguage, enabled, hydrating = false, busy, runAction }) {
-  const [items, setItems] = useState([]);
+export function GroupDirections({
+  industryKey, provider, dataLanguage, enabled, hydrating = false, busy, runAction,
+  initialSites = null, loadSites = null,
+}) {
+  // Report overview passes the rows it already has (industry.summary) and a light re-read; the wizard falls back to
+  // direction-context.
+  const [items, setItems] = useState(() => (initialSites ? directionRows(initialSites) : []));
+  const skipMountRead = useRef(!!initialSites);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const readSeq = useRef(0);
@@ -25,15 +31,22 @@ export function GroupDirections({ industryKey, provider, dataLanguage, enabled, 
     setLoading(true);
     setError(null);
     try {
-      const ctx = await unwrap(api.industry.directionContext(industryKey));
-      if (current()) setItems(directionRows(ctx.sites));
+      const sites = loadSites ? await loadSites() : (await unwrap(api.industry.directionContext(industryKey))).sites;
+      if (current()) setItems(directionRows(sites));
     } catch (e) {
       if (current()) setError(e.message || String(e));
     } finally {
       if (read === readSeq.current) setLoading(false);
     }
   };
-  useEffect(() => { load(); }, [industryKey, enabled, hydrating]);
+  useEffect(() => {
+    if (skipMountRead.current) { skipMountRead.current = false; return; }
+    load();
+  }, [industryKey, enabled, hydrating]);
+  // Generate finished in the main process (maybe started from a view that was left meanwhile): re-read saved drafts.
+  useEffect(() => api.onEvent((ev) => {
+    if (ev && ev.type === 'industry.directions_saved' && (!ev.key || ev.key === industryKey)) load();
+  }), [industryKey, enabled, hydrating, loadSites]);
   // An action that finished while this view was unmounted/remounted (e.g. Generate, then menu away and back):
   // re-read the server once the shared action lock is released.
   useEffect(() => {

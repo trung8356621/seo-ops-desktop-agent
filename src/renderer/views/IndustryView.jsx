@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { SetupWizard, ManageWorkspace } from './industry/SetupWizard';
+import { IndustryReport } from './industry/IndustryReport';
+import { shouldShowReport } from './industry/industryReportModel';
 import {
   allBranchesActive,
   deriveWizardStep,
@@ -122,6 +124,11 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
   const [activity, setActivity] = useState([]);
   const [tick, setTick] = useState(0);
   const [auxKickKey, setAuxKickKey] = useState(null);
+  // Report-first (Owner P1/P2): a finished group opens on industry.summary only; the wizard/workspace (all research
+  // revisions, Official Site Context) is fetched only after the Manager opens a detail.
+  const [report, setReport] = useState(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const detailRef = useRef(false);
   const refreshGen = useRef(0);
   const hydrateGen = useRef(0);
   const workspaceRef = useRef(null);
@@ -252,6 +259,20 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     if (initial || !workspaceRef.current) setHydrating(true);
     setWorkspaceLoadError(null);
     try {
+      if (!detailRef.current) {
+        const [sum, run] = await Promise.all([
+          unwrap(api.industry.summary()).catch(() => null),
+          unwrap(api.industry.runner()).catch(() => null),
+        ]);
+        if (token !== hydrateGen.current) return;
+        if (run) applyRunner(run);
+        if (shouldShowReport(sum, { runnerLive: isExecutionActive(run) })) {
+          setReport(sum);
+          setWorkspaceKey(sum.key);
+          return;
+        }
+        setReport(null);
+      }
       const [ov, gp, run] = await withReadTimeout(Promise.all([
         unwrap(api.industry.overview()),
         unwrap(api.industry.groupProposal()).catch(() => ({ latest: null })),
@@ -865,6 +886,26 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     if (kind === 'error') setErr(text);
   };
 
+  const openDetail = useCallback(async (step, { manage = false } = {}) => {
+    detailRef.current = true;
+    setDetailOpen(true);
+    setModeManage(false);
+    await load({ initial: true });
+    setWizardStep(step);
+    if (manage) setModeManage(true);
+  }, [load]);
+  const backToReport = useCallback(() => {
+    detailRef.current = false;
+    setDetailOpen(false);
+    setModeManage(false);
+    load({ initial: true });
+  }, [load]);
+  const reloadReportSites = useCallback(async () => {
+    const sum = await unwrap(api.industry.summary(report?.key || undefined));
+    if (sum && sum.available) setReport(sum);
+    return (sum && sum.sites) || [];
+  }, [report?.key]);
+
   const setStepSafe = useCallback((id) => {
     // Back-navigation keeps runner/workspace state; only changes visible step.
     setWizardStep(id);
@@ -884,8 +925,27 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
       {err && !workspaceLoadError && !/Skill Catalog|Skill Map|assistant text rỗng|Recover/i.test(String(err)) && (
         <div className="banner error">{err}</div>
       )}
+      {detailOpen && (
+        <div className="row">
+          <button type="button" onClick={backToReport} disabled={!!pendingAction} data-act="back-to-report">← Tổng quan Industry</button>
+        </div>
+      )}
 
-      {showManage ? (
+      {report && !detailOpen ? (
+        <IndustryReport
+          summary={report}
+          provider={provider}
+          dataLanguage={dataLanguage}
+          busy={actionLocked || runnerLive}
+          runAction={runAction}
+          reloadSites={reloadReportSites}
+          onOpenDetail={(step) => openDetail(step)}
+          onOpenManage={() => openDetail('done', { manage: true })}
+          onGo={onGo}
+        />
+      ) : hydrating && (detailOpen ? !workspace : !workspace && !overview) ? (
+        <div className="card skeleton" data-industry-loading="1">{detailOpen ? 'Đang tải chi tiết Industry Context…' : 'Đang tải Industry Context…'}</div>
+      ) : showManage ? (
         <ManageWorkspace
           workspace={workspace}
           tab={workspaceTab}

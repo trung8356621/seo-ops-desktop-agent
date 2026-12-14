@@ -410,6 +410,7 @@ app.whenReady().then(() => {
   handle('ind:skillCatalogCompilePrompt', (body) => I().skillCatalogCompilePrompt(obj(body || {}, 20000)));
   handle('ind:skillCatalogSave', (body) => I().skillCatalogSave(obj(body || {}, 500000)));
   handle('ind:skillCatalogActivate', (key, catalogRevision) => I().skillCatalogActivate(str(key, 120), int(catalogRevision)));
+  handle('ind:summary', (key) => I().summary(key ? str(key, 120) : null));
   handle('ind:directionContext', (key) => I().directionContext(str(key, 120)));
   handle('ind:generateGroupDirections', (r) => I().generateGroupDirections({ key: str(r && r.key, 120), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
   handle('ind:saveDirectionDrafts', (key, items) => I().saveDirectionDrafts(str(key, 120), Array.isArray(items) ? items.map((x) => ({ site_id: int(x.site_id), direction: str(x.direction, 1000) })) : []));

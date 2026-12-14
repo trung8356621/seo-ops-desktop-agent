@@ -1,15 +1,19 @@
 'use strict';
 /*
- * Industry §12 Group Directions E2E — real Electron (renderer + main + Industry adapter) against the local fake
- * SEO-OPS server (fake-industry.js) and the dev-only Mock ACP agent (scripted industry.group_directions reply).
- * SYNTHETIC data. Proves generate → parse → save → render → reload → edit → confirm with the sentences actually
- * shown under each domain, not merely that the component mounted. Not a model-quality test; no real Provider.
+ * Industry Context E2E — real Electron (renderer + main + Industry adapter) against the local fake SEO-OPS server
+ * (fake-industry.js) and the dev-only Mock ACP agent (scripted industry.group_directions reply). SYNTHETIC data.
+ * Not a model-quality test; no real Provider.
  *
- * Usage: node test/e2e/electron-industry-directions-e2e.js <outDir> [--string-ids] [--race]
- *   --string-ids  backend returns site ids as strings (MySQL-style rows).
- *   --race        the Agent takes ~5 s; mid-Generate the Manager leaves the step and comes back, and that re-read
- *                 of direction-context takes 9 s (production: ~1 min) carrying the pre-save state. The stale read
- *                 must not wipe the generated sentences.
+ * Default (report-first, Owner P0–P2): a finished group opens on the report overview fetched from industry.summary
+ * only (no workspace / direction-context / Official Site Context); Generate builds a compact prompt although
+ * direction-context is ~6 MB; generated sentences show under each domain, survive reload, are edited and confirmed;
+ * research detail loads only when opened.
+ *
+ * Usage: node test/e2e/electron-industry-directions-e2e.js <outDir> [--race | --no-summary | --string-ids]
+ *   --race        Agent takes ~5 s; mid-Generate the Manager leaves Industry and returns; that summary read is slow
+ *                 (9 s) and issued before the save. Sentences must still appear and stay.
+ *   --no-summary  older backend without industry.summary → wizard path; directions inside the group website card.
+ *   --string-ids  backend returns site ids as strings (wizard path, MySQL-style rows).
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -18,17 +22,20 @@ const { _electron: electron } = require('playwright-core');
 const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const TASK_LIMIT = 400000;
 
 (async () => {
-  const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'industry-directions-e2e'));
-  const stringIds = process.argv.includes('--string-ids');
+  const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'industry-e2e'));
   const race = process.argv.includes('--race');
+  const stringIds = process.argv.includes('--string-ids');
+  const noSummary = process.argv.includes('--no-summary') || stringIds;
   fs.mkdirSync(outDir, { recursive: true });
-  // Reads: #1 mount, #2 adapter (inside Generate), #3 remount while Generate runs (slow + stale in --race).
-  const server = await start(0, { industry: { stringIds, slowContextReads: race ? { 3: 9000 } : {} } });
+  const server = await start(0, { industry: { stringIds, noSummary, slowReads: race ? { 'summary:2': 9000 } : {} } });
   const fake = server.industry.state;
   const base = `http://127.0.0.1:${server.address().port}`;
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-ind-'));
+  const promptDump = path.join(outDir, 'mock-prompt.json');
+  try { fs.unlinkSync(promptDump); } catch { /* none */ }
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
     env: {
@@ -38,10 +45,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
       HOME: path.join(userData, 'no-home'),
       DESKTOP_AGENT_DEV_MOCK: '1',
       DESKTOP_AGENT_USER_DATA: userData,
+      MOCK_DUMP_PROMPT: promptDump,
       ...(race ? { MOCK_TASK_DELAY_MS: '5000' } : {}),
     },
   });
-  const R = { stringIds, race, scenarios: {} };
+  const R = { mode: race ? 'race' : noSummary ? (stringIds ? 'no-summary+string-ids' : 'no-summary') : 'report', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; };
   let page;
   const shot = async (name) => { await page.screenshot({ path: path.join(outDir, name), fullPage: true }); };
@@ -51,15 +59,26 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     label: ((el.querySelector('[data-direction-domain]') || {}).innerText || '').replace(/\s+/g, ' ').trim(),
     value: (el.querySelector('textarea') || {}).value || '',
   })));
-  const waitRows = (filled) => page.waitForFunction((f) => {
+  const waitRows = (filled, timeout = 30000) => page.waitForFunction((f) => {
     const t = [...document.querySelectorAll('[data-industry-group-directions="1"] [data-direction-site] textarea')];
     return t.length === 2 && t.every((x) => (f ? !!x.value.trim() : true));
-  }, filled, { timeout: 30000 });
+  }, filled, { timeout });
+  const byId = (list, id) => list.find((r) => r.site === id) || {};
+  const callsSince = (n) => fake.calls.slice(n);
+  const openIndustry = async () => {
+    await page.locator('[data-nav="industry"]').click();
+    await page.locator(noSummary ? '[data-fnd="industry-wizard"]' : '[data-industry-report="1"]').waitFor({ timeout: 30000 });
+  };
   const openGroupStep = async () => {
     await page.locator('[data-wiz-step="group"]').click();
     await card().waitFor({ timeout: 20000 });
   };
-  const byId = (list, id) => list.find((r) => r.site === id) || {};
+  const leaveAndReturn = async () => {
+    await page.locator('[data-nav="overview"]').click();
+    await sleep(300);
+    await openIndustry();
+    if (noSummary) await openGroupStep();
+  };
   try {
     page = await app.firstWindow();
     const rendererErrors = [];
@@ -74,89 +93,105 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.locator('.who .pill-ok').waitFor({ timeout: 15000 });
     await page.locator('[data-scope="provider"]').selectOption('mock-acp');
 
-    // D1 Phân nhóm website: the group's website card itself lists domain + textarea (primary first); one instance;
-    // no intermediate "Định hướng nhóm website →" button on the final step.
-    await page.locator('[data-nav="industry"]').click();
-    await page.locator('[data-fnd="industry-wizard"]').waitFor({ timeout: 20000 });
-    await page.locator('[data-wiz-catalog="1"]').waitFor({ timeout: 20000 }); // opened on step 6 (completed group)
-    const step6Title = (await page.locator('[data-wiz-step="done"] .wiz-label').innerText()).trim();
-    const doneNavButtons = await page.getByRole('button', { name: /Định hướng nhóm website/ }).count();
-    await shot('ind-00-step6.png');
-    await openGroupStep();
+    // R1 open: report overview from industry.summary only (or, older backend, the wizard group card).
+    const c0 = fake.calls.length;
+    await openIndustry();
+    if (noSummary) await openGroupStep();
     await waitRows(false);
-    const inGroupCard = await page.locator('[data-wiz-group-members="1"] [data-industry-group-directions="1"]').count();
-    const plainDomainLines = await page.locator('[data-wiz-group-members="1"] [data-member-line]').count();
-    const directionsInstances = await card().count();
+    const openCalls = callsSince(c0);
     const before = await rows();
-    await shot('ind-01-group-card-before.png');
-    pass('D1_layout', inGroupCard === 1 && directionsInstances === 1 && plainDomainLines === 0 && doneNavButtons === 0
-      && step6Title === 'Sẵn sàng Master Strategy'
-      && before[0].site === '7' && /Domain chính/.test(before[0].label) && before.every((r) => r.value === ''),
-    { step6Title, inGroupCard, directionsInstances, plainDomainLines, doneNavButtons, order: before.map((r) => r.label) });
+    await shot('ind-01-open.png');
+    if (!noSummary) {
+      const metric = async (id) => (await page.locator(`[data-ind-metric="${id}"] .metric-value`).innerText()).trim();
+      const metrics = { sites: await metric('sites'), nodes: await metric('nodes'), topics: await metric('topics'), ideas: await metric('ideas') };
+      const chartRows = await page.locator('[data-ind-structure-chart="1"] [data-ind-node]').count();
+      const cards = await page.locator('[data-ind-branch-card]').count();
+      const discoveryCard = (await page.locator('[data-ind-branch-card="discovery"]').innerText()).replace(/\s+/g, ' ');
+      const researchVisible = await page.getByText('Cây kiến thức Skill Map').count();
+      const heavy = openCalls.filter((c) => /workspace|direction-context|skill-catalog|site-summaries|payload/.test(c));
+      pass('R1_report_lazy', metrics.sites === '2' && metrics.nodes === '2' && metrics.topics === '2' && metrics.ideas === '2'
+        && chartRows === 2 && cards === 5 && /Chủ đề khám phá: 44/.test(discoveryCard) && researchVisible === 0
+        && heavy.length === 0 && openCalls.includes('GET summary')
+        && before[0].site === '7' && /Domain chính/.test(before[0].label) && before.every((r) => r.value === ''),
+      { metrics, chartRows, cards, discoveryCard, researchVisible, openCalls, order: before.map((r) => r.label) });
+    } else {
+      const inGroupCard = await page.locator('[data-wiz-group-members="1"] [data-industry-group-directions="1"]').count();
+      pass('R1_wizard_fallback', inGroupCard === 1 && before[0].site === '7' && before.every((r) => r.value === ''), { inGroupCard, openCalls });
+    }
 
-    // D2 one Generate for the whole group → one sentence per website rendered under its own domain.
-    const generateButtons = await card().getByRole('button', { name: /Generate định hướng/ }).count();
+    // R2 one Generate for the whole group → compact prompt → one sentence per website under its own domain.
     await card().getByRole('button', { name: /Generate định hướng/ }).click();
     if (race) {
-      // Leave the step while the Agent still runs, come back: the remount read (#3) is slow and pre-save.
-      await sleep(1500);
-      await page.locator('[data-wiz-step="done"]').click();
-      await sleep(300);
-      await openGroupStep();
+      await sleep(1200);
+      await leaveAndReturn(); // summary #2 is issued now (pre-save) and replies after ~9 s
     }
-    await waitRows(true);
+    await waitRows(true, race ? 40000 : 30000);
     const gen = await rows();
+    const prompt = fs.existsSync(promptDump) ? JSON.parse(fs.readFileSync(promptDump, 'utf8')) : [];
+    const promptText = prompt.filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+    const promptChars = promptText.length;
     const genOk = /site7\.test phát triển thương hiệu/.test(byId(gen, '7').value) && /site5\.test phân hóa/.test(byId(gen, '5').value)
       && fake.drafts[5] === byId(gen, '5').value && fake.drafts[7] === byId(gen, '7').value;
     await shot('ind-02-after-generate.png');
-    pass('D2_generate_render', generateButtons === 1 && genOk, { generateButtons, rows: gen, serverDrafts: { ...fake.drafts } });
+    pass('R2_generate_compact_render', genOk && promptChars > 0 && promptChars < 60000 && fake.lastContextChars > TASK_LIMIT
+      && /skill_nodes/.test(promptText) && !/domain_link_list/.test(promptText),
+    { rows: gen, serverDrafts: { ...fake.drafts }, promptChars, rawDirectionContextChars: fake.lastContextChars });
 
     if (race) {
-      // Wait until the slow stale read has certainly replied, then check nothing was wiped.
       await sleep(11000);
       const afterStale = await rows();
       await shot('ind-02b-after-stale-read.png');
-      pass('D2b_stale_read_ignored', fake.contextReads >= 3
-        && JSON.stringify(afterStale.map((r) => r.value)) === JSON.stringify(gen.map((r) => r.value)),
-      { contextReads: fake.contextReads, rows: afterStale });
+      pass('R2b_stale_read_ignored', (fake.reads.summary || 0) >= 2
+        && JSON.stringify(afterStale.map((r) => r.value)) === JSON.stringify(gen.map((r) => r.value)), { summaryReads: fake.reads.summary, rows: afterStale });
     }
 
-    // D3 reload: leave the menu and come back → drafts are read back from the server.
-    await page.locator('[data-nav="overview"]').click();
-    await sleep(300);
-    await page.locator('[data-nav="industry"]').click();
-    await page.locator('[data-fnd="industry-wizard"]').waitFor({ timeout: 20000 });
-    await openGroupStep();
+    // R3 reload (leave menu, come back) → drafts read back from the server.
+    await leaveAndReturn();
     await waitRows(true);
     const reloaded = await rows();
-    pass('D3_reload', JSON.stringify(reloaded.map((r) => r.value)) === JSON.stringify(gen.map((r) => r.value)), { rows: reloaded });
+    pass('R3_reload', JSON.stringify(reloaded.map((r) => r.value)) === JSON.stringify(gen.map((r) => r.value)), { rows: reloaded });
 
-    // D4 edit in place + confirm → server keeps the edited sentence; UI marks every website confirmed.
+    // R4 edit in place + confirm → server keeps the edited sentence; every website marked confirmed, also after reload.
     const edited = 'site5.test tập trung giá sỉ cho khách doanh nghiệp (Manager sửa).';
     await card().locator('[data-direction-site="5"] textarea').fill(edited);
     await card().getByRole('button', { name: /Xác nhận định hướng/ }).click();
     await page.waitForFunction(() => /2\/2 đã xác nhận/.test((document.querySelector('[data-industry-group-directions="1"]') || {}).innerText || ''), null, { timeout: 15000 });
     await sleep(800);
-    const confirmedRows = await rows();
     await shot('ind-03-confirmed.png');
-    pass('D4_edit_confirm', fake.confirmed[5] === edited && fake.confirmed[7] === byId(gen, '7').value
-      && byId(confirmedRows, '5').value === edited && confirmedRows.every((r) => /Đã xác nhận/.test(r.label)),
-    { serverConfirmed: { ...fake.confirmed }, rows: confirmedRows });
-
-    // D5 confirmed state survives a reload.
-    await page.locator('[data-wiz-step="done"]').click();
-    await openGroupStep();
+    await leaveAndReturn();
     await page.waitForFunction(() => /2\/2 đã xác nhận/.test((document.querySelector('[data-industry-group-directions="1"]') || {}).innerText || ''), null, { timeout: 15000 });
     const again = await rows();
-    pass('D5_confirmed_reload', byId(again, '5').value === edited && again.every((r) => /Đã xác nhận/.test(r.label)), { rows: again });
+    pass('R4_edit_confirm_reload', fake.confirmed[5] === edited && fake.confirmed[7] === byId(gen, '7').value
+      && byId(again, '5').value === edited && again.every((r) => /Đã xác nhận/.test(r.label)), { serverConfirmed: { ...fake.confirmed }, rows: again });
 
-    pass('D6_no_renderer_errors', rendererErrors.length === 0, { rendererErrors: rendererErrors.slice(0, 5) });
+    if (!noSummary) {
+      // R5 detail is fetched only when opened; back returns to the overview.
+      const c5 = fake.calls.length;
+      await page.locator('[data-act="detail-discovery"]').click();
+      await page.locator('[data-wiz-branch="discovery"]').waitFor({ timeout: 30000 });
+      const detailCalls = callsSince(c5);
+      await shot('ind-04-detail-discovery.png');
+      await page.locator('[data-act="back-to-report"]').click();
+      await page.locator('[data-industry-report="1"]').waitFor({ timeout: 20000 });
+      pass('R5_detail_on_demand', detailCalls.includes('GET workspace'), { detailCalls });
+
+      // R6 Manage + Master Strategy entry.
+      await page.locator('[data-act="industry-manage"]').click();
+      await page.locator('[data-fnd="industry-manage"]').waitFor({ timeout: 30000 });
+      await page.locator('[data-act="back-to-report"]').click();
+      await page.locator('[data-industry-report="1"]').waitFor({ timeout: 20000 });
+      const goEnabled = await page.locator('[data-act="go-master-strategy"]').isEnabled();
+      pass('R6_manage_and_strategy', goEnabled, { goEnabled });
+    }
+
+    pass('R7_no_renderer_errors', rendererErrors.length === 0, { rendererErrors: rendererErrors.slice(0, 5) });
   } catch (e) {
     R.error = String((e && e.stack) || e);
     if (page) await shot('ind-99-failure.png').catch(() => {});
   } finally {
-    R.serverCalls = fake.calls.filter((c) => /direction/.test(c));
-    fs.writeFileSync(path.join(outDir, 'industry-directions-e2e.json'), JSON.stringify(R, null, 2));
+    R.serverCalls = fake.calls.filter((c) => /direction|summary|workspace/.test(c));
+    fs.writeFileSync(path.join(outDir, 'industry-e2e.json'), JSON.stringify(R, null, 2));
+    try { fs.unlinkSync(promptDump); } catch { /* none */ }
     console.log(JSON.stringify(R, null, 2));
     await app.close().catch(() => {});
     server.close();

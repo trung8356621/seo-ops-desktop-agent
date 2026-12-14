@@ -8,21 +8,31 @@
  * Group "balo": sites 5 and 7; site 7 is the primary domain (seo_is_main) although it is listed second, so the
  * UI ordering (primary first) is actually exercised.
  *
- * slowContextReads {n: ms} delays the n-th direction-context reply (1-based). The reply carries the state read at
+ * slowReads {'action:n': ms} delays the n-th reply of that action (1-based), e.g. {'summary:2': 9000}. The reply carries the state read at
  * request time, like production where composing Official Site Context takes ~1 min: a read issued before the
  * drafts were saved can then arrive after Generate finished.
+ *
+ * direction-context is deliberately heavy like production (full research branches + full Official Site Context with
+ * link lists): its raw JSON exceeds the 400k-char Agent task limit, so Generate only works with the compact input.
+ * summary mirrors industry.summary (counts/statuses/directions only); noSummary simulates an older backend.
  */
-function createIndustryFake({ stringIds = false, slowContextReads = {} } = {}) {
+function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = false } = {}) {
   const KEY = 'balo';
   const SITES = [
     { site_id: 5, domain: 'site5.test', is_primary_domain: false },
     { site_id: 7, domain: 'site7.test', is_primary_domain: true },
   ];
   const id = (n) => (stringIds ? String(n) : n); // MySQL-style string ids when requested
-  const state = { drafts: {}, confirmed: {}, confirmedAt: {}, calls: [] };
+  const state = { drafts: {}, confirmed: {}, confirmedAt: {}, calls: [], reads: {} };
   const node = (nid, name) => ({ id: nid, name, scope: `${name} (fake)`, topics: [{ id: `${nid}.t1`, name: `${name} topic`, ideas: [{ id: `${nid}.t1.i1`, title: `${name} idea` }] }] });
   const catalog = { available: true, semantic_ready: true, confirmed: true, status: 'active', synthesis_mode_active: 'semantic',
     active: { revision: 1, nodes: [node('n1', 'Chuyên môn ngành'), node('n2', 'Quà tặng')] }, draft: null, can_activate: false };
+  const long = (i) => `Nội dung nghiên cứu chi tiết ${i} `.repeat(30);
+  const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const research = { items: many(40, (i) => ({ id: `r${i}`, topic: `Chủ đề ${i}`, query_examples: many(8, long) })) };
+  const heavySiteContext = (s) => ({ company: `Công ty ${s.site_id}`, short_description: `${s.domain} chuyên balo túi xách.`, website_type_label: 'Catalog',
+    identity: { domain: s.domain, brand: `Brand ${s.site_id}` }, topics: { items: many(40, (t) => ({ name: `Topic ${s.domain} ${t}` })) },
+    domain_link_list: { items: many(2500, (t) => ({ url: `https://${s.domain}/p/${t}`, anchor: long(t) })) } });
   const branch = (n) => ({ active_id: n, active: { id: n, revision: 1, status: 'active', context: {} }, revisions: [{ id: n, revision: 1, status: 'active' }] });
   const step0 = { step0_ready: true, knowledge_complete: true, catalog_ready: true, site_confirmed: true, industry_context_key: KEY,
     completeness: { complete: true, core: true, discovery: true, breakout: true, match: true }, skill_catalog: catalog };
@@ -47,6 +57,13 @@ function createIndustryFake({ stringIds = false, slowContextReads = {} } = {}) {
   }
 
   function handle(action, method, input) {
+    const out = handleNow(action, method, input);
+    state.reads[action] = (state.reads[action] || 0) + 1;
+    const delay = Number(slowReads[`${action}:${state.reads[action]}`]) || 0;
+    return delay ? { ...out, delay } : out;
+  }
+
+  function handleNow(action, method, input) {
     state.calls.push(`${method} ${action}`);
     switch (action) {
       case 'overview':
@@ -65,15 +82,31 @@ function createIndustryFake({ stringIds = false, slowContextReads = {} } = {}) {
         return ok(step0);
       case 'site-summaries':
         return ok({ items: siteRows(), primary_domain: { sites: siteRows() } });
+      case 'summary': {
+        if (noSummary) return err(404, 'unknown_action', 'Unknown workflow action.');
+        if (input.key && input.key !== KEY) return err(404, 'industry_not_found', 'Industry Context not found.');
+        const nodes = catalog.active.nodes.map((n) => ({ id: n.id, name: n.name, topic_count: n.topics.length, idea_count: n.topics.reduce((a, t) => a + t.ideas.length, 0) }));
+        const sites = SITES.map((s) => ({ site_id: id(s.site_id), domain: s.domain, is_primary_domain: s.is_primary_domain, step0_ready: true,
+          direction_draft: state.drafts[s.site_id] ?? null, direction: state.confirmed[s.site_id] ?? null, direction_confirmed_at: state.confirmedAt[s.site_id] ?? null }))
+          .sort((a, b) => Number(b.is_primary_domain) - Number(a.is_primary_domain));
+        const b = (n, stats) => ({ active_id: n, updated_at: '2026-12-10T08:00:00Z', expiry_status: 'fresh', stale: false, stats });
+        return ok({ available: true, key: KEY, name: 'Balo túi xách', industries: [{ key: KEY, name: 'Balo túi xách' }], completeness: step0.completeness,
+          branches: { core: b(1, { audiences: 6, product_families: 9, customer_needs: 14, content_territories: 7, authority_topics: 5 }),
+            discovery: b(2, { items: 44 }), breakout: b(3, { items: 31 }), match: b(4, { aliases: 27, ambiguities: 21, taxonomy: 4 }) },
+          skill_catalog: { status: 'semantic_active', semantic_ready: true, has_draft: false, catalog_revision: 1, activated_at: '2026-12-11T08:00:00Z',
+            node_count: nodes.length, topic_count: nodes.reduce((a, n) => a + n.topic_count, 0), idea_count: nodes.reduce((a, n) => a + n.idea_count, 0), nodes },
+          sites });
+      }
       case 'direction-context': {
         if (input.key !== KEY) return err(404, 'industry_not_found', 'Industry Context not found.');
-        state.contextReads = (state.contextReads || 0) + 1;
-        const delay = Number(slowContextReads[state.contextReads]) || 0;
-        return { delay, ...ok({ industry_key: KEY, industry_context: { core: {} }, skill_catalog: catalog.active, primary_domain: { sites: siteRows() },
+        const body = { industry_key: KEY, industry_context: { name: 'Balo túi xách', core: { identity: { name: 'Balo túi xách' }, audiences: many(10, (i) => ({ name: `Khách ${i}`, detail: long(i) })) }, discovery: research, breakout: research, match: { aliases: many(200, long) } },
+          skill_catalog: catalog.active, primary_domain: { sites: siteRows() },
           sites: SITES.map((s) => ({ site_id: id(s.site_id), domain: s.domain, is_primary_domain: s.is_primary_domain,
-            official_site_context: { identity: { domain: s.domain } },
+            official_site_context: heavySiteContext(s),
             direction_draft: state.drafts[s.site_id] ?? null, direction: state.confirmed[s.site_id] ?? null,
-            direction_confirmed_at: state.confirmedAt[s.site_id] ?? null })) }) };
+            direction_confirmed_at: state.confirmedAt[s.site_id] ?? null })) };
+        state.lastContextChars = JSON.stringify(body).length;
+        return ok(body);
       }
       case 'direction-draft-save': {
         const r = saveDrafts(input.items);

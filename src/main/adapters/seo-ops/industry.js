@@ -1,5 +1,6 @@
 'use strict';
 
+const { compactDirectionContext, MAX_PAYLOAD_CHARS } = require('./industry-direction-payload');
 const { taskPrompt, parseTaskResult } = require('./foundation');
 const {
   isActivePhase,
@@ -264,22 +265,60 @@ class Industry {
   skillCatalogActivate(key, catalogRevision) {
     return this.call('skill-catalog-activate', 'POST', { key, catalog_revision: catalogRevision });
   }
+  /**
+   * Report-first overview (counts, statuses, site directions; no revision bodies or Official Site Context).
+   * Older backends without industry.summary → { available: false, reason: 'summary_unavailable' } so the
+   * Desktop keeps the full wizard path.
+   */
+  async summary(key = null) {
+    try {
+      // Never hand back a read that started before the last directions save (that read can take a while).
+      const started = Date.now();
+      let res = await this.call('summary', 'GET', key ? { key } : {});
+      if (this._directionsSavedAt && this._directionsSavedAt >= started) res = await this.call('summary', 'GET', key ? { key } : {});
+      return { ...res, directions_generating: !!this._directionsInFlight };
+    } catch (err) {
+      if (err && (err.code === 'unknown_action' || err.code === 'workflow_unavailable' || err.status === 405)) {
+        return { available: false, reason: 'summary_unavailable' };
+      }
+      throw err;
+    }
+  }
   directionContext(key) { return this.call('direction-context', 'GET', { key }); }
   saveDirectionDrafts(key, items) { return this.call('direction-draft-save', 'POST', { key, items }); }
   confirmDirections(key, items) { return this.call('direction-confirm', 'POST', { key, items }); }
 
-  async generateGroupDirections({ key, dataLanguage, provider }) {
+  async generateGroupDirections(req) {
+    if (this._directionsInFlight) throw tagged('busy', 'Đang Generate định hướng cho nhóm — chờ hoàn tất.');
+    this._directionsInFlight = req && req.key ? req.key : true;
+    try {
+      const out = await this.generateGroupDirectionsOnce(req);
+      this._directionsSavedAt = Date.now();
+      this.emit({ type: 'industry.directions_saved', key: req && req.key });
+      return out;
+    } finally {
+      this._directionsInFlight = null;
+    }
+  }
+
+  async generateGroupDirectionsOnce({ key, dataLanguage, provider }) {
     if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
     const context = await this.directionContext(key);
     const sites = Array.isArray(context.sites) ? context.sites : [];
     if (!sites.length) throw tagged('unsupported', 'Nhóm Industry không có website trong phạm vi được cấp quyền.');
-    const payload = { ...context, output_template: { directions: sites.map((s) => ({ site_id: s.site_id, direction: '' })) } };
+    // Compact input only (industry summary, Skill Nodes, primary domain, short site positioning): the raw
+    // direction-context carries all Industry research + full Official Site Context and exceeds the task limit.
+    const compact = compactDirectionContext(context);
+    if (compact.chars > MAX_PAYLOAD_CHARS) {
+      throw tagged('unsupported', `Context định hướng nhóm vẫn quá lớn sau khi rút gọn (${compact.chars} ký tự).`);
+    }
+    const payload = { ...compact.payload, output_template: { directions: sites.map((s) => ({ site_id: s.site_id, direction: '' })) } };
     const rules = [
       'Return exactly one concise Vietnamese development-direction sentence for every site_id, in one JSON object: {"directions":[{"site_id":1,"direction":"..."}]}.',
       'Evaluate all websites together. The existing seo_is_main primary domain is the ecosystem anchor.',
       'The primary domain develops the overall brand and capabilities; supporting websites differentiate by positioning and customer need.',
       'Skill Nodes, Catalog Topics and Tags may overlap. Do not create a Portfolio Manager, strategic anchor, keyword filter, tag mapping or hierarchy.',
-      'Use only supplied Official Site Context, Industry Context and Skill Catalog. Do not invent facts.',
+      'Use only the supplied industry summary, Skill Nodes and website positioning. Do not invent facts.',
     ];
     const out = await this.runTask({ siteId: null, dataLanguage: dataLanguage || 'all', provider,
       kind: 'industry.group_directions', title: 'Industry · Định hướng theo nhóm website', prompt: taskPrompt('industry.group_directions', payload, rules) });

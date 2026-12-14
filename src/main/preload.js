@@ -133,6 +133,7 @@ contextBridge.exposeInMainWorld('agent', {
     skillCatalogCompilePrompt: (body) => call('ind:skillCatalogCompilePrompt', body),
     skillCatalogSave: (body) => call('ind:skillCatalogSave', body),
     skillCatalogActivate: (key, catalogRevision) => call('ind:skillCatalogActivate', key, catalogRevision),
+    summary: (key) => call('ind:summary', key),
     directionContext: (key) => call('ind:directionContext', key),
     generateGroupDirections: (req) => call('ind:generateGroupDirections', req),
     saveDirectionDrafts: (key, items) => call('ind:saveDirectionDrafts', key, items),
