@@ -583,6 +583,116 @@ function uncoveredTopics(plan, records, siteId) {
   return keys.filter((k) => !covered.has(k));
 }
 
+const REVIEW_TAGS_PROMPT_V1 = [
+  'You are reviewing newly generated Canonical Tags that Semantic Engine flagged as potential near-duplicates.',
+  'Read ./review-cases.json and ./industry-context.json.',
+  '',
+  '## Decision Rules (STRICT)',
+  '1. Decide KEEP or MERGE for EVERY case in review-cases.json.',
+  '2. MERGE ONLY when the new Tag and the chosen candidate Tag represent the EXACT SAME concept or semantic range.',
+  '3. NEVER merge just because they share the same industry, product group, or overlapping words.',
+  '4. Examples:',
+  '   - "May balo anh văn" vs "May balo anh ngữ" -> MERGE (same concept).',
+  '   - "May túi xách đeo chéo" vs "May túi đeo chéo" -> MERGE (same concept).',
+  '   - "May túi xách đựng mỹ phẩm" vs "May túi đeo chéo" -> KEEP (different product/purpose).',
+  '   - "May túi xách không dệt" vs "May túi xách nhựa dẻo" -> KEEP (different material).',
+  '5. When unsure or grounds are insufficient, ALWAYS choose KEEP.',
+  '6. For MERGE, `into_tag_id` MUST be one of the `tag_id` values listed in that case\'s `candidates` array. Never invent a Tag ID.',
+  '',
+  '## Output',
+  'Return ONE fenced ```manager-task block containing NDJSON (one JSON object per line), nothing outside:',
+  'KEEP:  {"tag_id":123,"decision":"KEEP","reason":"short Vietnamese reason"}',
+  'MERGE: {"tag_id":124,"decision":"MERGE","into_tag_id":45,"reason":"short Vietnamese reason"}',
+  'Every `tag_id` in review-cases.json must appear exactly once.',
+].join('\n');
+
+function reviewTagsFiles(reviewItems, industryContext = null) {
+  const cases = (Array.isArray(reviewItems) ? reviewItems : []).map((t) => ({
+    tag_id: Number(t.id),
+    label: String(t.label || ''),
+    topics: Array.isArray(t.topics) ? t.topics.map(String) : [],
+    candidates: (Array.isArray(t.near_duplicates) ? t.near_duplicates : []).map((c) => ({
+      tag_id: Number(c.tag_id),
+      label: String(c.label || ''),
+      score: c.score != null ? Number(c.score) : null,
+    })),
+  }));
+  const ctx = industryContext && typeof industryContext === 'object' ? industryContext : {};
+  return [
+    { path: 'review-cases.json', content: JSON.stringify({ count: cases.length, cases }, null, 1) },
+    { path: 'industry-context.json', content: JSON.stringify(ctx, null, 1) },
+  ];
+}
+
+function parseAndValidateTagReviewRecords(text, reviewItems) {
+  const items = Array.isArray(reviewItems) ? reviewItems : [];
+  const byId = new Map(items.map((t) => [Number(t.id), t]));
+  const block = /```[\w-]*\n([\s\S]*?)```/.exec(String(text || ''));
+  const rawText = (block ? block[1] : String(text || '')).trim();
+  let rows = [];
+  if (rawText.startsWith('[')) {
+    try {
+      const arr = JSON.parse(rawText);
+      if (Array.isArray(arr)) rows = arr;
+    } catch { /* fall through to line-by-line */ }
+  }
+  if (!rows.length) {
+    const lines = rawText.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('{'));
+    for (const line of lines) {
+      try { rows.push(JSON.parse(line)); } catch { /* counted via missing */ }
+    }
+  }
+
+  const accepted = new Map();
+  const invalid = [];
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    const tagId = Number(r.tag_id);
+    if (!Number.isInteger(tagId) || !byId.has(tagId)) {
+      invalid.push({ tag_id: r.tag_id ?? null, reason: 'unknown_tag_id' });
+      continue;
+    }
+    const decision = String(r.decision || r.action || '').trim().toUpperCase();
+    if (decision !== 'KEEP' && decision !== 'MERGE') {
+      invalid.push({ tag_id: tagId, reason: 'invalid_decision' });
+      continue;
+    }
+    let intoTagId = null;
+    let intoLabel = null;
+    const item = byId.get(tagId);
+    if (decision === 'MERGE') {
+      intoTagId = Number(r.into_tag_id);
+      const cand = (Array.isArray(item.near_duplicates) ? item.near_duplicates : []).find((c) => Number(c.tag_id) === intoTagId);
+      if (!Number.isInteger(intoTagId) || intoTagId === tagId || !cand) {
+        invalid.push({ tag_id: tagId, into_tag_id: r.into_tag_id ?? null, reason: 'invalid_merge_target' });
+        continue;
+      }
+      intoLabel = String(cand.label || '');
+    }
+    const next = {
+      tag_id: tagId,
+      label: String(item.label || ''),
+      decision,
+      into_tag_id: intoTagId,
+      into_label: intoLabel,
+      reason: String(r.reason || '').trim().slice(0, 300),
+    };
+    const prev = accepted.get(tagId);
+    if (prev && (prev.decision !== next.decision || prev.into_tag_id !== next.into_tag_id)) {
+      invalid.push({ tag_id: tagId, reason: 'conflicting_duplicate' });
+      continue;
+    }
+    accepted.set(tagId, next);
+  }
+
+  const missing = items.filter((t) => !accepted.has(Number(t.id))).map((t) => Number(t.id));
+  return {
+    decisions: [...accepted.values()],
+    invalid,
+    missing,
+  };
+}
+
 /** Bytes of a context object as it would be written (measured, never a token claim). */
 function contextBytes(value) {
   return Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value), 'utf8');
@@ -619,6 +729,9 @@ module.exports = {
   uncoveredTopics,
   GENERATE_TAGS_PROMPT_V3,
   GENERATE_TAGS_PROMPT_V3_SHA256,
+  REVIEW_TAGS_PROMPT_V1,
+  reviewTagsFiles,
+  parseAndValidateTagReviewRecords,
   validateV5Fields,
   contextBytes,
 };

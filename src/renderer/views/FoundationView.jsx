@@ -964,6 +964,7 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
   const [review, setReview] = useState([]);
   const [pendingTopics, setPendingTopics] = useState([]);
   const [task, setTask] = useState(null);
+  const [reviewTask, setReviewTask] = useState(null);
   const [msg, setMsg] = useState(null);
   const [busy, setBusy] = useState(false);
   const refreshGen = useRef(0);
@@ -991,24 +992,37 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
   useEffect(() => {
     let live = true;
     refreshGen.current += 1;
-    setSt(null); setReview([]); setPendingTopics([]); setTask(null); setMsg(null);
+    setSt(null); setReview([]); setPendingTopics([]); setTask(null); setReviewTask(null); setMsg(null);
     refresh();
     unwrap(api.foundation.taskStatus(siteId, 'tags')).then((s) => { if (live) setTask(s || null); }).catch(() => {});
+    unwrap(api.foundation.taskStatus(siteId, 'tags-review')).then((s) => { if (live) setReviewTask(s || null); }).catch(() => {});
     const off = api.onEvent((ev) => {
-      if (ev.type !== 'foundation.task' || ev.kind !== 'tags' || ev.siteId !== siteId) return;
-      setTask(ev.state);
-      if (ev.state.status !== 'running') refresh();
+      if (ev.type !== 'foundation.task' || ev.siteId !== siteId) return;
+      if (ev.kind === 'tags') {
+        setTask(ev.state);
+        if (ev.state.status !== 'running') refresh();
+      } else if (ev.kind === 'tags-review') {
+        setReviewTask(ev.state);
+        if (ev.state.status !== 'running') refresh();
+      }
     });
     return () => { live = false; if (typeof off === 'function') off(); };
   }, [siteId, refresh]);
 
-  const running = !!(task && task.status === 'running');
+  const running = !!(task && task.status === 'running') || !!(reviewTask && reviewTask.status === 'running');
   const generate = async (mode = 'missing') => {
     if (mode === 'regenerate_review' && !window.confirm('Generate lại toàn bộ Canonical Tags để rà soát? Tag và mapping hiện tại được giữ nguyên; đề xuất mới phải qua Tag Review.')) return;
     setBusy(true); setMsg(null);
     try { await unwrap(api.foundation.tagsGenerate({ siteId, dataLanguage, provider, mode })); } catch (e) {
       setMsg(e.message);
       unwrap(api.foundation.taskStatus(siteId, 'tags')).then((s) => setTask(s || null)).catch(() => {});
+    } finally { setBusy(false); }
+  };
+  const runAgentReview = async () => {
+    setBusy(true); setMsg(null);
+    try { await unwrap(api.foundation.tagsReviewRun({ siteId, dataLanguage, provider })); } catch (e) {
+      setMsg(e.message);
+      unwrap(api.foundation.taskStatus(siteId, 'tags-review')).then((s) => setReviewTask(s || null)).catch(() => {});
     } finally { setBusy(false); }
   };
   const resolve = async (tagId, action, intoTagId = null) => {
@@ -1021,6 +1035,8 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
   if (st.error) return <div className="banner warn small" data-fnd="tags-unavailable">Canonical Tags: {st.error}</div>;
   const untagged = (st.untagged_catalog_topics || 0) + (st.untagged_website_topics || 0);
   const res = task && task.status === 'done' ? task.result : null;
+  const reviewReport = (reviewTask && reviewTask.status === 'done' && reviewTask.result) || (res && res.review_report) || null;
+  const reviewError = (reviewTask && reviewTask.status === 'failed' && reviewTask.error) || (res && res.review_error) || null;
   const moved = res && res.saved ? res.saved.semantic_scan.reduce((n, s) => n + (s.moved || 0), 0) : 0;
   return (
     <div className="card stack" data-fnd="canonical-tags">
@@ -1030,17 +1046,25 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
         <span className="muted small">{st.active_tags || 0} Tag active · {untagged} Topic chưa có Tag · {st.review_required || 0} cần xử lý</span>
       </div>
       {!st.ready && st.next_step && <div className="banner warn small" data-fnd="tags-next-step">Bước tiếp theo: {TAG_STEP[st.next_step] || st.next_step}</div>}
-      <div className="row">
+      <div className="row wrap">
         <button
-          disabled={running || busy || (!!untagged && !provider) || st.next_step === 'migrate' || st.next_step === 'skill_catalog'}
+          disabled={running || busy || ((!!untagged || review.length > 0) && !provider) || st.next_step === 'migrate' || st.next_step === 'skill_catalog'}
           onClick={() => generate('missing')}
           data-act="fnd-tags-generate"
-        >{running ? 'Đang Generate Tags…' : untagged ? `Generate Tags (${untagged} Topic)` : 'Generate Tags'}</button>
+        >{task && task.status === 'running' ? 'Đang Generate Tags…' : untagged ? `Generate Tags (${untagged} Topic)` : 'Generate Tags'}</button>
         {!untagged && <button disabled={running || busy || !provider || st.review_required > 0} onClick={() => generate('regenerate_review')} data-act="fnd-tags-regenerate">Generate lại để rà soát</button>}
-        {running && task.startedAt && <span className="muted small" data-fnd="tags-running">Đang chạy từ {String(task.startedAt).slice(11, 19)} · chuyển menu không hủy tác vụ</span>}
+        {review.length > 0 && (
+          <button
+            className="primary"
+            disabled={running || busy || !provider}
+            onClick={runAgentReview}
+            data-act="fnd-tags-review-run"
+          >{reviewTask && reviewTask.status === 'running' ? 'Đang Agent Review…' : (reviewError ? `Retry Agent Review (${review.length})` : `Chạy Agent Review (${review.length})`)}</button>
+        )}
+        {running && (task?.startedAt || reviewTask?.startedAt) && <span className="muted small" data-fnd="tags-running">Đang chạy từ {String((task?.status === 'running' ? task.startedAt : reviewTask?.startedAt) || '').slice(11, 19)} · chuyển menu không hủy tác vụ</span>}
       </div>
       {task && task.progress && <div className="muted small" data-fnd="tags-progress">
-        Quality Tag: {task.progress.steps?.quality_tags?.state || 'chờ'} · Case Study: {task.progress.steps?.case_study?.state || 'chờ'} · Canonical Tags: {task.progress.steps?.canonical_tags?.state || 'chờ'}
+        Quality Tag: {task.progress.steps?.quality_tags?.state || 'chờ'} · Case Study: {task.progress.steps?.case_study?.state || 'chờ'} · Canonical Tags: {task.progress.steps?.canonical_tags?.state || 'chờ'} · Agent Review: {task.progress.steps?.tag_review?.state || 'chờ'}
       </div>}
       {pendingTopics.length > 0 && (
         <details data-fnd="tags-pending-topics">
@@ -1051,19 +1075,56 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
         </details>
       )}
       {task && task.status === 'failed' && <div className="banner danger small" data-fnd="tags-error">{task.error}</div>}
+      {reviewError && (
+        <div className="banner warn small stack" data-fnd="tags-review-error">
+          <div><b>Agent Review chưa hoàn tất:</b> {reviewError} (các Tag đã tạo vẫn được giữ nguyên).</div>
+          {review.length > 0 && (
+            <div className="row">
+              <button className="primary" disabled={running || busy || !provider} onClick={runAgentReview} data-act="fnd-tags-review-retry">
+                Retry Agent Review ({review.length})
+              </button>
+            </div>
+          )}
+        </div>
+      )}
       {res && res.saved && (
         <div className="banner small" data-fnd="tags-result">
-          Generate Tags ({res.mode === 'full' ? 'toàn bộ' : 'Topic mới'}): {res.saved.created} Tag mới · {res.saved.reused_exact + res.saved.reused} dùng lại · {res.saved.review} cần Review
+          Generate Tags ({res.mode === 'full' ? 'toàn bộ' : 'Topic mới'}): {res.saved.created} Tag mới · {res.saved.reused_exact + res.saved.reused} tái sử dụng · {res.saved.review} vào Review
           {res.generated && res.generated.uncovered_topics.length ? ` · ${res.generated.uncovered_topics.length} Topic chưa được gắn Tag (chạy lại)` : ''}
           {res.saved.semantic_scan.length ? ` · Semantic Scan: ${moved} Keyword Other chuyển vào Topic mới` : ''}
         </div>
       )}
-      {res && res.skipped && <div className="muted small" data-fnd="tags-result">Không có Topic nào cần Generate Tags.</div>}
+      {reviewReport && !reviewReport.skipped && (
+        <div className="banner small stack" data-fnd="tags-review-report">
+          <div>
+            <b>Báo cáo Agent Review ({reviewReport.total} trường hợp):</b>{' '}
+            {reviewReport.merged} gộp · {reviewReport.kept} giữ riêng
+            {reviewReport.failed > 0 ? ` · ${reviewReport.failed} lỗi` : ''}
+          </div>
+          {Array.isArray(reviewReport.details) && reviewReport.details.length > 0 && (
+            <details data-fnd="tags-review-report-details">
+              <summary>Chi tiết quyết định Agent Review ({reviewReport.details.length})</summary>
+              <ul className="compact-list">
+                {reviewReport.details.map((d) => (
+                  <li key={d.tag_id}>
+                    <b>{d.label}</b> →{' '}
+                    <span className={`pill ${d.decision === 'MERGE' ? 'pill-partial' : 'pill-ok'}`}>
+                      {d.decision === 'MERGE' ? `Gộp vào «${d.into_label || d.into_tag_id}»` : 'Giữ riêng'}
+                    </span>
+                    {d.reason ? <span className="muted small"> · {d.reason}</span> : null}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </div>
+      )}
+      {res && res.skipped && !reviewReport && !reviewError && <div className="muted small" data-fnd="tags-result">Không có Topic nào cần Generate Tags.</div>}
       {res && res.scans && <div className="banner small" data-fnd="tags-scan-result">Quality Tag: {res.scans.quality?.processed || 0}/{res.scans.quality?.total || 0} Keyword · Case Study: {res.scans.case_study?.proposed || 0} chờ Review, {res.scans.case_study?.matched || 0} nhận diện</div>}
       {msg && <div className="banner danger small">{msg}</div>}
       {review.length > 0 && (
-        <details open data-fnd="tags-review">
-          <summary>Tag Review — {review.length} trường hợp cần quyết định</summary>
+        <details data-fnd="tags-review">
+          <summary>Chỉnh sửa thủ công (tùy chọn — {review.length} trường hợp đang chờ Review)</summary>
           <ul className="compact-list">{review.map((t) => (
             <li key={t.id} data-tag={t.id}>
               <strong>{t.label}</strong> <span className="muted small">gần trùng: {(t.near_duplicates || []).map((d) => d.label).join(', ') || '—'}</span>

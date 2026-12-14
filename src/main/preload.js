@@ -154,6 +154,7 @@ contextBridge.exposeInMainWorld('agent', {
     tagsStatus: (siteId) => call('fnd:tags-status', siteId),
     tagsPlan: (siteId) => call('fnd:tags-plan', siteId),
     tagsReview: (siteId) => call('fnd:tags-review', siteId),
+    tagsReviewRun: (req) => call('fnd:tags-review-run', req),
     tagsResolve: (req) => call('fnd:tags-resolve', req),
     overview: (siteId) => call('fnd:overview', siteId),
     metrics: (siteId) => call('fnd:metrics', siteId),

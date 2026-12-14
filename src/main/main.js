@@ -535,6 +535,7 @@ app.whenReady().then(() => {
   handle('fnd:tags-status', (siteId) => F().tagsStatus({ siteId: int(siteId) }));
   handle('fnd:tags-plan', (siteId) => F().tagsPlan({ siteId: int(siteId) }));
   handle('fnd:tags-review', (siteId) => F().tagReview({ siteId: int(siteId) }));
+  handle('fnd:tags-review-run', (r) => F().reviewTags({ siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
   handle('fnd:tags-resolve', (r) => F().resolveTag({
     siteId: int(r && r.siteId), tagId: int(r && r.tagId), action: (r && r.action) === 'merge' ? 'merge' : 'keep',
     intoTagId: r && r.intoTagId ? int(r.intoTagId) : null,

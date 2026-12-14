@@ -765,44 +765,194 @@ class Foundation {
       }
       let pending = store.load(this.tagsPendingKey(siteId, mode));
       let generated = null;
+      let saved = null;
+      let skipped = null;
+      let planMode = mode;
+      let planStatus = null;
       if (!pending) {
         progress('canonical_tags', 'planning');
         const plan = await this.call('tags-plan', 'GET', { site_id: siteId, ...(regenerate ? { mode } : {}) });
+        planMode = plan.mode;
+        planStatus = plan.status;
         const planned = (plan.catalog_topics || []).length + (plan.website_topics || []).length;
         if (!planned) {
           progress('canonical_tags', 'skipped', { reason: 'nothing_to_generate' });
-          return { skipped: 'nothing_to_generate', mode: plan.mode, status: plan.status, scans };
+          skipped = 'nothing_to_generate';
+        } else {
+          if (!provider) throw tagged('unavailable', 'Chọn Provider trước khi Generate Canonical Tags.');
+          progress('canonical_tags', 'running', { topics: planned });
+          const out = await this.runTask({
+            siteId, dataLanguage, provider, kind: 'foundation.tags.generate', title: `Generate Tags · ${plan.mode} · ${planned} Topic`,
+            prompt: mappingV5.GENERATE_TAGS_PROMPT_V3, workspaceFiles: mappingV5.generateTagsFiles(plan),
+            sessionConfig: selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null), workspaceScope: 'kf-tags',
+          });
+          const parsed = mappingV5.parseGenerateTagsRecords(out && out.text, siteId);
+          if (!parsed.records.length) {
+            throw tagged('rejected', 'Generate Tags không trả Tag hợp lệ — chưa lưu gì. Chạy lại Generate Tags.');
+          }
+          generated = {
+            mode: plan.mode, topics_planned: planned, lines: parsed.records.length, skipped_lines: parsed.skipped,
+            uncovered_topics: mappingV5.uncoveredTopics(plan, parsed.records, siteId),
+            conversation_id: (out && out.conversationId) || null, effective_model: effectiveModelOf(out && out.model),
+          };
+          pending = { siteId, request_ref: `tags_${Date.now().toString(36)}`, lines: parsed.records, generated, at: new Date().toISOString() };
+          store.save(this.tagsPendingKey(siteId, mode), pending);
         }
-        if (!provider) throw tagged('unavailable', 'Chọn Provider trước khi Generate Canonical Tags.');
-        progress('canonical_tags', 'running', { topics: planned });
-        const out = await this.runTask({
-          siteId, dataLanguage, provider, kind: 'foundation.tags.generate', title: `Generate Tags · ${plan.mode} · ${planned} Topic`,
-          prompt: mappingV5.GENERATE_TAGS_PROMPT_V3, workspaceFiles: mappingV5.generateTagsFiles(plan),
-          sessionConfig: selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null), workspaceScope: 'kf-tags',
-        });
-        const parsed = mappingV5.parseGenerateTagsRecords(out && out.text, siteId);
-        if (!parsed.records.length) {
-          throw tagged('rejected', 'Generate Tags không trả Tag hợp lệ — chưa lưu gì. Chạy lại Generate Tags.');
-        }
-        generated = {
-          mode: plan.mode, topics_planned: planned, lines: parsed.records.length, skipped_lines: parsed.skipped,
-          uncovered_topics: mappingV5.uncoveredTopics(plan, parsed.records, siteId),
-          conversation_id: (out && out.conversationId) || null, effective_model: effectiveModelOf(out && out.model),
-        };
-        pending = { siteId, request_ref: `tags_${Date.now().toString(36)}`, lines: parsed.records, generated, at: new Date().toISOString() };
-        store.save(this.tagsPendingKey(siteId, mode), pending);
       }
-      const saved = await this.call('tags-save', 'POST', { site_id: siteId, lines: pending.lines, request_ref: pending.request_ref, ...(regenerate ? { mode } : {}) });
-      store.save(this.tagsPendingKey(siteId, mode), null);
+      if (pending) {
+        saved = await this.call('tags-save', 'POST', { site_id: siteId, lines: pending.lines, request_ref: pending.request_ref, ...(regenerate ? { mode } : {}) });
+        store.save(this.tagsPendingKey(siteId, mode), null);
+        progress('canonical_tags', 'done', { created: saved.created || 0, reused: (saved.reused_exact || 0) + (saved.reused || 0), review: saved.review || 0 });
+      }
+
+      let reviewReport = null;
+      let reviewError = null;
+      try {
+        reviewReport = await this._runTagReview({ siteId, dataLanguage, provider, progress });
+      } catch (err) {
+        reviewError = err && err.message ? err.message : String(err);
+        progress('tag_review', 'failed', { error: reviewError });
+      }
+
+      if (skipped && (!reviewReport || reviewReport.skipped === 'nothing_to_review') && !reviewError) {
+        return { skipped, mode: planMode, status: planStatus, scans };
+      }
+
+      const savedSummary = saved ? {
+        created: saved.created || 0, reused_exact: saved.reused_exact || 0, reused: saved.reused || 0, review: saved.review || 0,
+        relations: saved.relations || 0, rejected: (saved.rejected || []).length,
+        semantic_scan: [...(saved.semantic_scan || []), ...((reviewReport && reviewReport.semantic_scan) || [])],
+      } : null;
+
       return {
-        mode: pending.generated.mode, generated: pending.generated, resumed_save: !generated,
+        mode: pending ? pending.generated.mode : planMode,
+        generated: pending ? pending.generated : null,
+        resumed_save: !!(pending && !generated),
+        skipped,
         scans,
-        saved: {
-          created: saved.created || 0, reused_exact: saved.reused_exact || 0, reused: saved.reused || 0, review: saved.review || 0,
-          relations: saved.relations || 0, rejected: (saved.rejected || []).length, semantic_scan: saved.semantic_scan || [],
-        },
-        status: saved.status || null,
+        saved: savedSummary,
+        review_report: reviewReport,
+        review_error: reviewError,
+        status: (reviewReport && reviewReport.status) || (saved && saved.status) || planStatus || null,
       };
+    });
+  }
+
+  /**
+   * KF-02: Automated Agent Review on pending near-duplicate Canonical Tags (batched, never 1 call per Tag).
+   * Reuses tags-review + tags-resolve-batch (fallback tags-resolve). Never deletes/merges outside Review scope.
+   */
+  async _runTagReview({ siteId, dataLanguage, provider, progress = () => {} }) {
+    const rev = await this.tagReview({ siteId });
+    const items = Array.isArray(rev && rev.tags) ? rev.tags : [];
+    if (!items.length) {
+      progress('tag_review', 'skipped', { reason: 'nothing_to_review' });
+      return { total: 0, kept: 0, merged: 0, failed: 0, details: [], skipped: 'nothing_to_review', status: (rev && rev.status) || null };
+    }
+    if (!provider) throw tagged('unavailable', 'Chọn Provider trước khi chạy Agent Tag Review.');
+    progress('tag_review', 'running', { total: items.length });
+
+    let compactCtx = {};
+    try {
+      const ov = await this.overview(siteId);
+      const sc = await this.loadSiteContext(siteId, ov);
+      const ind = (sc && sc.industry_context) || {};
+      compactCtx = {
+        industry_context_key: ind.industry_context_key || (sc && sc.industry) || null,
+        industry_name: ind.name || null,
+        company: (sc && sc.company) || null,
+        website_type: (sc && sc.website_type) || null,
+        website_type_label: (sc && sc.website_type_label) || null,
+      };
+    } catch { /* optional context */ }
+
+    const CHUNK = 80;
+    const allDecisions = [];
+    for (let i = 0; i < items.length; i += CHUNK) {
+      const chunk = items.slice(i, i + CHUNK);
+      const out = await this.runTask({
+        siteId,
+        dataLanguage,
+        provider,
+        kind: 'foundation.tags.review',
+        title: `Agent Tag Review · ${chunk.length} trường hợp`,
+        prompt: mappingV5.REVIEW_TAGS_PROMPT_V1,
+        workspaceFiles: mappingV5.reviewTagsFiles(chunk, compactCtx),
+        sessionConfig: selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null),
+        workspaceScope: 'kf-tags-review',
+      });
+      const parsed = mappingV5.parseAndValidateTagReviewRecords(out && out.text, chunk);
+      if (parsed.invalid.length > 0 || parsed.missing.length > 0 || !parsed.decisions.length) {
+        const why = [
+          parsed.invalid.length ? `${parsed.invalid.length} quyết định không hợp lệ` : null,
+          parsed.missing.length ? `thiếu ${parsed.missing.length} Tag` : null,
+        ].filter(Boolean).join(', ') || 'không có quyết định hợp lệ';
+        throw tagged('rejected', `Agent Tag Review trả kết quả chưa hợp lệ (${why}) — giữ nguyên pending để Retry Review.`);
+      }
+      allDecisions.push(...parsed.decisions);
+    }
+
+    const applyPayload = allDecisions.map((d) => ({
+      tag_id: d.tag_id,
+      decision: d.decision.toLowerCase(),
+      ...(d.decision === 'MERGE' ? { into_tag_id: d.into_tag_id } : {}),
+    }));
+
+    let batchRes = null;
+    try {
+      batchRes = await this.call('tags-resolve-batch', 'POST', { site_id: siteId, decisions: applyPayload });
+    } catch (err) {
+      if (err && (err.kind === 'capability_required' || err.status === 404)) {
+        let kept = 0;
+        let merged = 0;
+        const failed = [];
+        const semanticScan = [];
+        let lastStatus = null;
+        for (const d of applyPayload) {
+          try {
+            const r = await this.resolveTag({ siteId, tagId: d.tag_id, action: d.decision, intoTagId: d.into_tag_id || null });
+            if (d.decision === 'keep') kept += 1;
+            else merged += 1;
+            if (r && r.semantic_scan) semanticScan.push(r.semantic_scan);
+            if (r && r.status) lastStatus = r.status;
+          } catch (e) {
+            failed.push({ tag_id: d.tag_id, decision: d.decision, reason: e && e.message ? e.message : String(e) });
+          }
+        }
+        batchRes = { kept, merged, failed, semantic_scan: semanticScan, status: lastStatus };
+      } else {
+        throw err;
+      }
+    }
+
+    const failedIds = new Set((batchRes.failed || []).map((f) => Number(f.tag_id)));
+    const details = allDecisions.map((d) => ({
+      ...d,
+      status: failedIds.has(d.tag_id) ? 'failed' : 'applied',
+      error: failedIds.has(d.tag_id) ? ((batchRes.failed || []).find((f) => Number(f.tag_id) === d.tag_id)?.reason || 'failed') : null,
+    }));
+    const report = {
+      total: items.length,
+      kept: batchRes.kept || 0,
+      merged: batchRes.merged || 0,
+      failed: (batchRes.failed || []).length,
+      details,
+      semantic_scan: batchRes.semantic_scan || [],
+      status: batchRes.status || null,
+    };
+    progress('tag_review', 'done', report);
+    return report;
+  }
+
+  /** Run or retry Automated Agent Review directly on pending Review Tags without regenerating Tags. */
+  async reviewTags({ siteId, dataLanguage, provider }) {
+    return this.runTracked('tags-review', siteId, { provider: provider || null }, async () => {
+      const progress = (step, state, result = null) => {
+        const cur = this.taskStatus({ siteId, kind: 'tags-review' }) || {};
+        const steps = { ...(cur.progress && cur.progress.steps), [step]: { state, ...(result ? { result } : {}) } };
+        this.setTaskState('tags-review', siteId, { ...cur, progress: { current: step, steps } });
+      };
+      return this._runTagReview({ siteId, dataLanguage, provider, progress });
     });
   }
 
