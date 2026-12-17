@@ -1,11 +1,11 @@
 # SEO-OPS Native Agent Workspace
 
-- Use `D:\work\desktop-agent` as the primary working directory for `trung8356621/seo-ops-desktop-agent`.
+- Use `D:\Projects\seo-ops\desktop-agent` as the primary working directory for `trung8356621/seo-ops-desktop-agent`. `D:\work\desktop-agent` remains the backup checkout.
 - Prefer current local/workspace source over Git history. Do not inspect history, remotes, or branches unless the task requires it.
 - Keep changes minimal and task-scoped. Do not refactor unrelated code or commit unless explicitly requested.
 - Inspect only directly relevant files, classes, services, and symbols. Do not scan or index all of `D:\work`, this repository, or all addons.
 - Exclude bulk reads of `node_modules`, `vendor`, `dist`, `build`, caches, backups, and runtime transcripts.
-- Use `D:\work\omnichannel-addons` and `D:\work\omnichannel-client` only when an API contract must be checked.
+- Use `D:\Projects\seo-ops\addons` and `D:\Projects\seo-ops\client` only when an API contract must be checked.
 - Reuse reports in `D:\AI-Workspace\docs\seo-ops` before rediscovering architecture, especially the latest Native Agent reports.
 - Shared handoff root: `D:\AI-Workspace\docs\seo-ops\SEO-OPS-Native-Agent-Integration` (the existing equivalent of `Native-Agent`). At task start read `CURRENT_TASK.md` and `CURRENT_STATE.md`; consult `DECISIONS.md`, `BUG_REGISTER.md`, `PROVIDER_STATUS.md`, or linked reports only as needed.
 - Update `CURRENT_TASK.md` at material checkpoints and before handoff. Record implementation, technical verification, Owner E2E status, blockers, files/commit, and the exact next step. Do not mark complete without evidence.

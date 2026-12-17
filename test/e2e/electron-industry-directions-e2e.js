@@ -6,7 +6,7 @@
  * Verifies:
  * - Industry Context report-first overview (no GroupDirections form, button to Website Strategy).
  * - Website Strategy (Định hướng website) Global Workspace: light summary load, primary domain first,
- *   no fake chart when weights are unset, single Generate for whole group with compact prompt (< 60k chars),
+ *   no fake chart when weights are unset, single Generate for whole group with normalized prompt (no URL inventories),
  *   horizontal stacked bar charts, single-site editor (not all sites expanded), 100% weight validation,
  *   edit & confirm persistence across reload, and stale-read race protection.
  *
@@ -133,10 +133,11 @@ const TASK_LIMIT = 400000;
     const promptChars = promptText.length;
     const editorCountAfter = await card().locator('[data-ws-editor]').count();
     await shot('ws-03-generated-overview.png');
+    const fileBacked = /group_directions_payload_file/.test(promptText);
     pass('R2_generate_compact_render', afterGen.every((r) => r.hasBar && !r.hasNoWeights)
       && editorCountAfter === 1
-      && promptChars > 0 && promptChars < 60000 && fake.lastContextChars > TASK_LIMIT
-      && /skill_nodes/.test(promptText) && !/domain_link_list/.test(promptText)
+      && promptChars > 0 && fake.lastContextChars > TASK_LIMIT
+      && (fileBacked || /skill_nodes/.test(promptText)) && !/domain_link_list/.test(promptText)
       && Array.isArray(fake.criteriaDrafts[7]) && fake.criteriaDrafts[7].length === 5
       && Array.isArray(fake.criteriaDrafts[5]) && fake.criteriaDrafts[5].length === 5
       && JSON.stringify(fake.criteriaDrafts[7].map((c) => c.weight)) !== JSON.stringify(fake.criteriaDrafts[5].map((c) => c.weight)),

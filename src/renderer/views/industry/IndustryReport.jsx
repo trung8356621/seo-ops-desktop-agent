@@ -20,7 +20,7 @@ function Metric({ id, label, value }) {
 }
 
 /** Topics and ideas per Skill Node — structure of the knowledge base only (no coverage claims). */
-function KnowledgeStructureChart({ nodes }) {
+export function KnowledgeStructureChart({ nodes }) {
   const max = Math.max(1, ...nodes.map((n) => Math.max(n.topic_count || 0, n.idea_count || 0)));
   if (!nodes.length) return <div className="muted small">Skill Map chưa có Skill Node.</div>;
   const bar = (v, color) => (

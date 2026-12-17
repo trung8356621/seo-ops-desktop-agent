@@ -24,6 +24,36 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
 
   function makeFoundation(captured) {
     const store = memStore();
+    const clusterDirections = [
+      {
+        site_id: 3,
+        domain: 'maytuicanvas.com',
+        is_primary_domain: false,
+        is_current_site: true,
+        confirmed: true,
+        direction: confirmedStrategy.direction,
+        criteria: confirmedStrategy.criteria,
+        confirmed_at: confirmedStrategy.confirmed_at,
+        existing_strategic_topics: [],
+      },
+      {
+        site_id: 5,
+        domain: 'mayhopphat.com',
+        is_primary_domain: true,
+        is_current_site: false,
+        confirmed: true,
+        direction: 'mayhopphat.com là thương hiệu mẹ OEM/ODM năng lực sản xuất quy mô lớn.',
+        criteria: [
+          { id: 'core', direction: 'Gia công OEM/ODM', weight: 40 },
+          { id: 'geo', direction: 'Hồ sơ nhà máy', weight: 20 },
+          { id: 'traffic', direction: 'Xưởng may balo', weight: 20 },
+          { id: 'engagement', direction: 'Năng lực sản xuất', weight: 10 },
+          { id: 'expansion', direction: 'Xuất khẩu', weight: 10 },
+        ],
+        confirmed_at: '2026-12-14T04:00:00Z',
+        existing_strategic_topics: [{ id: 'dir_1', name: 'Năng lực nhà máy OEM/ODM', goal: 'B2B', objective: 'GEO' }],
+      },
+    ];
     const siteContext = {
       company: 'Hợp Phát',
       industry_context: {
@@ -31,6 +61,7 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
         industry_context_key: 'bags',
         confirmed_group_direction: confirmedStrategy.direction,
         confirmed_website_strategy: confirmedStrategy,
+        cluster_website_directions: clusterDirections,
         skill_catalog: {
           active: {
             catalog_revision: 1,
@@ -46,8 +77,8 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
         if (action === 'status') {
           return {
             state: 'industry_confirmed',
-            industry_init: { step0_ready: true, ready: true, catalog_ready: true, skill_catalog: siteContext.industry_context.skill_catalog },
-            strategy_init: { state: 'draft', skill_catalog: siteContext.industry_context.skill_catalog },
+            industry_init: { step0_ready: true, ready: true, catalog_ready: true, cluster_direction_ready: true, can_start_strategy: true, skill_catalog: siteContext.industry_context.skill_catalog },
+            strategy_init: { state: 'draft', can_start_orientations: true, cluster_direction_ready: true, skill_catalog: siteContext.industry_context.skill_catalog },
           };
         }
         if (action === 'overview') return { inventory_total: 10, inventory_roles: {}, topics_total: 1, topics: [{ id: 1, name: 'Túi canvas' }], site_context: siteContext };
@@ -169,5 +200,66 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
       ],
     }, { skill_catalog: null }, { want: 5, provider: 'mock', conversationId: 'c1' });
     assert.deepEqual(draft.directions.map((d) => d.supports_product), [false, true, null]);
+  });
+
+  it('proposeOrientations blocks when step0_ready is true but cluster_direction_ready is false', async () => {
+    const store = memStore();
+    const f = new Foundation({
+      store: () => store,
+      call: async (_wf, action) => {
+        if (action === 'status') {
+          return {
+            state: 'industry_confirmed',
+            industry_init: {
+              step0_ready: true,
+              ready: true,
+              catalog_ready: true,
+              cluster_direction_ready: false,
+              can_start_strategy: false,
+              cluster_direction_pending_sites: [{ site_id: 2, domain: 'congtybalo.com' }],
+              reasons: ['cluster_website_direction_required'],
+            },
+            strategy_init: { state: 'not_started', can_start_orientations: false, cluster_direction_ready: false },
+          };
+        }
+        return {};
+      },
+      runTask: async () => {
+        throw new Error('runTask must not be called when cluster direction is pending');
+      },
+    });
+    await assert.rejects(
+      () => f.proposeOrientations({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', providerKind: 'api' }),
+      /congtybalo\.com/,
+    );
+  });
+
+  it('proposeOrientations, proposeDirections and draftStrategy include cluster_website_directions and Search Intent differentiation', async () => {
+    const captured = [];
+    const f = makeFoundation(captured);
+    await f.proposeOrientations({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', providerKind: 'api' });
+    await f.proposeDirections({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', goal: 'Mở rộng' });
+    await f.draftStrategy({
+      siteId: 3,
+      dataLanguage: 'vi',
+      provider: 'mock-acp',
+      overview: { inventory_total: 10, keywords_in_topic: 5, topics_total: 1, topics: [] },
+      siteContext: {
+        company: 'Hợp Phát',
+        industry_context: {
+          confirmed_group_direction: confirmedStrategy.direction,
+          confirmed_website_strategy: confirmedStrategy,
+          cluster_website_directions: [{ site_id: 5, domain: 'mayhopphat.com', direction: 'OEM/ODM', existing_strategic_topics: [{ name: 'Năng lực nhà máy OEM/ODM' }] }],
+        },
+      },
+    });
+    assert.equal(captured.length, 3);
+    for (const req of captured) {
+      assert.ok(req.prompt.includes('cluster_website_directions'), `${req.kind} includes cluster_website_directions`);
+      assert.ok(req.prompt.includes('mayhopphat.com'), `${req.kind} includes sibling domain`);
+      assert.ok(req.prompt.includes('Năng lực nhà máy OEM/ODM'), `${req.kind} includes sibling strategic topic`);
+      assert.ok(req.prompt.includes('Search Intent'), `${req.kind} includes Search Intent differentiation rule`);
+      assert.ok(req.prompt.includes(confirmedStrategy.direction), `${req.kind} includes site confirmed direction`);
+    }
   });
 });

@@ -32,6 +32,8 @@ export function deriveLifecycle(status) {
   ));
   const growthReady = status.gate === false || !!status.unlocked;
   const foundationUnlocked = strategyReady;
+  const canStartStrategy = !!(status.strategy_init?.can_start_orientations ?? status.industry_init?.can_start_strategy);
+  const clusterDirectionReady = !!(status.strategy_init?.cluster_direction_ready ?? status.industry_init?.cluster_direction_ready ?? canStartStrategy);
 
   let phase = 'industry';
   if (industryReady && !strategyReady) phase = 'strategy';
@@ -40,13 +42,14 @@ export function deriveLifecycle(status) {
 
   const access = {
     overview: true,
+    prepare: true,
     settings: true,
     industry: true,
     'website-strategy': true,
     operations: true,
     members: true,
     reports: true,
-    'master-strategy': industryReady,
+    'master-strategy': canStartStrategy || strategyReady || growthReady,
     foundation: foundationUnlocked,
     quarantine: foundationUnlocked,
     agent: growthReady,
@@ -56,6 +59,7 @@ export function deriveLifecycle(status) {
     skills: growthReady,
     'link-pool': growthReady,
     templates: growthReady,
+    planning: true,
   };
 
   let banner = null;
@@ -67,6 +71,13 @@ export function deriveLifecycle(status) {
       body: 'Website này chưa có Industry Context được Manager xác nhận. Master Strategy, Keyword Foundation, Quarantine và Growth đang khóa. Overview, Settings và Industry Context vẫn dùng được.',
     };
     cta = { view: 'industry', label: 'Mở Industry Context' };
+  } else if (industryReady && !clusterDirectionReady && !growthReady) {
+    banner = {
+      tone: 'warn',
+      title: 'Bước 2 · Định hướng website toàn cụm chưa hoàn tất',
+      body: 'Xác nhận định hướng và đủ 5 tiêu chí cho mọi website trong cụm trước khi Generate Master Strategy mới.',
+    };
+    cta = { view: 'website-strategy', label: 'Mở Định hướng website' };
   } else if (phase === 'strategy') {
     banner = {
       tone: 'warn',
@@ -89,6 +100,8 @@ export function deriveLifecycle(status) {
     strategyReady,
     foundationUnlocked,
     growthReady,
+    clusterDirectionReady,
+    canStartStrategy,
     access,
     banner,
     cta,
@@ -102,6 +115,7 @@ export function deriveLifecycle(status) {
 function defaultAccess(open) {
   return {
     overview: true,
+    prepare: true,
     settings: true,
     industry: true,
     'website-strategy': true,
@@ -118,6 +132,7 @@ function defaultAccess(open) {
     skills: open,
     'link-pool': open,
     templates: open,
+    planning: open,
   };
 }
 

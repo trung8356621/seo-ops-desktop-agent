@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
+import { applyFoundationUntilDone, withApplyLock } from '../foundation-apply';
 import { ClassificationBuckets } from './ClassificationBuckets';
 
 /**
@@ -34,7 +35,6 @@ const TAG_STEP = {
 };
 // KF V5.2 Manager Review (K19: no "Topic mới" tab). Only Cách ly / Chuyển Topic hold decidable proposals.
 const CATS = [['all', 'Tất cả'], ['unchanged', 'Giữ nguyên'], ['quarantine', 'Cách ly'], ['topic', 'Chuyển Topic'], ['doubt', 'Nghi vấn'], ['case_study', 'Case Study']];
-const DECIDABLE = ['quarantine', 'topic', 'case_study'];
 const LSTATE = {
   retrieved: ['Chưa đánh giá', ''], evaluated: ['Giữ nguyên', ''], proposed: ['Đề xuất', 'pill-partial'], approved: ['Đã duyệt', 'pill-plan-approved'],
   rejected: ['Từ chối', 'pill-unavailable'], applied: ['Đã áp dụng', 'pill-ok'], stale: ['Dữ liệu đã đổi', 'pill-error'], failed: ['Lỗi áp dụng', 'pill-error'],
@@ -534,36 +534,47 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
             </div>
           </div>
 
-          {showManagerReview && <Review siteId={siteId} runRef={runRef} directions={directions} busy={busy} act={act} refreshKey={cov.evaluated} />}
+          {showManagerReview && <Review siteId={siteId} runRef={runRef} directions={directions} busy={busy} act={act} refreshFoundation={() => load({ soft: true, keepMsg: true })} refreshKey={cov.evaluated} coverage={cov} status={status} surveyComplete={surveyComplete} />}
           {runRef && !showManagerReview && (
             <div className="banner small" data-fnd="review-gated">
               Manager Review sẽ mở sau khi survey đủ inventory ({cov.evaluated || 0}/{cov.inventory_total || '—'} evaluated) và synthesis xong.
             </div>
           )}
 
-          {showManagerReview && (
-            <div className="card stack" data-fnd="apply">
-              <b>Áp dụng & kiểm tra</b>
-              <div className="small">Đã duyệt chờ áp dụng: <b>{(cov.by_state && cov.by_state.approved) || 0}</b> · Lỗi: <b>{(cov.by_state && cov.by_state.failed) || 0}</b> · Đổi dữ liệu: <b>{(cov.by_state && cov.by_state.stale) || 0}</b></div>
-              <div className="row">
-                <button className="primary" disabled={busy || !((cov.by_state && cov.by_state.approved) > 0)} onClick={() => act(() => unwrap(api.foundation.apply(siteId, runRef)), (r) => `Đã áp dụng ${r.counts.applied}, đổi ${r.counts.stale}, lỗi ${r.counts.failed}.`)} data-act="fnd-apply">Áp dụng phần đã duyệt</button>
-                <button disabled={busy || !(((cov.by_state && cov.by_state.failed) || 0) + ((cov.by_state && cov.by_state.stale) || 0))} onClick={() => act(() => unwrap(api.foundation.retry(siteId, runRef)), (r) => `Đưa lại ${r.failed_requeued} lỗi, ${r.stale_resurvey} đổi.`)} data-act="fnd-retry">Thử lại lỗi / khảo sát lại mục đổi</button>
-                <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.verify(siteId, runRef)), (r) => (r.ok ? 'Kiểm tra đạt — đã mở khóa Agent tăng trưởng.' : 'Chưa đạt — xem điều kiện.'))} data-act="fnd-verify">Kiểm tra & mở khóa</button>
-              </div>
-              {status.apply_report && status.apply_report.checks && (
-                <ul className="checks small" data-fnd="checks">
-                  {Object.entries(status.apply_report.checks).map(([k, ok]) => <li key={k} className={ok ? 'ok' : 'bad'}>{ok ? '✓' : '✗'} {CHECK[k] || k}</li>)}
-                </ul>
-              )}
-            </div>
-          )}
         </>
       )}
     </div>
   );
 }
 
-const DOUBT_REASON = { ambiguous_scope: 'Phạm vi mơ hồ', multiple_nodes: 'Nhiều Skill Node', unclear_meaning: 'Nghĩa không rõ', brand_unconfirmed: 'Thương hiệu chưa xác nhận' };
+const DOUBT_REASON = {
+  ambiguous_scope: 'Phạm vi từ khóa chưa rõ ràng',
+  multiple_nodes: 'Khớp nhiều Skill Node cùng lúc',
+  multiple_skill_nodes: 'Khớp nhiều Skill Node cùng lúc',
+  unclear_meaning: 'Nghĩa của từ khóa chưa rõ ràng',
+  brand_unconfirmed: 'Chưa xác nhận thương hiệu riêng hay từ khóa chung',
+  unclear_intent: 'Ý định tìm kiếm chưa rõ ràng',
+  low_confidence: 'Độ tin cậy phân loại thấp',
+  conflicting_signals: 'Tín hiệu phân loại mâu thuẫn',
+};
+const DOUBT_REASON_SENTENCE = {
+  ambiguous_scope: 'phạm vi của từ khóa còn mơ hồ nên chưa thể tự xếp vào một nhóm cố định',
+  multiple_nodes: 'từ khóa khớp với nhiều Skill Node cùng lúc nên cần Owner chọn đúng nhóm chính',
+  multiple_skill_nodes: 'từ khóa khớp với nhiều Skill Node cùng lúc nên cần Owner chọn đúng nhóm chính',
+  unclear_meaning: 'nghĩa của từ khóa chưa đủ rõ để hệ thống tự động phân loại chính xác',
+  brand_unconfirmed: 'chưa xác nhận đây là tên thương hiệu riêng (Case Study) hay từ khóa sản phẩm chung',
+  unclear_intent: 'ý định tìm kiếm của người dùng chưa đủ rõ để gán Topic hoặc Cách ly tự động',
+  low_confidence: 'độ tin cậy phân tích dưới ngưỡng tự động nên cần Owner xác nhận',
+  conflicting_signals: 'các tín hiệu từ nội dung và từ khóa đang mâu thuẫn với nhau',
+};
+function humanizeReasonText(value) {
+  let text = sentencePart(value);
+  if (!text) return '';
+  for (const [code, sentence] of Object.entries(DOUBT_REASON_SENTENCE)) {
+    text = text.replace(new RegExp(`\\b${code}\\b`, 'gi'), sentence);
+  }
+  return text;
+}
 const DOUBT_ACTION = { keep: 'Đã giữ lại', assign: 'Đã gán Node/Tag', quarantine: 'Đã chuyển Cách ly' };
 const CLASS = { matched: 'Khớp Skill Node', other: 'Other', outside: 'Outside', unclassified: 'Unclassified' };
 const TAB_NOTE = {
@@ -572,7 +583,7 @@ const TAB_NOTE = {
   quarantine: 'Đề xuất Cách ly phải được xử lý từng Keyword: duyệt, từ chối hoặc sửa Keyword.',
   topic: 'Chỉ Keyword có đề xuất chuyển Website Topic (Agent hoặc từ Canonical Tag). Website Topic độc lập với Skill Node / Catalog Topic.',
   doubt: 'Nghi vấn xử lý từng Keyword: Giữ lại, Gán Node/Tag, Chuyển Cách ly, Mở lại hoặc sửa Keyword.',
-  case_study: 'System Tag cố định cho Focus Keyword của Product mang tính định danh mẫu/khách hàng/dự án/đơn hàng. Duyệt để loại khỏi Growth; từ chối để gỡ đề xuất.',
+  case_study: 'System Tag CASE_STUDY được hệ thống tự động chấp nhận. Auto-approved khác Applied; Owner có thể mở case để bỏ tag khi nhận diện sai.',
 };
 
 function Proposal({ i }) {
@@ -590,11 +601,61 @@ function Proposal({ i }) {
         <div data-fnd="doubt-reason">Nghi vấn: <b>{DOUBT_REASON[doubt.reason] || doubt.reason || '—'}</b>
           {doubt.resolution ? <span className="tag">{DOUBT_ACTION[doubt.resolution.action] || doubt.resolution.action}</span> : <span className="tag warn">chưa xử lý</span>}</div>
       )}
-      {p.case_study && <div><span className="tag">Case Study</span> <span className="muted">Semantic group đề xuất · cần User xác nhận</span></div>}
+      {p.case_study && <div><span className="tag">CASE_STUDY</span> <span className="muted">System Tag · tự động xử lý</span></div>}
       {(p.quality_tags || []).length > 0 && <div>Chất lượng: {(p.quality_tags || []).map((t) => <span key={t} className="tag warn">{QUALITY[t] || t}</span>)}</div>}
       {p.reason && <div className="muted">{p.reason}</div>}
     </div>
   );
+}
+
+function normalizeReviewItem(item) {
+  const p = item.proposal || {};
+  const nested = p.quarantine || p.topic || p.case_study || {};
+  const evidence = item.evidence ?? nested.evidence ?? p.skill_mapping?.evidence ?? p.evidence ?? null;
+  return {
+    ...item,
+    confidence: item.confidence ?? nested.confidence ?? p.confidence ?? null,
+    reason: item.reason ?? nested.reason ?? p.reason ?? null,
+    evidence,
+    quality_flags: item.quality_flags || p.quality_flags || p.quality_tags || nested.quality_flags || [],
+    agent_proposal: { decision: item.decision ?? p.decision, topic_ref: p.topic_ref, topic_name: p.topic_name, doubt: p.doubt, case_study: p.case_study, ...(item.agent_proposal || {}) },
+  };
+}
+
+function sentencePart(value) {
+  return typeof value === 'string' ? value.trim().replace(/[.?!]+$/, '') : '';
+}
+
+function reviewReason(item) {
+  const reason = humanizeReasonText(item.reason);
+  const evidence = typeof item.evidence === 'string' ? humanizeReasonText(item.evidence) : humanizeReasonText(item.evidence?.summary || item.evidence?.note || item.evidence?.reason);
+  return [reason, evidence].filter((part, index, all) => part && all.indexOf(part) === index).join('; ');
+}
+
+function relatedArticleCount(item) {
+  const candidates = [item.related_articles_count, item.related_article_count, item.proposal?.related_articles_count, item.proposal?.quarantine?.related_articles_count];
+  const value = candidates.find((candidate) => candidate !== null && candidate !== undefined && Number.isInteger(Number(candidate)) && Number(candidate) >= 0);
+  return value === undefined ? null : Number(value);
+}
+
+function ReviewExplanation({ item, category }) {
+  const reason = reviewReason(item);
+  if (category === 'topic') {
+    const current = item.topic?.name || 'chưa có Topic';
+    const target = item.agent_proposal?.topic_name || item.proposal?.topic_name;
+    return <p className="fnd-case-explanation" data-fnd="case-explanation">Đề xuất chuyển từ “{current}” sang “{target || 'Topic chưa xác định'}”{reason ? ` vì ${reason}` : ''}.</p>;
+  }
+  if (category === 'quarantine') {
+    const articleCount = relatedArticleCount(item);
+    const articles = articleCount === null ? '' : articleCount === 0 ? '; chưa có bài viết liên quan' : `; hiện có ${articleCount} bài viết liên quan`;
+    return <p className="fnd-case-explanation" data-fnd="case-explanation">Đề xuất cách ly{reason ? ` vì ${reason}` : ''}{articles}.</p>;
+  }
+  if (category === 'doubt') {
+    const doubtCode = item.agent_proposal?.doubt?.reason || item.proposal?.doubt?.reason || '';
+    const doubtSentence = DOUBT_REASON_SENTENCE[doubtCode] || reason;
+    return <p className="fnd-case-explanation" data-fnd="case-explanation">Keyword chưa xác định được vai trò{doubtSentence ? ` vì ${doubtSentence}` : ''}. Cần Owner quyết định.</p>;
+  }
+  return <p className="fnd-case-explanation" data-fnd="case-explanation">System Tag CASE_STUDY đã được tự động gắn. Owner có thể bỏ tag nếu nhận diện sai.</p>;
 }
 
 function SkillCell({ i }) {
@@ -657,13 +718,14 @@ function DoubtAssign({ siteId, runRef, disabled, onAssign }) {
   );
 }
 
-function KwList({ block, match }) {
+function KwList({ block, match, onSelect, selectedRef }) {
   const items = (block.items || []).filter(match);
   if (!items.length) return <div className="muted small">Không có Keyword.</div>;
   return (
     <ul className="compact-list small">
       {items.map((it) => (
-        <li key={it.ref}>{it.phrase || it.ref}{' '}
+        <li key={it.ref}>
+          {onSelect ? <button title={it.phrase || it.ref} className={`fnd-tree-keyword${selectedRef === it.ref ? ' is-selected' : ''}`} onClick={() => onSelect(it)}>{it.phrase || it.ref}</button> : (it.phrase || it.ref)}{' '}
           {it.topic ? <span className="tag">Website Topic: {it.topic.name}</span> : <span className="muted">· không có Website Topic</span>}
           {it.proposed_topic ? <span className="tag">→ {it.proposed_topic.name}</span> : null}
         </li>
@@ -673,78 +735,101 @@ function KwList({ block, match }) {
   );
 }
 
+function TreeToggle({ open, onClick, label }) {
+  return <button type="button" className="fnd-tree-toggle" aria-label={`${open ? 'Thu gọn' : 'Mở rộng'} ${label}`} aria-expanded={open} onClick={onClick}>{open ? '▾' : '▸'}</button>;
+}
+
+function TreeSelect({ selected, onClick, children, label, level = 0 }) {
+  return <button type="button" title={label} aria-label={label} className={`fnd-tree-select${selected ? ' is-selected' : ''}`} style={{ '--tree-level': level }} onClick={onClick}>{children}</button>;
+}
+
 /** Skill Node → Catalog Topic → Canonical Tag → Keyword. Website Topic is an independent filter, never a Skill level. */
-export function SkillMapStructure({ siteId, runRef, refreshKey }) {
-  const [mode, setMode] = useState('preview');
+export function SkillMapStructure({ siteId, runRef, refreshKey, navigationOnly = false, onSelectionChange, showWebsiteTopic = true }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState(null);
   const [wt, setWt] = useState('');
+  const [selected, setSelected] = useState({ kind: 'all' });
+  const [expanded, setExpanded] = useState(() => new Set());
   useEffect(() => {
     let live = true;
     setData(null); setErr(null);
-    unwrap(api.foundation.reviewStructure(siteId, runRef, mode))
-      .then((d) => { if (live) setData(d); })
+    unwrap(api.foundation.reviewStructure(siteId, runRef, 'preview'))
+      .then((d) => { if (live) { setData(d); setSelected({ kind: 'all' }); setExpanded(new Set()); } })
       .catch((e) => { if (live) setErr(e.message); });
     return () => { live = false; };
-  }, [siteId, runRef, mode, refreshKey]);
+  }, [siteId, runRef, refreshKey]);
   const match = useCallback((it) => (wt === '' ? true : wt === 'none' ? !it.topic : !!(it.topic && String(it.topic.id) === wt)), [wt]);
   const count = (block) => (wt === '' ? block.keywords : (block.items || []).filter(match).length);
   const pct = (c) => (c && c.ratio != null ? `${c.numerator}/${c.denominator} Catalog Topic (${Math.round(c.ratio * 100)}%)` : 'chưa có');
-  return (
-    <div className="stack" data-fnd="skill-structure">
-      <div className="row wrap between">
-        <div className="tabs" data-fnd="structure-mode">
-          <button className={mode === 'preview' ? 'on' : ''} onClick={() => setMode('preview')} data-mode="preview">Survey Preview (chưa Apply)</button>
-          <button className={mode === 'official' ? 'on' : ''} onClick={() => setMode('official')} data-mode="official">Chính thức (sau Apply/Verify)</button>
-        </div>
-        {data && data.website_topics && (
-          <select value={wt} onChange={(e) => setWt(e.target.value)} data-fnd="structure-website-topic">
+  const toggle = (key) => setExpanded((current) => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); return next; });
+  const node = data && selected.nodeId ? (data.nodes || []).find((n) => n.node_id === selected.nodeId) : null;
+  const topic = node && selected.catalogId ? (node.catalog_topics || []).find((ct) => ct.catalog_topic_id === selected.catalogId) : null;
+  const block = selected.block || (topic && selected.kind === 'direct' ? topic.direct : null);
+  const keyword = selected.keyword || null;
+  const breadcrumb = ['Toàn bộ Skill Map', ...(node ? [node.name] : []), ...(topic ? [topic.name] : []),
+    ...(selected.kind === 'direct' ? ['Audit gán trực tiếp Catalog Topic (V6)'] : []),
+    ...(selected.kind === 'tag' && block ? [block.label] : []), ...(selected.kind === 'unspecified' ? ['Catalog Topic chưa xác định'] : []),
+    ...(keyword ? [keyword.phrase || keyword.ref] : [])];
+  const blocksOf = (ct) => [ct.direct, ...(ct.tags || [])].filter(Boolean);
+  const axes = data ? (data.nodes || []).map((n) => ({ id: n.node_id, fullName: n.name, value: n.coverage && n.coverage.ratio != null ? Number(n.coverage.ratio) : null,
+    numerator: n.coverage && n.coverage.numerator, denominator: n.coverage && n.coverage.denominator })) : [];
+  const topicCount = (ct) => (wt === '' ? Number(ct.keywords || 0) : blocksOf(ct).reduce((sum, item) => sum + count(item), 0));
+  const nodeCount = (n) => (wt === '' ? Number(n.keywords || 0) : (n.catalog_topics || []).reduce((sum, ct) => sum + topicCount(ct), 0));
+  const resultCount = keyword ? 1 : block ? count(block) : topic ? topicCount(topic) : node ? nodeCount(node)
+    : data ? (data.nodes || []).reduce((sum, n) => sum + nodeCount(n), 0) : 0;
+  const selectBlock = (n, ct, kind, item) => setSelected({ kind, nodeId: n.node_id, catalogId: ct && ct.catalog_topic_id, tagId: item.tag_id, block: item });
+  useEffect(() => { if (onSelectionChange) onSelectionChange(selected); }, [selected, onSelectionChange]);
+  const navigation = (
+      <aside className="fnd-skill-nav stack small" data-fnd="skill-map-nav">
+        {data && data.available ? <RadarChart axes={axes} mode="coverage" size={180} legendCards={false} coverageLegend="Survey Preview" /> : data ? <div className="muted small">Survey Preview chưa có Coverage — không hiển thị 0%.</div> : null}
+        {showWebsiteTopic && data && data.website_topics && <label className="stack small"><span className="muted">Website Topic</span>
+          <select value={wt} onChange={(e) => { setWt(e.target.value); setSelected({ kind: 'all' }); }} data-fnd="structure-website-topic">
             <option value="">Mọi Website Topic</option>
             {data.website_topics.map((t) => <option key={t.id ?? 'none'} value={t.id == null ? 'none' : String(t.id)}>{t.name} ({t.keywords})</option>)}
-          </select>
-        )}
-      </div>
+          </select></label>}
+        {data && <TreeSelect label="Toàn bộ Skill Map" selected={selected.kind === 'all'} onClick={() => setSelected({ kind: 'all' })}><span>Toàn bộ Skill Map</span><b>{(data.nodes || []).reduce((sum, n) => sum + nodeCount(n), 0)}</b></TreeSelect>}
+        {data && <div className="fnd-skill-tree" role="tree" aria-label="Điều hướng Skill Map">{(data.nodes || []).map((n) => {
+          const nodeKey = `node:${n.node_id}`; const nodeOpen = expanded.has(nodeKey);
+          return <div key={n.node_id} className="fnd-tree-group" role="treeitem" aria-expanded={nodeOpen}>
+            <div className="fnd-tree-row"><TreeToggle open={nodeOpen} label={n.name} onClick={() => toggle(nodeKey)} /><TreeSelect label={n.name} selected={selected.kind === 'node' && selected.nodeId === n.node_id} onClick={() => setSelected({ kind: 'node', nodeId: n.node_id })}><span>{n.name}</span><b>{nodeCount(n)}</b></TreeSelect></div>
+            {nodeOpen && <div role="group">{(n.catalog_topics || []).map((ct) => {
+              const topicKey = `${nodeKey}:topic:${ct.catalog_topic_id}`; const topicOpen = expanded.has(topicKey);
+              return <div key={ct.catalog_topic_id} className="fnd-tree-group" role="treeitem" aria-expanded={topicOpen}>
+                <div className="fnd-tree-row"><TreeToggle open={topicOpen} label={ct.name} onClick={() => toggle(topicKey)} /><TreeSelect label={ct.name} level={1} selected={selected.kind === 'topic' && selected.catalogId === ct.catalog_topic_id} onClick={() => setSelected({ kind: 'topic', nodeId: n.node_id, catalogId: ct.catalog_topic_id })}><span>{ct.name}</span><b>{topicCount(ct)}</b></TreeSelect></div>
+                {topicOpen && <div role="group">
+                  {ct.direct && ct.direct.keywords > 0 && (() => { const key = `${topicKey}:direct`; const open = expanded.has(key); const label = 'Audit gán trực tiếp Catalog Topic (V6)'; return <div className="fnd-tree-group" data-fnd="catalog-topic-direct"><div className="fnd-tree-row"><TreeToggle open={open} label={label} onClick={() => toggle(key)} /><TreeSelect label={label} level={2} selected={selected.kind === 'direct' && selected.catalogId === ct.catalog_topic_id} onClick={() => selectBlock(n, ct, 'direct', ct.direct)}><span>{label}</span><b>{count(ct.direct)}</b></TreeSelect></div>{open && <KwList block={ct.direct} match={match} selectedRef={keyword && keyword.ref} onSelect={(item) => setSelected({ kind: 'keyword', nodeId: n.node_id, catalogId: ct.catalog_topic_id, block: ct.direct, keyword: item })} />}</div>; })()}
+                  {(ct.tags || []).map((tg) => { const key = `${topicKey}:tag:${tg.tag_id}`; const open = expanded.has(key); return <div key={tg.tag_id} className="fnd-tree-group"><div className="fnd-tree-row"><TreeToggle open={open} label={tg.label} onClick={() => toggle(key)} /><TreeSelect label={tg.label} level={2} selected={selected.kind === 'tag' && selected.tagId === tg.tag_id} onClick={() => selectBlock(n, ct, 'tag', tg)}><span>{tg.label}</span><b>{count(tg)}</b></TreeSelect></div>{open && <KwList block={tg} match={match} selectedRef={keyword && keyword.ref} onSelect={(item) => setSelected({ kind: 'keyword', nodeId: n.node_id, catalogId: ct.catalog_topic_id, tagId: tg.tag_id, block: tg, keyword: item })} />}</div>; })}
+                </div>}
+              </div>;
+            })}
+            {(() => { const item = n.catalog_topic_unspecified || n.without_tag; if (!item || item.keywords <= 0) return null; const key = `${nodeKey}:unspecified`; const open = expanded.has(key); const label = 'Catalog Topic chưa xác định'; return <div className="fnd-tree-group"><div className="fnd-tree-row"><TreeToggle open={open} label={label} onClick={() => toggle(key)} /><TreeSelect label={label} level={1} selected={selected.kind === 'unspecified' && selected.nodeId === n.node_id} onClick={() => setSelected({ kind: 'unspecified', nodeId: n.node_id, block: item })}><span>{label}</span><b>{count(item)}</b></TreeSelect></div>{open && <KwList block={item} match={match} selectedRef={keyword && keyword.ref} onSelect={(kw) => setSelected({ kind: 'keyword', nodeId: n.node_id, block: item, keyword: kw })} />}</div>; })()}
+            </div>}
+          </div>;
+        })}</div>}
+      </aside>
+  );
+  if (navigationOnly) return navigation;
+  return (
+    <div className="fnd-skill-map" data-fnd="skill-structure">
+      {navigation}
+      <section className="fnd-skill-result stack" data-fnd="skill-map-result">
       {err && <div className="banner danger small">{err}</div>}
       {!data && !err && <div className="muted small">Đang tải cấu trúc Skill Map…</div>}
       {data && (
         <>
           <div className="banner small" data-fnd="structure-label">
             <b>{data.label}</b>{data.catalog_revision ? ` · Skill Catalog r${data.catalog_revision}` : ''}. {data.formula}.
-            {!data.available && <div>Skill Coverage {mode === 'official' ? 'chính thức' : 'Survey'}: chưa có ({data.reason === 'no_applied_mapping' ? 'chưa Apply Skill Mapping' : data.reason}) — không hiển thị 0%.</div>}
+            {!data.available && <div>Skill Coverage Survey: chưa có ({data.reason}) — không hiển thị 0%.</div>}
           </div>
           {data.excluded && <div className="muted small">Loại khỏi Skill Map: Cách ly {data.excluded.quarantine || 0} · Pending {data.excluded.pending || 0}{data.excluded.stale_or_failed ? ` · lỗi/đổi ${data.excluded.stale_or_failed}` : ''}.</div>}
-          {(data.nodes || []).map((n) => (
-            <details key={n.node_id} className="card" data-fnd="skill-node" data-node={n.node_id}>
-              <summary><b>{n.name}</b> · {wt === '' ? n.keywords : '—'} Keyword · Skill Coverage: {data.available ? pct(n.coverage) : 'chưa có'}{n.applicable === false ? ' · ngoài Strategy' : ''}</summary>
-              {(n.catalog_topics || []).map((ct) => (
-                <details key={ct.catalog_topic_id} style={{ marginLeft: 16 }} data-fnd="catalog-topic">
-                  <summary>{ct.name} · {ct.has_keywords === false ? <span className="muted" data-fnd="catalog-topic-empty">chưa có Keyword</span> : `${wt === '' ? ct.keywords : '—'} Keyword`}{ct.status !== 'active' ? ` · ${ct.status}` : ''}{!ct.tagged ? ' · chưa có Canonical Tag' : ''}</summary>
-                  {ct.direct && ct.direct.keywords > 0 && (
-                    <details style={{ marginLeft: 16 }} data-fnd="catalog-topic-direct">
-                      <summary>Audit gán trực tiếp Catalog Topic (V6): {count(ct.direct)} Keyword</summary>
-                      <KwList block={ct.direct} match={match} />
-                    </details>
-                  )}
-                  {(ct.tags || []).map((tg) => (
-                    <details key={tg.tag_id} style={{ marginLeft: 16 }} data-fnd="canonical-tag">
-                      <summary><span className="tag">{tg.label}</span> {count(tg)} Keyword</summary>
-                      <KwList block={tg} match={match} />
-                    </details>
-                  ))}
-                </details>
-              ))}
-              {(() => {
-                const block = n.catalog_topic_unspecified || n.without_tag;
-                return block && block.keywords > 0 ? (
-                  <details style={{ marginLeft: 16 }} data-fnd="node-without-tag">
-                    <summary className="muted">Catalog Topic chưa xác định (khớp Node, chưa có Catalog Topic từ Audit hoặc Tag): {count(block)}</summary>
-                    <KwList block={block} match={match} />
-                  </details>
-                ) : null;
-              })()}
-            </details>
-          ))}
-          {data.buckets && (
+          <nav className="fnd-skill-breadcrumb small" aria-label="Breadcrumb">{breadcrumb.map((part, index) => <span key={`${part}:${index}`}>{index > 0 && '›'} {part}</span>)}</nav>
+          <div className="row wrap between fnd-skill-heading"><div><b>{breadcrumb[breadcrumb.length - 1]}</b><div className="muted small">{resultCount} Keyword · Survey Preview</div></div>{node && <span className="pill">Skill Coverage: {data.available ? pct(node.coverage) : 'chưa có'}</span>}</div>
+          {keyword ? <div className="card stack small" data-fnd="keyword-detail"><b>{keyword.phrase || keyword.ref}</b><span className="muted">{keyword.ref}</span>{keyword.topic ? <span>Website Topic: {keyword.topic.name}</span> : <span>Không có Website Topic</span>}{keyword.proposed_topic && <span>Đề xuất Topic: {keyword.proposed_topic.name}</span>}</div>
+            : block ? <KwList block={block} match={match} />
+              : topic ? <div className="fnd-result-list">{topic.direct && topic.direct.keywords > 0 && <button onClick={() => selectBlock(node, topic, 'direct', topic.direct)}><span>Audit gán trực tiếp Catalog Topic (V6)</span><b>{count(topic.direct)} Keyword</b></button>}{(topic.tags || []).map((tg) => <button key={tg.tag_id} onClick={() => selectBlock(node, topic, 'tag', tg)}><span>{tg.label}</span><b>{count(tg)} Keyword</b></button>)}</div>
+                : node ? <div className="fnd-result-list">{(node.catalog_topics || []).map((ct) => <button key={ct.catalog_topic_id} onClick={() => setSelected({ kind: 'topic', nodeId: node.node_id, catalogId: ct.catalog_topic_id })}><span>{ct.name}</span><b>{ct.has_keywords === false ? 'Chưa có Keyword' : `${topicCount(ct)} Keyword`}</b></button>)}</div>
+                  : <div className="muted" data-fnd="skill-map-empty-selection">Chọn một Skill Node hoặc mục con ở panel trái để xem nội dung.</div>}
+          {data.buckets && selected.kind === 'all' && (
             <div className="stack small" data-fnd="structure-buckets">
               {[['other', 'Other (không khớp Skill Node)'], ['unclassified', 'Unclassified'], ['doubt_open', 'Nghi vấn chưa xử lý']].map(([k, l]) => (data.buckets[k] && data.buckets[k].keywords > 0 ? (
                 <details key={k}><summary>{l}: {count(data.buckets[k])}</summary><KwList block={data.buckets[k]} match={match} /></details>
@@ -771,108 +856,184 @@ export function SkillMapStructure({ siteId, runRef, refreshKey }) {
           )}
         </>
       )}
+      </section>
     </div>
   );
 }
 
-function Review({ siteId, runRef, busy, act, refreshKey }) {
-  const [view, setView] = useState('list');
+function FoundationStatusSummary({ coverage, status, surveyComplete, pendingReviewCount = null }) {
+  const byState = coverage?.by_state || {};
+  const checks = status?.apply_report?.checks || {};
+  const pendingReview = pendingReviewCount !== null && pendingReviewCount !== undefined ? Number(pendingReviewCount) : Number(byState.proposed || 0);
+  const applyIssues = Number(byState.failed || 0) + Number(byState.stale || 0);
+  const waitingApply = Number(byState.approved || 0);
+  const applied = Number(byState.applied || coverage?.applied || 0);
+  const item = (label, state, note) => <div><span>{label}</span><b className={`fnd-foundation-state is-${state.toLowerCase()}`}>{state}</b><small>{note}</small></div>;
+  return (
+    <section className="fnd-foundation-status" data-fnd="foundation-status">
+      <div className="fnd-foundation-status-heading"><b>Foundation Status</b></div>
+      <div className="fnd-foundation-status-grid">
+        {item('Survey', surveyComplete ? 'PASS' : 'PENDING', surveyComplete ? 'Đã khảo sát đủ inventory' : 'Chưa hoàn tất survey')}
+        {item('Manager Review', pendingReview === 0 ? 'PASS' : 'PENDING', pendingReview ? `${pendingReview} đề xuất chờ xử lý` : 'Không còn đề xuất chờ xử lý')}
+        {item('Applied', applyIssues ? 'BLOCKED' : waitingApply ? 'PENDING' : applied ? 'PASS' : 'PENDING', applyIssues ? `${applyIssues} mục lỗi hoặc stale` : waitingApply ? `${waitingApply} mục chờ Apply` : applied ? `${applied} mục đã Apply` : 'Chưa có dữ liệu Applied')}
+        {item('Verify / Website Ready', status?.unlocked ? 'PASS' : Object.values(checks).some((ok) => ok === false) ? 'BLOCKED' : 'PENDING', status?.unlocked ? 'Website Ready' : 'Chưa mở khóa Website Ready')}
+        {item('Skill Mapping', checks.clean_scope_verified === true ? 'PASS' : applyIssues ? 'BLOCKED' : 'PENDING', checks.clean_scope_verified === true ? 'Phạm vi mapping đã kiểm tra' : 'Chờ Verify Skill Mapping')}
+      </div>
+      <details className="fnd-foundation-checks"><summary className="muted small">Xem Verify checks và lý do chưa đạt</summary>{Object.keys(checks).length > 0 ? <ul className="checks small" data-fnd="checks">{Object.entries(checks).map(([k, ok]) => <li key={k} className={ok ? 'ok' : 'bad'}>{ok ? '✓' : '✗'} {CHECK[k] || k}</li>)}</ul> : <div className="muted small" data-fnd="checks-missing">Backend chưa trả Verify checks.</div>}</details>
+    </section>
+  );
+}
+
+function Review({ siteId, runRef, busy, act, refreshFoundation, refreshKey, coverage, status, surveyComplete }) {
   const [cat, setCat] = useState('quarantine');
   const [state, setState] = useState('');
   const [search, setSearch] = useState('');
   const [topicSource, setTopicSource] = useState('');
   const [doubtState, setDoubtState] = useState('');
   const [page, setPage] = useState(1);
+  const [decisionSource, setDecisionSource] = useState('');
   const [data, setData] = useState(null);
-  const [structure, setStructure] = useState(null);
+  const [skillScope, setSkillScope] = useState({ kind: 'all' });
   const [loading, setLoading] = useState(false);
-  const [sel, setSel] = useState({});
   const [err, setErr] = useState(null);
+  const [reviewCase, setReviewCase] = useState(null);
+  const [caseBusy, setCaseBusy] = useState(false);
+  const [caseErr, setCaseErr] = useState(null);
+  const [quickInitialTotal, setQuickInitialTotal] = useState(0);
+  const [quickCompleted, setQuickCompleted] = useState(0);
+  const [quickDone, setQuickDone] = useState(false);
+  const [quickActive, setQuickActive] = useState(false);
+  const [applyProgress, setApplyProgress] = useState(null);
+  const applyLock = useRef(false);
   const load = useCallback(async () => {
-    setLoading(true); setSel({});
+    setLoading(true);
     try {
       const r = await unwrap(api.foundation.review(siteId, runRef, {
         category: cat, state: state || undefined, search: search || undefined, page,
+        skillNodeId: skillScope.kind === 'node' ? skillScope.nodeId : undefined,
+        tagId: skillScope.kind === 'tag' ? skillScope.tagId : undefined,
+        decisionSource: decisionSource || undefined,
         topicSource: cat === 'topic' && topicSource ? topicSource : undefined, doubtState: cat === 'doubt' && doubtState ? doubtState : undefined,
       }));
-      setData(r); setErr(null);
+      const normalized = { ...r, items: (r.items || []).map(normalizeReviewItem) };
+      setData(normalized); setErr(null); return normalized;
     } finally { setLoading(false); }
-  }, [siteId, runRef, cat, state, search, page, topicSource, doubtState]);
-  useEffect(() => { if (view === 'list') load().catch((e) => setErr(e.message)); }, [load, refreshKey, view]);
-  useEffect(() => {
-    unwrap(api.foundation.reviewStructure(siteId, runRef, 'preview')).then(setStructure).catch((e) => setErr(e.message));
-  }, [siteId, runRef, refreshKey]);
-  useEffect(() => { setSel({}); }, [cat, state, search, page, topicSource, doubtState]);
-  const decidableTab = DECIDABLE.includes(cat);
-  const decidable = (i) => (cat === 'case_study'
-    ? ['proposed', 'approved', 'rejected'].includes(i.proposal?.case_study?.review_state || 'proposed')
-    : ['proposed', 'approved', 'rejected'].includes(i.state) && (i.categories || []).some((c) => DECIDABLE.includes(c)))
-    && (!decidableTab || (i.categories || []).includes(cat));
-  const isDoubt = (i) => !!(i.proposal && i.proposal.doubt) && ['evaluated', 'proposed', 'approved', 'rejected'].includes(i.state);
-  const selectable = cat === 'doubt' ? isDoubt : decidable;
-  const chosen = useMemo(() => (data ? data.items.filter((i) => sel[i.ledger_id] && selectable(i)) : []), [data, sel, cat]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [siteId, runRef, cat, state, search, page, topicSource, doubtState, skillScope, decisionSource]);
+  useEffect(() => { load().catch((e) => setErr(e.message)); }, [load, refreshKey]);
+  const selectSkillScope = useCallback((next) => { setSkillScope(next); setPage(1); }, []);
   const pages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1;
   const counts = (k) => (data && data.summary && data.summary[k]) || {};
-  const label = (CATS.find(([k]) => k === cat) || [cat, cat])[1];
-  const decide = (selection, approve, done) => act(async () => { const r = await unwrap(api.foundation.decide(siteId, runRef, selection, approve)); await load(); return r; },
-    (r) => `${done}: ${r.changed} mục${r.skipped ? ` · bỏ qua ${r.skipped} (không phải đề xuất hợp lệ của tab)` : ''}.`);
-  const bulk = (approve) => {
-    const c = counts(cat);
-    const n = approve ? (c.proposed || 0) + (c.rejected || 0) : (c.proposed || 0) + (c.approved || 0);
-    if (!n) return;
-    if (!window.confirm(`${approve ? 'Duyệt' : 'Từ chối'} ${n} đề xuất trong tab “${label}” (run ${runRef})?\nKeyword Giữ nguyên và Nghi vấn không bị tác động.`)) return;
-    decide({ category: cat }, approve, approve ? `Đã duyệt “${label}”` : `Đã từ chối “${label}”`);
+  const queue = (k) => (data && data.queues && data.queues[k]) || {};
+  const pendingOwner = (k) => {
+    const q = data && data.queues && data.queues[k];
+    if (!q || !Object.prototype.hasOwnProperty.call(q, 'pending_owner')) return null;
+    const value = Number(q.pending_owner);
+    return Number.isFinite(value) && value >= 0 ? value : null;
   };
-  const resolve = (action, extra = {}) => act(async () => {
-    const r = await unwrap(api.foundation.doubtResolve(siteId, runRef, { ledgerIds: chosen.map((i) => i.ledger_id), action, ...extra }));
-    await load();
-    return r;
-  }, (r) => `Nghi vấn: ${r.changed} mục${r.skipped && r.skipped.length ? ` · bỏ qua ${r.skipped.length}` : ''}.`);
-  const resolveOne = (item, action, extra = {}) => act(async () => {
-    const r = await unwrap(api.foundation.doubtResolve(siteId, runRef, { ledgerIds: [item.ledger_id], action, ...extra }));
-    await load(); return r;
-  }, () => `Đã xử lý Nghi vấn “${item.phrase}”.`);
-  const editKeyword = (item) => {
-    const phrase = window.prompt('Sửa Keyword. Keyword ID và các liên kết hiện tại được giữ nguyên:', item.phrase);
-    if (phrase == null || phrase.trim() === '' || phrase.trim() === item.phrase) return;
-    act(async () => { const r = await unwrap(api.foundation.editReviewKeyword(siteId, runRef, { ledgerId: item.ledger_id, phrase: phrase.trim() })); await load(); return r; },
-      (r) => `Đã sửa Keyword #${r.keyword_id}; mục này cần đánh giá lại riêng lẻ.`);
+  const QUICK_CATS = ['topic', 'quarantine', 'doubt'];
+  const quickSupported = QUICK_CATS.every((k) => pendingOwner(k) !== null);
+  const quickPending = quickSupported ? QUICK_CATS.reduce((totalPending, k) => totalPending + (pendingOwner(k) || 0), 0) : null;
+  const caseItems = data ? data.items : [];
+  const caseIndex = reviewCase ? caseItems.findIndex((i) => i.ledger_id === reviewCase.ledger_id) : -1;
+  const loadNextPending = async () => {
+    const r = await unwrap(api.foundation.review(siteId, runRef, {
+      category: 'all', queueOnly: true, page: 1,
+      state: state || undefined, search: search || undefined,
+      skillNodeId: skillScope.kind === 'node' ? skillScope.nodeId : undefined,
+      tagId: skillScope.kind === 'tag' ? skillScope.tagId : undefined,
+    }));
+    const normalized = { ...r, items: (r.items || []).map(normalizeReviewItem) };
+    return normalized;
   };
-  const bulkCount = (approve) => { const c = counts(cat); return approve ? (c.proposed || 0) + (c.rejected || 0) : (c.proposed || 0) + (c.approved || 0); };
+  const openQuickReview = async () => {
+    if (!quickSupported || quickPending < 1 || caseBusy) return;
+    setCaseBusy(true); setCaseErr(null); setQuickDone(false);
+    try {
+      const fresh = await loadNextPending();
+      setQuickInitialTotal(fresh.total || 0); setQuickCompleted(0);
+      setQuickActive(true); setReviewCase(fresh.items[0] || null); setQuickDone(!fresh.items.length);
+    } catch (e) { setErr(e.message); } finally { setCaseBusy(false); }
+  };
+  const submitCase = async ({ approve, doubtAction, extra = {} }) => {
+    if (!reviewCase || caseBusy) return;
+    setCaseBusy(true); setCaseErr(null);
+    try {
+      const result = doubtAction
+        ? await unwrap(api.foundation.doubtResolve(siteId, runRef, { ledgerIds: [reviewCase.ledger_id], action: doubtAction, ...extra }))
+        : await unwrap(api.foundation.decide(siteId, runRef, { ledgerId: reviewCase.ledger_id, category: activeCaseCategory }, approve));
+      if (!result || Number(result.changed || 0) < 1) {
+        if (!quickActive) { await load(); if (refreshFoundation) await refreshFoundation(); setReviewCase(null); return; }
+        const fresh = await loadNextPending();
+        await load();
+        if (refreshFoundation) await refreshFoundation();
+        const next = fresh.items[0] || null;
+        setReviewCase(next); setCaseErr(next ? 'Case đã được xử lý ở nơi khác; đã chuyển sang case kế tiếp.' : null);
+        if (!next) setQuickDone(true);
+        return;
+      }
+      if (!quickActive) { await load(); if (refreshFoundation) await refreshFoundation(); setReviewCase(null); return; }
+      const fresh = await loadNextPending();
+      await load();
+      if (refreshFoundation) await refreshFoundation();
+      setQuickCompleted((n) => n + 1);
+      setReviewCase(fresh.items[0] || null); setQuickDone(!fresh.items.length);
+    } catch (e) { setCaseErr(e.message); } finally { setCaseBusy(false); }
+  };
   const exportAudit = () => act(
     () => unwrap(api.foundation.auditExport(siteId, runRef)),
     (r) => r.saved ? `Đã export Audit: ${r.keywordResults} Keyword · ${r.reviewProposals} proposal (JSON + Excel).` : 'Đã hủy Export Audit.',
   );
-
-  const chartNodes = (structure && structure.nodes) || [];
-  const axes = chartNodes.map((n) => ({ id: n.node_id, fullName: n.name, value: n.coverage && n.coverage.ratio != null ? Number(n.coverage.ratio) : null,
-    numerator: n.coverage && n.coverage.numerator, denominator: n.coverage && n.coverage.denominator }));
+  const applyAll = async () => {
+    if (applyLock.current || busy) return;
+    return withApplyLock(applyLock, async () => {
+      setApplyProgress(null);
+      await act(async () => {
+        try {
+          return await applyFoundationUntilDone({
+            apply: () => unwrap(api.foundation.apply(siteId, runRef)),
+            refresh: refreshFoundation,
+            initialStatus: status,
+            onProgress: setApplyProgress,
+          });
+        } catch (error) {
+          const progress = error.applyProgress || { applied: 0, total: Number(coverage?.by_state?.approved || 0), remaining: Number(coverage?.by_state?.approved || 0) };
+          setApplyProgress({ ...progress, state: 'error', error: error.message });
+          throw new Error(`Apply lỗi: đã áp dụng ${progress.applied}/${progress.total}, còn lại ${progress.remaining}. ${error.message}`);
+        }
+      }, (result) => `Hoàn tất: đã áp dụng ${result.applied}/${result.total}.`);
+      await load();
+    });
+  };
+  const activeCaseCategory = reviewCase && (reviewCase.skill?.doubt_open
+    ? 'doubt'
+    : (quickActive || cat === 'all' || cat === 'unchanged'
+      ? (reviewCase.categories || []).find((k) => ['doubt', 'topic', 'quarantine', 'case_study'].includes(k))
+      : cat));
+  const activeCasePending = reviewCase && (activeCaseCategory === 'doubt'
+    ? !!reviewCase.skill?.doubt_open
+    : activeCaseCategory === 'case_study' ? false : reviewCase.state === 'proposed');
   return (
     <div className="card stack" data-fnd="review">
       <div className="row between">
         <b>Manager Review</b>
         <div className="row wrap">
           <button disabled={busy} onClick={exportAudit} data-act="export-audit">Export Audit (Excel + JSON)</button>
-          <div className="tabs" data-fnd="review-view">
-            <button className={view === 'list' ? 'on' : ''} onClick={() => setView('list')} data-act="view-list">Danh sách</button>
-            <button className={view === 'structure' ? 'on' : ''} onClick={() => setView('structure')} data-act="view-structure">Cấu trúc Skill Map</button>
-          </div>
+          <button disabled={busy || applyLock.current || !((coverage?.by_state?.approved || 0) > 0)} onClick={applyAll} data-act="fnd-apply">{applyProgress?.state === 'running' ? 'Đang áp dụng...' : 'Áp dụng phần đã duyệt'}</button>
+          <button disabled={busy || !(((coverage?.by_state?.failed || 0) + (coverage?.by_state?.stale || 0)) > 0)} onClick={() => act(() => unwrap(api.foundation.retry(siteId, runRef)), (r) => `Đưa lại ${r.failed_requeued} lỗi, ${r.stale_resurvey} đổi.`)} data-act="fnd-retry">Thử lại lỗi / khảo sát lại mục đổi</button>
+          <button disabled={busy} onClick={() => act(() => unwrap(api.foundation.verify(siteId, runRef)), (r) => (r.ok ? 'Kiểm tra đạt — đã mở khóa Agent tăng trưởng.' : 'Chưa đạt — xem điều kiện.'))} data-act="fnd-verify">Kiểm tra & mở khóa</button>
+          <button className="primary" disabled={busy || caseBusy || !quickSupported || quickPending < 1} onClick={openQuickReview} data-act="quick-review">{!quickSupported ? 'Backend chưa hỗ trợ Quick Review' : `Duyệt nhanh (${quickPending})`}</button>
+          {quickDone && <span className="pill pill-ok">Đã hoàn tất queue</span>}
         </div>
       </div>
+      {applyProgress && <div className={`banner small${applyProgress.state === 'error' ? ' danger' : applyProgress.state === 'done' ? ' success' : ''}`} data-fnd="apply-progress">
+        {applyProgress.state === 'running' ? 'Đang áp dụng...' : applyProgress.state === 'done' ? 'Hoàn tất.' : 'Lỗi.'} Đã áp dụng {applyProgress.applied}/{applyProgress.total}{applyProgress.state === 'error' ? ` · còn lại ${applyProgress.remaining}` : ''}
+      </div>}
+      <FoundationStatusSummary coverage={coverage} status={status} surveyComplete={surveyComplete} pendingReviewCount={quickPending} />
       <div className="fnd-review-layout">
-      <aside className="fnd-review-charts" data-fnd="review-charts">
-        <b>Survey Preview</b>
-        {structure && structure.available ? <>
-          <RadarChart axes={axes} mode="coverage" size={220} legendCards={false} coverageLegend="Survey Preview — Coverage của run đang review" />
-          <div className="fnd-node-bars">{chartNodes.map((n) => {
-            const count = Number(n.keywords || 0); const max = Math.max(1, ...chartNodes.map((x) => Number(x.keywords || 0)));
-            return <div key={n.node_id} className="fnd-node-bar"><span title={n.name}>{n.name}</span><i><em style={{ width: `${(count / max) * 100}%` }} /></i><b>{count}</b></div>;
-          })}</div>
-        </> : <div className="muted small">Chưa có Survey Preview — không hiển thị Coverage giả.</div>}
-      </aside>
+      <SkillMapStructure siteId={siteId} runRef={runRef} refreshKey={refreshKey} navigationOnly showWebsiteTopic={false} onSelectionChange={selectSkillScope} />
       <section className="fnd-review-main">
-      {view === 'structure' ? <SkillMapStructure siteId={siteId} runRef={runRef} refreshKey={refreshKey} /> : (
         <>
+          {['topic', 'direct', 'unspecified', 'keyword'].includes(skillScope.kind) && <div className="banner warn small" data-fnd="skill-filter-limitation">API Review hiện chưa hỗ trợ lọc chính xác theo {skillScope.kind === 'keyword' ? 'Keyword ref' : 'Catalog Topic'}; lựa chọn này chỉ được highlight trong cây và chưa thay đổi bảng.</div>}
           <div className="row wrap">
             <input placeholder="Tìm từ khóa…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} data-fnd="search" />
             <select value={state} onChange={(e) => { setState(e.target.value); setPage(1); }} data-fnd="state-filter"><option value="">Mọi trạng thái</option>{Object.entries(LSTATE).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select>
@@ -886,66 +1047,59 @@ function Review({ siteId, runRef, busy, act, refreshKey }) {
                 <option value="">Mọi Nghi vấn</option><option value="open">Chưa xử lý</option><option value="resolved">Đã xử lý</option>
               </select>
             )}
+            <select value={decisionSource} onChange={(e) => { setDecisionSource(e.target.value); setPage(1); }} data-fnd="decision-source">
+              <option value="">Mọi nguồn quyết định</option><option value="pending">Pending Owner</option><option value="auto">Auto-approved</option><option value="owner">Owner decision</option>
+            </select>
           </div>
           <div className="tabs" data-fnd="cats">{CATS.map(([k, l]) => {
-            const c = counts(k);
-            let hint = '';
-            if (DECIDABLE.includes(k) && c.proposed) hint = ` · ${c.proposed} chờ duyệt`;
-            if (k === 'doubt' && data && data.doubt_open) hint = ` · ${data.doubt_open} chưa xử lý`;
-            return <button key={k} className={cat === k ? 'on' : ''} onClick={() => { setCat(k); setPage(1); }} data-cat={k}>{l}{data ? ` (${sum(c)}${hint})` : ''}</button>;
+            const q = queue(k); const total = q.total ?? sum(counts(k)); const pending = pendingOwner(k);
+            return <button key={k} className={cat === k ? 'on' : ''} onClick={() => { setCat(k); setPage(1); setQuickDone(false); }} data-cat={k}>{l}{data ? ` (${total}${pending ? ` · ${pending} chờ Owner` : ''})` : ''}</button>;
           })}</div>
+          {data && data.queues && <div className="fnd-queue-summary" data-fnd="queue-summary">{['topic', 'quarantine', 'doubt', 'case_study'].map((k) => { const q = queue(k); const pending = pendingOwner(k); return <div key={k}><b>{(CATS.find(([id]) => id === k) || [k, k])[1]}</b><span>{q.total || 0} tổng</span><span>{pending === null ? 'Pending Owner: backend chưa hỗ trợ' : `${pending} Pending Owner`}</span><span>{q.auto_approved || 0} Auto-approved</span><span>{q.owner_approved || 0} Owner-approved</span><span>{q.applied || 0} Applied</span><span>{q.rejected || 0} Rejected</span></div>; })}</div>}
           <div className="muted small" data-fnd="tab-note">{TAB_NOTE[cat]}</div>
           {err && <div className="banner danger small">{err}</div>}
-          {cat !== 'unchanged' && cat !== 'doubt' && cat !== 'quarantine' && (
-            <div className="row wrap" data-fnd="decide-actions">
-              <button disabled={busy || !chosen.length} onClick={() => decide({ ledgerIds: chosen.map((i) => i.ledger_id), ...(decidableTab ? { category: cat } : {}) }, true, 'Đã duyệt')} data-act="approve-selected">Duyệt đã chọn ({chosen.length})</button>
-              <button disabled={busy || !chosen.length} onClick={() => decide({ ledgerIds: chosen.map((i) => i.ledger_id), ...(decidableTab ? { category: cat } : {}) }, false, 'Đã từ chối')} data-act="reject-selected">Từ chối đã chọn</button>
-              {decidableTab && <button disabled={busy || !bulkCount(true)} onClick={() => bulk(true)} data-act="approve-category">Duyệt cả tab ({bulkCount(true)})</button>}
-              {decidableTab && <button disabled={busy || !bulkCount(false)} onClick={() => bulk(false)} data-act="reject-category">Từ chối cả tab ({bulkCount(false)})</button>}
-              <span className="muted small">{data ? `${data.total} mục` : ''}</span>
-            </div>
-          )}
-          {(cat === 'doubt' || cat === 'quarantine') && <div className="muted small">{data ? `${data.total} mục · xử lý từng Keyword` : ''}</div>}
-          {cat === 'unchanged' && <div className="muted small">{data ? `${data.total} mục` : ''}</div>}
+          <div className="muted small">{data ? `${data.total} mục · bảng chỉ đọc` : ''}</div>
           <div className={`table-wrap fnd-review-table${loading ? ' is-loading' : ''}`} aria-busy={loading}>
             {loading && <div className="fnd-table-loading" data-fnd="review-loading"><div className="skeleton">Đang tải trang…</div></div>}
             <table className="rt-table" data-fnd="items">
-              <thead><tr><th style={{ width: 28 }} /><th>Từ khóa</th><th>Vai trò</th><th>Website Topic</th><th>Skill Node · Canonical Tags</th><th>Đề xuất</th><th>Trạng thái</th></tr></thead>
+              <thead><tr><th>Từ khóa</th><th>Vai trò</th><th>Website Topic</th><th>Skill Node · Canonical Tags</th><th>Đề xuất</th><th>Trạng thái</th></tr></thead>
               <tbody>{(data ? data.items : []).map((i) => {
                 const [l, c] = LSTATE[i.state] || [i.state, ''];
                 return (
-                  <tr key={i.ledger_id} data-fitem={i.ref}>
-                    <td>{cat !== 'quarantine' && cat !== 'doubt' && selectable(i) ? <input disabled={loading} type="checkbox" checked={!!sel[i.ledger_id]} onChange={() => setSel((s) => ({ ...s, [i.ledger_id]: !s[i.ledger_id] }))} /> : null}</td>
-                    <td><div>{i.phrase}</div><div className="muted small">lô {i.batch_no ?? '—'} · {seoTarget(i)}</div></td>
+                  <tr key={i.ledger_id} data-fitem={i.ref} className="fnd-review-row" onClick={() => { setQuickActive(false); setReviewCase(i); setCaseErr(null); }}>
+                    <td><button className="link-button" onClick={() => { setQuickActive(false); setReviewCase(i); setCaseErr(null); }}>{i.phrase}</button><div className="muted small">lô {i.batch_no ?? '—'} · {seoTarget(i)}</div></td>
                     <td className="small">{roleLabel(i.roles)}</td>
                     <td className="small">{topicCell(i)}</td>
                     <td><SkillCell i={i} /></td>
-                    <td><Proposal i={i} />
-                      {cat === 'quarantine' && <div className="row wrap small" data-fnd="quarantine-row-actions">
-                        <button disabled={busy || loading} onClick={() => decide({ ledgerIds: [i.ledger_id], category: 'quarantine' }, true, 'Đã duyệt')}>Duyệt</button>
-                        <button disabled={busy || loading} onClick={() => decide({ ledgerIds: [i.ledger_id], category: 'quarantine' }, false, 'Đã từ chối')}>Từ chối</button>
-                        <button disabled={busy || loading} onClick={() => editKeyword(i)}>Sửa Keyword</button>
-                      </div>}
-                      {cat === 'doubt' && <div className="stack small" data-fnd="doubt-row-actions">
-                        <div className="row wrap">
-                          <button disabled={busy || loading} onClick={() => resolveOne(i, 'keep')}>Giữ lại</button>
-                          <DoubtAssign siteId={siteId} runRef={runRef} disabled={busy || loading} onAssign={(extra) => resolveOne(i, 'assign', extra)} />
-                          <button disabled={busy || loading} onClick={() => resolveOne(i, 'quarantine')}>Chuyển Cách ly</button>
-                          <button disabled={busy || loading} onClick={() => resolveOne(i, 'reopen')}>Mở lại</button>
-                          <button disabled={busy || loading} onClick={() => editKeyword(i)}>Sửa Keyword</button>
-                        </div>
-                      </div>}
-                    </td>
-                    <td><span className={`pill ${c}`}>{l}</span>{i.error && <div className="small danger-text">{ERR[i.error] || i.error}</div>}</td>
+                    <td><Proposal i={i} /></td>
+                    <td><span className={`pill ${c}`}>{l}</span><div className="small muted">{i.decision_source === 'auto' ? 'Auto-approved' : i.decision_source === 'owner' ? 'Owner decision' : 'Pending Owner'}</div>{i.error && <div className="small danger-text">{ERR[i.error] || i.error}</div>}</td>
                   </tr>
                 );
-              })}{data && data.items.length === 0 && <tr><td colSpan={7} className="empty">Không có mục trong tab này.</td></tr>}</tbody>
+              })}{data && data.items.length === 0 && <tr><td colSpan={6} className="empty">Không có mục trong tab này.</td></tr>}</tbody>
             </table>
           </div>
           {pages > 1 && <div className="row"><button disabled={loading || page <= 1} onClick={() => setPage(page - 1)}>‹</button><span className="small">{page}/{pages}</span><button disabled={loading || page >= pages} onClick={() => setPage(page + 1)}>›</button></div>}
         </>
-      )}
       </section></div>
+      {reviewCase && <div className="fnd-review-modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget && !caseBusy) { setReviewCase(null); setQuickActive(false); } }}>
+        <section className="fnd-review-modal" role="dialog" aria-modal="true" aria-label="Individual Case Review" data-fnd="individual-review">
+          <header className="fnd-review-modal-header row between"><div><b>Individual Case Review</b><div className="muted small">{quickActive ? `${Math.min(quickCompleted + 1, quickInitialTotal)}/${quickInitialTotal}` : (caseIndex >= 0 ? `${caseIndex + 1}/${data?.total || caseItems.length}` : 'Case hiện tại')} · {activeCaseCategory || 'read-only'}</div></div><button disabled={caseBusy} onClick={() => { setReviewCase(null); setQuickActive(false); }} aria-label="Đóng">×</button></header>
+          <div className="fnd-review-modal-body stack">
+            {caseErr && <div className="banner danger small">{caseErr}</div>}
+            <h3 className="fnd-case-keyword">{reviewCase.phrase}</h3>
+            <ReviewExplanation item={reviewCase} category={activeCaseCategory} />
+          </div>
+          <footer className="fnd-review-modal-footer row between wrap">
+            <div className="row wrap" data-fnd="case-actions">
+              {(activeCaseCategory === 'topic' || activeCaseCategory === 'quarantine') && activeCasePending && <><button className="primary" disabled={caseBusy} onClick={() => submitCase({ approve: true })}>YES — Xác nhận</button><button disabled={caseBusy} onClick={() => submitCase({ approve: false })}>NO — Từ chối</button></>}
+              {activeCaseCategory === 'doubt' && activeCasePending && <><button disabled={caseBusy} onClick={() => submitCase({ doubtAction: 'keep' })}>Giữ lại</button><DoubtAssign siteId={siteId} runRef={runRef} disabled={caseBusy} onAssign={(extra) => submitCase({ doubtAction: 'assign', extra })} /><button disabled={caseBusy} onClick={() => submitCase({ doubtAction: 'quarantine' })}>Chuyển Cách ly</button><button disabled={caseBusy} onClick={() => submitCase({ doubtAction: 'reopen' })}>Mở lại</button><button disabled={caseBusy} onClick={() => submitCase({ doubtAction: 'case_study' })} data-act="doubt-case-study">Chuyển Case Study</button></>}
+              {activeCaseCategory === 'case_study' && reviewCase.proposal?.case_study?.review_state !== 'rejected' && <button disabled={caseBusy} onClick={() => submitCase({ approve: false })}>Bỏ tag CASE_STUDY</button>}
+              {!activeCasePending && activeCaseCategory !== 'case_study' && <span className="muted small">Case chỉ đọc — không còn chờ Owner xử lý.</span>}
+              {caseBusy && <span className="muted small">Đang chờ backend xác nhận…</span>}
+            </div>
+          </footer>
+        </section>
+      </div>}
     </div>
   );
 }

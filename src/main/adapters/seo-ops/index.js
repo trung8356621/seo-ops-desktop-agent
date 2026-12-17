@@ -15,6 +15,7 @@ const { DEFAULT_TEMPLATES } = require('./templates');
 const { WRITE_CONTRACTS, validateSeoPlan } = require('./contracts');
 const { skillProfile } = require('./skills');
 const { ContentPlanning } = require('./content-planning');
+const { PlanningV2 } = require('./planning-v2');
 const { Foundation } = require('./foundation');
 const { Industry } = require('./industry');
 
@@ -97,6 +98,7 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
 
     /** SEO-OPS Content Planning / Quarantine / Link Pool / SEO Audit / Skill research workflows. */
     createPlanning({ skills, runTask }) { return new ContentPlanning({ adapter, skills, runTask }); },
+    createPlanningV2({ runTask } = {}) { return new PlanningV2({ adapter, runTask }); },
 
     /** V0.6 Keyword Foundation + Master Strategy (workflow foundation): survey runner, strategy, growth gate. */
     createFoundation({ call, runTask, store, emit, getConversation, listConversations, providerPrefs, dataDir, workspaceDir, providerCapabilities }) {

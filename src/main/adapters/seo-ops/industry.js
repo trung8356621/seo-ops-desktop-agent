@@ -1,6 +1,7 @@
 'use strict';
 
-const { compactDirectionContext, MAX_PAYLOAD_CHARS } = require('./industry-direction-payload');
+const { compileGroupDirectionsPayload, prepareGroupDirectionsRuntimePrompt, MAX_PAYLOAD_CHARS } = require('./industry-direction-payload');
+const { wrapReadOnlyCall, assertNoMutation, previewGroupDirections } = require('./industry-direction-preview');
 const { WEBSITE_STRATEGY_CRITERIA, validateAgentStrategyOutput } = require('../../../shared/website-strategy');
 const { taskPrompt, parseTaskResult } = require('./foundation');
 const {
@@ -307,35 +308,21 @@ class Industry {
     const context = await this.directionContext(key);
     const sites = Array.isArray(context.sites) ? context.sites : [];
     if (!sites.length) throw tagged('unsupported', 'Nhóm Industry không có website trong phạm vi được cấp quyền.');
-    // Compact input only (industry summary, Skill Nodes, primary domain, short site positioning): the raw
-    // direction-context carries all Industry research + full Official Site Context and exceeds the task limit.
-    const compact = compactDirectionContext(context);
-    if (compact.chars > MAX_PAYLOAD_CHARS) {
-      throw tagged('unsupported', `Context định hướng nhóm vẫn quá lớn sau khi rút gọn (${compact.chars} ký tự).`);
+    // Normalize Backend direction-context for the Agent. Keep Core/Discovery/Breakout/Match, Skill Catalog,
+    // Website Profile and cluster context. Drop only bulky URL inventories that do not change the direction sentence.
+    const compiled = compileGroupDirectionsPayload(context, { criteria: WEBSITE_STRATEGY_CRITERIA });
+    if (compiled.chars > MAX_PAYLOAD_CHARS) {
+      throw tagged('unsupported', `Context định hướng nhóm vẫn quá lớn sau khi chuẩn hóa (${compiled.chars} ký tự).`);
     }
-    const criteriaTemplate = WEBSITE_STRATEGY_CRITERIA.map((c) => ({ id: c.id, direction: '', weight: 0 }));
-    const payload = {
-      ...compact.payload,
-      criteria_definitions: WEBSITE_STRATEGY_CRITERIA.map((c) => ({ id: c.id, name: c.label, meaning: c.description })),
-      output_template: {
-        directions: sites.map((s) => ({
-          site_id: s.site_id,
-          direction: '',
-          criteria: criteriaTemplate,
-        })),
-      },
-    };
-    const rules = [
-      'Return one JSON object {"directions":[{"site_id":1,"direction":"...","criteria":[{"id":"core","direction":"...","weight":35},...]}]} covering EVERY site_id in the group.',
-      'For each site_id, provide: (1) one concise Vietnamese overall development-direction sentence ("direction"), and (2) all 5 criteria using exact fixed ids: core, geo, traffic, engagement, expansion.',
-      'Each criterion MUST have one concise Vietnamese direction sentence ("direction") and an integer percentage ("weight", 0-100). The 5 weights of each website MUST sum to exactly 100.',
-      'Evaluate all websites together. The existing seo_is_main primary domain is the ecosystem anchor (e.g. industry-wide production/brand authority), while supporting websites differentiate by positioning, niche, and customer need.',
-      'Differentiate both the direction sentences AND the weight distribution across websites according to each website positioning — do NOT apply identical default weights to all websites.',
-      'Skill Nodes, Catalog Topics and Canonical Tags may overlap across websites. Do not forbid overlap and do not create a keyword filter, tag mapping, or content plan.',
-      'Use only the supplied industry summary, Skill Nodes and website positioning. Do not invent facts.',
-    ];
+    const inlinePrompt = taskPrompt('industry.group_directions', compiled.payload, compiled.rules);
+    const runtime = prepareGroupDirectionsRuntimePrompt({
+      payload: compiled.payload,
+      rules: compiled.rules,
+      inlinePrompt,
+    });
     const out = await this.runTask({ siteId: null, dataLanguage: dataLanguage || 'all', provider,
-      kind: 'industry.group_directions', title: 'Website Strategy · Định hướng nhóm website', prompt: taskPrompt('industry.group_directions', payload, rules) });
+      kind: 'industry.group_directions', title: 'Website Strategy · Định hướng nhóm website',
+      prompt: runtime.prompt, workspaceFiles: runtime.workspaceFiles });
     const parsed = parseIndustryResult(out.text);
     const checked = validateAgentStrategyOutput(parsed, sites);
     if (!checked.ok) {
@@ -360,6 +347,37 @@ class Industry {
       };
     });
     return { items: fullItems, saved: true, conversationId: out.conversationId };
+  }
+
+  /**
+   * Isolated Step 2 preview. Compiles the same prompt as Generate, optionally calls Native Runtime,
+   * and writes local artifacts only. Never saves drafts or confirms directions.
+   */
+  async previewGroupDirections({
+    key, context = null, outDir, branch = 'A', marketResearch = null, executeProvider = false,
+    ownerApproved = false, provider = null, dataLanguage = 'all', model = null,
+  } = {}) {
+    if (executeProvider === true && ownerApproved !== true) {
+      throw tagged('rejected', 'Preview execute cần Owner duyệt. Không gọi Provider khi chưa được phép.');
+    }
+    const readCall = wrapReadOnlyCall((workflow, action, method, data) => this.callWf(workflow, action, method, data));
+    const liveContext = context || await readCall('industry', 'direction-context', 'GET', { key });
+    const result = await previewGroupDirections({
+      context: liveContext,
+      taskPrompt,
+      parseIndustryResult,
+      runTask: executeProvider ? this.runTask : null,
+      outDir,
+      branch,
+      marketResearch,
+      executeProvider: executeProvider === true,
+      provider,
+      dataLanguage,
+      model,
+      callLog: readCall.log,
+    });
+    assertNoMutation(readCall.log);
+    return result;
   }
 
   /**

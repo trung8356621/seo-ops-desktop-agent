@@ -14,20 +14,18 @@ import { FoundationView } from './views/FoundationView';
 import { MasterStrategyView } from './views/MasterStrategyView';
 import { IndustryView } from './views/IndustryView';
 import { WebsiteStrategyView } from './views/WebsiteStrategyView';
+import { PrepareView } from './views/PrepareView';
+import { PlanningView } from './views/PlanningView';
 import { deriveLifecycle, viewAllowed } from './lifecycle';
 
 // V0.6 WP7 navigation. "Content Plans" is gone as a menu (its services live on under Content Projects).
 const NAV = [
   ['overview', 'Overview', '◧'],
-  ['industry', 'Industry Context', '◎'],
-  ['website-strategy', 'Định hướng website', '◐'],
-  ['master-strategy', 'Master Strategy', '◈'],
-  ['foundation', 'Keyword Foundation', '▦'],
+  ['prepare', 'Prepare', '◉'],
   ['quarantine', 'Quarantine', '⊘'],
   ['agent', 'Agent', '✦'],
-  ['plans', 'Plans', '☰'],
+  ['planning', 'Planning', '▦'],
   ['content-projects', 'Content Projects', '✎'],
-  ['seo-audit', 'SEO Audit', '◎'],
   ['skills', 'Skills & Knowledge', '❖'],
   ['settings', 'Settings', '⛭'],
 ];
@@ -39,12 +37,28 @@ const MORE = [
   ['templates', 'Templates', '⧉'],
   ['link-pool', 'Link Pool', '⇄'],
 ];
-const ALL_VIEWS = [...NAV, ...MORE];
-const LEGACY_VIEW = { 'content-plans': 'content-projects' };
+const LEGACY_PRIMARY = [
+  ['plans', 'Plans', '☰'],
+  ['seo-audit', 'SEO Audit', '◎'],
+];
+const LEGACY_FALLBACK = [
+  ['plans', 'Plans V2 (legacy)', '☰'],
+  ['seo-audit', 'SEO Audit (legacy)', '◎'],
+];
+const ALL_VIEWS = [...NAV, ...MORE, ...LEGACY_PRIMARY];
+const PREPARE_STEP_BY_VIEW = {
+  industry: 'industry',
+  'website-strategy': 'website-strategy',
+  'master-strategy': 'master-strategy',
+  foundation: 'foundation',
+};
+const LEGACY_VIEW = { 'content-plans': 'content-projects', industry: 'prepare', 'website-strategy': 'prepare', 'master-strategy': 'prepare', foundation: 'prepare' };
 
 /** Native Manager Workspace shell: Dashboard-first, scope bar (website + data language), product-neutral areas. */
 export default function App() {
   const [view, setView] = useState('overview');
+  const [prepareTab, setPrepareTab] = useState('overview');
+  const [prepareStep, setPrepareStep] = useState('industry');
   const [settings, setSettings] = useState(null);
   const [session, setSession] = useState({ connected: false });
   const [connectError, setConnectError] = useState(null);
@@ -59,6 +73,7 @@ export default function App() {
   const [editTemplate, setEditTemplate] = useState(null);
   const [openPlan, setOpenPlan] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [legacyNav, setLegacyNav] = useState('primary');
 
   const refreshProviders = useCallback(async () => {
     const list = await unwrap(api.listProviders());
@@ -86,6 +101,8 @@ export default function App() {
         const ui = await unwrap(api.ui.get()).catch(() => ({}));
         const ids = (s.resources || []).map((r) => r.id);
         if (ui.siteId && ids.includes(ui.siteId)) { pendingLanguage.current = ui.dataLanguage || null; setSiteId(ui.siteId); }
+        const legacyPrepareStep = PREPARE_STEP_BY_VIEW[ui.view];
+        if (legacyPrepareStep) { setPrepareTab('settings'); setPrepareStep(legacyPrepareStep); }
         const v = LEGACY_VIEW[ui.view] || ui.view;
         if (v && ALL_VIEWS.some(([k]) => k === v) && v !== 'settings') setView(v);
       }
@@ -144,7 +161,7 @@ export default function App() {
   }, [resources, siteId, dataLanguage]);
   // Site-scoped areas need one website. Industry Context & Website Strategy are Global Workspaces (hide domain/lang selectors).
   const isIndustryGlobal = view === 'industry' || view === 'website-strategy';
-  const needsSite = ['reports', 'agent', 'content-projects', 'link-pool', 'foundation', 'master-strategy', 'quarantine'].includes(view);
+  const needsSite = ['reports', 'agent', 'content-projects', 'link-pool', 'prepare', 'foundation', 'master-strategy', 'quarantine'].includes(view);
   useEffect(() => {
     if (isIndustryGlobal) {
       sitePrefRef.current = { siteId, dataLanguage };
@@ -178,14 +195,40 @@ export default function App() {
     if (ev.type === 'industry.progress' && ['done'].includes(ev.phase) && lifeSiteId) loadLife();
   }), [lifeSiteId, loadLife]);
   const life = useMemo(() => deriveLifecycle(lifeStatus), [lifeStatus]);
+  useEffect(() => {
+    if (!session.connected || !api.planning) {
+      setLegacyNav('primary');
+      return undefined;
+    }
+    let cancelled = false;
+    unwrap(api.planning.bootstrap(null)).then((boot) => {
+      if (cancelled) return;
+      const legacy = (boot && boot.legacy) || {};
+      const hide = !legacy.restore_legacy_nav && legacy.hide_desktop_plans && legacy.hide_desktop_seo_audit;
+      setLegacyNav(hide ? 'fallback' : 'primary');
+    }).catch((err) => {
+      if (cancelled) return;
+      console.error('planning.legacy_nav.bootstrap_failed', err && err.message ? err.message : err);
+      setLegacyNav('primary');
+    });
+    return () => { cancelled = true; };
+  }, [session.connected, refreshKey]);
+  const primaryNav = legacyNav === 'fallback' ? NAV : [...NAV.slice(0, 5), ...LEGACY_PRIMARY, ...NAV.slice(5)];
+  const moreNav = legacyNav === 'fallback' ? [...MORE, ...LEGACY_FALLBACK] : MORE;
   const goLifecycle = useCallback((target) => {
+    const prepareTarget = PREPARE_STEP_BY_VIEW[target];
+    if (prepareTarget) {
+      setPrepareStep(prepareTarget);
+      setPrepareTab('settings');
+      setView('prepare');
+    }
     if (target && target !== 'industry') {
       const pref = sitePrefRef.current.siteId;
       const next = siteId || (pref && resources.some((r) => r.id === pref) ? pref : null) || (resources[0] && resources[0].id) || null;
       if (next && next !== siteId) setSiteId(next);
       if (!dataLanguage && sitePrefRef.current.dataLanguage) setDataLanguage(sitePrefRef.current.dataLanguage);
     }
-    setView(target || 'industry');
+    if (!prepareTarget) setView(target || 'prepare');
   }, [siteId, dataLanguage, resources]);
   // Deep-link / restore must not bypass lifecycle gates.
   useEffect(() => {
@@ -221,7 +264,7 @@ export default function App() {
     <div className="shell">
       <nav className="rail">
         <div className="logo">NM<small>SEO-OPS</small></div>
-        {NAV.map(([k, label, icon]) => {
+        {primaryNav.map(([k, label, icon]) => {
           const blocked = !!(lifeSiteId && !viewAllowed(life, k));
           return (
             <button key={k} className={`nav ${view === k ? 'on' : ''}`} onClick={() => { if (blocked) goLifecycle(life.cta && life.cta.view); else setView(k); }} disabled={!session.connected && !['settings'].includes(k)} data-nav={k} title={navTitle(k)}>
@@ -229,8 +272,8 @@ export default function App() {
             </button>
           );
         })}
-        <button className={`nav nav-more ${MORE.some(([k]) => k === view) ? 'on' : ''}`} onClick={() => setMoreOpen((o) => !o)} disabled={!session.connected} data-nav="more"><span className="ico">⋯</span><span>Khác</span></button>
-        {(moreOpen || MORE.some(([k]) => k === view)) && MORE.map(([k, label, icon]) => {
+        <button className={`nav nav-more ${moreNav.some(([k]) => k === view) ? 'on' : ''}`} onClick={() => setMoreOpen((o) => !o)} disabled={!session.connected} data-nav="more"><span className="ico">⋯</span><span>Khác</span></button>
+        {(moreOpen || moreNav.some(([k]) => k === view)) && moreNav.map(([k, label, icon]) => {
           const blocked = !!(lifeSiteId && !viewAllowed(life, k));
           return (
             <button key={k} className={`nav nav-sub ${view === k ? 'on' : ''}`} onClick={() => { if (blocked) goLifecycle(life.cta && life.cta.view); else setView(k); }} disabled={!session.connected} data-nav={k} title={navTitle(k)}>
@@ -343,7 +386,14 @@ export default function App() {
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
-          {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={(v) => setView(v)} />}
+          {view === 'planning' && session.connected && <PlanningView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers} onOpenProjects={() => setView('content-projects')} />}
+          {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={goLifecycle} />}
+          {view === 'prepare' && session.connected && <PrepareView
+            tab={prepareTab} onTabChange={setPrepareTab} step={prepareStep} onStepChange={setPrepareStep}
+            siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers}
+            siteLabel={siteLabel} life={life} resourceCount={resources.length} onLifecycleChanged={loadLife}
+            onGo={goLifecycle}
+          />}
           {view === 'industry' && session.connected && <IndustryView siteId={null} dataLanguage="all" provider={provider} providers={providers} siteLabel="Phạm vi Manager (global)" resourceCount={resources.length} onGo={(v) => goLifecycle(v)} onLifecycleChanged={loadLife} />}
           {view === 'website-strategy' && session.connected && <WebsiteStrategyView dataLanguage="all" provider={provider} onGo={(v) => goLifecycle(v)} />}
           {view === 'foundation' && session.connected && siteId && <FoundationView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={(v) => goLifecycle(v)} onUnlocked={loadLife} />}

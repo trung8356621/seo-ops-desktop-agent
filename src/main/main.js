@@ -302,6 +302,72 @@ app.whenReady().then(() => {
   handle('cp:writers', (m) => P().writers(month(m)));
   handle('cp:matchLinks', (r) => P().matchPlanLinks({ ...scopeOf(r), planRef: ref(r.planRef), provider: str(r.provider, 64) }));
   handle('cp:publish', (planRef, m, writerIds) => P().publish(ref(planRef), month(m), ids(writerIds)));
+  const PV2 = () => { if (!manager.planningV2) throw Object.assign(new Error('Sản phẩm này không có Planning V2.'), { kind: 'unsupported' }); return manager.planningV2; };
+  const siteOrEmpty = (siteId) => (siteId ? { site_id: int(siteId) } : {});
+  handle('planning:bootstrap', (siteId) => PV2().call('bootstrap', 'GET', siteOrEmpty(siteId)));
+  handle('planning:overview', (siteId, m) => PV2().call('overview', 'GET', { ...siteOrEmpty(siteId), month: m ? month(m) : undefined }));
+  handle('planning:sessions', (siteId) => PV2().call('sessions', 'GET', siteOrEmpty(siteId)));
+  handle('planning:plans', (siteId) => PV2().call('plans', 'GET', siteOrEmpty(siteId)));
+  handle('planning:settings', (m) => PV2().call('settings', 'GET', m ? { month: month(m) } : {}));
+  handle('planning:settingsSave', (body) => PV2().call('settings-save', 'POST', obj(body, 20000)));
+  handle('planning:ideas', (siteId) => PV2().call('ideas', 'GET', siteOrEmpty(siteId)));
+  handle('planning:ideasAdd', (siteId, ideas) => PV2().call('ideas-add', 'POST', { site_id: int(siteId), ideas: Array.isArray(ideas) ? ideas.slice(0, 100) : [] }));
+  handle('planning:history', (siteId) => PV2().call('history', 'GET', siteOrEmpty(siteId)));
+  handle('planning:gscStatus', (siteId) => PV2().call('gsc-status', 'GET', siteOrEmpty(siteId)));
+  handle('planning:gscMappingPreview', () => PV2().call('gsc-mapping-preview', 'GET', { refresh: '1' }));
+  handle('planning:gscMappingConfirm', (mappings) => PV2().call('gsc-mapping-confirm', 'POST', {
+    mappings: Array.isArray(mappings) ? mappings.slice(0, 20).map((row) => ({
+      site_id: int(row && row.site_id),
+      property_url: str(String((row && row.property_url) || ''), 255),
+    })) : [],
+  }));
+  handle('planning:gscSync', (siteId) => PV2().call('gsc-sync', 'POST', { site_id: int(siteId) }));
+  handle('planning:gscSyncAll', () => PV2().call('gsc-sync-all', 'POST', {}));
+  handle('planning:gscRetryFailed', () => PV2().call('gsc-retry-failed', 'POST', {}));
+  handle('planning:gscRunStatus', (runRef) => PV2().call('gsc-run-status', 'GET', runRef ? { run_ref: str(String(runRef), 40) } : {}));
+  handle('planning:openGscPage', (relPath) => {
+    const pathName = str(relPath, 300);
+    if (!/^\/seo\/settings\/api(?:\/create|\/google-search-console\/\d+\/edit)?$/.test(pathName)) {
+      throw Object.assign(new Error('Chỉ mở được trang cấu hình Google Search Console của SEO-OPS.'), { kind: 'unsupported' });
+    }
+    const base = new URL(settingsStore.get().baseUrl);
+    const target = new URL(pathName, base);
+    if (target.origin !== base.origin) throw Object.assign(new Error('Chỉ mở được trang SEO-OPS.'), { kind: 'unsupported' });
+    return shell.openExternal(target.toString());
+  });
+  handle('planning:gscBlank', (siteId, reason) => PV2().call('gsc-blank', 'POST', { site_id: int(siteId), reason: str(reason, 1000) }));
+  handle('planning:sessionCreate', (body) => PV2().call('session-create', 'POST', obj(body, 20000)));
+  handle('planning:sessionApprove', (sessionRef, reason) => PV2().call('session-approve', 'POST', { session_ref: ref(sessionRef), reason: reason ? str(reason, 1000) : '' }));
+  handle('planning:agentManual', () => PV2().call('agent-manual', 'GET', {}));
+  handle('planning:planCreate', (body) => PV2().call('plan-create', 'POST', obj(body, 20000)));
+  handle('planning:execPreview', (planRef, m, writerIds) => PV2().call('execution-preview', 'POST', { plan_ref: ref(planRef), month: month(m), writer_ids: ids(writerIds) }));
+  handle('planning:execConfirm', (planRef, m, writerIds, hash) => PV2().call('execution-confirm', 'POST', { plan_ref: ref(planRef), month: month(m), writer_ids: ids(writerIds), preview_hash: str(hash, 80) }));
+  handle('planning:compare', (left, right) => PV2().call('history-compare', 'GET', { left_ref: ref(left), right_ref: ref(right) }));
+  handle('planning:addItems', (planRef, items) => PV2().call('plan-add-items', 'POST', { plan_ref: ref(planRef), items: Array.isArray(items) ? items.slice(0, 100) : [] }));
+  handle('planning:approveItem', (planRef, itemRef) => PV2().call('plan-approve-item', 'POST', { plan_ref: ref(planRef), item_ref: str(itemRef, 40) }));
+  handle('planning:catalog', (m) => PV2().call('catalog', 'GET', m ? { month: month(m) } : {}));
+  handle('planning:keywordSearch', (siteId, q) => PV2().call('keyword-search', 'GET', { site_id: int(siteId), q: q ? str(q, 200) : '' }));
+  handle('planning:articleSearch', (siteId, q) => PV2().call('article-search', 'GET', { site_id: int(siteId), q: q ? str(q, 200) : '' }));
+  handle('planning:sessionShow', (sessionRef) => PV2().call('session-show', 'GET', { session_ref: ref(sessionRef) }));
+  handle('planning:sessionRevise', (body) => PV2().call('session-revise', 'POST', obj(body, 40000)));
+  handle('planning:planShow', (planRef) => PV2().call('plan-show', 'GET', { plan_ref: ref(planRef) }));
+  handle('planning:planCandidates', (planRef, q) => PV2().call('plan-candidates', 'GET', { plan_ref: ref(planRef), q: q ? str(q, 200) : '' }));
+  handle('planning:approveBulk', (planRef, itemRefs) => PV2().call('plan-approve-bulk', 'POST', { plan_ref: ref(planRef), item_refs: Array.isArray(itemRefs) ? itemRefs.slice(0, 100).map((x) => str(String(x), 40)) : [] }));
+  handle('planning:removeItem', (planRef, itemRef) => PV2().call('plan-remove-item', 'POST', { plan_ref: ref(planRef), item_ref: str(itemRef, 40) }));
+  handle('planning:saveProposal', (planRef, itemRef, proposal) => PV2().call('plan-save-proposal', 'POST', { plan_ref: ref(planRef), item_ref: str(itemRef, 40), proposal: obj(proposal, 20000) }));
+  handle('planning:ideasIntake', (siteId, keywords) => PV2().call('ideas-intake', 'POST', { site_id: int(siteId), keywords: Array.isArray(keywords) ? keywords.slice(0, 100) : [] }));
+  handle('planning:ideasGenerate', (body) => PV2().call('ideas-generate', 'POST', obj(body, 40000)));
+  handle('planning:ideasHistory', (siteId) => PV2().call('ideas-history', 'GET', siteOrEmpty(siteId)));
+  handle('planning:agentContext', (sessionRef) => PV2().call('agent-context', 'GET', sessionRef ? { session_ref: ref(sessionRef) } : {}));
+  handle('planning:agentValidate', (proposal) => PV2().call('agent-validate', 'POST', { proposal: obj(proposal, 40000) }));
+  handle('planning:agentPersist', (sessionRef, proposal) => PV2().call('agent-persist', 'POST', { session_ref: ref(sessionRef), proposal: obj(proposal, 40000) }));
+  handle('planning:agentAnalyze', (req) => PV2().analyzeOverview({ provider: req && req.provider ? str(req.provider, 64) : '', siteId: req && req.siteId ? int(req.siteId) : null, dataLanguage: req && req.dataLanguage ? str(req.dataLanguage, 16) : null, sessionRef: req && req.sessionRef ? ref(req.sessionRef) : null }));
+  handle('planning:agentIdeas', (req) => PV2().generateIdeas({ provider: str(req.provider, 64), siteId: req.siteId ? int(req.siteId) : null, dataLanguage: req.dataLanguage ? str(req.dataLanguage, 16) : null, planRef: req.planRef ? ref(req.planRef) : null, ideas: Array.isArray(req.ideas) ? req.ideas.slice(0, 50) : [] }));
+  handle('planning:agentCancel', () => PV2().cancel());
+  handle('planning:gscRetry', (siteId) => PV2().call('gsc-retry', 'POST', { site_id: int(siteId) }));
+  handle('planning:linkAttach', (body) => PV2().call('link-attach', 'POST', obj(body, 20000)));
+  handle('planning:execCancel', (projectId) => PV2().call('execution-cancel', 'POST', { project_id: int(projectId) }));
+
   handle('quarantine:list', (siteId, type, page) => P().quarantineList(siteId ? int(siteId) : null, type ? str(type, 16) : null, page ? int(page) : 1));
   handle('quarantine:restore', (siteId, type, list) => P().quarantineRestore(int(siteId), str(type, 16), ids(list)));
   // WordPress admin link of a quarantined article: resolved by the backend list, never a renderer-supplied URL.
@@ -414,6 +480,37 @@ app.whenReady().then(() => {
   handle('ind:summary', (key) => I().summary(key ? str(key, 120) : null));
   handle('ind:directionContext', (key) => I().directionContext(str(key, 120)));
   handle('ind:generateGroupDirections', (r) => I().generateGroupDirections({ key: str(r && r.key, 120), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }));
+  handle('ind:previewGroupDirections', (r) => {
+    const outDir = str(r && r.outDir, 400);
+    if (!outDir.replace(/\\/g, '/').includes('market-research-ab-test')) throw new Error('preview outDir must stay inside market-research-ab-test');
+    const executeProvider = r && r.executeProvider === true;
+    if (executeProvider && !(r && r.ownerApproved === true)) throw new Error('preview execute requires ownerApproved');
+    const expRoot = 'D:/AI-Workspace/seo-ops/prepare-unified-ui-2026-12-16/market-research-ab-test';
+    const fs = require('node:fs');
+    const context = JSON.parse(fs.readFileSync(`${expRoot}/00-legacy-step2-export/step2-legacy-export-20261216/direction-context.json`, 'utf8'));
+    const branch = r && r.branch ? str(r.branch, 8) : 'A';
+    let marketResearch = null;
+    if (branch === 'B') {
+      const { loadMarketResearchPair } = require('./adapters/seo-ops/industry-direction-preview');
+      const pair = loadMarketResearchPair(
+        `${expRoot}/inputs/pilot-01/market-research-context.json`,
+        `${expRoot}/inputs/pilot-02/market-research-context.json`,
+      );
+      marketResearch = { pilot_01: pair.pilot_01, pilot_02: pair.pilot_02 };
+    }
+    return I().previewGroupDirections({
+      key: str(r && r.key, 120),
+      context,
+      outDir,
+      branch,
+      marketResearch,
+      executeProvider,
+      ownerApproved: r && r.ownerApproved === true,
+      provider: r && r.provider ? str(r.provider, 64) : null,
+      dataLanguage: lang(r && r.dataLanguage),
+      model: r && r.model ? str(r.model, 80) : null,
+    });
+  });
   const directionItems = (items) => (Array.isArray(items) ? items.map((x) => ({
     site_id: int(x.site_id),
     direction: str(x.direction, 1000),
@@ -476,10 +573,13 @@ app.whenReady().then(() => {
     page: f && f.page ? int(f.page) : 1, per_page: 50,
     ...(f && CATS.includes(f.category) ? { category: f.category } : {}), ...(f && STATES.includes(f.state) ? { state: f.state } : {}), ...(f && f.search ? { search: str(f.search, 120) } : {}),
     ...(f && f.skillNodeId ? { skill_node_id: str(f.skillNodeId, 80) } : {}), ...(f && f.tagId ? { tag_id: int(f.tagId) } : {}),
+    ...(f && f.queueOnly ? { queue_only: true } : {}),
+    ...(f && ['auto', 'owner', 'pending'].includes(f.decisionSource) ? { decision_source: f.decisionSource } : {}),
     ...(f && ['canonical_tag', 'agent'].includes(f.topicSource) ? { topic_source: f.topicSource } : {}),
     ...(f && ['open', 'resolved'].includes(f.doubtState) ? { doubt_state: f.doubtState } : {}),
   }));
   handle('fnd:decide', (siteId, runRef, sel, approve) => F().decide(int(siteId), runRefArg(runRef), {
+    ...(sel && sel.ledgerId ? { ledger_id: int(sel.ledgerId) } : {}),
     ...(sel && Array.isArray(sel.ledgerIds) ? { ledger_ids: ids(sel.ledgerIds) } : {}),
     ...(sel && DECIDABLE.includes(sel.category) ? { category: sel.category } : {}),
   }, approve !== false).then(after(int(siteId))));
@@ -499,7 +599,7 @@ app.whenReady().then(() => {
     return { saved: true, jsonPath, xlsxPath, keywordResults: payload.keyword_results.length, reviewProposals: payload.review_proposals.length };
   });
   handle('fnd:tag-index', (siteId) => F().tagIndex(int(siteId)));
-  const DOUBT_ACTIONS = ['keep', 'assign', 'quarantine', 'reopen'];
+  const DOUBT_ACTIONS = ['keep', 'assign', 'quarantine', 'reopen', 'case_study'];
   handle('fnd:doubt-resolve', (siteId, runRef, req) => {
     if (!req || !DOUBT_ACTIONS.includes(req.action)) throw new Error('invalid action');
     return F().doubtResolve(int(siteId), runRefArg(runRef), {

@@ -34,6 +34,7 @@ class ManagerService {
     this.taskRunner = null; // set by the session layer: (req) => Promise<{ text, conversationId }>
     // Product workflows come from the adapter (Core stays product-neutral).
     this.planning = typeof adapter.createPlanning === 'function' ? adapter.createPlanning({ skills: () => this.ctx().skills, runTask: (req) => this.runTask(req) }) : null;
+    this.planningV2 = typeof adapter.createPlanningV2 === 'function' ? adapter.createPlanningV2({ runTask: (req) => this.runTask(req) }) : null;
     // V0.6: Keyword Foundation / Master Strategy (product workflow; checkpoint store is per profile).
     this.foundation = this.planning && typeof adapter.createFoundation === 'function'
       ? adapter.createFoundation({

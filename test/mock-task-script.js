@@ -4,9 +4,43 @@
  * Deterministic replies for explicit Native Manager Agent tasks (<manager_task kind="...">). Test-only: the real
  * provider produces these judgements; the backend validates every result again (unknown refs rejected there).
  */
+const fs = require('node:fs');
+const path = require('node:path');
+
 const FENCE = '```';
 
-function taskReply(text) {
+function loadGroupDirectionsPayload(text, cwd) {
+  const file = String(text).match(/group_directions_payload_file:\s*\.\/(\S+)/);
+  if (!file || !cwd) return null;
+  return JSON.parse(fs.readFileSync(path.join(cwd, file[1]), 'utf8'));
+}
+
+function groupDirectionsFence(p) {
+  const fence = (obj) => `Kết quả:\n\n${FENCE}manager-task\n${JSON.stringify(obj)}\n${FENCE}`;
+  const sites = Array.isArray(p.sites) ? p.sites : [];
+  return fence({
+    directions: sites.map((s) => {
+      const w = s.is_primary_domain ? [35, 25, 15, 15, 10] : [30, 15, 25, 20, 10];
+      return {
+        site_id: s.site_id,
+        direction: s.is_primary_domain
+          ? `${s.domain} phát triển thương hiệu và năng lực tổng thể của nhóm (mock).`
+          : `${s.domain} phân hóa theo nhu cầu khách hàng riêng (mock).`,
+        criteria: [
+          { id: 'core', direction: `${s.domain} chủ lực sản phẩm cốt lõi (mock).`, weight: w[0] },
+          { id: 'geo', direction: `${s.domain} chuyên môn để AI trích dẫn (mock).`, weight: w[1] },
+          { id: 'traffic', direction: `${s.domain} mở rộng traffic tự nhiên (mock).`, weight: w[2] },
+          { id: 'engagement', direction: `${s.domain} hướng dẫn, so sánh hữu ích (mock).`, weight: w[3] },
+          { id: 'expansion', direction: `${s.domain} mở rộng cơ hội mới (mock).`, weight: w[4] },
+        ],
+      };
+    }),
+  });
+}
+
+function taskReply(text, cwd = null) {
+  const filePayload = /industry\.group_directions/.test(String(text)) ? loadGroupDirectionsPayload(text, cwd) : null;
+  if (filePayload) return groupDirectionsFence(filePayload);
   const m = String(text).match(/<manager_task kind="([a-z_.]+)"[^>]*>\n([\s\S]*?)\n<\/manager_task>/);
   if (!m) return null;
   const kind = m[1];
@@ -41,26 +75,7 @@ function taskReply(text) {
     return fence({ content: { ...p.current, instructions: `${p.current.instructions}\n- Cập nhật theo ${src}: kiểm tra Search Intent trước khi viết lại tiêu đề.`, required_capabilities: caps }, source_findings: p.sources.map((s, i) => ({ ref: s.ref || s.title, assessment: i === 0 ? 'supports' : 'not_used', note: 'mock' })), note: `Research: ${p.goal}` });
   }
   if (kind === 'industry.group_directions') {
-    // Overall direction + 5 criteria with differentiated weights per site (sum === 100%).
-    const sites = Array.isArray(p.sites) ? p.sites : [];
-    return fence({
-      directions: sites.map((s) => {
-        const w = s.is_primary_domain ? [35, 25, 15, 15, 10] : [30, 15, 25, 20, 10];
-        return {
-          site_id: s.site_id,
-          direction: s.is_primary_domain
-            ? `${s.domain} phát triển thương hiệu và năng lực tổng thể của nhóm (mock).`
-            : `${s.domain} phân hóa theo nhu cầu khách hàng riêng (mock).`,
-          criteria: [
-            { id: 'core', direction: `${s.domain} chủ lực sản phẩm cốt lõi (mock).`, weight: w[0] },
-            { id: 'geo', direction: `${s.domain} chuyên môn để AI trích dẫn (mock).`, weight: w[1] },
-            { id: 'traffic', direction: `${s.domain} mở rộng traffic tự nhiên (mock).`, weight: w[2] },
-            { id: 'engagement', direction: `${s.domain} hướng dẫn, so sánh hữu ích (mock).`, weight: w[3] },
-            { id: 'expansion', direction: `${s.domain} mở rộng cơ hội mới (mock).`, weight: w[4] },
-          ],
-        };
-      }),
-    });
+    return groupDirectionsFence(p);
   }
   return null;
 }

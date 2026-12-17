@@ -3011,11 +3011,15 @@ class Foundation {
   async draftStrategy({ siteId, dataLanguage, provider, overview, siteContext = null, synthesis = null, note = '' }) {
     const sc = this.normalizeSiteContext(siteContext || (overview && overview.site_context) || null);
     const agentCtx = this.siteContextForAgent(sc);
+    const indCtx = (sc && sc.industry_context) || null;
     const topicsFull = (agentCtx && agentCtx.topics && agentCtx.topics.items) || (overview.topics || []);
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
       site_context: agentCtx,
+      confirmed_group_direction: (indCtx && indCtx.confirmed_group_direction) || null,
+      confirmed_website_strategy: (indCtx && indCtx.confirmed_website_strategy) || null,
+      cluster_website_directions: (indCtx && indCtx.cluster_website_directions) || null,
       synthesis: synthesis || null,
       overview: {
         inventory_total: overview.inventory_total,
@@ -3031,6 +3035,8 @@ class Foundation {
     };
     const rules = [
       'Official Site Configuration in `site_context` is SSOT for company, industry and products. Do NOT regenerate or rewrite those fields; leave them out of the JSON output.',
+      'Treat confirmed_group_direction and confirmed_website_strategy (overall direction, 5 criteria directions and weights) as the confirmed role for THIS website; align directions and weights with it.',
+      'Use cluster_website_directions (confirmed roles and existing_strategic_topics of sibling websites in the same industry cluster) to differentiate focus, angle, and Search Intent — avoid cannibalizing sibling sites while allowing shared industry themes from distinct angles.',
       'important_pages are roots only. Ground strategy in full domain_link_list, verified_product_cats hierarchy, and topics — do not treat the site as empty SEO just because Topic coverage is incomplete.',
       'Author only strategy fields: audiences, goals, focus, content_scope, restrictions, core_topics, support_topics, directions, foundation_summary — from survey evidence (`synthesis`) and site_context. Unknown facts stay empty; never invent products, prices or volumes.',
       'Propose as many growth Directions as the evidence supports (no fixed number); each Direction is a distinct growth line, not a topic copy.',
@@ -3050,10 +3056,24 @@ class Foundation {
 
   async assertIndustryReady(siteId) {
     const st = await this.status(siteId, { fresh: true });
-    // Strategy requires Step 0 Ready = knowledge + semantic Catalog + site confirm — never Catalog generate.
+    // Strategy requires Step 0 Ready (Industry + Catalog + site confirm) AND Step 2 cluster Website Direction confirmed.
     if (st.strategy_init && st.strategy_init.can_start_orientations) return st;
-    if (st.industry_init && (st.industry_init.step0_ready || st.industry_init.can_start_strategy)) return st;
+    if (st.industry_init && st.industry_init.can_start_strategy) return st;
     const reasons = (st.industry_init && st.industry_init.reasons) || (st.strategy_init && st.strategy_init.reasons) || [];
+    const step0Ready = !!(st.industry_init && st.industry_init.step0_ready);
+    const clusterDirReady = st.industry_init ? st.industry_init.cluster_direction_ready !== false : true;
+    if (step0Ready && (!clusterDirReady || reasons.includes('cluster_website_direction_required') || reasons.includes('website_direction_required'))) {
+      const pending = (st.industry_init && st.industry_init.cluster_direction_pending_sites)
+        || (st.strategy_init && st.strategy_init.cluster_direction_pending_sites)
+        || [];
+      const pendingNames = pending.map((p) => (p && (p.domain || `site:${p.site_id}`)) || '').filter(Boolean);
+      throw tagged(
+        'rejected',
+        pendingNames.length
+          ? `Toàn bộ website trong cụm phải xác nhận Website Direction (định hướng tổng thể + 5 tiêu chí) trước khi sinh Master Strategy. Chưa xác nhận: ${pendingNames.join(', ')}.`
+          : 'Cần xác nhận Website Direction cho toàn bộ website trong cụm trước khi sinh Master Strategy.',
+      );
+    }
     const needCatalog = reasons.includes('skill_catalog_semantic_required')
       || (st.industry_init && st.industry_init.catalog_ready === false)
       || (st.strategy_init && st.strategy_init.skill_catalog && st.strategy_init.skill_catalog.semantic_ready === false);
@@ -3195,6 +3215,7 @@ class Foundation {
         industry_context: (siteContext && siteContext.industry_context) || null,
         confirmed_group_direction: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_group_direction) || null,
         confirmed_website_strategy: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_website_strategy) || null,
+        cluster_website_directions: (siteContext && siteContext.industry_context && siteContext.industry_context.cluster_website_directions) || null,
         existing_directions: Array.isArray(current) ? current.map((d) => ({ name: d.name, goal: d.goal, objective: d.objective })) : null,
         mode: replaceIndex != null ? 'replace_one' : (extra ? 'add_one' : 'initial_five'),
         overview: {
@@ -3218,7 +3239,8 @@ class Foundation {
         'Use industry_context.discovery and industry_context.breakout to recognize valuable expanded topics (attention bridges) — do NOT auto-keep every unrelated keyword just because Discovery/Breakout exist.',
         'Use industry_context.match (taxonomy / topic rules / ambiguities) when matching product families, audiences, and alias boundaries. Match aliases are NOT automatic merge rules.',
         'Inherit Official Site Configuration; do NOT regenerate company/industry. Directions may include Traffic, GEO, B2B, fashion, product, usage knowledge — conversion is not required for every Direction.',
-        'Treat confirmed_group_direction and confirmed_website_strategy (overall direction, 5 criteria directions and weights) as the confirmed development strategy for THIS website. Every proposed Direction must support it; do not rewrite or infer another group role.',
+        'Treat confirmed_group_direction and confirmed_website_strategy (overall direction, 5 criteria directions and weights) as the confirmed development strategy for THIS website. Every proposed Direction must support it and reflect its weight priorities; do not rewrite or infer another group role.',
+        'Use cluster_website_directions (confirmed roles and existing_strategic_topics of other websites in the same industry cluster) to understand ecosystem role differentiation: differentiate focus, angle, and Search Intent so THIS website does not compete on the same Search Intent with sibling sites (shared industry themes are allowed only from distinct angles/roles).',
         'Set boolean supports_product (true or false) for each Direction based on its semantics and site_context.website_type / website_type_label. Do NOT default every Direction to true (e.g. OEM/ODM outsourcing, material/technical knowledge is usually false; specific product lines like school or office backpacks can be true).',
         'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
       ];
@@ -3502,6 +3524,7 @@ class Foundation {
       website_type_label: (siteContext && siteContext.website_type_label) || null,
       confirmed_group_direction: (indCtx && indCtx.confirmed_group_direction) || null,
       confirmed_website_strategy: (indCtx && indCtx.confirmed_website_strategy) || null,
+      cluster_website_directions: (indCtx && indCtx.cluster_website_directions) || null,
       strategy: { business_profile: s.body.business_profile, goals: s.body.goals, audiences: s.body.audiences, restrictions: s.body.restrictions, core_topics: s.body.core_topics },
       existing_directions: s.body.directions.map((d) => ({ id: d.id, name: d.name, goal: d.goal, status: d.status })),
       topics: (overview.topics || []).slice(0, 200),
@@ -3512,6 +3535,7 @@ class Foundation {
     const rules = [
       'Propose new growth Directions that are NOT already covered by existing_directions (paused ones count as covered).',
       'Treat confirmed_group_direction and confirmed_website_strategy (overall direction, 5 criteria directions and weights) as the confirmed development strategy for THIS website. Every proposed Direction must support it and respect its weight priorities; do not rewrite or infer another group role.',
+      'Use cluster_website_directions (confirmed roles and existing_strategic_topics of sibling websites in the same industry cluster) to differentiate focus, angle, and Search Intent — avoid cannibalizing sibling sites while allowing shared industry themes from distinct angles.',
       'Set boolean supports_product (true or false) for each proposed Direction based on its semantics and Official Site Context website type. Do NOT default every proposal to true (e.g. OEM/ODM outsourcing, material/technical knowledge is usually false; specific product lines can be true).',
       'Weakly covered topics (few keywords/articles) are opportunities. Cite evidence refs from `topics`.',
       'Trend research must cite each source with url and date; never fabricate search volumes or numbers. Without a source, leave trend_sources empty.',

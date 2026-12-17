@@ -125,7 +125,7 @@ async function onRequest(msg) {
       if (process.env.MOCK_HANG_ON_TEXT && text.includes(process.env.MOCK_HANG_ON_TEXT)) return new Promise(() => {});
       const previous = s.turns.length;
       s.turns.push(text);
-      const task = taskReply(text);
+      const task = taskReply(text, s.cwd);
       if (task) {
         if (process.env.MOCK_ABORT_ON_REJECT === '1' && (!hasResources || process.env.MOCK_SHELL_ANYWAY === '1')) {
           update(params.sessionId, { sessionUpdate: 'tool_call', toolCallId: 'x1', title: 'Get-Content -Raw ./input.json', kind: 'execute', status: 'pending' });
