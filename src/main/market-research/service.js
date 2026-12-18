@@ -17,6 +17,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./contract');
+const { startResearchMcp } = require('../research-tools/mcp-server');
 
 const BUDGET = Object.freeze({ maxTurns: 4, maxToolCalls: 12, maxDurationMs: 20 * 60 * 1000, maxConsecutiveErrors: 2 });
 const MAX_REPAIRS = 2;
@@ -34,7 +35,7 @@ const STEP_LABELS = Object.freeze({
   discover: 'Tìm kỹ năng, công cụ, dữ liệu',
   import: 'Gắn dữ liệu SEO đã nhập',
   gsc: 'Đọc GSC theo từ khóa',
-  probe: 'Kiểm tra công cụ của agent',
+  probe: 'Kiểm tra công cụ web (Desktop)',
   claim: 'Nhận phiên nghiên cứu',
   research: 'Agent nghiên cứu',
   precheck: 'Kiểm tra trước khi gửi',
@@ -72,7 +73,9 @@ class MarketResearchService {
    * @param {string} [o.providerId]
    * @param {string} o.rootDir local run records
    */
-  constructor({ call, skillEco, seoData, createAgent, model = async () => null, providerId = 'google-antigravity', rootDir, emit = () => {}, now = () => Date.now() }) {
+  constructor({ call, skillEco, seoData, createAgent, model = async () => null, providerId = 'google-antigravity', rootDir, emit = () => {}, now = () => Date.now(), webResearch = null }) {
+    /** Desktop read-only web tools (research-tools/WebResearch); null = no live web evidence. */
+    this.webResearch = webResearch;
     this.callWf = call;
     this.skillEco = skillEco;
     this.seoData = seoData;
@@ -125,19 +128,27 @@ class MarketResearchService {
     ]);
     const skills = this.skillCandidates(ov.skills || [], skillId);
     const datasets = [];
+    const evidence = [];
     for (const sid of sites) {
       for (const d of (this.seoData ? this.seoData.list({ siteId: sid }) : [])) {
+        if (d.dataset_type === 'web_sources') {
+          // External research evidence (URL list): cited as dated manual sources (EXT-n), not a backend dataset.
+          evidence.push({ id: d.id, site_id: d.site_id, vendor_name: d.vendor_name, dataset_label: d.dataset_label, collected_at: d.collected_at, rows: d.rows, freshness: d.freshness || null, selected: d.status === 'active' });
+          continue;
+        }
         const e = C.datasetEligible(d, sites);
         datasets.push({ id: d.id, site_id: d.site_id, domain: d.domain, vendor: d.vendor, vendor_name: d.vendor_name, dataset_type: d.dataset_type, dataset_label: d.dataset_label, subject: d.subject, collected_at: d.collected_at, rows: d.rows, freshness: d.freshness || null, eligible: e.ok, market: !!e.market, reason: e.ok ? null : e.reason, selected: e.ok && !!e.market });
       }
     }
     const model = await this.model(provider).catch(() => null);
-    const capabilities = C.CAPABILITY_KEYS.map((key) => this.capabilityState(key, { tools, datasets, provider }));
+    const capabilities = C.CAPABILITY_KEYS.map((key) => this.capabilityState(key, { tools, datasets, provider, evidence }));
     return {
       site_ids: sites,
       skills,
       capabilities,
       datasets,
+      evidence,
+      web_tools: this.webResearch ? { backends: this.webResearch.backends(), last_test: this.webResearch.lastTest ? { ok: this.webResearch.lastTest.ok, checked_at: this.webResearch.lastTest.checked_at, search: this.webResearch.lastTest.search.status, fetch: this.webResearch.lastTest.fetch.status } : null } : null,
       provider: { id: provider, label: (RESEARCH_PROVIDERS[provider] || {}).label || provider, model, mock: !!(RESEARCH_PROVIDERS[provider] || {}).mock, web: !!(RESEARCH_PROVIDERS[provider] || {}).web },
       providers: Object.entries(RESEARCH_PROVIDERS).filter(([id, p]) => !p.mock || id === this.providerId).map(([id, p]) => ({ id, label: p.label, web: p.web })),
       budget: BUDGET,
@@ -161,7 +172,7 @@ class MarketResearchService {
     return { selected, candidates: real, excluded };
   }
 
-  capabilityState(key, { tools, datasets, provider }) {
+  capabilityState(key, { tools, datasets, provider, evidence = [] }) {
     const def = C.CAPABILITIES[key];
     const base = { key, label: def.label, verified_by: def.verified_by, source: def.source };
     if (def.verified_by === 'server') {
@@ -172,10 +183,18 @@ class MarketResearchService {
       return { ...base, status: 'server', detail: 'Backend kiểm tra khi bắt đầu phiên.' };
     }
     if (def.source === 'provider') {
+      // Web evidence comes from Desktop's own read-only tools (the provider's built-in web tools stay blocked).
       const p = RESEARCH_PROVIDERS[provider] || {};
-      return p.web
-        ? { ...base, status: 'needs_probe', detail: `Công cụ web của ${p.label}: chỉ dùng được sau khi gọi thử thật lúc nhận phiên.`, mode: 'live' }
-        : { ...base, status: 'unavailable', detail: 'Provider đã chọn không có công cụ web được kiểm chứng.' };
+      const toolId = key === 'web_search' ? 'desktop.web-search' : 'desktop.web-fetch';
+      const ev = evidence.filter((e) => e.selected);
+      const fallback = ev.length ? { fallback: 'imported_evidence', fallback_detail: `${ev.reduce((n, e) => n + e.rows, 0)} nguồn ngoài đã nhập (EXT-n) vẫn được trích dẫn.` } : {};
+      if (!this.webResearch || !p.web) return { ...base, status: 'unavailable', detail: !this.webResearch ? 'Desktop chưa bật công cụ web.' : `${p.label} không nhận được MCP server của Desktop.`, tools: [toolId], ...fallback };
+      const t = this.webResearch.lastTest;
+      const part = t ? (key === 'web_search' ? t.search : t.fetch) : null;
+      if (part && part.status !== 'verified' && part.status !== 'untested') {
+        return { ...base, status: 'unavailable', detail: `Lần kiểm tra thật gần nhất (${t.checked_at}): ${part.message || part.status}. Có thể nhập bằng chứng ngoài (CSV/JSON) thay thế.`, tools: [toolId], ...fallback };
+      }
+      return { ...base, status: 'needs_probe', detail: `Công cụ Desktop ${toolId} (chỉ đọc): Desktop tìm/đọc thử thật trước khi nhận phiên${part ? `; lần gần nhất: ${part.status === 'verified' ? 'đạt' : part.status}` : ''}.`, tools: [toolId], mode: 'live', ...fallback };
     }
     // Paid / live tools: only a connected tool with a LIVE capability counts; an import never does.
     const live = (tools || []).filter((t) => t.mode === 'live' && LIVE_TOOL_STATUSES.has(t.status) && (t.provides || []).some((p) => def.desktop.includes(p.capability) && p.data_mode === 'live'));
@@ -326,7 +345,7 @@ class MarketResearchService {
       session_ref: sessionRef,
       started_at: new Date(this.now()).toISOString(),
       status: 'running',
-      provider: { id: providerId, model, mock: discovery.provider.mock, profile: opts.web ? 'restricted' : 'skill-porting', web: !!opts.web },
+      provider: { id: providerId, model, mock: discovery.provider.mock, profile: opts.web && this.webResearch ? 'restricted' : 'skill-porting', web: !!opts.web && !!this.webResearch },
       skill: skill ? { id: skill.id, version: skill.version, repository: skill.repository, origin: skill.origin } : null,
       external_run_ids: [],
       steps: STEPS.map((id) => ({ id, label: STEP_LABELS[id], status: 'pending', detail: null, at: null })),
@@ -334,6 +353,9 @@ class MarketResearchService {
       imports: [],
       gsc: [],
       probe: [],
+      web: null,
+      web_calls: [],
+      evidence: [],
       tool_calls: [],
       permissions: [],
       outcomes: [],
@@ -355,6 +377,8 @@ class MarketResearchService {
     const aborted = () => { if (signal.aborted) throw tagged(entry.cancelReason || 'cancelled', 'Đã dừng nghiên cứu.'); };
     let agent = null;
     let session = null;
+    let mcp = null;
+    let ledger = null;
     try {
       step('discover', 'done', `${discovery.skills.candidates.length} kỹ năng thật · ${discovery.capabilities.filter((c) => ['available', 'needs_probe', 'untested', 'server'].includes(c.status)).length}/${discovery.capabilities.length} chức năng có thể dùng · ${discovery.datasets.filter((d) => d.selected).length} dataset`);
 
@@ -375,12 +399,35 @@ class MarketResearchService {
       const okImports = rec.imports.filter((i) => i.source_ref);
       step('import', chosen.length && !okImports.length ? 'failed' : 'done', chosen.length ? `${okImports.length}/${chosen.length} dataset đã gắn (${okImports.map((i) => i.source_ref).join(', ') || '—'})` : 'Không có dataset nhập phù hợp');
 
-      // 2. Agent session (restricted + network-only allow rule when web is on; otherwise no tools at all).
+      // External evidence imported by the Owner (URL lists): dated manual sources EXT-n (no network needed).
+      const evidence = this.externalEvidence(discovery, opts);
+      rec.evidence = evidence.map((e) => ({ ref: e.ref, url: e.url, dataset_id: e.dataset_id, retrieved_at: e.retrieved_at }));
+
+      // 2. Agent session. Web on: Desktop's read-only research MCP server (web_search / web_fetch) mapped to the
+      // app capabilities web.search / web.fetch, the only tools the restricted profile + rule allow. Web off:
+      // skill-porting (no tools at all).
       aborted();
-      agent = this.createAgent({ providerId, web: !!opts.web });
+      // 3a. Desktop's web tools are verified first by a real search + page read (no AI turn). Only verified tools
+      // are given to the agent; otherwise the run has no tools at all.
+      step('probe', 'running');
+      let webTest = null;
+      if (opts.web && this.webResearch) {
+        const q = probeQuery(discovery, opts);
+        webTest = await this.webResearch.selfTest({ query: q, market: opts.market || 'VN', signal });
+        webTest.query = q;
+        rec.web_test = { ok: webTest.ok, checked_at: webTest.checked_at, backend: webTest.backend, search: webTest.search, fetch: webTest.fetch };
+      }
+      const useWeb = !!webTest && webTest.search.status === 'verified';
+      rec.provider.profile = useWeb ? 'restricted' : 'skill-porting';
+      rec.provider.web = useWeb;
+      if (useWeb) {
+        ledger = this.webResearch.newLedger({ runId, market: opts.market || 'VN' });
+        mcp = await startResearchMcp({ ledger, signal, trace: (e) => { rec.web_calls.push(e); save(); } });
+      }
+      agent = this.createAgent({ providerId, web: useWeb, mcp });
       const externalRunId = `mr:${sessionRef}:${runId}`;
       rec.external_run_ids.push(externalRunId);
-      session = await agent.createSession({ providerId, profile: opts.web ? 'restricted' : 'skill-porting', background: true, externalRunId, budget: BUDGET });
+      session = await agent.createSession({ providerId, profile: useWeb ? 'restricted' : 'skill-porting', background: true, externalRunId, budget: BUDGET });
       entry.session = session;
       const onEvent = (e) => this.capture(rec, e);
       const turn = async (kind, prompt) => {
@@ -414,27 +461,22 @@ class MarketResearchService {
         if (st && st !== 'completed') throw tagged(st, `${what} kết thúc: ${outcomeLabel(st)}.`, { outcome: r.outcome });
       };
 
-      // 3. Probe agent capabilities with a real test call (web_search / web_fetch); paid tools stay honest.
-      step('probe', 'running');
+      // 3b. Probe declaration for the claim: Desktop web self-test results; paid tools stay honest.
       const probe = [];
       const checkedAt = () => new Date(this.now()).toISOString();
-      if (opts.web) {
-        const before = rec.tool_calls.length;
-        const r = await turn('probe', probePrompt(discovery, opts));
-        stopOn(r, 'Lượt kiểm tra công cụ');
-        const calls = rec.tool_calls.slice(before).filter((c) => c.network && c.allowed && c.status === 'completed');
-        const search = calls.find((c) => c.resource_type === 'search') || calls.find((c) => /search/i.test(`${c.name} ${c.title}`));
-        const fetchCall = calls.find((c) => c.resource_type === 'url');
-        const answer = parseJson(r.text) || {};
-        probe.push(search
-          ? { capability: 'web_search', status: 'verified', checked_at: checkedAt(), tool_id: `${providerId}:${search.name || search.title || 'search'}`, evidence: `Gọi thử tìm kiếm "${String(search.resource || '').slice(0, 80)}" thành công qua quyền network đã cho phép${answer.results != null ? `; agent báo ${String(answer.results).slice(0, 10)} kết quả` : ''}.` }
-          : { capability: 'web_search', status: 'unavailable', checked_at: checkedAt(), limitations: ['Agent không gọi được công cụ tìm kiếm trong lượt kiểm tra.'] });
-        probe.push(fetchCall
-          ? { capability: 'web_fetch', status: 'verified', checked_at: checkedAt(), tool_id: `${providerId}:${fetchCall.name || fetchCall.title || 'fetch'}`, evidence: `Đọc thử ${String(fetchCall.resource || '').slice(0, 120)} thành công.` }
-          : { capability: 'web_fetch', status: search ? 'untested' : 'unavailable', checked_at: checkedAt(), limitations: ['Không có lệnh đọc URL thành công trong lượt kiểm tra.'] });
+      if (webTest) {
+        const t = webTest;
+        const q = t.query;
+        probe.push(t.search.status === 'verified'
+          ? { capability: 'web_search', status: 'verified', checked_at: t.checked_at, tool_id: 'desktop.web-search', evidence: `Desktop tìm thử "${q.slice(0, 60)}" qua ${t.backend}: ${t.search.results} kết quả (${String(t.search.first_url || '').slice(0, 100)}).` }
+          : { capability: 'web_search', status: 'unavailable', checked_at: t.checked_at, limitations: [String(t.search.message || t.search.status).slice(0, 200)] });
+        probe.push(t.fetch.status === 'verified'
+          ? { capability: 'web_fetch', status: 'verified', checked_at: t.checked_at, tool_id: 'desktop.web-fetch', evidence: `Desktop đọc thử ${String(t.fetch.url).slice(0, 120)}: HTTP ${t.fetch.http_status}, ${t.fetch.chars} ký tự.` }
+          : { capability: 'web_fetch', status: t.search.status === 'verified' ? 'untested' : 'unavailable', checked_at: t.checked_at, limitations: [String(t.fetch.message || 'Chưa đọc thử được trang nào.').slice(0, 200)] });
       } else {
-        probe.push({ capability: 'web_search', status: 'unavailable', checked_at: checkedAt(), limitations: ['Chạy không dùng công cụ web (hồ sơ skill-porting).'] });
-        probe.push({ capability: 'web_fetch', status: 'unavailable', checked_at: checkedAt(), limitations: ['Chạy không dùng công cụ web (hồ sơ skill-porting).'] });
+        const why = opts.web ? 'Desktop chưa bật công cụ web.' : 'Chạy không dùng công cụ web (hồ sơ skill-porting).';
+        probe.push({ capability: 'web_search', status: 'unavailable', checked_at: checkedAt(), limitations: [why] });
+        probe.push({ capability: 'web_fetch', status: 'unavailable', checked_at: checkedAt(), limitations: [why] });
       }
       for (const c of discovery.capabilities) {
         if (c.verified_by !== 'agent' || c.source === 'provider') continue;
@@ -455,6 +497,7 @@ class MarketResearchService {
       const lease = claim.lease_token;
       const input = claim.input || {};
       const verified = (claim.capabilities && claim.capabilities.verified) || [];
+      if (ledger) ledger.own = new Set(((input.input && input.input.sites) || []).map((x) => String(x.domain || '').replace(/^www\./, '').toLowerCase()).filter(Boolean));
       rec.claim = { lease_expires_at: claim.lease_expires_at, verified, probe_issues: claim.probe_issues || [], citable_sources: (input.citable_sources || []).length, imported_data: (input.imported_data || []).length };
       step('claim', 'done', `Đã nhận phiên · chức năng kiểm chứng: ${verified.join(', ') || 'không có'}`);
 
@@ -487,15 +530,15 @@ class MarketResearchService {
         } catch (e) { rec.knowledge = { skill_id: skill.id, error: errInfo(e) }; }
       }
       step('research', 'running', skill ? `Kỹ năng: ${skill.name}` : 'Không dùng kỹ năng');
-      const prompt = researchPrompt({ input, verified, knowledge, skill, gscPackets, web: !!opts.web });
+      const prompt = researchPrompt({ input, verified, knowledge, skill, gscPackets, web: useWeb, evidence, market: opts.market || 'VN' });
       rec.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) };
       let r = await turn('research', prompt);
       stopOn(r, 'Lượt nghiên cứu');
-      step('research', 'done', `${String(r.text || '').length} ký tự`);
+      step('research', 'done', `${String(r.text || '').length} ký tự${ledger ? ` · ${ledger.searches} lượt tìm, ${ledger.fetches} trang đọc qua công cụ Desktop` : ''}`);
 
       // 7. Pre-check / submit with repairs in the same session.
       const extraSources = (input.citable_sources || []).map((s) => ({ ...s }));
-      const evidence = [input.imported_data || [], input.citable_sources || [], (input.input && input.input.sites) || [], gscPackets];
+      const inputEvidence = [input.imported_data || [], input.citable_sources || [], (input.input && input.input.sites) || [], gscPackets];
       let repairs = 0;
       for (;;) {
         aborted();
@@ -504,9 +547,9 @@ class MarketResearchService {
         let issues;
         if (!output) issues = [{ path: '$', code: 'json_invalid', message: 'Answer is not a JSON object.' }];
         else {
-          output = finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified });
+          output = finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified, ledger, evidence, market: opts.market || 'VN' });
           const v = C.validateOutput(output, { sessionRef, siteIds: (input.input && input.input.cluster && input.input.cluster.site_ids) || discovery.site_ids, extraSources, verified });
-          const trace = C.traceNumbers(output, [...evidence, (output.sources || []).filter((s) => s.excerpt).map((s) => s.excerpt), rec.tool_calls.map((c) => c.result || '')]);
+          const trace = C.traceNumbers(output, [...inputEvidence, (output.sources || []).filter((s) => s.excerpt).map((s) => s.excerpt), rec.tool_calls.map((c) => c.result || ''), ledger ? ledger.evidenceText() : [], evidence.map((e) => `${e.title} ${e.excerpt}`)]);
           rec.precheck = { ok: v.ok, issues: v.issues.slice(0, 50), warnings: v.warnings.slice(0, 50), stats: v.stats, trace };
           issues = v.issues;
         }
@@ -542,12 +585,40 @@ class MarketResearchService {
       if (cur) Object.assign(cur, { status: rec.status === 'cancelled' ? 'cancelled' : 'failed', detail: rec.error.message, at: new Date(this.now()).toISOString() });
     } finally {
       if (session) { try { rec.budget = session.budgetStatus(); } catch { /* older core */ } await session.close().catch(() => {}); }
+      if (ledger) rec.web = ledger.summary();
+      if (mcp) await mcp.close().catch(() => {});
       if (agent && typeof agent.shutdown === 'function') await agent.shutdown().catch(() => {});
       rec.ended_at = new Date(this.now()).toISOString();
       save();
       this.emit({ type: 'marketResearch.progress', sessionRef, runId, step: null, status: rec.status, detail: rec.error ? rec.error.message : null, run: summary(rec) });
     }
     return rec;
+  }
+
+  /** Rows of selected `web_sources` imports as dated manual sources EXT-n (Owner-supplied external evidence). */
+  externalEvidence(discovery, opts = {}) {
+    const out = [];
+    const ids = Array.isArray(opts.evidenceIds) ? opts.evidenceIds : (discovery.evidence || []).filter((e) => e.selected).map((e) => e.id);
+    for (const id of ids) {
+      const meta = this.seoData && this.seoData.meta(id);
+      if (!meta || meta.dataset_type !== 'web_sources') continue;
+      for (const r of (this.seoData.rows(id) || []).slice(0, 60)) {
+        if (!r || !r.url || !/^https?:\/\//i.test(String(r.url))) continue;
+        out.push({
+          ref: `EXT-${out.length + 1}`,
+          dataset_id: id,
+          url: String(r.url).slice(0, 2048),
+          title: String(r.title || r.source_name || r.url).slice(0, 300),
+          excerpt: String(r.excerpt || '').slice(0, 1000),
+          published_at: r.published_at || null,
+          retrieved_at: r.retrieved_at || meta.collected_at,
+          market: r.market || opts.market || null,
+          topic: r.topic || null,
+        });
+        if (out.length >= 60) return out;
+      }
+    }
+    return out;
   }
 
   /** Tool calls and permission decisions from Core events (no prompt text, no tool output beyond 300 chars). */
@@ -611,6 +682,10 @@ function keywordTerms(imported) {
   for (const d of imported) for (const r of (d.rows || [])) if (r && r.keyword) rows.push(r);
   const seen = new Set();
   return C.topRows('keywords', rows, 200).map((r) => String(r.keyword).trim().toLowerCase()).filter((k) => k && k.length <= 120 && !seen.has(k) && seen.add(k)).slice(0, C.LIMITS.gsc_query_terms);
+}
+
+function probeQuery(discovery, opts) {
+  return String(opts.probeQuery || `${opts.industryName || (discovery.cluster && discovery.cluster.name) || 'thị trường ngành hàng'} ${opts.market === 'VN' || !opts.market ? 'Việt Nam' : opts.market}`).replace(/\s+/g, ' ').trim().slice(0, 120);
 }
 
 function probePrompt(discovery, opts) {
@@ -688,7 +763,7 @@ function packets(imported, gsc) {
   return lines.join('\n');
 }
 
-function researchPrompt({ input, verified, knowledge, skill, gscPackets, web }) {
+function researchPrompt({ input, verified, knowledge, skill, gscPackets, web, evidence = [], market = 'VN' }) {
   const i = input || {};
   const parts = [];
   parts.push('Bạn là agent nghiên cứu thị trường cho SEO-OPS (Prepare Step 1.5). Kết quả sẽ được Owner duyệt rồi dùng cho Website Direction và Master Strategy.');
@@ -699,13 +774,21 @@ function researchPrompt({ input, verified, knowledge, skill, gscPackets, web }) 
   parts.push([
     '## Công cụ',
     `Chức năng đã kiểm chứng cho phiên này: ${verified.join(', ') || 'không có'}.`,
-    web && verified.includes('web_search')
-      ? '- Hãy dùng công cụ tìm kiếm/đọc web của bạn để lấy bằng chứng ngoài (thị trường, đối thủ, giá, xu hướng) cho thị trường mục tiêu. Mỗi nguồn web phải có url, retrieved_at (thời điểm bạn đọc), published_at nếu có, market, capability ("web_search" hoặc "web_fetch" nếu đã kiểm chứng) và excerpt ngắn trích từ trang. Tối đa 8 lệnh gọi công cụ.'
-      : '- Không có công cụ web: không được gọi công cụ nào. Phần cần bằng chứng ngoài mà dữ liệu nhập không có thì ghi missing_evidence (capability tương ứng).',
+    ...(web && verified.includes('web_search')
+      ? [
+        '- Công cụ web DUY NHẤT: MCP server "seo-ops-research" của SEO-OPS Desktop — `web_search` {query} và `web_fetch` {url, focus}. Công cụ web có sẵn của provider bị chặn; đừng gọi.',
+        `- Thị trường: ${market}. Tìm và đọc bằng chứng ngoài cho: đối thủ (domain có own_site=true là website của Owner, không phải đối thủ), giá/MOQ/thời gian sản xuất công bố, nhu cầu và phân khúc, xu hướng, mùa vụ. Tối đa 6 lượt tìm và 8 trang; ưu tiên đọc trang của đối thủ và trang báo giá.`,
+        '- Mỗi kết quả trả về source_ref dạng WEB-n. Trích dẫn đúng WEB-n trong evidence_refs; KHÔNG tự khai báo WEB-n trong sources[] — Desktop tự thêm url, thời điểm lấy, ngày đăng và đoạn trích từ nhật ký truy xuất. Chỉ trích dẫn WEB-n mà bạn đã nhận từ công cụ trong phiên này.',
+        '- Số liệu từ web là verified_fact chỉ khi có nguyên văn trong nội dung trang đã đọc (web_fetch) hoặc đoạn snippet tìm kiếm; suy đoán của bạn là inference. Kết quả tìm kiếm chỉ chứng minh trang tồn tại và xếp trong kết quả, không chứng minh thị phần.',
+      ]
+      : ['- Không có công cụ web: không được gọi công cụ nào. Phần cần bằng chứng ngoài mà dữ liệu nhập không có thì ghi missing_evidence (capability tương ứng).']),
     '- Không đọc/ghi file, không chạy lệnh.',
     '- Dữ liệu nhập (IMP-*) là snapshot do Owner xuất từ công cụ SEO, không phải API trực tiếp: nêu ngày thu thập khi dùng.',
   ].join('\n'));
   parts.push(`## Nguồn có thể trích dẫn (không khai báo lại trong sources[], chỉ dùng ref trong evidence_refs)\n${(i.citable_sources || []).map((s) => `- ${s.ref} (${s.source_type}, ${s.scope}) ${s.title || ''}${s.url ? ` ${s.url}` : ''}`).join('\n') || '- (không có)'}`);
+  if (evidence.length) {
+    parts.push(`## Bằng chứng ngoài do Owner nhập (nguồn thủ công có ngày; trích dẫn bằng EXT-n, không khai báo lại)\n${evidence.map((e) => `- ${e.ref} ${e.title} ${e.url} · lấy ${e.retrieved_at || '?'}${e.published_at ? ` · đăng ${e.published_at}` : ''}${e.topic ? ` · ${e.topic}` : ''}${e.excerpt ? `\n  "${String(e.excerpt).slice(0, 400)}"` : ''}`).join('\n')}`);
+  }
   const pk = packets(i.imported_data || [], gscPackets || []);
   if (pk) parts.push(`## Dữ liệu bằng chứng (dòng tiêu biểu; ref dòng: <ref>#<n>)\n${pk}`);
   parts.push(`## Input phiên\n<<<MR_INPUT\n${JSON.stringify(compactInput(i))}\nMR_INPUT>>>`);
@@ -729,12 +812,30 @@ function repairPrompt(issues, sessionRef) {
 }
 
 /** Host-owned fields: contract ids and the scalar `agent` block (backend keeps scalars only — Q1). */
-function finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified }) {
+function finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified, ledger = null, evidence = [], market = null }) {
   const o = { ...output, contract: C.CONTRACTS.output, session_ref: sessionRef };
   delete o.lease_token;
   // Agents often omit these lists: the host also derives them from the evidence actually cited.
   const findings = Object.values(o.sections || {}).flatMap((sec) => (sec && Array.isArray(sec.findings) ? sec.findings : []));
   const refs = findings.flatMap((f) => (Array.isArray(f.evidence_refs) ? f.evidence_refs : []));
+  // Web and external-evidence sources are host-owned: WEB-n come only from Desktop's retrieval ledger and EXT-n from
+  // the Owner's imports. Agent-declared web/serp sources outside the ledger are dropped (their citations then fail
+  // validation and go to repair instead of reaching the backend as unverifiable retrievals).
+  const ext = new Map(evidence.map((e) => [e.ref, e]));
+  const cited = new Set(refs.map(String));
+  o.sources = (Array.isArray(o.sources) ? o.sources : []).filter((src) => {
+    if (!src || typeof src !== 'object') return false;
+    const ref = String(src.ref || '');
+    if (/^WEB-\d+$/.test(ref) || ext.has(ref)) return false;
+    return !['web', 'serp'].includes(String(src.source_type || ''));
+  });
+  for (const ref of cited) {
+    if (/^WEB-\d+$/.test(ref) && ledger && ledger.get(ref)) o.sources.push(ledger.source(ref, { market }));
+    else if (ext.has(ref)) {
+      const e = ext.get(ref);
+      o.sources.push({ ref, source_type: 'manual', title: e.title, url: e.url, retrieved_at: e.retrieved_at ? new Date(e.retrieved_at).toISOString() : null, ...(e.published_at ? { published_at: e.published_at } : {}), market: e.market || market || null, excerpt: e.excerpt || '' });
+    }
+  }
   const used = new Set([].concat(o.capabilities_used || []));
   if (verified.includes('gsc') && refs.some((r) => /^SYS-GSC/.test(String(r)))) used.add('gsc');
   if (refs.some((r) => /^IMP-/.test(String(r)))) used.add('imported_research');

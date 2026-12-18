@@ -149,6 +149,14 @@ const SEO_CAPABILITIES = [
     data: { mode: 'live' },
     detect: { files: ['serp_overlap.py'], requirement_ids: ['network:web.search', 'external_api:customsearch.googleapis.com'], terms: ['serp', 'serps', 'serp features', 'people also ask', 'serp overlap', 'live web search'] },
   }),
+  C('web.search', 'Tìm kiếm web', 'market', 'Run a web search for a topic and market; returns ranked result URLs, titles and snippets with retrieval time.', {
+    data: { mode: 'live' }, related: ['web.fetch', 'competitor.discovery'],
+    detect: { terms: ['web search', 'search the web', 'websearch'] },
+  }),
+  C('web.fetch', 'Đọc trang web', 'market', 'Download one public web page (robots.txt respected) and read its title, dates and text as cited evidence.', {
+    data: { mode: 'live' }, related: ['web.search'],
+    detect: { terms: ['webfetch', 'web fetch', 'fetch the page'] },
+  }),
   C('competitor.discovery', 'Tìm đối thủ', 'market', 'Identify competing domains and pages for a topic or keyword set.', {
     detect: { terms: ['competitor analysis', 'competitor discovery', 'competitor domains', 'competitor domain overlap'] },
   }),

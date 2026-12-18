@@ -69,6 +69,21 @@ const NATIVE_TOOLS = [
     description: 'Chức năng tương lai của ứng dụng: crawl website được quản lý. Chưa có trong SEO-OPS.',
     provides: ['website.crawl', 'website.http', 'website.html', 'website.robots', 'website.sitemap', 'website.canonical'].map((capability) => ({ capability, data: { mode: 'live' } })),
   },
+  // Read-only web research run by Desktop itself (research-tools/): the agent calls it through Desktop's MCP
+  // server, mapped to these capabilities with Core appTools. Connection = Desktop's real retrieval self-test.
+  {
+    id: 'desktop.web-search', name: 'Tìm kiếm web (SEO-OPS Desktop)', vendor: 'SEO-OPS Desktop', kind: 'native', implementation: 'implemented', cost: 'free', requires_auth: false, category: 'research',
+    description: 'Desktop tìm kiếm web cho agent (chỉ đọc, không cần key): URL, tiêu đề, đoạn trích, thời điểm lấy; mỗi kết quả có mã nguồn WEB-n để trích dẫn.',
+    source: 'web_research', configure: null,
+    provides: [{ capability: 'web.search', data: { mode: 'live' }, quality: 'partial', limitations: ['Kết quả tìm kiếm tự nhiên (không phải ảnh chụp SERP đầy đủ, không có volume hay vị trí Google).', 'Tối đa 6 lượt tìm mỗi lần chạy.'] }],
+    limitations: ['Dịch vụ tìm kiếm yêu cầu xác minh chống bot thì báo không khả dụng; Desktop không vượt qua bước đó.'],
+  },
+  {
+    id: 'desktop.web-fetch', name: 'Đọc trang web (SEO-OPS Desktop)', vendor: 'SEO-OPS Desktop', kind: 'native', implementation: 'implemented', cost: 'free', requires_auth: false, category: 'research',
+    description: 'Desktop tải một trang web công khai cho agent (chỉ GET, tôn trọng robots.txt, không cookie, chặn địa chỉ nội bộ) và trả tiêu đề, ngày đăng, nội dung chữ kèm mã nguồn WEB-n.',
+    source: 'web_research', configure: null,
+    provides: [{ capability: 'web.fetch', data: { mode: 'live' }, quality: 'partial', limitations: ['Không chạy JavaScript; trang dựng bằng JS có thể thiếu nội dung.', 'Tối đa 8 trang mỗi lần chạy.'] }],
+  },
   {
     id: 'seo-ops.user-evidence', name: 'Dữ liệu người dùng dán vào hội thoại', vendor: 'SEO-OPS Desktop', kind: 'manual', implementation: 'implemented', cost: 'free', category: 'manual',
     description: 'Người dùng dán HTML, header HTTP, robots.txt, sitemap hoặc kết quả kiểm tra vào hội thoại để Agent phân tích. Agent chỉ phân tích bằng chứng được cung cấp.',
@@ -136,10 +151,13 @@ const SEO_TOOL_PREFERENCES = {
 /** Native tools whose connection Desktop can verify, and how (read-only `seo.data_read` resource). */
 const NATIVE_PROBES = Object.fromEntries(NATIVE_TOOLS.filter((t) => t.source === 'data_read').map((t) => [t.id, t.resources[0]]));
 
+/** Desktop research tools whose connection is a real retrieval self-test (research-tools/web-research.js). */
+const WEB_TOOLS = NATIVE_TOOLS.filter((t) => t.source === 'web_research').map((t) => t.id);
+
 /** Strip host-only fields before registering in Core. */
 function toCoreTool(t) {
   const { source: _s, resources: _r, existing_data: _e, import_tool: _i, ...rest } = t;
   return rest;
 }
 
-module.exports = { SEO_TOOLS, NATIVE_TOOLS, IMPORT_TOOLS, SUGGESTED_TOOLS, SEO_TOOL_PREFERENCES, NATIVE_PROBES, toCoreTool };
+module.exports = { SEO_TOOLS, NATIVE_TOOLS, IMPORT_TOOLS, SUGGESTED_TOOLS, SEO_TOOL_PREFERENCES, NATIVE_PROBES, WEB_TOOLS, toCoreTool };

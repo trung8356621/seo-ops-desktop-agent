@@ -2,9 +2,10 @@
 
 /**
  * Mock ACP research agent for Prepare Step 1.5 tests and the Electron E2E (provider `mock-acp`).
- * NOT a model and NOT a network client: it fakes `search_web` / `fetch_url` tool calls (ACP kind `fetch`, each
- * asking for permission like a real provider) and builds a `market-research.agent-output.v1` answer only from the
- * evidence rows in the prompt, so every number in it is traceable.
+ * NOT a model: when the session has Desktop's research MCP server (seo-ops-research), it calls `web_search` and
+ * `web_fetch` on it for real (asking for permission first, OpenCode-style tool name `<server>_<tool>`), and builds
+ * a `market-research.agent-output.v1` answer only from the evidence rows in the prompt and the tool results, so
+ * every number in it is traceable. Without the server it falls back to faked provider web tools (`search_web`).
  *
  * Env: MOCK_MR_INVALID_FIRST=1 → first research answer breaks a validator rule (tests the repair loop).
  *      MOCK_MR_DENY_TOOLS=1   → tool calls report failure even when allowed.
@@ -51,15 +52,38 @@ async function tool(sessionId, name, rawInput) {
   return true;
 }
 
+/** Calls a tool of Desktop's research MCP server after the host allowed it; returns the result or null. */
+async function mcpTool(sessionId, server, toolName, args) {
+  const id = `mr-tool-${++toolSeq}`;
+  const name = `${server.name}_${toolName}`;
+  const call = { toolCallId: id, name, title: name, kind: 'other', status: 'pending', locations: [], rawInput: args };
+  update(sessionId, { sessionUpdate: 'tool_call', ...call });
+  const answer = await ask('session/request_permission', { sessionId, toolCall: call, options: OPTIONS });
+  const allowed = answer && answer.outcome && answer.outcome.outcome === 'selected' && answer.outcome.optionId === 'once';
+  if (!allowed || process.env.MOCK_MR_DENY_TOOLS === '1') {
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'The user declined this tool call' } }] });
+    return null;
+  }
+  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'in_progress' });
+  let out = null;
+  try {
+    const r = await fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: toolSeq, method: 'tools/call', params: { name: toolName, arguments: args } }) });
+    const j = await r.json();
+    out = j.result && !j.result.isError ? (j.result.structuredContent || JSON.parse(j.result.content[0].text)) : null;
+  } catch { out = null; }
+  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: out ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: out ? `ok ${out.source_ref}` : 'tool error' } }] });
+  return out;
+}
+
 async function onRequest(msg) {
   const { id, method, params } = msg;
   const reply = (result) => send({ jsonrpc: '2.0', id, result });
   if (method === 'initialize') {
-    return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: true, close: true }, mcpCapabilities: { http: false }, promptCapabilities: { embeddedContext: true } }, authMethods: [], agentInfo: { name: 'mock-research-agent', version: '1.0.0' } });
+    return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: true, close: true }, mcpCapabilities: { http: true }, promptCapabilities: { embeddedContext: true } }, authMethods: [], agentInfo: { name: 'mock-research-agent', version: '1.0.0' } });
   }
   if (method === 'session/new') {
     const sessionId = `mr-sess-${sessions.size + 1}`;
-    sessions.set(sessionId, { turns: 0, cancelled: false, last: null, probe: null });
+    sessions.set(sessionId, { turns: 0, cancelled: false, last: null, probe: null, mcp: (params.mcpServers || []).find((m) => m && m.type === 'http' && m.name === 'seo-ops-research') || null });
     return reply({ sessionId, configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'mock-research', options: [{ value: 'mock-research', name: 'Mock Research (không phải AI)' }] }] });
   }
   if (method === 'session/resume' || method === 'session/load') return reply({ configOptions: [] });
@@ -87,7 +111,12 @@ async function onRequest(msg) {
     const input = JSON.parse(/<<<MR_INPUT\n([\s\S]*?)\nMR_INPUT>>>/.exec(prompt)[1]);
     const verified = ((/Chức năng đã kiểm chứng cho phiên này: ([^\n.]*)/.exec(prompt) || [])[1] || '').split(',').map((x) => x.trim()).filter(Boolean);
     let web = false;
-    if (verified.includes('web_search')) web = await tool(params.sessionId, 'search_web', { query: `giá ${input.input && input.input.cluster ? input.input.cluster.name : ''} 2026` });
+    if (verified.includes('web_search') && s.mcp) {
+      const search = await mcpTool(params.sessionId, s.mcp, 'web_search', { query: `báo giá may balo theo yêu cầu ${input.input && input.input.research_market ? input.input.research_market : ''}`.trim() });
+      const target = search && search.results.find((x) => !x.own_site);
+      const page = target ? await mcpTool(params.sessionId, s.mcp, 'web_fetch', { url: target.url, focus: 'giá' }) : null;
+      web = search ? { search, page } : false;
+    } else if (verified.includes('web_search')) web = await tool(params.sessionId, 'search_web', { query: `giá ${input.input && input.input.cluster ? input.input.cluster.name : ''} 2026` });
     const good = build(input, prompt, verified, web);
     s.good = good;
     if ((process.env.MOCK_MR_INVALID_FIRST === '1' || String(input.input && input.input.owner_notes || '').includes('MOCK_INVALID_FIRST')) && !s.brokeOnce) {
@@ -130,7 +159,11 @@ function build(input, prompt, verified, web) {
   const missing = (key, what, capability, why) => ({ key, statement: `Chưa có bằng chứng: ${what}.`, claim_type: 'missing_evidence', confidence: 'low', evidence_refs: [], missing: { what, why, how_to_obtain: capability ? `Kết nối/kiểm chứng ${capability} hoặc nhập báo cáo tương ứng.` : 'Nhập báo cáo tương ứng.', capability } });
   const sections = {};
   const sources = [];
-  if (web) sources.push({ ref: 'W1', source_type: 'web', capability: 'web_search', url: 'https://mock-market.example/vn/bao-cao-thi-truong-balo-2026', title: 'Báo cáo thị trường (MOCK — không phải nguồn thật)', publisher: 'mock-market.example', retrieved_at: new Date().toISOString(), published_at: date, market: 'VN', excerpt: 'MOCK: giá bán phổ biến 450.000 đ – 1.200.000 đ.' });
+  const desktopWeb = web && web.search ? web : null;
+  if (web && !desktopWeb) sources.push({ ref: 'W1', source_type: 'web', capability: 'web_search', url: 'https://mock-market.example/vn/bao-cao-thi-truong-balo-2026', title: 'Báo cáo thị trường (MOCK — không phải nguồn thật)', publisher: 'mock-market.example', retrieved_at: new Date().toISOString(), published_at: date, market: 'VN', excerpt: 'MOCK: giá bán phổ biến 450.000 đ – 1.200.000 đ.' });
+  // A web source the agent declares on its own (never retrieved through Desktop): the host must drop it.
+  if (desktopWeb) sources.push({ ref: 'W9', source_type: 'web', capability: 'web_search', url: 'https://invented.example/', title: 'Nguồn tự khai (không qua công cụ)', retrieved_at: new Date().toISOString(), excerpt: 'không có thật' });
+  const ext = (prompt.match(/^- (EXT-\d+) /gm) || []).map((l) => l.slice(2).trim());
 
   if (kw) {
     const top = rows[kw.source_ref].filter((r) => r.keyword && r.volume).sort((a, b) => Number(b.volume) - Number(a.volume))[0];
@@ -143,13 +176,22 @@ function build(input, prompt, verified, web) {
     sections.market_demand = { findings: [missing('demand.volume', 'volume tìm kiếm thị trường', 'keyword_volume_tool', 'Không có dataset từ khóa và không có công cụ volume trực tiếp')] };
     sections.search_intent = { findings: [missing('intent.unknown', 'phân loại ý định tìm kiếm', 'serp_snapshot', 'Không có dữ liệu từ khóa')] };
   }
-  if (comp) {
+  if (desktopWeb) {
+    const others = desktopWeb.search.results.filter((r) => !r.own_site).map((r) => r.domain);
+    sections.competitors = { findings: [{ key: 'competitor.web-results', statement: `Kết quả tìm kiếm có các xưởng khác ngoài website của Owner: ${[...new Set(others)].join(', ')}.`, claim_type: 'verified_fact', confidence: 'medium', evidence_refs: [desktopWeb.search.source_ref] }] };
+  }
+  if (comp && !desktopWeb) {
     const top = rows[comp.source_ref].filter((r) => r.domain).sort((a, b) => Number(b.common_keywords || 0) - Number(a.common_keywords || 0))[0];
     sections.competitors = { findings: [{ key: 'competitor.top-overlap', statement: `${top.domain} trùng ${top.common_keywords} từ khóa với website theo ${comp.title} (thu thập ${comp.collected_at}).`, claim_type: 'verified_fact', confidence: 'medium', evidence_refs: [comp.source_ref], data: { domain: top.domain, common_keywords: Number(top.common_keywords) } }] };
-  } else sections.competitors = { findings: [missing('competitor.list', 'danh sách đối thủ organic', 'competitor_traffic_tool', 'Không có dataset đối thủ')] };
-  sections.products_pricing = web
-    ? { findings: [{ key: 'pricing.range', statement: 'Nguồn web (MOCK) nêu giá bán phổ biến 450.000 đ – 1.200.000 đ.', claim_type: 'verified_fact', confidence: 'low', evidence_refs: ['W1'] }] }
-    : { findings: [missing('pricing.range', 'khoảng giá thị trường', 'web_fetch', 'Không có công cụ đọc web')] };
+  } else if (!desktopWeb) sections.competitors = { findings: [missing('competitor.list', 'danh sách đối thủ organic', 'competitor_traffic_tool', 'Không có dataset đối thủ')] };
+  const price = desktopWeb && desktopWeb.page ? /từ ([\d.]+ đ) đến ([\d.]+ đ)/.exec(desktopWeb.page.text) : null;
+  sections.products_pricing = price
+    ? { findings: [{ key: 'pricing.published', statement: `${desktopWeb.page.title} công bố giá từ ${price[1]} đến ${price[2]} mỗi chiếc.`, claim_type: 'verified_fact', confidence: 'medium', evidence_refs: [desktopWeb.page.source_ref] }] }
+    : web && !desktopWeb
+      ? { findings: [{ key: 'pricing.range', statement: 'Nguồn web (MOCK) nêu giá bán phổ biến 450.000 đ – 1.200.000 đ.', claim_type: 'verified_fact', confidence: 'low', evidence_refs: ['W1'] }] }
+      : ext.length
+        ? { findings: [{ key: 'pricing.imported', statement: 'Bằng chứng ngoài do Owner nhập có thông tin giá cần đối chiếu.', claim_type: 'inference', confidence: 'low', evidence_refs: [ext[0]] }] }
+        : { findings: [missing('pricing.range', 'khoảng giá thị trường', 'web_fetch', 'Không có công cụ đọc web')] };
   sections.customer_segments = { findings: [{ key: 'segment.assumed', statement: 'Giả định: nhóm mua chính là khách mua lẻ trực tuyến; cần xác nhận bằng khảo sát hoặc dữ liệu bán hàng.', claim_type: 'assumption', confidence: 'low', evidence_refs: [] }] };
   sections.seasonality = { findings: [missing('season.peaks', 'đỉnh mùa vụ theo tháng', 'trend_tool', 'Không có công cụ xu hướng')] };
   sections.market_trends = { findings: [missing('trend.direction', 'xu hướng thị trường 12 tháng', 'trend_tool', 'Không có công cụ xu hướng')] };
@@ -160,7 +202,7 @@ function build(input, prompt, verified, web) {
     ? { key: 'gap.gsc-coverage', statement: 'Dữ liệu GSC của website cho thấy phạm vi truy vấn hiện có; đối chiếu với từ khóa nhập để tìm khoảng trống.', claim_type: 'inference', confidence: 'low', evidence_refs: [sysGsc.ref], site_ids: [siteIds[0]] }
     : missing('gap.coverage', 'độ phủ truy vấn hiện tại', 'gsc', 'GSC chưa có dữ liệu')] };
   sections.business_implications = { findings: [{ key: 'implication.priority', statement: 'Nhận định: ưu tiên nội dung theo cụm nhu cầu đã có bằng chứng, chưa đặt mục tiêu số cho các mục thiếu bằng chứng.', claim_type: 'inference', confidence: 'low', evidence_refs: ['opportunities/' + sections.opportunities.findings[0].key] }] };
-  const used = ['imported_research', ...(sysGsc ? ['gsc'] : []), ...(web ? ['web_search'] : [])].filter((c) => verified.includes(c) || c === 'imported_research');
+  const used = ['imported_research', ...(sysGsc ? ['gsc'] : []), ...(web && !desktopWeb ? ['web_search'] : [])].filter((c) => verified.includes(c) || c === 'imported_research');
   return {
     contract: 'market-research.agent-output.v1',
     session_ref: input.session_ref,

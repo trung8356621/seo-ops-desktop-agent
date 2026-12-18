@@ -37,7 +37,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
   const base = `http://127.0.0.1:${server.address().port}`;
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
-    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, ...(REAL ? {} : { DESKTOP_AGENT_MR_MOCK_AGENT: MOCK }), DESKTOP_AGENT_MR_EXPORT_DIR: exportDir },
+    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, ...(REAL ? {} : { DESKTOP_AGENT_MR_MOCK_AGENT: MOCK }), DESKTOP_AGENT_MR_EXPORT_DIR: exportDir, ...(REAL ? {} : { DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js') }) },
   });
   const R = { started_at: new Date().toISOString(), reused_profile: reused, agent: REAL ? 'google-antigravity (REAL inference)' : 'mock-acp (NOT a model)', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 400)); };
@@ -113,7 +113,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     await shot('M03-progress-running.png', page.locator('[data-mr-progress]'));
     await waitRun('submitted');
     await page.locator('[data-mr-tool-calls]').waitFor({ timeout: 10000 }).catch(() => {});
-    await page.locator('[data-mr-progress] details').evaluate((d) => { d.open = true; }).catch(() => {});
+    await page.locator('[data-mr-progress] details').evaluateAll((ds) => ds.forEach((d) => { d.open = true; })).catch(() => {});
     await shot('M04-progress-submitted.png', page.locator('[data-mr-progress]'));
     const ov1 = await agent(() => window.agent.marketResearch.overview(7));
     const ref1 = ov1.data.cluster.open_session.session_ref;
@@ -124,7 +124,8 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     const repairTurns = rec.turns.filter((t) => t.kind === 'repair').length;
     const verified = (rec.probe || []).filter((p) => p.status === 'verified').map((p) => p.capability);
     pass('MR3_one_click_full_run', rec.status === 'submitted' && steps.submit === 'done' && steps.import === 'done', { steps, provider: rec.provider, skill: rec.skill, external_run_ids: rec.external_run_ids, outcomes: rec.outcomes.map((o) => o.status), budget: rec.budget });
-    pass('MR4_probe_and_web_through_core_gate', verified.includes('web_search') && rec.tool_calls.some((c) => c.network && c.allowed), { verified, tool_calls: rec.tool_calls.map((c) => `${c.name}:${c.operation}:${c.allowed}:${c.status}`) });
+    const webRecords = (rec.web && rec.web.records) || [];
+    pass('MR4_desktop_web_tools_through_core_gate', verified.includes('web_search') && rec.tool_calls.length > 0 && rec.tool_calls.every((c) => c.operation === 'app' && c.allowed) && webRecords.some((r) => r.kind === 'fetch') && !rec.turns.some((t) => t.kind === 'probe'), { verified, web_test: rec.web_test && { search: rec.web_test.search.status, fetch: rec.web_test.fetch.status }, tool_calls: rec.tool_calls.map((c) => `${c.name}:${c.operation}:${c.resource}:${c.allowed}:${c.status}`), web_records: webRecords.map((r) => `${r.ref}:${r.kind}:${r.url}`) });
     pass('MR5_precheck_repair', (REAL || repairTurns >= 1) && rec.precheck && rec.precheck.ok, { repair_turns: repairTurns, untraced: rec.precheck && rec.precheck.trace ? rec.precheck.trace.untraced : null });
     pass('MR6_imports_and_skill_knowledge', rec.imports.length > 0 && (!selectedSkill || (rec.knowledge && rec.knowledge.hash)), { imports: rec.imports.map((i) => `${i.source_ref}:${i.dataset_type}:${i.duplicate ? 'dup' : 'new'}`), knowledge: rec.knowledge ? { hash: rec.knowledge.hash, tokens: rec.knowledge.tokens } : null });
 

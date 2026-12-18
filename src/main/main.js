@@ -720,6 +720,11 @@ app.whenReady().then(() => {
   const { SkillRunService } = require('./skill-runtime/service');
   const { MarketResearchService, RESEARCH_PROVIDERS } = require('./market-research/service');
   const { researchAgentFactory } = require('./market-research/agent');
+  const { WebResearch } = require('./research-tools/web-research');
+  // Read-only web research tools Desktop runs for agents (Market Research). Tests/E2E only: a fixture fetcher
+  // module (no network) via DESKTOP_AGENT_FAKE_WEB.
+  const fakeWeb = process.env.DESKTOP_AGENT_FAKE_WEB && /\.js$/.test(process.env.DESKTOP_AGENT_FAKE_WEB) && require('node:fs').existsSync(process.env.DESKTOP_AGENT_FAKE_WEB) ? require(process.env.DESKTOP_AGENT_FAKE_WEB).fakeFetch : null;
+  const webResearch = new WebResearch(fakeWeb ? { fetcher: fakeWeb } : {});
   // Demo (synthetic skills, deterministic mock porter, no AI): DESKTOP_AGENT_SKILL_DEMO=1 only.
   const skillDemo = process.env.DESKTOP_AGENT_SKILL_DEMO === '1';
   const sendEvent = (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); };
@@ -736,6 +741,7 @@ app.whenReady().then(() => {
   });
   skillEco = new SkillEcosystemService({
     seoData,
+    webResearch,
     demo: skillDemo,
     rootDir: path.join(userData, 'skill-ecosystem', 'store'),
     getSeo: () => (service ? service.seo : null),
@@ -825,6 +831,7 @@ app.whenReady().then(() => {
     skillEco, seoData, rootDir: path.join(userData, 'market-research'), emit: sendEvent,
     providerId: mrMock ? 'mock-acp' : 'google-antigravity',
     createAgent: researchAgentFactory({ baseDir: path.join(userData, 'market-research', 'agent'), mockAgentPath: mrMock }),
+    webResearch,
     model: async (providerId) => { try { return providerAuth ? ((await providerAuth.preferences()).models || {})[providerId] || null : null; } catch { return null; } },
   });
   const mrRef = (v) => { const x = str(v, 64); if (!/^[A-Za-z0-9_-]{4,64}$/.test(x)) throw new Error('invalid session ref'); return x; };

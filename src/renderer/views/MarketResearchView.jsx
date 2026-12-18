@@ -157,15 +157,20 @@ function Discovery({ ov, opts, setOpts, disabled }) {
         {!d.skills.candidates.length && <div className="muted small">Chưa có kỹ năng thật nào đang hoạt động. Cài kỹ năng ở Skills & Knowledge.</div>}
         {d.skills.excluded.length > 0 && <div className="muted small" data-mr-excluded="1">Không dùng: {d.skills.excluded.map((s) => `${s.name} (${s.reason})`).join('; ')}</div>}
         <div className="row small"><Badge tone={d.provider.mock ? 'se-warn' : ''}>{d.provider.label}</Badge><span className="muted">Model: {d.provider.model || 'mặc định của provider'} · Ngân sách: {d.budget.maxTurns} lượt, {d.budget.maxToolCalls} lệnh công cụ, {Math.round(d.budget.maxDurationMs / 60000)} phút</span></div>
-        <label className="row small mr-check"><input type="checkbox" checked={opts.web} disabled={disabled || !d.provider.web} onChange={(e) => setOpts((o) => ({ ...o, web: e.target.checked }))} data-mr-web="1" /> Cho agent tìm và đọc web (chỉ quyền network; không đọc/ghi file, không chạy lệnh)</label>
+        <label className="row small mr-check"><input type="checkbox" checked={opts.web} disabled={disabled || !d.provider.web} onChange={(e) => setOpts((o) => ({ ...o, web: e.target.checked }))} data-mr-web="1" /> Cho agent dùng công cụ web chỉ đọc của Desktop (tìm kiếm, đọc trang; không đọc/ghi file, không chạy lệnh)</label>
         <div className="row"><label className="field mr-narrow">Thị trường<input value={opts.market} disabled={disabled} onChange={(e) => setOpts((o) => ({ ...o, market: e.target.value.slice(0, 64) }))} /></label>
           <label className="field mr-grow">Ghi chú cho agent<input value={opts.notes} disabled={disabled} placeholder="Ví dụ: tập trung balo laptop văn phòng" onChange={(e) => setOpts((o) => ({ ...o, notes: e.target.value.slice(0, 2000) }))} data-mr-notes="1" /></label></div>
       </div>
       <div className="stack mr-gap8">
         <h3>Chức năng & dữ liệu</h3>
         <table className="dt" data-mr-capabilities="1"><tbody>
-          {d.capabilities.map((c) => <tr key={c.key} data-mr-cap={c.key} data-mr-cap-status={c.status}><td>{c.label}<div className="muted small">{c.detail}</div></td><td><Badge tone={(CAP_STATUS[c.status] || [])[1]}>{(CAP_STATUS[c.status] || [c.status])[0]}</Badge></td></tr>)}
+          {d.capabilities.map((c) => <tr key={c.key} data-mr-cap={c.key} data-mr-cap-status={c.status}><td>{c.label}<div className="muted small">{c.detail}</div>{c.fallback_detail && <div className="muted small" data-mr-cap-fallback={c.key}>Dự phòng: {c.fallback_detail}</div>}</td><td><Badge tone={(CAP_STATUS[c.status] || [])[1]}>{(CAP_STATUS[c.status] || [c.status])[0]}</Badge></td></tr>)}
         </tbody></table>
+        {d.web_tools && <div className="small" data-mr-web-tools={d.web_tools.last_test ? (d.web_tools.last_test.ok ? 'ok' : 'failed') : 'untested'}>
+          <b>Công cụ web của Desktop</b>: {d.web_tools.backends.map((b) => b.name).join(', ') || 'không có dịch vụ tìm kiếm'}
+          {d.web_tools.last_test ? <span className="muted"> · kiểm tra thật lúc {new Date(d.web_tools.last_test.checked_at).toLocaleString('vi-VN')}: tìm kiếm {d.web_tools.last_test.search === 'verified' ? 'đạt' : d.web_tools.last_test.search}, đọc trang {d.web_tools.last_test.fetch === 'verified' ? 'đạt' : d.web_tools.last_test.fetch}</span> : <span className="muted"> · sẽ tìm và đọc thử thật trước khi nhận phiên</span>}
+        </div>}
+        {(d.evidence || []).length > 0 && <div className="small" data-mr-evidence={d.evidence.length}><b>Bằng chứng ngoài đã nhập</b>: {d.evidence.map((e) => `${e.dataset_label} · ${e.rows} nguồn · thu thập ${e.collected_at}`).join('; ')} <span className="muted">(trích dẫn dạng EXT-n, nguồn thủ công có ngày)</span></div>}
         <div data-mr-datasets="1">
           <b className="small">Dataset SEO đã nhập ({d.datasets.length})</b>
           {!d.datasets.length && <div className="muted small">Chưa có. Nhập báo cáo Ahrefs/Semrush/DataForSEO… ở Skills & Knowledge → Dữ liệu.</div>}
@@ -191,6 +196,13 @@ function Progress({ run, runs }) {
         {run.precheck && <span>Kiểm tra: {run.precheck.ok ? 'hợp lệ' : `${run.precheck.issues} lỗi`} · số chưa truy được nguồn: {run.precheck.untraced}</span>}
       </div>
       {run.error && <div className="banner err small" data-mr-run-error="1">{run.error.message}</div>}
+      {last && last.web && last.web.records && last.web.records.length > 0 && !run.running && (
+        <details className="small" open><summary>Nguồn web Desktop đã lấy ({last.web.searches} lượt tìm, {last.web.fetches} trang)</summary>
+          <table className="dt" data-mr-web-records={last.web.records.length}><thead><tr><th>Ref</th><th>Loại</th><th>Truy vấn / trang</th><th>Lấy lúc</th></tr></thead><tbody>
+            {last.web.records.map((r) => <tr key={r.ref} data-mr-web-record={r.ref}><td>{r.ref}</td><td>{r.kind === 'search' ? 'tìm kiếm' : 'đọc trang'}{r.own_site ? ' · website Owner' : ''}</td><td>{r.kind === 'search' ? `"${r.query}" · ${r.results} kết quả` : <>{r.title}<div className="muted small">{r.url}{r.published_at ? ` · đăng ${String(r.published_at).slice(0, 10)}` : ''}</div></>}</td><td>{String(r.retrieved_at).slice(11, 19)}</td></tr>)}
+          </tbody></table>
+        </details>
+      )}
       {last && last.tool_calls && last.tool_calls.length > 0 && !run.running && (
         <details className="small"><summary>Lệnh công cụ của agent ({last.tool_calls.length})</summary>
           <table className="dt" data-mr-tool-calls="1"><thead><tr><th>Công cụ</th><th>Quyền</th><th>Tài nguyên</th><th>Kết quả</th></tr></thead><tbody>

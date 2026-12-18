@@ -14,6 +14,8 @@ const { MarketResearchService } = require('../src/main/market-research/service')
 const { researchAgentFactory } = require('../src/main/market-research/agent');
 const C = require('../src/main/market-research/contract');
 const { createMarketResearchFake } = require('./fake-market-research');
+const { WebResearch } = require('../src/main/research-tools/web-research');
+const { fakeFetch } = require('./fixtures/fake-web');
 
 const FX = path.join(__dirname, 'fixtures', 'seo-import');
 const MOCK_AGENT = path.join(__dirname, 'fixtures', 'mock-research-agent.js');
@@ -51,6 +53,7 @@ function setup({ gsc = true, datasets = ['semrush_keyword-magic_balo_2026-12-05.
     call, skillEco, seoData, rootDir: tmp('mr-runs-'), emit: (e) => events.push(e), providerId: 'mock-acp',
     createAgent: researchAgentFactory({ baseDir: tmp('mr-agent-'), mockAgentPath: MOCK_AGENT }),
     model: async () => 'mock-research',
+    webResearch: new WebResearch({ fetcher: fakeFetch }),
   });
   return { mr, fake, seoData, calls, events, knowledgeCalls };
 }
@@ -82,13 +85,20 @@ test('one click: import → probe → claim → research with skill → pre-chec
   const rec = mr.runs(ref)[0];
   // datasets through the backend import (existing SEO data import, no re-parse)
   assert.equal(rec.imports.filter((i) => /^IMP-/.test(i.source_ref)).length, 3);
-  // probe: real tool calls through the network-only allow rule
+  // probe: Desktop's own web tools verified by a real search + page read, without an AI turn
   const probe = Object.fromEntries(rec.probe.map((p) => [p.capability, p]));
   assert.equal(probe.web_search.status, 'verified');
+  assert.equal(probe.web_search.tool_id, 'desktop.web-search');
   assert.equal(probe.web_fetch.status, 'verified');
   assert.equal(probe.keyword_volume_tool.status, 'unavailable');
-  assert.ok(rec.tool_calls.length >= 3 && rec.tool_calls.every((c) => c.network && c.allowed && c.status === 'completed'), JSON.stringify(rec.tool_calls));
-  assert.ok(rec.permissions.every((p) => p.operation === 'network' && p.decision === 'allow'));
+  // the agent used Desktop's MCP tools: Core mapped them to app capabilities, the one rule allowed them
+  assert.deepEqual(rec.tool_calls.map((c) => c.name), ['seo-ops-research_web_search', 'seo-ops-research_web_fetch'], JSON.stringify(rec.tool_calls));
+  assert.ok(rec.tool_calls.every((c) => c.operation === 'app' && c.allowed && c.status === 'completed'), JSON.stringify(rec.tool_calls));
+  assert.ok(rec.permissions.length >= 2 && rec.permissions.every((p) => p.operation === 'app' && p.decision === 'allow'));
+  assert.deepEqual(rec.web_calls.map((c) => `${c.tool}:${c.ok}`), ['web_search:true', 'web_fetch:true']);
+  assert.equal(rec.web.searches, 1);
+  assert.equal(rec.web.fetches, 1);
+  assert.ok(rec.web.records.find((r) => r.kind === 'search').own_site === false);
   // claim carried the probe; backend verified web_search
   const claim = calls.find((c) => c.action === 'claim');
   assert.ok(claim.data.capability_probe.some((p) => p.capability === 'web_search' && p.status === 'verified' && p.evidence));
@@ -97,8 +107,9 @@ test('one click: import → probe → claim → research with skill → pre-chec
   assert.equal(knowledgeCalls[0].id, 'seo-plan');
   assert.equal(rec.knowledge.hash, 'khash-1');
   assert.match(rec.external_run_ids[0], new RegExp(`^mr:${ref}:mrr_`));
-  assert.deepEqual(rec.outcomes.map((o) => o.status), ['completed', 'completed']);
-  assert.ok(rec.budget && rec.budget.turns >= 2);
+  assert.deepEqual(rec.outcomes.map((o) => o.status), ['completed']);
+  assert.deepEqual(rec.turns.map((t) => t.kind), ['research'], 'no AI probe turn');
+  assert.ok(rec.budget && rec.budget.turns >= 1);
   assert.equal(rec.provider.profile, 'restricted');
   // gsc-queries with the strongest imported keywords
   assert.ok(rec.gsc.some((g) => g.rows > 0));
@@ -111,7 +122,18 @@ test('one click: import → probe → claim → research with skill → pre-chec
   const submitted = fake.state.sessions[0].output;
   assert.equal(submitted.agent.skill_id, 'seo-plan');
   assert.equal(submitted.agent.run_id, rec.external_run_ids[0]);
-  assert.ok(submitted.capabilities_used.includes('web_search'));
+  assert.ok(submitted.capabilities_used.includes('web_search') && submitted.capabilities_used.includes('web_fetch'), JSON.stringify({ used: submitted.capabilities_used, refs: submitted.sources.map((x) => [x.ref, x.capability]), verified: rec.claim.verified }));
+  // web sources are host-owned: ledger records only (the agent's self-declared W9 was dropped)
+  const page = submitted.sources.find((x) => x.url === 'https://xuong-a.example.vn/bao-gia-may-balo');
+  assert.ok(page && /^WEB-\d+$/.test(page.ref) && page.source_type === 'web' && page.capability === 'web_fetch' && page.retrieved_at && page.published_at, JSON.stringify(submitted.sources));
+  assert.ok(!submitted.sources.some((x) => x.ref === 'W9'));
+  const price = submitted.sections.products_pricing.findings[0];
+  assert.equal(price.claim_type, 'verified_fact');
+  assert.match(price.statement, /95\.000 đ/);
+  assert.deepEqual(price.evidence_refs, [page.ref]);
+  const comp = submitted.sections.competitors.findings[0];
+  assert.match(comp.statement, /xuong-a\.example\.vn/);
+  assert.doesNotMatch(comp.statement, /site7\.test/, 'own website is not a competitor');
   assert.ok(s.gaps.some((g) => g.id === 'capability:trend_tool'));
   assert.ok(events.some((e) => e.type === 'marketResearch.progress' && e.step === 'submit' && e.status === 'done'));
   // prompt never carried the lease
@@ -124,7 +146,7 @@ test('repair: an invalid answer is caught by the host pre-check and fixed in the
   const state = await mr.wait(session.session_ref);
   assert.equal(state.status, 'submitted');
   const rec = mr.runs(session.session_ref)[0];
-  assert.deepEqual(rec.turns.map((t) => t.kind), ['probe', 'research', 'repair']);
+  assert.deepEqual(rec.turns.map((t) => t.kind), ['research', 'repair']);
   assert.ok(rec.steps.find((s) => s.id === 'precheck').status === 'done');
 });
 
@@ -145,21 +167,20 @@ test('no web: skill-porting profile, no tool calls, external sections reported a
 
 test('requireWeb: no working web tool stops before claim; the session stays open for another provider', async () => {
   const { mr, fake } = setup();
-  process.env.MOCK_MR_DENY_TOOLS = '1';
+  process.env.FAKE_WEB_BLOCKED = '1';
   let session;
   try {
     ({ session } = await mr.start(7, { requireWeb: true }));
     const state = await mr.wait(session.session_ref);
     assert.equal(state.status, 'failed');
     assert.equal(state.error.kind, 'web_unavailable');
-  } finally { delete process.env.MOCK_MR_DENY_TOOLS; }
+  } finally { delete process.env.FAKE_WEB_BLOCKED; }
   const rec = mr.runs(session.session_ref)[0];
-  assert.deepEqual(rec.turns.map((t) => t.kind), ['probe']);
+  assert.deepEqual(rec.turns, [], 'no inference spent when the web tools fail their real test');
+  assert.equal(rec.probe.find((p) => p.capability === 'web_search').status, 'unavailable');
+  assert.match(rec.probe.find((p) => p.capability === 'web_search').limitations[0], /chống bot/);
   assert.equal(rec.steps.find((x) => x.id === 'claim').status, 'pending');
   assert.equal(fake.state.sessions[0].status, 'awaiting_agent');
-  // Transcript of the probe turn kept locally.
-  const dir = mr.runsDir(session.session_ref);
-  assert.ok(require('node:fs').readdirSync(dir).some((f) => /\.turn-1-probe\.json$/.test(f)));
   // Another run on the same session works (resume).
   await mr.resume(session.session_ref, 7, {});
   assert.equal((await mr.wait(session.session_ref)).status, 'submitted');
@@ -182,7 +203,8 @@ test('review: gaps acknowledged with hash → approve → snapshot, history, ref
   const second = await mr.start(7, { refresh: true, web: false });
   await mr.wait(second.session.session_ref);
   const s2 = await mr.session(second.session.session_ref);
-  assert.ok(s2.comparison && s2.comparison.summary.changed >= 1, 'review shows changes against the current snapshot');
+  const diff = s2.comparison && s2.comparison.summary;
+  assert.ok(diff && (diff.changed || 0) + (diff.added || 0) + (diff.removed || 0) >= 1, `review shows changes against the current snapshot: ${JSON.stringify(diff)}`);
   await mr.acknowledgeGaps(second.session.session_ref, { gapIds: 'all', gapsHash: s2.actions.gaps_hash });
   const a2 = await mr.approve(second.session.session_ref, {});
   const h = await mr.history(7);
@@ -295,4 +317,31 @@ test('researchPrompt keeps every site and folds GSC query lists into one dedupli
   assert.deepEqual(o.input.industry_context.omitted_for_prompt, ['discovery', 'breakout', 'match']);
   assert.deepEqual(o.input.industry_context.core, { a: 1 });
   assert.equal(input.input.sites[0].gsc.queries.lists.top_clicks.length, 50, 'caller input is not mutated');
+});
+
+test('fallback: live web blocked → imported external evidence (EXT-n) cited as dated manual sources', async () => {
+  const { mr, fake, seoData } = setup();
+  importFixture(seoData, 'web-evidence_research-notes_2026-12-15.csv');
+  const d = await mr.discover(7, { siteIds: [5, 7] });
+  assert.equal(d.evidence.length, 1);
+  process.env.FAKE_WEB_BLOCKED = '1';
+  let session;
+  try {
+    const cap = Object.fromEntries((await mr.discover(7, { siteIds: [5, 7] })).capabilities.map((c) => [c.key, c]));
+    assert.equal(cap.web_search.fallback, 'imported_evidence');
+    ({ session } = await mr.start(7, {}));
+    assert.equal((await mr.wait(session.session_ref)).status, 'submitted');
+  } finally { delete process.env.FAKE_WEB_BLOCKED; }
+  const rec = mr.runs(session.session_ref)[0];
+  assert.equal(rec.probe.find((p) => p.capability === 'web_search').status, 'unavailable');
+  assert.equal(rec.tool_calls.length, 0, 'no web tool call when web is not verified');
+  assert.equal(rec.provider.profile, 'skill-porting', 'unverified web tools are not given to the agent');
+  assert.deepEqual(rec.evidence.map((e) => e.ref), ['EXT-1', 'EXT-2']);
+  const out = fake.state.sessions[0].output;
+  const ext = out.sources.find((x) => x.ref === 'EXT-1');
+  assert.equal(ext.source_type, 'manual');
+  assert.equal(ext.url, 'https://xuong-c.example.vn/bang-gia-balo-dong-phuc');
+  assert.ok(ext.retrieved_at.startsWith('2026-12-15'));
+  assert.ok(!out.capabilities_used.includes('web_search'));
+  assert.ok(out.capabilities_missing.includes('web_fetch') || out.capabilities_missing.includes('web_search'));
 });

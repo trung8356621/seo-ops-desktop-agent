@@ -139,6 +139,26 @@ const DATASET_TYPES = {
     capabilities: { 'search.performance': ['clicks', 'impressions'], 'content.cannibalization': ['query', 'page'] },
     max_age_days: 45,
   },
+  // External research evidence collected by hand or by another tool (pages read, prices, competitor notes).
+  // Desktop-only: Market Research cites each row as a dated manual source (EXT-n); it is not a backend dataset.
+  web_sources: {
+    label: 'Bằng chứng nghiên cứu ngoài (URL)',
+    description: 'Trang web đã đọc: URL, tiêu đề, đoạn trích, ngày đăng, ngày lấy, thị trường, chủ đề.',
+    key: ['url'],
+    required: ['url'],
+    fields: {
+      url: F('url', ['url', 'link', 'source url', 'page url', 'address', 'nguồn', 'đường dẫn']),
+      title: F('text', ['title', 'page title', 'tiêu đề', 'tieu de']),
+      excerpt: F('text', ['excerpt', 'snippet', 'quote', 'note', 'notes', 'summary', 'trích dẫn', 'đoạn trích', 'ghi chú']),
+      published_at: F('date', ['published', 'published at', 'published date', 'date published', 'ngày đăng']),
+      retrieved_at: F('date', ['retrieved', 'retrieved at', 'accessed', 'access date', 'ngày lấy', 'ngày truy cập']),
+      source_name: F('text', ['source', 'publisher', 'site', 'website', 'domain', 'nguồn tin']),
+      market: F('text', ['market', 'country', 'thị trường']),
+      topic: F('text', ['topic', 'section', 'category', 'chủ đề', 'nhóm']),
+    },
+    capabilities: { 'web.fetch': ['url', 'excerpt'] },
+    max_age_days: 180,
+  },
   crawl: {
     label: 'Kết quả crawl website',
     description: 'Trang đã crawl: mã trạng thái, khả năng index, title, canonical, độ sâu.',
@@ -183,6 +203,8 @@ const VENDORS = [
     signatures: ['http status code', 'indexable', 'no. incoming internal links', 'canonical url', 'depth'] },
   { id: 'gsc-export', name: 'Google Search Console (file xuất)', catalog_tool: 'google.search-console-api', types: ['search_performance'],
     signatures: ['top queries', 'top pages', 'clicks', 'impressions', 'ctr', 'truy vấn hàng đầu', 'lượt nhấp', 'lượt hiển thị'] },
+  { id: 'web-evidence', name: 'Bằng chứng nghiên cứu ngoài', catalog_tool: null, types: ['web_sources'],
+    signatures: ['excerpt', 'snippet', 'quote', 'published', 'retrieved', 'accessed', 'ngày đăng', 'trích dẫn', 'đoạn trích'] },
   { id: 'generic', name: 'Dữ liệu SEO chung (CSV/JSON khác)', catalog_tool: null, types: Object.keys(DATASET_TYPES), signatures: [] },
 ];
 
@@ -201,14 +223,16 @@ const importToolId = (vendorId) => `import.${vendorId}`;
 function importTools() {
   return VENDORS.map((v) => ({
     id: importToolId(v.id),
-    name: v.id === 'generic' ? 'Nhập file dữ liệu SEO (CSV/JSON)' : `Nhập file xuất ${v.name}`,
+    name: v.id === 'generic' ? 'Nhập file dữ liệu SEO (CSV/JSON)' : v.id === 'web-evidence' ? 'Nhập bằng chứng nghiên cứu ngoài (CSV/JSON)' : `Nhập file xuất ${v.name}`,
     vendor: 'SEO-OPS Desktop',
     kind: 'import',
     implementation: 'implemented',
     cost: 'free',
     requires_auth: false,
     category: 'import',
-    description: v.id === 'generic'
+    description: v.id === 'web-evidence'
+      ? 'Nhập danh sách trang đã đọc (URL, tiêu đề, đoạn trích, ngày đăng, ngày lấy) khi chưa có công cụ web trực tiếp. Market Research trích dẫn từng dòng như nguồn có ngày.'
+      : v.id === 'generic'
       ? 'Nhập báo cáo CSV/JSON từ bất kỳ công cụ nào; chọn loại dữ liệu và ánh xạ cột thủ công.'
       : `Nhập file báo cáo xuất từ ${v.name} (${v.types.map((t) => DATASET_TYPES[t].label).join(', ')}). Không cần API trả phí.`,
     provides: vendorCapabilities(v).map((capability) => ({

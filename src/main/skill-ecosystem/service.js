@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const core = require('@trung8356621/native-agent-core');
 const { SEO_CAPABILITIES, CATEGORY_LABELS } = require('./seo-taxonomy');
-const { SEO_TOOLS, SEO_TOOL_PREFERENCES, NATIVE_PROBES, toCoreTool } = require('./seo-tool-catalog');
+const { SEO_TOOLS, SEO_TOOL_PREFERENCES, NATIVE_PROBES, WEB_TOOLS, toCoreTool } = require('./seo-tool-catalog');
 const PORTING_CAPABILITIES = require('./porting-capabilities');
 const { RECOMMENDED_SOURCES } = require('./recommended-sources');
 
@@ -135,6 +135,8 @@ class SkillEcosystemService {
     this.readGscStatus = options.readGscStatus || null;
     /** Optional SeoDataService: imported report datasets feed the `import.<vendor>` tools. */
     this.seoData = options.seoData || null;
+    /** Optional WebResearch (research-tools/): Desktop's read-only web search / page read, tested by real retrieval. */
+    this.webResearch = options.webResearch || null;
     /** Demo mode (DESKTOP_AGENT_SKILL_DEMO=1): synthetic skills ported with Core's deterministic mock porter. */
     this.demo = options.demo === true;
     this.gsc = new Map();
@@ -508,7 +510,8 @@ class SkillEcosystemService {
         limitations: t.limitations,
         permissions: toolPermissions(t),
         configure: t.implementation === 'implemented' && t.configure ? t.configure : null,
-        testable: !!NATIVE_PROBES[t.id] || (t.id === GSC_TOOL && !!this.readGscStatus),
+        testable: !!NATIVE_PROBES[t.id] || (t.id === GSC_TOOL && !!this.readGscStatus) || (WEB_TOOLS.includes(t.id) && !!this.webResearch),
+        web_test: WEB_TOOLS.includes(t.id) && this.webResearch && this.webResearch.lastTest ? webTestView(this.webResearch.lastTest) : undefined,
         mode: t.kind === 'import' ? 'snapshot' : t.implementation === 'implemented' ? (t.provides.some((p) => p.data.mode === 'live') ? 'live' : t.kind === 'manual' ? 'evidence' : 'backend') : null,
         skills,
         skill_count: skills.length,
@@ -536,6 +539,7 @@ class SkillEcosystemService {
     const acc = this.account();
     const resource = NATIVE_PROBES[toolId];
     if (toolId === GSC_TOOL && this.readGscStatus) return this.testGsc(siteId);
+    if (WEB_TOOLS.includes(toolId) && this.webResearch) return this.testWeb(siteId);
     if (!resource) throw Object.assign(new Error('Công cụ này chưa được tích hợp trong SEO-OPS Desktop.'), { kind: 'unsupported' });
     if (!acc.connected) throw Object.assign(new Error('Chưa kết nối SEO-OPS.'), { kind: 'offline' });
     const site = (acc.seo.sites || []).find((s) => String(s.site_id) === String(siteId));
@@ -563,6 +567,27 @@ class SkillEcosystemService {
     return { tool: toolId, status: toolStatus(c.tools.get(toolId), c.tools.getState(toolId, this.context(siteId)), this.context(siteId)), message: state.message || '' };
   }
 
+  /**
+   * Desktop web research: one real search and one page read (no AI). Both web tools share the result; the
+   * state is per account (not per website).
+   */
+  async testWeb(siteId, { query = null } = {}) {
+    const c = this.ctx();
+    const acc = this.account();
+    const t = await this.webResearch.selfTest(query ? { query } : {});
+    const states = {
+      'desktop.web-search': t.search.status === 'verified'
+        ? { connection: 'connected', authorized: true, granted_access: ['read'], message: `Tìm thử "${t.search.query}": ${t.search.results} kết quả (${t.backend}).` }
+        : { connection: 'error', message: t.search.message || 'Tìm kiếm không trả kết quả.' },
+      'desktop.web-fetch': t.fetch.status === 'verified'
+        ? { connection: 'connected', authorized: true, granted_access: ['read'], message: `Đọc thử ${t.fetch.url}: ${t.fetch.chars} ký tự.` }
+        : { connection: t.search.status === 'verified' ? 'error' : 'unknown', message: t.fetch.message || 'Chưa đọc thử được trang nào.' },
+    };
+    for (const [id, st] of Object.entries(states)) c.tools.setState(id, { ...st, checked_at: t.checked_at }, { userId: acc.key });
+    const ctx = this.context(siteId);
+    return { tool: 'desktop.web-search', status: toolStatus(c.tools.get('desktop.web-search'), c.tools.getState('desktop.web-search', ctx), ctx), message: `${states['desktop.web-search'].message} ${states['desktop.web-fetch'].message}`, web: webTestView(t) };
+  }
+
   /** GSC through the backend: connection, property mapping, permission and data (read-only, forced refresh). */
   async testGsc(siteId) {
     const acc = this.account();
@@ -583,6 +608,7 @@ class SkillEcosystemService {
     if (this.account().connected && siteId != null) {
       for (const id of Object.keys(NATIVE_PROBES)) results.push(await this.testTool(id, siteId).catch((e) => ({ tool: id, error: e.message })));
       if (this.readGscStatus) results.push(await this.testGsc(siteId).catch((e) => ({ tool: GSC_TOOL, error: e.message })));
+      if (this.webResearch) results.push(await this.testWeb(siteId).catch((e) => ({ tool: 'desktop.web-search', error: e.message })));
       if (this.seoData) this.syncImportStates(c, this.account());
     }
     c.ecosystem.invalidate('manual_recheck');
@@ -993,6 +1019,11 @@ function gscCaps(r) {
     { id: 'url_inspection', label: 'URL Inspection (trạng thái index trực tiếp)', available: false, reason: 'SEO-OPS chưa tích hợp URL Inspection API.' },
     { id: 'sitemaps', label: 'Sitemaps API', available: false, reason: 'Chưa tích hợp.' },
   ];
+}
+
+/** UI view of a web research self-test (no page text). */
+function webTestView(t) {
+  return { ok: !!t.ok, checked_at: t.checked_at, backend: t.backend, search: { status: t.search.status, query: t.search.query, results: t.search.results || 0, first_url: t.search.first_url || null, message: t.search.message || null }, fetch: { status: t.fetch.status, url: t.fetch.url || null, title: t.fetch.title || null, chars: t.fetch.chars || 0, message: t.fetch.message || null } };
 }
 
 function importSummary(toolId, list) {
