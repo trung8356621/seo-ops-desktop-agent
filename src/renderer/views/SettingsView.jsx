@@ -9,7 +9,7 @@ const STATUS_TEXT = {
 
 /** Settings: connection, provider and configuration. The key is never shown back to the renderer. */
 export function SettingsView({ settings, session, providers, onSaved, onRefreshProviders, onReconnect, connecting }) {
-  const [form, setForm] = useState(settings ? { ...settings, key: '', fostaApiKey: '' } : null);
+  const [form, setForm] = useState(settings ? { ...settings, key: '' } : null);
   const [error, setError] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
   const [notice, setNotice] = useState(null);
@@ -22,11 +22,9 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
       opencodePath: form.opencodePath || '',
       sandbox: form.sandbox, autoAllowSeoTools: form.autoAllowSeoTools,
       foundationReasoningBatchSize: Number(form.foundationReasoningBatchSize) || 50,
-      fostaBaseUrl: form.fostaBaseUrl, fostaModel: form.fostaModel,
     };
     if (form.key.trim()) patch.key = form.key;
-    if (form.fostaApiKey.trim()) patch.fostaApiKey = form.fostaApiKey;
-    try { const s = await unwrap(api.saveSettings(patch)); setForm({ ...s, key: '', fostaApiKey: '' }); await onSaved(s); } catch (e) {
+    try { const s = await unwrap(api.saveSettings(patch)); setForm({ ...s, key: '' }); await onSaved(s); } catch (e) {
       if (e.fields) { setFieldErrors(e.fields); if (e.fields.form) setError(e.fields.form); } else setError(e.message);
     }
   };
@@ -74,7 +72,6 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
               )}
               {p.freeDataWarning && p.usable && <div className="banner warn small">⚠ {p.freeDataWarning}</div>}
               {p.thirdPartyWarning && <div className="banner warn small">⚠ {p.thirdPartyWarning}</div>}
-              {p.id === 'fosta' && <FostaSettings form={form} set={set} configured={settings.fostaKeyConfigured} setNotice={setNotice} />}
               {p.kind === 'acp' && <ProviderModelPrefs provider={p} onSaved={onRefreshProviders} setNotice={setNotice} />}
             </li>
           ))}
@@ -107,22 +104,6 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
       )}
     </div>
   );
-}
-
-function FostaSettings({ form, set, configured, setNotice }) {
-  const [busy, setBusy] = useState(false);
-  const test = async () => {
-    setBusy(true); setNotice(null);
-    try { const r = await unwrap(api.testProviderConnection('fosta')); setNotice(`Fosta kết nối được · ${r.models} model${r.modelAvailable ? ' · model đã chọn có trong catalog' : ' · model đã chọn chưa có trong catalog'}.`); }
-    catch (e) { setNotice(e.message); } finally { setBusy(false); }
-  };
-  return <div className="provider-models" data-provider-settings="fosta">
-    <label className="field">API Key<input type="password" autoComplete="off" value={form.fostaApiKey || ''} placeholder={configured ? 'Đã lưu bằng OS keystore — để trống nếu không đổi' : 'Owner nhập API Key'} onChange={(e) => set('fostaApiKey', e.target.value)} /></label>
-    <label className="field">Base URL<input value={form.fostaBaseUrl || ''} onChange={(e) => set('fostaBaseUrl', e.target.value)} /></label>
-    <label className="field">Model ID<input value={form.fostaModel || ''} onChange={(e) => set('fostaModel', e.target.value)} /></label>
-    <div className="muted small">Contract: OpenAI Responses API (/responses); không quảng bá ACP/tool execution. Test chỉ gọi /models, không gửi prompt.</div>
-    <button onClick={test} disabled={busy || !configured} data-act="fosta-test">{busy ? 'Đang kiểm tra…' : 'Test Connection'}</button>
-  </div>;
 }
 
 /** Model / Thinking selectors — options come from the Provider after a session has been opened; never hardcoded. */

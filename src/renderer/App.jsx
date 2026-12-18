@@ -312,7 +312,6 @@ export default function App() {
                 value={provider}
                 onChange={(e) => {
                   const next = e.target.value;
-                  if (next === 'fosta' && !window.confirm('Fosta là dịch vụ thử nghiệm bên thứ ba. Prompt và dữ liệu task có thể được gửi tới máy chủ Fosta. Không dùng cho production, SSH/VPS, credential, dữ liệu khách hàng hoặc bí mật kinh doanh. Tiếp tục chọn Fosta?')) return;
                   setProvider(next);
                 }}
                 disabled={!session.connected || providers.length === 0}

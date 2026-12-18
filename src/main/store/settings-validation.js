@@ -85,24 +85,6 @@ function validateSettingsPatch(patch) {
     else out.opencodePath = v;
   }
 
-  if (patch.fostaBaseUrl !== undefined) {
-    const v = typeof patch.fostaBaseUrl === 'string' ? patch.fostaBaseUrl.trim().replace(/\/+$/, '') : '';
-    let u = null; try { u = new URL(v); } catch {}
-    if (!u || u.protocol !== 'https:' || u.username || u.password) fields.fostaBaseUrl = 'Fosta Base URL phải là HTTPS và không chứa credential.';
-    else if (v.length > 300) fields.fostaBaseUrl = 'Fosta Base URL quá dài.';
-    else out.fostaBaseUrl = v;
-  }
-  if (patch.fostaModel !== undefined) {
-    const v = typeof patch.fostaModel === 'string' ? patch.fostaModel.trim() : '';
-    if (!v || v.length > 128 || !/^[A-Za-z0-9._:/-]+$/.test(v)) fields.fostaModel = 'Model ID Fosta không hợp lệ.';
-    else out.fostaModel = v;
-  }
-  if (patch.fostaApiKey !== undefined) {
-    const v = typeof patch.fostaApiKey === 'string' ? patch.fostaApiKey.trim() : '';
-    if (v && (v.length > 512 || /\s/.test(v))) fields.fostaApiKey = 'API Key Fosta không hợp lệ.';
-    else if (v) out.fostaApiKey = v;
-  }
-
   for (const b of ['sandbox', 'autoAllowSeoTools']) {
     if (patch[b] === undefined) continue;
     if (typeof patch[b] !== 'boolean') fields[b] = 'Giá trị phải là bật/tắt.';

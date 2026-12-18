@@ -13,8 +13,6 @@ const DEFAULTS = Object.freeze({
   agyPath: '',
   codexPath: '',
   opencodePath: '',
-  fostaBaseUrl: 'https://codex.fosta.app/v1',
-  fostaModel: 'gpt-6.2-sol',
   sandbox: true,
   autoAllowSeoTools: true,
   riskAcceptance: {},
@@ -34,7 +32,6 @@ class SettingsStore {
   constructor(dir, safeStorage) {
     this.file = path.join(dir, 'settings.json');
     this.keyFile = path.join(dir, 'seo-ops-key.bin');
-    this.fostaKeyFile = path.join(dir, 'fosta-api-key.bin');
     this.safeStorage = safeStorage;
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -47,8 +44,18 @@ class SettingsStore {
 
   update(patch) {
     const next = { ...this.get(), ...pick(patch) };
-    fs.writeFileSync(this.file, JSON.stringify(next, null, 2));
+    // Keys this version no longer manages (e.g. a removed provider's settings) stay on disk unchanged;
+    // they are never read or returned to the renderer.
+    fs.writeFileSync(this.file, JSON.stringify({ ...this.retiredKeys(), ...next }, null, 2));
     return next;
+  }
+
+  retiredKeys() {
+    let stored = {};
+    try { stored = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { return {}; }
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {};
+    const managed = new Set([...Object.keys(DEFAULTS), ...Object.keys(pick(stored))]);
+    return Object.fromEntries(Object.entries(stored).filter(([k]) => !managed.has(k)));
   }
 
   hasKey() { return fs.existsSync(this.keyFile); }
@@ -65,20 +72,10 @@ class SettingsStore {
     return this.safeStorage.decryptString(fs.readFileSync(this.keyFile));
   }
 
-  hasFostaKey() { return fs.existsSync(this.fostaKeyFile); }
-  setFostaKey(key) { this.setSecret(this.fostaKeyFile, key); }
-  getFostaKey() { return this.getSecret(this.fostaKeyFile); }
-  setSecret(file, secret) {
-    const value = String(secret || '').trim();
-    if (!value) { if (fs.existsSync(file)) fs.unlinkSync(file); return; }
-    if (!this.safeStorage.isEncryptionAvailable()) throw new Error('OS encryption is not available; credential not saved.');
-    fs.writeFileSync(file, this.safeStorage.encryptString(value));
-  }
-  getSecret(file) { return fs.existsSync(file) ? this.safeStorage.decryptString(fs.readFileSync(file)) : null; }
 
   /** Renderer-safe view. */
   publicView() {
-    return { ...this.get(), keyConfigured: this.hasKey(), fostaKeyConfigured: this.hasFostaKey() };
+    return { ...this.get(), keyConfigured: this.hasKey() };
   }
 }
 
@@ -89,8 +86,6 @@ function pick(obj) {
   if (typeof obj.agyPath === 'string') out.agyPath = obj.agyPath.trim();
   if (typeof obj.codexPath === 'string') out.codexPath = obj.codexPath.trim();
   if (typeof obj.opencodePath === 'string') out.opencodePath = obj.opencodePath.trim();
-  if (typeof obj.fostaBaseUrl === 'string') out.fostaBaseUrl = obj.fostaBaseUrl.trim();
-  if (typeof obj.fostaModel === 'string') out.fostaModel = obj.fostaModel.trim();
   if (typeof obj.sandbox === 'boolean') out.sandbox = obj.sandbox;
   if (typeof obj.autoAllowSeoTools === 'boolean') out.autoAllowSeoTools = obj.autoAllowSeoTools;
   if (obj.riskAcceptance && typeof obj.riskAcceptance === 'object' && !Array.isArray(obj.riskAcceptance)) {

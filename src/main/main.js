@@ -115,7 +115,7 @@ app.whenReady().then(() => {
     settingsStore,
     conversations: localDb ? new SqliteConversationStore(localDb) : new ConversationStore(path.join(userData, 'history')),
     localDb,
-    providers: buildProviders({ settings: () => settingsStore.get(), secret: (id) => id === 'fosta' ? settingsStore.getFostaKey() : null, runtimeDir: path.join(profile.physical, 'runtime') }),
+    providers: buildProviders({ settings: () => settingsStore.get(), runtimeDir: path.join(profile.physical, 'runtime') }),
     workspaceRoot: path.join(profile.physical, 'workspaces'),
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
   });
@@ -131,8 +131,7 @@ app.whenReady().then(() => {
   handle('settings:save', (patch) => {
     const valid = validateSettingsPatch(patch); // throws per-field errors; never echoes the key
     if (valid.key) settingsStore.setKey(valid.key);
-    if (valid.fostaApiKey) settingsStore.setFostaKey(valid.fostaApiKey);
-    const { key: _omit, fostaApiKey: _fosta, ...rest } = valid;
+    const { key: _omit, ...rest } = valid;
     settingsStore.update(rest);
     return settingsStore.publicView();
   });
@@ -853,11 +852,6 @@ app.whenReady().then(() => {
   handle('providers:discoverModels', (provider) => service.discoverProviderModels(str(provider, 64)));
   handle('providers:setModelPrefs', (provider, prefs) => service.saveProviderPrefs(str(provider, 64), prefs || {}));
   handle('providers:quotaClear', (provider, model) => service.clearProviderQuota(str(provider, 64), model == null ? undefined : str(model, 128)));
-  handle('providers:testConnection', async (provider) => {
-    const conn = await service.runtime(str(provider, 64));
-    if (typeof conn.testConnection !== 'function') throw Object.assign(new Error('Provider không hỗ trợ Test Connection.'), { kind: 'unsupported' });
-    return conn.testConnection();
-  });
   // AI Providers: GUI sign-in through Native Agent Core (hidden provider CLIs, no terminal window, validated URLs only).
   providerAuth = registerProviderAuthIpc({
     handle, userData, runtimeDir: path.join(profile.physical, 'runtime'), settingsStore, sessions: service, providers: service.providers, shell,
