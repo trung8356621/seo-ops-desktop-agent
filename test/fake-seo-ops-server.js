@@ -15,6 +15,7 @@ const crypto = require('node:crypto');
 const FAKE_KEY = 'ext_agent_0a1b2c3d_' + 'FakeSecretForLocalTestsOnly0123456789abc';
 const { createContentPlanningFake } = require('./fake-content-planning');
 const { createIndustryFake } = require('./fake-industry');
+const { createMarketResearchFake } = require('./fake-market-research');
 const MANAGER_KEY = 'ext_agent_1a2b3c4d_' + 'FakeManagerKeyForLocalTestsOnly012345678';
 const PLANNER_KEY = 'ext_agent_5e6f7a8b_' + 'FakePlannerKeyForLocalTestsOnly012345678';
 
@@ -79,9 +80,10 @@ function effectiveSites(p) {
   return ACCOUNT_SITES.filter((s) => s.site_id !== 9); // legacy fake keeps its original two sites
 }
 
-function start(port = 0, { log = [], workflows = true, industry = {} } = {}) {
+function start(port = 0, { log = [], workflows = true, industry = {}, marketResearch = {} } = {}) {
   const cp = createContentPlanningFake();
   const ind = createIndustryFake(industry);
+  const mr = createMarketResearchFake(marketResearch);
   const skill = '# SEO-OPS skill (fake)';
   const sha = crypto.createHash('sha256').update(skill).digest('hex');
   const server = http.createServer((req, res) => {
@@ -172,7 +174,13 @@ function start(port = 0, { log = [], workflows = true, industry = {} } = {}) {
         if (wf) {
           if (!workflows) return json(404, { error: { code: 'workflow_unavailable', message: 'No Native Manager workflow provider is installed.' } });
           const input = req.method === 'GET' ? Object.fromEntries(url.searchParams) : (JSON.parse(body || '{}') || {});
-          const out = wf[1] === 'industry' ? ind.handle(wf[2], req.method, input) : cp.handle(wf[1], wf[2], req.method, input, sites.map((s) => s.site_id));
+          let out;
+          if (wf[1] === 'market-research') out = mr.handle(wf[2], req.method, input, sites.map((s) => s.site_id));
+          else if (wf[1] === 'industry') {
+            out = ind.handle(wf[2], req.method, input);
+            // Like IndustryContextNativeService::directionContext: the approved snapshot (compact) + consumer rules.
+            if (wf[2] === 'direction-context' && out.status === 200 && out.body) out = { ...out, body: { ...out.body, market_research: mr.compactCurrent(), market_research_rules: mr.consumerRules(), market_research_gate: 'advisory' } };
+          } else out = cp.handle(wf[1], wf[2], req.method, input, sites.map((s) => s.site_id));
           // Snapshot now; a delayed reply still carries the state as read at request time (stale read).
           if (out.delay) { const body = JSON.stringify(out.body); return setTimeout(() => { res.statusCode = out.status; res.setHeader('Content-Type', 'application/json'); res.end(body); }, out.delay); }
           return json(out.status, out.body);
@@ -205,6 +213,7 @@ function start(port = 0, { log = [], workflows = true, industry = {} } = {}) {
   });
   server.contentPlanning = cp;
   server.industry = ind;
+  server.marketResearch = mr;
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
 }
 

@@ -139,26 +139,29 @@ Desktop runs the same independent check it uses for skill runs (`ai-run.js verif
 - Numbers in `statement` that appear in no supplied row and in no cited external source are flagged. A flagged finding is shown to the Owner during review; the submit is not blocked, because the backend validator decides that.
 - `capabilities_missing` ⊇ the capabilities the probe did not verify.
 
-## 5. What Desktop still needs to build (not done)
+## 5. Desktop implementation status (2026-12-18)
 
-| # | Item | Depends on |
+| # | Item | Status |
 |---|---|---|
-| D1 | Prepare Step 1.5 screen in Planning (between Industry Context and Website Direction): `overview` → `start` → agent loop → review → approve with per-gap checkboxes | Backend deploy |
-| D2 | `MarketResearchRunner` in the main process: `queue`, `claim` (with probe), prompt assembly, Core session (4.1), repair loop, `submit` | D1 |
-| D3 | `subject: market` option in the SEO data import wizard | — |
-| D4 | "Attach to research" action on datasets (section 3) | Backend `import` |
-| D5 | Probe implementation for live paid tools (`keyword_volume_tool` …); none is connected today, so all of them report `unavailable` | Paid API connections |
+| D1 | Prepare Step 1.5 screen (Prepare → Cài đặt, between Industry Context and Website Direction): discovery, one-click start/refresh, live progress, review (sections, claim types, sources, gaps), per-gap acknowledgement with `gaps_hash`, approve / request changes / reject / cancel, history, version compare, export (files + Drive) | **Done**: `src/renderer/views/MarketResearchView.jsx`, Prepare stepper and Overview |
+| D2 | Main-process runner: discover → import → gsc-queries → probe → claim → research → host pre-check → submit, with repair loop (≤ 2) | **Done**: `src/main/market-research/{service,contract,agent}.js`, IPC `mr:*`, preload `marketResearch` |
+| D3 | `subject: market` option in the SEO data import wizard | Open. The runner passes the dataset's own `subject` when it is own, competitor or market, and `own` otherwise. |
+| D4 | Attach imported datasets to a research session (section 3) | **Done**: dataset checkboxes in discovery; the runner calls `import` with `seo-data.dataset.v1` (top 200 rows by primary metric, 30 in the prompt); duplicates are reported by the backend `duplicate` flag |
+| D5 | Probe for live paid tools (`keyword_volume_tool` …) | Open. A connected tool is declared `untested`; with no connection it stays `unavailable` with `fallback: imported_research` when an import covers it. |
+| D6 | Approved research → Direction and Strategy | **Done**: `industry-direction-payload.js` passes only the current approved compact snapshot plus the backend `consumer_rules`; `foundation.js` adds it to the Orientation and Master Strategy draft payloads; `confirmDirections` maps a 423 / `market_research_required` to a Vietnamese message (enforce mode only) |
 
-## 6. Open questions / missing contracts
+Gate: the UI shows the backend `gate_mode`. In `advisory` Step 1.5 is labelled KHUYẾN NGHỊ and never blocks later steps.
 
-| # | Owner | Question |
+## 6. Questions and missing contracts
+
+| # | Owner | Resolution |
 |---|---|---|
-| Q1 | Backend | Make `agent.skill {id, version, hash}` and `agent.external_run_id` official output fields so reviews show which skill and run produced a snapshot. |
-| Q2 | Backend | Maximum rows per imported dataset in `import`, and whether the server ranks or samples rows. Desktop default: top 50 by primary metric. |
-| Q3 | Backend | `gsc-queries` action (named in `rules`) is not in the integration guide's action table. Confirm its input and output. |
-| Q4 | Backend | The lease duration compared with Core budget `maxDurationMs`: Desktop needs lease ≥ budget + submit time, or a `renew` action. |
-| C1 | Core | A verified profile with an audited read-only web tool allow-list (`web_search`, `web_fetch`) so `web_search` can ever be `verified`. Today only the no-tool `skill-porting` profile is verified for Antigravity. |
-| C3 | Core | `maxToolCalls: 0` cannot express "no tool calls": it blocks the first turn. Either document 0 as invalid or check it only when a call is announced. |
+| Q1 | Backend | **Resolved without a backend change.** The output `agent` block accepts scalar fields (≤ 120 chars). The host sets `skill_id`, `skill_version`, `knowledge_hash` and `run_id` (= Core `externalRunId` `mr:<session_ref>:<run_id>`). |
+| Q2 | Backend | **Resolved.** `import` accepts up to 5000 rows. Desktop sends at most 200, ranked by the dataset's primary metric. |
+| Q3 | Backend | **Resolved.** `gsc-queries` exists. Desktop calls it for up to 3 sites with the top 20 imported keyword terms, only when `gsc` is verified by the server. |
+| Q4 | Backend | **Resolved.** The lease is 90 minutes; the Core budget is 20 minutes (`maxTurns 4`, `maxToolCalls 12`, `maxConsecutiveErrors 2`). |
+| C1 | Core | **Handled on the Desktop side, not verified on real Antigravity yet.** Restricted profile plus one `network`-only allow rule (no file, shell or write operations); a probe turn marks `web_search` / `web_fetch` verified only if Core recorded an allowed, completed network call with a search / URL resource. If the real provider refuses, the capability stays unverified and the research reports missing evidence. A Core-verified web profile would still be better. |
+| C3 | Core | Open: `maxToolCalls: 0` blocks the first turn. Desktop uses 12. |
 
 ## 7. Evidence that the building blocks work
 
@@ -168,3 +171,5 @@ Real run, 2026-12-18, see `D:\AI-Workspace\docs\seo-ops\SEO-OPS-Native-Agent-Int
 - synthetic datasets through the import pipeline
 - a two-turn session with `externalRunId`, budget and outcomes
 - host-verified citations, with and without the skill
+
+Mock end-to-end, 2026-12-18 (`test/e2e/electron-market-research-e2e.js`, mock ACP research agent, no AI): 15/15. The run covers discovery with the real `seo-plan`, web calls through Core's permission gate, the repair loop, review, gaps, approval, export, refresh with comparison, request changes and resume, history, and the Direction hand-off.

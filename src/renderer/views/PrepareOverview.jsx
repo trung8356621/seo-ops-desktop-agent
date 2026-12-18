@@ -4,8 +4,8 @@ import { KnowledgeStructureChart } from './industry/IndustryReport';
 
 const n = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
 
-function StatusPill({ ready, pending = false }) {
-  return <span className={`pill ${ready ? 'pill-ok' : (pending ? 'pill-partial' : '')}`}>{ready ? 'PASS' : (pending ? 'PENDING' : 'BLOCKED')}</span>;
+function StatusPill({ ready, pending = false, advisory = false }) {
+  return <span className={`pill ${ready ? 'pill-ok' : (pending ? 'pill-partial' : '')}`}>{ready ? 'PASS' : advisory ? 'KHUYẾN NGHỊ' : (pending ? 'PENDING' : 'BLOCKED')}</span>;
 }
 
 function Kpi({ label, value, hint, tone = '' }) {
@@ -39,39 +39,42 @@ function DistributionBars({ roles }) {
   );
 }
 
-function stepStatus(life, directionReady) {
+function stepStatus(life, directionReady, research) {
   const unknown = life.phase === 'unknown';
   return [
-    { id: 'industry', label: 'Industry Context', ready: life.industryReady, open: true },
-    { id: 'website-strategy', label: 'Định hướng website', ready: directionReady === true, open: true },
-    { id: 'master-strategy', label: 'Master Strategy', ready: life.strategyReady && directionReady, legacy: life.strategyReady && !directionReady, open: unknown || life.access?.['master-strategy'] },
-    { id: 'foundation', label: 'Keyword Foundation', ready: life.growthReady, open: unknown || life.foundationUnlocked },
+    { id: 'industry', number: '1', label: 'Industry Context', ready: life.industryReady, open: true },
+    // Prepare Step 1.5: advisory until acceptance (never blocks the steps after it).
+    { id: 'market-research', number: '1.5', label: 'Market Research', ready: !!(research && research.cluster && research.cluster.current_snapshot), open: true, advisory: !research || research.gate_mode !== 'enforce' },
+    { id: 'website-strategy', number: '2', label: 'Định hướng website', ready: directionReady === true, open: true },
+    { id: 'master-strategy', number: '3', label: 'Master Strategy', ready: life.strategyReady && directionReady, legacy: life.strategyReady && !directionReady, open: unknown || life.access?.['master-strategy'] },
+    { id: 'foundation', number: '4', label: 'Keyword Foundation', ready: life.growthReady, open: unknown || life.foundationUnlocked },
   ];
 }
 
 export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
-  const [data, setData] = useState({ loading: true, industry: null, overview: null, status: null, metrics: null, strategy: null, review: null });
+  const [data, setData] = useState({ loading: true, industry: null, overview: null, status: null, metrics: null, strategy: null, review: null, research: null });
   const generation = useRef(0);
   const load = useCallback(async () => {
     const gen = ++generation.current;
     setData((cur) => ({ ...cur, loading: true, error: null }));
-    const [industry, overview, status, metrics, strategy] = await Promise.all([
+    const [industry, overview, status, metrics, strategy, research] = await Promise.all([
       unwrap(api.industry.summary()).catch(() => null),
       siteId ? unwrap(api.foundation.overview(siteId)).catch(() => null) : Promise.resolve(null),
       siteId ? unwrap(api.foundation.status(siteId)).catch(() => null) : Promise.resolve(null),
       siteId ? unwrap(api.foundation.metrics(siteId)).catch(() => null) : Promise.resolve(null),
       siteId ? unwrap(api.foundation.strategy(siteId)).catch(() => null) : Promise.resolve(null),
+      siteId ? unwrap(api.marketResearch.overview(siteId)).catch(() => null) : Promise.resolve(null),
     ]);
     const review = siteId && status?.run_ref
       ? await unwrap(api.foundation.review(siteId, status.run_ref, { category: 'all', queueOnly: true, page: 1 })).catch(() => null)
       : null;
     if (gen !== generation.current) return;
-    setData({ loading: false, industry, overview, status, metrics, strategy, review, error: null });
+    setData({ loading: false, industry, overview, status, metrics, strategy, review, research, error: null });
   }, [siteId]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => api.onEvent((event) => {
-    if ((event.type === 'foundation.progress' && event.siteId === siteId) || event.type === 'industry.progress') load();
+    if ((event.type === 'foundation.progress' && event.siteId === siteId) || event.type === 'industry.progress' || (event.type === 'marketResearch.progress' && event.step === null)) load();
   }), [siteId, load]);
 
   const sites = Array.isArray(data.industry?.sites) ? data.industry.sites : [];
@@ -84,7 +87,7 @@ export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
   const directionTotal = n(clusterDirection.total_sites) ?? sites.length;
   const directionConfirmed = n(clusterDirection.confirmed_count) ?? Math.max(0, directionTotal - pendingDirectionSites.length);
   const blockedReason = data.status?.strategy_init?.blocked_reason || null;
-  const steps = stepStatus(life, directionReady);
+  const steps = stepStatus(life, directionReady, data.research);
   const coverage = data.status?.coverage || {};
   const roles = data.overview?.inventory_roles || data.overview?.role_breakdown || {};
   const nodes = Array.isArray(data.industry?.skill_catalog?.nodes) ? data.industry.skill_catalog.nodes : [];
@@ -96,7 +99,7 @@ export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
   const totalKeywords = n(data.overview?.inventory_total) ?? n(roles?.total);
   const applied = n(coverage?.by_state?.applied) ?? n(data.status?.apply_report?.applied);
   const completed = !!(life.growthReady && directionReady);
-  const nextStep = steps.find((step) => !step.ready);
+  const nextStep = steps.find((step) => !step.ready && !step.advisory) || steps.find((step) => !step.ready);
   const numericCoverages = coverageNodes.map((node) => n(node.coverage)).filter((value) => value != null);
   const averageCoverage = numericCoverages.length
     ? Math.round(numericCoverages.reduce((sum, value) => sum + (value <= 1 ? value * 100 : value), 0) / numericCoverages.length)
@@ -113,7 +116,7 @@ export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
       <div className="prepare-stepper" aria-label="Tiến độ Prepare">
         {steps.map((step, index) => (
           <button key={step.id} type="button" onClick={() => onOpenStep(step.id)} className={step.ready ? 'done' : (step.open ? 'current' : 'blocked')}>
-            <span>{step.ready ? '✓' : index + 1}</span><b>{step.label}</b>{step.id === 'website-strategy' && directionTotal > 0 && <small>{directionConfirmed}/{directionTotal}</small>}<StatusPill ready={step.ready} pending={step.open} />
+            <span>{step.ready ? '✓' : step.number || index + 1}</span><b>{step.label}</b>{step.id === 'website-strategy' && directionTotal > 0 && <small>{directionConfirmed}/{directionTotal}</small>}<StatusPill ready={step.ready} pending={step.open} advisory={step.advisory} />
           </button>
         ))}
       </div>
@@ -156,7 +159,7 @@ export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
             <b>Trạng thái Prepare</b><strong>{completed ? 'HOÀN THÀNH' : 'ĐANG THỰC HIỆN'}</strong>
             <div className="prepare-progress"><i style={{ width: `${Math.round((steps.filter((step) => step.ready).length / steps.length) * 100)}%` }} /></div>
             {completed && !directionReady && <div className="muted small">Website Ready và dữ liệu đã Apply được giữ nguyên; cần hoàn tất Direction toàn cụm trước khi Generate Master Strategy mới.</div>}
-            {steps.map((step) => <div className="row between small" key={step.id}><span>{step.ready ? '✓' : step.open ? '◔' : '🔒'} {step.label}</span>{step.legacy ? <span className="pill pill-partial">CẦN CẬP NHẬT</span> : <StatusPill ready={step.ready} pending={step.open} />}</div>)}
+            {steps.map((step) => <div className="row between small" key={step.id}><span>{step.ready ? '✓' : step.open ? '◔' : '🔒'} {step.label}</span>{step.legacy ? <span className="pill pill-partial">CẦN CẬP NHẬT</span> : <StatusPill ready={step.ready} pending={step.open} advisory={step.advisory} />}</div>)}
           </div>
           <div className="card stack"><b>Tóm tắt định hướng & chiến lược</b><div><b>Website:</b> {selectedSite?.domain || data.overview?.site_ref || '—'}</div><div><b>Định hướng:</b> {selectedSite?.direction || 'Chưa xác nhận'}</div><div><b>Strategy:</b> {data.strategy?.active ? `v${data.strategy.active.version || data.strategy.active.revision || 'hiệu lực'}` : 'Chưa có bản hiệu lực'}</div><div><b>Chủ đề chiến lược:</b> {directions.length || 0}</div></div>
           <div className="card stack prepare-next"><b>{guidance.title}</b><span className="muted small">{guidance.body}</span><button className="primary" type="button" onClick={guidance.go}>{guidance.action} →</button></div>

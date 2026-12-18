@@ -621,6 +621,12 @@ function similarity(a, b) {
   return n / (A.size + B.size - n);
 }
 
+/** Consumer rules from the approved snapshot (market-research.compact.v1); backend wording is the contract. */
+function marketResearchRules(mr) {
+  const own = Array.isArray(mr && mr.consumer_rules) ? mr.consumer_rules.map(String) : [];
+  return ['Use `market_research` (Prepare Step 1.5, Owner-approved snapshot) as market evidence for Directions; cite snapshot_ref + finding key.', ...own];
+}
+
 class Foundation {
   /**
    * @param {{ call: (workflow, action, method, data) => Promise<any>, runTask: (req) => Promise<{text, conversationId}>,
@@ -1200,6 +1206,24 @@ class Foundation {
   }
   strategy(siteId, version = null) { return this.call('strategy', 'GET', { site_id: siteId, ...(version ? { version } : {}) }); }
   metrics(siteId) { return this.call('metrics', 'GET', { site_id: siteId }); }
+  /**
+   * Prepare Step 1.5: the Owner-approved Market Research snapshot for the website's cluster (compact contract),
+   * or null when none is approved / the backend has no market-research workflow (advisory gate: never blocks).
+   */
+  async marketResearchFor(siteId) {
+    const hit = this._mrCache && this._mrCache.get(siteId);
+    if (hit && Date.now() - hit.at < 60000) return hit.value;
+    let value = null;
+    try {
+      const r = await this.callWf('market-research', 'snapshot', 'GET', { site_id: siteId, format: 'compact' });
+      const snap = r && r.snapshot;
+      value = snap && snap.snapshot_ref && snap.superseded !== true ? snap : null;
+    } catch { value = null; }
+    if (!this._mrCache) this._mrCache = new Map();
+    this._mrCache.set(siteId, { at: Date.now(), value });
+    return value;
+  }
+
   agentContext(siteId, directionId = null, dataLanguage = null) {
     return this.call('agent-context', 'GET', { site_id: siteId, ...(directionId ? { direction_id: directionId } : {}), ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
   }
@@ -3013,6 +3037,7 @@ class Foundation {
     const agentCtx = this.siteContextForAgent(sc);
     const indCtx = (sc && sc.industry_context) || null;
     const topicsFull = (agentCtx && agentCtx.topics && agentCtx.topics.items) || (overview.topics || []);
+    const marketResearch = await this.marketResearchFor(siteId);
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
@@ -3031,6 +3056,7 @@ class Foundation {
         role_breakdown: overview.role_breakdown || overview.inventory_roles || null,
       },
       manager_note: note || null,
+      ...(marketResearch ? { market_research: marketResearch } : {}),
       output_template: '{"audiences":"","goals":"","focus":"","content_scope":"","restrictions":"","core_topics":[""],"support_topics":[""],"directions":[{"name":"","goal":"","audience":"","content_scope":"","limits":"","keywords_hint":[""],"focus":""}],"foundation_summary":""}',
     };
     const rules = [
@@ -3042,6 +3068,7 @@ class Foundation {
       'Propose as many growth Directions as the evidence supports (no fixed number); each Direction is a distinct growth line, not a topic copy.',
       'core_topics / support_topics prefer existing topic names and major product_cat / Domain Link themes that survey evidence supports. Write in Vietnamese.',
     ];
+    if (marketResearch) rules.push(...marketResearchRules(marketResearch));
     const out = await this.withRetry(() => this.runTask(this.attachTracked('redraft', siteId, { siteId, dataLanguage, provider, kind: 'foundation.strategy', title: 'Master Strategy · bản nháp sau khảo sát', prompt: taskPrompt('foundation.strategy', payload, rules) })));
     const p = parseTaskResult(out.text);
     const body = { ...this.officialProfileFromContext(sc) };
@@ -3208,10 +3235,12 @@ class Foundation {
         };
       }
       const outputTemplate = '{"directions":[{"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","reason":"","supports_product":false,"content_ideas":["","","","",""],"skill_node_ids":["node_id"],"skill_node_reasons":[{"node_id":"","reason":""}]}],"skill_node_ids":[],"skill_node_reasons":[]}';
+      const marketResearch = await this.marketResearchFor(siteId);
       const payload = {
         website: `site:${siteId}`,
         data_language: dataLanguage,
         site_context: this.siteContextForAgent(siteContext),
+        ...(marketResearch ? { market_research: marketResearch } : {}),
         industry_context: (siteContext && siteContext.industry_context) || null,
         confirmed_group_direction: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_group_direction) || null,
         confirmed_website_strategy: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_website_strategy) || null,
@@ -3244,6 +3273,7 @@ class Foundation {
         'Set boolean supports_product (true or false) for each Direction based on its semantics and site_context.website_type / website_type_label. Do NOT default every Direction to true (e.g. OEM/ODM outsourcing, material/technical knowledge is usually false; specific product lines like school or office backpacks can be true).',
         'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
       ];
+      if (marketResearch) rules.push(...marketResearchRules(marketResearch));
       let prompt = taskPrompt('foundation.orientations', payload, rules);
       let workspaceFiles = null;
       const promptBytes = Buffer.byteLength(prompt, 'utf8');

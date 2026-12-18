@@ -1,22 +1,41 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { api, unwrap } from '../api';
 import { IndustryView } from './IndustryView';
 import { WebsiteStrategyView } from './WebsiteStrategyView';
 import { MasterStrategyView } from './MasterStrategyView';
 import { FoundationView } from './FoundationView';
+import { MarketResearchView } from './MarketResearchView';
 
 const STEPS = [
   { id: 'industry', number: 1, title: 'Industry Context', description: 'Bối cảnh ngành và Skill Catalog dùng chung.' },
+  { id: 'market-research', number: '1.5', title: 'Market Research', description: 'Nghiên cứu thị trường có bằng chứng, Owner duyệt.', advisory: true },
   { id: 'website-strategy', number: 2, title: 'Định hướng website', description: 'Vai trò, mục tiêu và tỷ trọng cho nhóm website.' },
   { id: 'master-strategy', number: 3, title: 'Master Strategy', description: 'Chiến lược, vòng đời và chủ đề nội dung.' },
   { id: 'foundation', number: 4, title: 'Keyword Foundation', description: 'Khảo sát, review, Apply và Verify nền từ khóa.' },
 ];
 
-const allowed = (life, id) => life.phase === 'unknown' || id === 'industry' || id === 'website-strategy' || (id === 'master-strategy' ? life.access?.['master-strategy'] !== false : life.foundationUnlocked);
-const ready = (life, id, directionReady) => id === 'industry' ? life.industryReady : id === 'website-strategy' ? directionReady : id === 'master-strategy' ? life.strategyReady : id === 'foundation' ? life.growthReady : false;
+const researchState = (o) => {
+  const c = o && o.cluster;
+  return { ready: !!(c && c.current_snapshot), state: c ? (c.open_session ? c.open_session.status : (c.current_snapshot ? 'approved' : 'not_started')) : (o && o.unbound ? 'unbound' : null), gate: (o && o.gate_mode) || 'advisory', version: c && c.current_snapshot ? c.current_snapshot.version : null };
+};
+
+const allowed = (life, id) => life.phase === 'unknown' || id === 'industry' || id === 'market-research' || id === 'website-strategy' || (id === 'master-strategy' ? life.access?.['master-strategy'] !== false : life.foundationUnlocked);
+const ready = (life, id, directionReady, research) => id === 'market-research' ? research.ready : id === 'industry' ? life.industryReady : id === 'website-strategy' ? directionReady : id === 'master-strategy' ? life.strategyReady : id === 'foundation' ? life.growthReady : false;
 
 export function PrepareSettings({ activeStep, onStepChange, siteId, dataLanguage, provider, providers, siteLabel, life, resourceCount, onLifecycleChanged, onGo }) {
   const [direction, setDirection] = useState({ ready: false, total: 0, confirmed: 0, pending: [] });
+  const [research, setResearch] = useState({ ready: false, state: null, gate: 'advisory' });
+
+  // Step 1.5 readiness for the selected website's cluster (advisory gate: shown, never blocking).
+  useEffect(() => {
+    let cancelled = false;
+    if (!siteId) { setResearch({ ready: false, state: null, gate: 'advisory' }); return undefined; }
+    if (activeStep === 'market-research') return undefined; // the open Step 1.5 view reports through onResearchChanged
+    unwrap(api.marketResearch.overview(siteId)).then((o) => { if (!cancelled) setResearch(researchState(o)); })
+      .catch(() => { if (!cancelled) setResearch({ ready: false, state: 'unavailable', gate: 'advisory' }); });
+    return () => { cancelled = true; };
+  }, [siteId, life.phase, activeStep]);
+  const onResearchChanged = useCallback((o) => setResearch(researchState(o)), []);
 
   useEffect(() => {
     if (!STEPS.some((step) => step.id === activeStep)) onStepChange('industry');
@@ -52,11 +71,11 @@ export function PrepareSettings({ activeStep, onStepChange, siteId, dataLanguage
         {STEPS.map((step) => {
           const canOpen = allowed(life, step.id);
           const legacyStrategy = step.id === 'master-strategy' && life.strategyReady && !direction.ready;
-          const isReady = legacyStrategy ? false : ready(life, step.id, direction.ready);
+          const isReady = legacyStrategy ? false : ready(life, step.id, direction.ready, research);
           const isActive = activeStep === step.id;
           return (
             <button key={step.id} type="button" className={`${isActive ? 'active' : ''} ${isReady ? 'done' : ''}`} disabled={!canOpen} onClick={() => onStepChange(step.id)} data-prepare-step={step.id}>
-              <span>{isReady ? '✓' : step.number}</span><div><b>Bước {step.number} — {step.title}</b><small>{step.id === 'website-strategy' && direction.total ? `${direction.confirmed}/${direction.total} website đã xác nhận` : step.description}</small></div><em>{legacyStrategy ? 'CẦN CẬP NHẬT' : isReady ? 'PASS' : canOpen ? 'PENDING' : 'BLOCKED'}</em>
+              <span>{isReady ? '✓' : step.number}</span><div><b>Bước {step.number} — {step.title}</b><small>{step.id === 'website-strategy' && direction.total ? `${direction.confirmed}/${direction.total} website đã xác nhận` : step.id === 'market-research' && research.version ? `Snapshot v${research.version} đã duyệt` : step.id === 'market-research' && research.state === 'review' ? 'Kết quả chờ Owner duyệt' : step.description}</small></div><em>{legacyStrategy ? 'CẦN CẬP NHẬT' : isReady ? 'PASS' : step.advisory && research.gate !== 'enforce' ? 'KHUYẾN NGHỊ' : canOpen ? 'PENDING' : 'BLOCKED'}</em>
             </button>
           );
         })}
@@ -71,6 +90,7 @@ export function PrepareSettings({ activeStep, onStepChange, siteId, dataLanguage
 
       <div className="prepare-step-detail" data-prepare-step-detail={activeStep}>
         {activeStep === 'industry' && <IndustryView siteId={null} dataLanguage="all" provider={provider} providers={providers} siteLabel="Phạm vi Manager (global)" resourceCount={resourceCount} onGo={childGo} onLifecycleChanged={onLifecycleChanged} />}
+        {activeStep === 'market-research' && <MarketResearchView siteId={siteId} siteLabel={siteLabel} onGo={childGo} onChanged={onResearchChanged} />}
         {activeStep === 'website-strategy' && <WebsiteStrategyView dataLanguage="all" provider={provider} onGo={childGo} />}
         {activeStep === 'master-strategy' && siteId && <MasterStrategyView siteId={siteId} dataLanguage={dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={childGo} onLifecycleChanged={onLifecycleChanged} />}
         {activeStep === 'foundation' && siteId && <FoundationView siteId={siteId} dataLanguage={dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={childGo} onUnlocked={onLifecycleChanged} />}

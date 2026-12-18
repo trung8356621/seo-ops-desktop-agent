@@ -1,0 +1,246 @@
+'use strict';
+
+// Prepare Step 1.5 — Market Research runner on Native Agent Core with the Desktop mock research agent
+// (provider mock-acp; no real AI) and the fake market-research backend. Covers discovery, dataset import through
+// the existing SEO data import, the capability probe, claim, research, host pre-check, repair, submit, review,
+// approval, refresh, history, compare and export, plus the contract pre-check rules.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { SeoDataService } = require('../src/main/seo-data/service');
+const { MarketResearchService } = require('../src/main/market-research/service');
+const { researchAgentFactory } = require('../src/main/market-research/agent');
+const C = require('../src/main/market-research/contract');
+const { createMarketResearchFake } = require('./fake-market-research');
+
+const FX = path.join(__dirname, 'fixtures', 'seo-import');
+const MOCK_AGENT = path.join(__dirname, 'fixtures', 'mock-research-agent.js');
+const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
+
+function importFixture(seoData, name, siteId = 7) {
+  const a = seoData.analyzePath(path.join(FX, name));
+  const s = a.suggested;
+  return seoData.commit(a.token, { vendor: s.vendor, datasetType: s.dataset_type, mapping: s.mapping, siteId, domain: s.domain || `site${siteId}.test`, collectedAt: s.collected_at || '2026-12-10' });
+}
+
+const REAL_SKILL = { id: 'seo-plan', name: 'SEO Plan', description: 'Strategic SEO planning: market, competitors, content strategy', category: 'strategy', version: '1', source: { repository: 'AgriciDaniel/claude-seo', license: 'MIT' }, origin: { kind: 'repository', label: 'Kỹ năng thật' }, lifecycle: 'approved', active: true };
+const FIXTURE_SKILL = { id: 'demo-market', name: 'Demo market', description: 'market research demo', version: '1', source: { repository: null }, origin: { kind: 'fixture', label: 'Mẫu tổng hợp (mock)' }, lifecycle: 'approved', active: true };
+
+function setup({ gsc = true, datasets = ['semrush_keyword-magic_balo_2026-12-05.csv', 'generic_competitors.csv', 'ahrefs_site7.test-organic-keywords_2026-12-10.csv'] } = {}) {
+  const seoData = new SeoDataService({ rootDir: tmp('mr-sd-'), accountKey: () => 'p_x' });
+  for (const f of datasets) importFixture(seoData, f);
+  const fake = createMarketResearchFake({ gsc });
+  const knowledgeCalls = [];
+  const skillEco = {
+    async overview() { return { skills: [FIXTURE_SKILL, REAL_SKILL] }; },
+    async toolsView() { return [{ id: 'ahrefs', name: 'Ahrefs API', mode: 'live', status: 'not_connected', provides: [{ capability: 'keyword.volume', data_mode: 'live' }] }]; },
+    async knowledgeContext(id, opts) { knowledgeCalls.push({ id, opts }); return { context: '### Phương pháp lập kế hoạch SEO\nXác định nhu cầu, đối thủ, khoảng trống nội dung.', hash: 'khash-1', budget: { used: 42 }, selected: [{ section_id: 'method', title: 'Phương pháp', tokens: 42 }], omitted: [] }; },
+  };
+  const calls = [];
+  const call = async (action, method, data) => {
+    calls.push({ action, method, data });
+    const r = fake.handle(action, method, JSON.parse(JSON.stringify(data || {})), [5, 7, 9]);
+    if (r.status >= 200 && r.status < 300) return r.body;
+    const e = r.body.error || {};
+    throw Object.assign(new Error(e.message || `HTTP ${r.status}`), { kind: 'rejected', code: e.code, status: r.status, body: r.body });
+  };
+  const events = [];
+  const mr = new MarketResearchService({
+    call, skillEco, seoData, rootDir: tmp('mr-runs-'), emit: (e) => events.push(e), providerId: 'mock-acp',
+    createAgent: researchAgentFactory({ baseDir: tmp('mr-agent-'), mockAgentPath: MOCK_AGENT }),
+    model: async () => 'mock-research',
+  });
+  return { mr, fake, seoData, calls, events, knowledgeCalls };
+}
+
+test('discovery: real skill only, honest capability states, eligible datasets (dynamic, no hardcoded tools)', async () => {
+  const { mr } = setup();
+  const d = await mr.discover(7, { siteIds: [5, 7] });
+  assert.equal(d.skills.selected.id, 'seo-plan');
+  assert.ok(d.skills.excluded.some((s) => s.id === 'demo-market' && /mock/.test(s.reason)), 'fixture skill excluded (MR-S2)');
+  const cap = Object.fromEntries(d.capabilities.map((c) => [c.key, c]));
+  assert.equal(cap.web_search.status, 'needs_probe');
+  assert.equal(cap.keyword_volume_tool.status, 'unavailable', 'imported file is not a live tool');
+  assert.equal(cap.keyword_volume_tool.fallback, 'imported_research');
+  assert.equal(cap.imported_research.status, 'available');
+  assert.equal(cap.trend_tool.status, 'unavailable');
+  assert.equal(cap.gsc.status, 'server');
+  assert.equal(d.capabilities.length, C.CAPABILITY_KEYS.length);
+  assert.ok(d.datasets.length >= 3 && d.datasets.every((x) => x.eligible));
+  assert.equal(d.provider.id, 'mock-acp');
+});
+
+test('one click: import → probe → claim → research with skill → pre-check → submit (mock provider)', async () => {
+  const { mr, fake, calls, events, knowledgeCalls } = setup();
+  const started = await mr.start(7, {});
+  const ref = started.session.session_ref;
+  assert.match(started.run_id, /^mrr_[a-f0-9]{16}$/);
+  const state = await mr.wait(ref);
+  assert.equal(state.status, 'submitted', JSON.stringify(state.error));
+  const rec = mr.runs(ref)[0];
+  // datasets through the backend import (existing SEO data import, no re-parse)
+  assert.equal(rec.imports.filter((i) => /^IMP-/.test(i.source_ref)).length, 3);
+  // probe: real tool calls through the network-only allow rule
+  const probe = Object.fromEntries(rec.probe.map((p) => [p.capability, p]));
+  assert.equal(probe.web_search.status, 'verified');
+  assert.equal(probe.web_fetch.status, 'verified');
+  assert.equal(probe.keyword_volume_tool.status, 'unavailable');
+  assert.ok(rec.tool_calls.length >= 3 && rec.tool_calls.every((c) => c.network && c.allowed && c.status === 'completed'), JSON.stringify(rec.tool_calls));
+  assert.ok(rec.permissions.every((p) => p.operation === 'network' && p.decision === 'allow'));
+  // claim carried the probe; backend verified web_search
+  const claim = calls.find((c) => c.action === 'claim');
+  assert.ok(claim.data.capability_probe.some((p) => p.capability === 'web_search' && p.status === 'verified' && p.evidence));
+  assert.ok(!JSON.stringify(rec).includes(fake.state.sessions[0].lease || 'never'), 'lease token not persisted');
+  // skill knowledge + run ids + budgets + outcomes
+  assert.equal(knowledgeCalls[0].id, 'seo-plan');
+  assert.equal(rec.knowledge.hash, 'khash-1');
+  assert.match(rec.external_run_ids[0], new RegExp(`^mr:${ref}:mrr_`));
+  assert.deepEqual(rec.outcomes.map((o) => o.status), ['completed', 'completed']);
+  assert.ok(rec.budget && rec.budget.turns >= 2);
+  assert.equal(rec.provider.profile, 'restricted');
+  // gsc-queries with the strongest imported keywords
+  assert.ok(rec.gsc.some((g) => g.rows > 0));
+  // host pre-check: valid and every statement number traced to the evidence
+  assert.equal(rec.precheck.ok, true);
+  assert.equal(rec.precheck.trace.untraced, 0, JSON.stringify(rec.precheck.trace.flagged));
+  // backend result: review with the scalar agent block (skill + run id)
+  const s = await mr.session(ref);
+  assert.equal(s.session.status, 'review');
+  const submitted = fake.state.sessions[0].output;
+  assert.equal(submitted.agent.skill_id, 'seo-plan');
+  assert.equal(submitted.agent.run_id, rec.external_run_ids[0]);
+  assert.ok(submitted.capabilities_used.includes('web_search'));
+  assert.ok(s.gaps.some((g) => g.id === 'capability:trend_tool'));
+  assert.ok(events.some((e) => e.type === 'marketResearch.progress' && e.step === 'submit' && e.status === 'done'));
+  // prompt never carried the lease
+  assert.ok(rec.prompt.chars > 1000);
+});
+
+test('repair: an invalid answer is caught by the host pre-check and fixed in the same session', async () => {
+  const { mr } = setup();
+  const { session } = await mr.start(7, { notes: 'MOCK_INVALID_FIRST' });
+  const state = await mr.wait(session.session_ref);
+  assert.equal(state.status, 'submitted');
+  const rec = mr.runs(session.session_ref)[0];
+  assert.deepEqual(rec.turns.map((t) => t.kind), ['probe', 'research', 'repair']);
+  assert.ok(rec.steps.find((s) => s.id === 'precheck').status === 'done');
+});
+
+test('no web: skill-porting profile, no tool calls, external sections reported as missing evidence', async () => {
+  const { mr, fake } = setup();
+  const { session } = await mr.start(7, { web: false });
+  const state = await mr.wait(session.session_ref);
+  assert.equal(state.status, 'submitted', JSON.stringify(state.error));
+  const rec = mr.runs(session.session_ref)[0];
+  assert.equal(rec.provider.profile, 'skill-porting');
+  assert.equal(rec.tool_calls.length, 0);
+  assert.deepEqual(rec.turns.map((t) => t.kind), ['research']);
+  assert.equal(rec.probe.find((p) => p.capability === 'web_search').status, 'unavailable');
+  const out = fake.state.sessions[0].output;
+  assert.equal(out.sections.products_pricing.findings[0].claim_type, 'missing_evidence');
+  assert.ok(!out.capabilities_used.includes('web_search'));
+});
+
+test('review: gaps acknowledged with hash → approve → snapshot, history, refresh, compare, export', async () => {
+  const { mr } = setup();
+  const first = await mr.start(7, {});
+  await mr.wait(first.session.session_ref);
+  let s = await mr.session(first.session.session_ref);
+  await assert.rejects(() => mr.approve(first.session.session_ref, {}), /xác nhận/);
+  s = await mr.acknowledgeGaps(first.session.session_ref, { gapIds: s.gaps.map((g) => g.id), gapsHash: s.actions.gaps_hash });
+  assert.equal(s.actions.approve_requires_ack.length, 0);
+  const a = await mr.approve(first.session.session_ref, {});
+  assert.match(a.snapshot.snapshot_ref, /^mrsn_/);
+  const ov = await mr.overview(7);
+  assert.equal(ov.cluster.next_action, 'refresh_optional');
+  assert.equal(ov.gate_mode, 'advisory');
+  // refresh → second version, compare v1 → v2
+  const second = await mr.start(7, { refresh: true, web: false });
+  await mr.wait(second.session.session_ref);
+  const s2 = await mr.session(second.session.session_ref);
+  assert.ok(s2.comparison && s2.comparison.summary.changed >= 1, 'review shows changes against the current snapshot');
+  await mr.acknowledgeGaps(second.session.session_ref, { gapIds: 'all', gapsHash: s2.actions.gaps_hash });
+  const a2 = await mr.approve(second.session.session_ref, {});
+  const h = await mr.history(7);
+  assert.equal(h.snapshots.length, 2);
+  assert.equal(h.current_snapshot.snapshot_ref, a2.snapshot.snapshot_ref);
+  const cmp = await mr.compare(a2.snapshot.snapshot_ref);
+  assert.ok(cmp.changes.length >= 1);
+  const dir = tmp('mr-export-');
+  const ex = await mr.saveExport({ snapshotRef: a2.snapshot.snapshot_ref, dir });
+  assert.deepEqual(ex.files.sort(), ['snapshot.json', 'snapshot.md']);
+  assert.ok(fs.readFileSync(path.join(ex.folder, 'snapshot.md'), 'utf8').includes('Market Research'));
+});
+
+test('request changes → resume runs the agent again on the next attempt; cancel stops it', async () => {
+  const { mr } = setup();
+  const r = await mr.start(7, { web: false });
+  await mr.wait(r.session.session_ref);
+  await assert.rejects(() => mr.requestChanges(r.session.session_ref, ''), /chỉnh sửa/);
+  const rc = await mr.requestChanges(r.session.session_ref, 'Bổ sung đối thủ');
+  assert.equal(rc.session.attempt, 2);
+  await mr.resume(r.session.session_ref, 7, { web: false });
+  const st = await mr.wait(r.session.session_ref);
+  assert.equal(st.status, 'submitted');
+  assert.equal(mr.runs(r.session.session_ref).length, 2);
+  const c = await mr.cancel(r.session.session_ref, 'không cần');
+  assert.equal(c.session.status, 'cancelled');
+});
+
+test('unbound website: start is refused honestly', async () => {
+  const { mr } = setup();
+  await assert.rejects(() => mr.start(9, {}), /Industry Context/);
+  const ov = await mr.overview(9);
+  assert.equal(ov.unbound, true);
+});
+
+test('contract pre-check mirrors the backend validator and flags untraced numbers', () => {
+  const base = { contract: C.CONTRACTS.output, session_ref: 'mrs_x', research_date: '2026-12-18', summary: 's', sources: [{ ref: 'W1', source_type: 'web', capability: 'web_search', url: 'https://a.test', retrieved_at: '2026-12-18T00:00:00Z' }], sections: {} };
+  for (const k of Object.keys(C.SECTIONS)) base.sections[k] = { findings: [{ key: 'm', statement: 'x', claim_type: 'missing_evidence', missing: { what: 'x' } }] };
+  const ok = C.validateOutput(base, { sessionRef: 'mrs_x', siteIds: [5, 7], verified: ['web_search'] });
+  assert.equal(ok.ok, true, JSON.stringify(ok.issues));
+  const notVerified = C.validateOutput(base, { sessionRef: 'mrs_x', siteIds: [5, 7], verified: [] });
+  assert.ok(notVerified.issues.some((i) => i.code === 'capability_not_verified'));
+  const internal = JSON.parse(JSON.stringify(base));
+  internal.sections.market_demand.findings = [{ key: 'd', statement: 'Nhu cầu lớn', claim_type: 'verified_fact', evidence_refs: ['SYS-GSC-5'] }];
+  const r = C.validateOutput(internal, { sessionRef: 'mrs_x', siteIds: [5, 7], extraSources: [{ ref: 'SYS-GSC-5', source_type: 'gsc' }], verified: ['web_search'] });
+  assert.ok(r.issues.some((i) => i.code === 'market_fact_internal_only'));
+  const traced = JSON.parse(JSON.stringify(base));
+  traced.sections.market_demand.findings = [{ key: 'v', statement: 'Từ khóa có 9843 lượt và thị trường 75.000 tỷ đồng năm 2026', claim_type: 'inference', evidence_refs: ['W1'] }];
+  const t = C.traceNumbers(traced, [[{ keyword: 'balo laptop', volume: 9843 }]]);
+  assert.equal(t.checked, 2);
+  assert.deepEqual(t.flagged.map((f) => f.number), ['75.000']);
+  // envelope: top rows by the primary metric, snapshot mode, vendor whitelist
+  const env = C.datasetEnvelope({ id: 'ds_1', vendor: 'weird', dataset_type: 'keywords', site_id: 7, collected_at: '2026-12-01', rows: 3, status: 'active', mode: 'snapshot' }, [{ keyword: 'a', volume: 5 }, { keyword: 'b', volume: 50 }, { keyword: 'c' }]);
+  assert.equal(env.dataset.vendor, 'generic');
+  assert.deepEqual(env.rows.map((x) => x.keyword), ['b', 'a', 'c']);
+});
+
+test('Direction and Strategy: only the approved current snapshot is passed, with the backend consumer rules', async () => {
+  const { compileGroupDirectionsPayload, approvedMarketResearch } = require('../src/main/adapters/seo-ops/industry-direction-payload');
+  const { CONSUMER_RULES } = require('./fake-market-research');
+  const ctx = { industry_key: 'balo', industry_context: { name: 'Balo' }, sites: [{ site_id: 5, domain: 'site5.test' }] };
+  assert.equal(approvedMarketResearch({ ...ctx, market_research: { available: false, reason: 'not_approved' } }), null);
+  assert.equal(approvedMarketResearch({ ...ctx, market_research: { available: true, snapshot_ref: 'mrsn_1', superseded: true } }), null);
+  const mr = approvedMarketResearch({ ...ctx, market_research: { available: true, readiness: { ready: true }, snapshot_ref: 'mrsn_1', version: 2, summary: 's', consumer_rules: CONSUMER_RULES } });
+  assert.equal(mr.snapshot_ref, 'mrsn_1');
+  assert.equal(mr.available, undefined);
+  const out = compileGroupDirectionsPayload(ctx, { criteria: [], marketResearch: mr, marketResearchRules: CONSUMER_RULES });
+  assert.equal(out.payload.market_research.snapshot_ref, 'mrsn_1');
+  assert.ok(out.rules.includes(CONSUMER_RULES[2]));
+  assert.ok(out.rules.some((r) => /5 Website Direction criteria/.test(r)));
+  const none = compileGroupDirectionsPayload(ctx, { criteria: [] });
+  assert.equal(none.payload.market_research, undefined);
+  // Master Strategy prompts read the compact snapshot through the market-research workflow (null when none).
+  const fake = createMarketResearchFake();
+  const calls = [];
+  const foundationCall = async (wf, action, method, data) => { calls.push([wf, action, data]); const r = fake.handle(action, method, data, [5, 7]); if (r.status >= 300) throw Object.assign(new Error(r.body.error.message), { status: r.status }); return r.body; };
+  const Foundation = require('../src/main/adapters/seo-ops/foundation');
+  const F = Foundation.Foundation || Foundation;
+  const f = Object.create(F.prototype);
+  f.callWf = foundationCall;
+  assert.equal(await f.marketResearchFor(7), null);
+  assert.deepEqual(calls[0], ['market-research', 'snapshot', { site_id: 7, format: 'compact' }]);
+});

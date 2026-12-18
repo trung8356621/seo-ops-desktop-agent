@@ -1,0 +1,328 @@
+'use strict';
+
+/**
+ * Fake `market-research` workflow (market-research.api.v1) for unit tests and the Electron E2E.
+ * Mirrors the backend contract shapes (MarketResearchWorkflow / MarketResearchService::present) closely enough for
+ * Desktop: one cluster "balo" (sites 5 + 7), site 9 unbound, advisory gate, GSC server-verified, Drive unavailable.
+ * Output validation reuses the Desktop port of the backend validator (src/main/market-research/contract.js).
+ */
+
+const crypto = require('node:crypto');
+const C = require('../src/main/market-research/contract');
+
+const API = 'market-research.api.v1';
+
+function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
+  const KEY = 'balo';
+  const SITES = [{ site_id: 5, domain: 'site5.test' }, { site_id: 7, domain: 'site7.test' }];
+  const state = { sessions: [], snapshots: [], imports: [], calls: [], seq: 0, snapSeq: 0 };
+  const now = () => new Date().toISOString();
+  const today = () => now().slice(0, 10);
+  const ref = (p) => `${p}_${crypto.randomBytes(6).toString('hex')}`;
+  const ok = (body, status = 200) => ({ status, body: { api: API, ...body } });
+  const err = (status, code, message, details = null) => ({ status, body: { api: API, error: { code, message, ...(details ? { details } : {}) } } });
+  const find = (r) => state.sessions.find((s) => s.ref === r);
+  const current = () => state.snapshots.find((s) => !s.superseded_at) || null;
+  const open = () => state.sessions.find((s) => ['awaiting_agent', 'researching', 'review'].includes(s.status)) || null;
+
+  function capabilities(declared) {
+    const statuses = {};
+    for (const k of C.CAPABILITY_KEYS) statuses[k] = { status: declared.includes(k) ? 'declared' : 'unverified', verified_by: null, checked_at: null };
+    statuses.google_drive = { status: 'unavailable', verified_by: 'server', checked_at: now(), detail: 'not_installed' };
+    statuses.gsc = { status: gsc ? 'verified' : 'unavailable', verified_by: 'server', checked_at: now() };
+    statuses.imported_research = { status: 'unavailable', verified_by: 'server', checked_at: now(), detail: 'no dataset imported yet' };
+    return summarize(statuses);
+  }
+  function summarize(statuses) {
+    const verified = Object.keys(statuses).filter((k) => statuses[k].status === 'verified');
+    return { statuses, verified, declared: Object.keys(statuses).filter((k) => statuses[k].status === 'declared'), missing: C.CAPABILITY_KEYS.filter((k) => !verified.includes(k)), available: verified, drive: { available: false, status: 'not_installed' }, required: [] };
+  }
+
+  function systemSources(s) {
+    const src = [{ ref: 'SYS-INDUSTRY', source_type: 'industry_context', scope: 'internal', title: 'Industry Context: Balo túi xách (revision 3)', retrieved_at: s.created_at }];
+    for (const site of SITES) {
+      src.push({ ref: `SYS-WEB-${site.site_id}`, source_type: 'website', scope: 'internal', title: `Website ${site.domain}`, url: `https://${site.domain}`, retrieved_at: s.created_at });
+      if (gsc) src.push({ ref: `SYS-GSC-${site.site_id}`, source_type: 'gsc', scope: 'internal', title: `GSC Website Performance ${site.domain} (90 ngày)`, retrieved_at: s.created_at });
+    }
+    return src;
+  }
+
+  function input(s) {
+    return {
+      cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id), core_revision_id: 3 },
+      research_language: s.language, research_market: s.market, owner_notes: s.notes,
+      industry_context: { available: true, name: 'Balo túi xách', core: { products: ['balo laptop', 'balo học sinh', 'túi xách'] } },
+      sites: SITES.map((x) => ({ site_id: x.site_id, domain: x.domain, gsc: gsc ? { available: true, performance: { clicks: x.site_id === 5 ? 1840 : 620, impressions: x.site_id === 5 ? 52300 : 18100, days_with_data: 90, source: 'gsc' }, top_queries: [{ query: 'balo laptop', clicks: 210, impressions: 5400 }] } : { available: false } })),
+      research_plan: Object.fromEntries(Object.entries(C.SECTIONS).map(([k, label]) => [k, { label, questions: [`${label}?`] }])),
+      previous_snapshot: s.parent ? compact(s.parent) : null,
+      collected_at: s.created_at,
+    };
+  }
+
+  function agentInput(s) {
+    const imports = state.imports.filter((i) => i.session === s.ref);
+    return {
+      contract: C.CONTRACTS.input, session_ref: s.ref, status: s.status, trigger: s.trigger, research_date: today(),
+      required_sections: C.SECTIONS, claim_types: C.CLAIM_TYPES, capabilities: s.capabilities,
+      citable_sources: [...systemSources(s), ...imports.map((i) => ({ ref: i.source_ref, source_type: 'import', scope: 'external', title: i.title, url: null, retrieved_at: i.collected_at, tool: i.tool }))],
+      imported_data: imports.map((i) => ({ source_ref: i.source_ref, tool: i.tool, title: i.title, collected_at: i.collected_at, rows: i.rows.slice(0, 500) })),
+      probe: { contract: C.CONTRACTS.probe }, review_note: s.review_note, input: input(s),
+      output_contract: { contract: C.CONTRACTS.output }, rules: ['Every section must be present with at least one finding.', 'Never invent numbers, prices or competitors.'],
+      submit: { workflow: 'market-research', action: 'submit' },
+    };
+  }
+
+  function gaps(content) {
+    const out = [];
+    for (const [section, data] of Object.entries(content.sections || {})) for (const f of data.findings || []) if (f.claim_type === 'missing_evidence') out.push({ id: `${section}/${f.key}`, kind: 'missing_evidence', section, key: f.key, statement: f.statement, what: (f.missing || {}).what || null, capability: (f.missing || {}).capability || null });
+    for (const cap of content.capabilities_missing || []) out.push({ id: `capability:${cap}`, kind: 'capability_missing', capability: cap, label: (C.CAPABILITIES[cap] || {}).label || cap });
+    return out;
+  }
+
+  function content(s) {
+    if (!s.output) return null;
+    const v = s.validated;
+    const sections = {};
+    const counts = { verified_fact: 0, inference: 0, assumption: 0, missing_evidence: 0 };
+    for (const [k, label] of Object.entries(C.SECTIONS)) {
+      const raw = (s.output.sections || {})[k] || {};
+      sections[k] = { label, summary: raw.summary || null, findings: (raw.findings || []).map((f) => {
+        counts[f.claim_type] = (counts[f.claim_type] || 0) + 1;
+        const refs = f.evidence_refs || [];
+        const known = refs.filter((r) => !r.includes('/') && v.sources.has(r));
+        const internal = known.filter((r) => C.INTERNAL_SOURCE_TYPES.includes(v.sources.get(r).source_type));
+        return { key: f.key, statement: f.statement, claim_type: f.claim_type, evidence_basis: !known.length ? (refs.length ? 'findings' : 'none') : (!internal.length ? 'external' : (internal.length === known.length ? 'internal' : 'mixed')), confidence: f.confidence || null, evidence_refs: refs, site_ids: f.site_ids || [], missing: f.missing || null, data: f.data || null };
+      }) };
+    }
+    const imports = state.imports.filter((i) => i.session === s.ref);
+    return {
+      research_date: s.output.research_date, language: s.output.language || 'vi', summary: s.output.summary, sections, claim_counts: counts,
+      sources: [...(s.output.sources || []).map((x) => ({ ...x, origin: 'agent' })), ...imports.map((i) => ({ ref: i.source_ref, source_type: 'import', title: i.title, retrieved_at: i.collected_at, tool: i.tool, origin: 'import' })), ...systemSources(s).map((x) => ({ ...x, origin: 'system' }))],
+      agent: s.output.agent || {}, capabilities_used: s.output.capabilities_used || [], capabilities_missing: s.output.capabilities_missing || [],
+    };
+  }
+
+  function presentSnapshot(snap, withContent = false) {
+    return { snapshot_ref: snap.ref, version: snap.version, industry_context_key: KEY, site_ids: SITES.map((x) => x.site_id), research_date: snap.content.research_date, schema_version: 'market-research.snapshot.v1', content_hash: snap.hash, approved_by: 1, approved_at: snap.approved_at, current: !snap.superseded_at, superseded_at: snap.superseded_at || null, superseded_by: snap.superseded_by || null, integrity: 'ok', ...(withContent ? { content: snap.content } : {}) };
+  }
+
+  function compact(snap) {
+    const sections = {};
+    for (const [k, d] of Object.entries(snap.content.sections)) sections[k] = { label: d.label, summary: d.summary, findings: d.findings.slice(0, 15).map((f) => ({ key: f.key, statement: f.statement, claim_type: f.claim_type, confidence: f.confidence, evidence_basis: f.evidence_basis, ...(f.site_ids && f.site_ids.length ? { site_ids: f.site_ids } : {}), ...(f.evidence_refs && f.evidence_refs.length ? { evidence_refs: f.evidence_refs } : {}) })), finding_count: d.findings.length };
+    return { contract: C.CONTRACTS.compact, snapshot_ref: snap.ref, version: snap.version, industry_context_key: KEY, site_ids: SITES.map((x) => x.site_id), research_date: snap.content.research_date, approved_at: snap.approved_at, content_hash: snap.hash, superseded: !!snap.superseded_at, summary: snap.content.summary, claim_counts: snap.content.claim_counts, acknowledged_gaps: snap.acknowledged_gaps, sections, sources: snap.content.sources.slice(0, 100).map((x) => ({ ref: x.ref, source_type: x.source_type, url: x.url, title: x.title, retrieved_at: x.retrieved_at })), usage_rules: { verified_fact: 'Dùng như dữ kiện, giữ nguồn.', inference: 'Dùng như nhận định.', assumption: 'Chỉ dùng khi ghi rõ là giả định.', missing_evidence: 'Không suy diễn số liệu cho mục này.' }, consumer_rules: CONSUMER_RULES };
+  }
+
+  function present(s) {
+    const c = content(s);
+    const g = c ? gaps(c) : [];
+    const ids = g.map((x) => x.id);
+    const acked = s.ack_attempt === s.attempt ? (s.acked || []).filter((x) => ids.includes(x)) : [];
+    const snap = s.snapshot ? state.snapshots.find((x) => x.ref === s.snapshot) : null;
+    const cur = current();
+    return {
+      session: { session_ref: s.ref, status: s.status, trigger: s.trigger, attempt: s.attempt, cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id) }, industry_core_revision_id: 3, parent_snapshot_ref: s.parent ? s.parent.ref : null, research_language: s.language, research_market: s.market, capabilities: s.capabilities, lease_expires_at: s.lease_expires_at || null, review_note: s.review_note, collected_at: s.created_at, submitted_at: s.submitted_at || null, decided_at: s.decided_at || null, created_at: s.created_at },
+      result: c ? { research_date: c.research_date, summary: c.summary, claim_counts: c.claim_counts, sections: c.sections, sources: c.sources, capabilities_used: c.capabilities_used, capabilities_missing: c.capabilities_missing } : null,
+      imports: state.imports.filter((i) => i.session === s.ref).map((i) => ({ import_ref: i.import_ref, source_ref: i.source_ref, dataset_id: i.dataset_id, vendor: i.vendor, dataset_type: i.dataset_type, subject: i.subject, tool: i.tool, label: i.title, row_count: i.row_count, rows_stored: i.rows.length, collected_at: i.collected_at })),
+      gaps: g,
+      validation: s.validation || null,
+      comparison: c && s.status === 'review' && cur ? compareContents(cur.content, c, cur.ref) : null,
+      snapshot: snap ? presentSnapshot(snap) : null,
+      decisions: s.decisions,
+      exports: s.exports,
+      actions: { can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review', approve_requires_ack: ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status) },
+    };
+  }
+
+  function compareContents(base, target, baseRef) {
+    const changes = [];
+    for (const k of Object.keys(C.SECTIONS)) {
+      const a = new Map(((base.sections[k] || {}).findings || []).map((f) => [f.key, f]));
+      const b = new Map(((target.sections[k] || {}).findings || []).map((f) => [f.key, f]));
+      for (const [key, f] of b) if (!a.has(key)) changes.push({ section: k, key, change: 'added', claim_type: f.claim_type });
+        else if (a.get(key).statement !== f.statement || a.get(key).claim_type !== f.claim_type) changes.push({ section: k, key, change: 'changed', from: a.get(key).claim_type, to: f.claim_type });
+      for (const [key] of a) if (!b.has(key)) changes.push({ section: k, key, change: 'removed' });
+    }
+    return { base: { snapshot_ref: baseRef }, summary: { added: changes.filter((c) => c.change === 'added').length, changed: changes.filter((c) => c.change === 'changed').length, removed: changes.filter((c) => c.change === 'removed').length }, changes };
+  }
+
+  function overview(scope) {
+    const o = open();
+    const cur = current();
+    return {
+      gate_mode: 'advisory',
+      clusters: [{ industry_context_key: KEY, name: 'Balo túi xách', sites: SITES.filter((s) => scope.includes(s.site_id)).map((s) => ({ ...s, industry_ready: true, readiness: { ready: !!cur, state: cur ? 'approved' : (o ? o.status : 'not_started'), reasons: cur ? [] : ['market_research_not_approved'], version: cur ? cur.ref : null } })),
+        current_snapshot: cur ? presentSnapshot(cur) : null, open_session: o ? { session_ref: o.ref, status: o.status, trigger: o.trigger } : null,
+        next_action: o ? (o.status === 'review' ? 'review' : 'wait_agent') : (cur ? 'refresh_optional' : 'start') }],
+      unbound_sites: scope.includes(9) ? [{ site_id: 9, domain: 'site9.test' }] : [],
+    };
+  }
+
+  function handle(action, method, body, scope = [5, 7, 9]) {
+    state.calls.push({ action, method, session_ref: body.session_ref || null, at: now() });
+    const siteId = body.site_id != null && body.site_id !== '' ? Number(body.site_id) : null;
+    if (siteId !== null && !scope.includes(siteId)) return err(403, 'external_agent_site_scope_denied', 'Requested site is outside this connection scope.');
+    const s = body.session_ref ? find(String(body.session_ref)) : null;
+    const need = () => (s ? null : err(404, 'market_research_session_not_found', 'Không tìm thấy phiên Market Research.'));
+    switch (`${method} ${action}`) {
+      case 'GET contract': return ok({ input_contract: C.CONTRACTS.input, output_contract: C.CONTRACTS.output, sections: C.SECTIONS, claim_types: C.CLAIM_TYPES, capabilities: C.CAPABILITIES, consumer_rules: CONSUMER_RULES, limits: C.LIMITS, gate_mode: 'advisory' });
+      case 'GET overview': return ok(overview(scope));
+      case 'GET notices': return ok({ notices: [] });
+      case 'GET queue': return ok({ sessions: state.sessions.filter((x) => ['awaiting_agent', 'researching'].includes(x.status)).map((x) => ({ session_ref: x.ref, status: x.status })) });
+      case 'POST start':
+      case 'POST refresh': {
+        if (siteId === 9) return err(422, 'market_research_cluster_required', 'Website chưa gắn Industry Context.');
+        const o = open();
+        if (o) return ok({ reused: true, ...present(o) });
+        if (action === 'refresh' && !current()) return err(409, 'market_research_no_snapshot', 'Chưa có snapshot để làm mới.');
+        const x = { ref: ref('mrs'), status: 'awaiting_agent', trigger: action === 'refresh' ? 'refresh' : 'manual', attempt: 1, language: body.language || 'vi', market: body.market || null, notes: body.notes || null, created_at: now(), capabilities: capabilities(Array.isArray(body.capabilities) ? body.capabilities : []), decisions: [], exports: [], parent: action === 'refresh' ? current() : null };
+        state.sessions.push(x);
+        return ok({ reused: false, ...present(x) }, 201);
+      }
+      case 'GET session': return need() || ok(present(s));
+      case 'GET agent-input': return need() || ok(agentInput(s));
+      case 'POST claim': {
+        if (need()) return need();
+        if (!['awaiting_agent', 'researching'].includes(s.status)) return err(409, 'market_research_not_claimable', `Phiên ở trạng thái ${s.status}.`);
+        const statuses = { ...s.capabilities.statuses };
+        for (const k of Object.keys(statuses)) if (C.CAPABILITIES[k].verified_by === 'agent') statuses[k] = { status: 'unverified', verified_by: null, checked_at: null };
+        const issues = [];
+        for (const [i, p] of (Array.isArray(body.capability_probe) ? body.capability_probe : []).entries()) {
+          const def = C.CAPABILITIES[p.capability];
+          if (!def) { issues.push({ path: `capability_probe[${i}].capability`, code: 'capability_invalid' }); continue; }
+          if (def.verified_by === 'server') { issues.push({ path: `capability_probe[${i}].capability`, code: 'capability_server_verified' }); continue; }
+          let st = p.status;
+          if (st === 'verified' && !String(p.evidence || '').trim()) { issues.push({ path: `capability_probe[${i}].evidence`, code: 'probe_evidence_required' }); st = 'untested'; }
+          statuses[p.capability] = { status: st, verified_by: st === 'verified' ? 'agent_probe' : null, checked_at: p.checked_at, tool_id: p.tool_id || null, evidence: p.evidence || null, limitations: p.limitations || [] };
+        }
+        s.capabilities = summarize(statuses);
+        s.status = 'researching';
+        s.lease = crypto.randomBytes(16).toString('hex');
+        s.lease_expires_at = new Date(Date.now() + leaseMinutes * 60000).toISOString();
+        s.probe = body.capability_probe;
+        return ok({ session_ref: s.ref, lease_token: s.lease, lease_expires_at: s.lease_expires_at, capabilities: s.capabilities, probe_issues: issues, input: agentInput(s) });
+      }
+      case 'POST import': {
+        if (need()) return need();
+        const d = body.dataset || {};
+        if (body.contract !== C.CONTRACTS.dataset) return err(422, 'market_research_import_invalid', `contract phải là ${C.CONTRACTS.dataset}.`);
+        if (!SITES.some((x) => x.site_id === Number(d.site_id))) return err(422, 'market_research_import_invalid', 'site_id không thuộc cụm nghiên cứu.');
+        if (!Array.isArray(body.rows) || !body.rows.length) return err(422, 'market_research_import_invalid', 'rows phải là danh sách dòng đã chuẩn hóa (không rỗng).');
+        if (body.rows.length > C.LIMITS.import_rows) return err(422, 'market_research_import_too_large', 'Quá nhiều dòng.');
+        const dup = state.imports.find((i) => i.session === s.ref && (i.dataset_id === d.id || (d.file_hash && i.file_hash === d.file_hash)));
+        if (dup) return ok({ import_ref: dup.import_ref, source_ref: dup.source_ref, duplicate: true, row_count: dup.row_count, rows_stored: dup.rows.length });
+        const importRef = ref('mri');
+        const sourceRef = `IMP-${importRef.slice(4, 12).toUpperCase()}`;
+        state.imports.push({ session: s.ref, import_ref: importRef, source_ref: sourceRef, dataset_id: d.id, vendor: d.vendor, dataset_type: d.dataset_type, subject: d.subject, tool: d.tool_id, title: `${d.vendor_name || d.vendor} · ${d.dataset_label || d.dataset_type} · ${d.domain || ''}`.trim(), collected_at: d.collected_at, file_hash: d.file_hash, row_count: d.rows, rows: body.rows });
+        const st = { ...s.capabilities.statuses, imported_research: { status: 'verified', verified_by: 'server', checked_at: now(), detail: `${state.imports.filter((i) => i.session === s.ref).length} dataset(s) attached` } };
+        s.capabilities = summarize(st);
+        return ok({ import_ref: importRef, source_ref: sourceRef, duplicate: false, row_count: d.rows, rows_stored: body.rows.length });
+      }
+      case 'GET gsc-queries': {
+        if (need()) return need();
+        if (!gsc) return err(409, 'market_research_gsc_unavailable', 'GSC chưa có dữ liệu.');
+        const terms = String(body.terms || '').split(',').map((t) => t.trim()).filter(Boolean).slice(0, C.LIMITS.gsc_query_terms);
+        const rows = terms.slice(0, 5).map((t, i) => ({ query: t, clicks: 40 - i * 7, impressions: 1500 - i * 230, ctr: Math.round(((40 - i * 7) / (1500 - i * 230)) * 10000) / 100, position: 6.5 + i }));
+        return ok({ site_id: siteId, source_ref: `SYS-GSCQ-${siteId}`, window: { start: '2026-09-19', end: '2026-12-17', days: Number(body.days) || 90 }, terms, rows });
+      }
+      case 'POST submit': {
+        if (need()) return need();
+        if (s.status !== 'researching' || body.lease_token !== s.lease) return err(409, 'market_research_lease_invalid', 'Lease không hợp lệ hoặc đã hết hạn.');
+        const extra = agentInput(s).citable_sources;
+        const v = C.validateOutput(body.output, { sessionRef: s.ref, siteIds: SITES.map((x) => x.site_id), extraSources: extra, verified: s.capabilities.verified });
+        if (!v.ok) return err(422, 'market_research_output_invalid', 'Kết quả nghiên cứu chưa hợp lệ.', { validation: { ok: false, issues: v.issues, warnings: v.warnings } });
+        s.output = body.output;
+        s.validated = v;
+        s.validation = { ok: true, issues: [], warnings: v.warnings, stats: v.stats };
+        s.status = 'review';
+        s.submitted_at = now();
+        s.lease = null;
+        return ok({ validation: s.validation, ...present(s) });
+      }
+      case 'POST acknowledge-gaps': {
+        if (need()) return need();
+        const c = content(s);
+        if (!c) return err(409, 'market_research_no_result', 'Chưa có kết quả.');
+        const ids = gaps(c).map((g) => g.id);
+        if (body.gaps_hash && body.gaps_hash !== C.gapsHash(ids, s.attempt)) return err(409, 'market_research_gaps_changed', 'Danh sách thiếu bằng chứng đã thay đổi; tải lại.');
+        const pick = body.gap_ids === 'all' ? ids : (body.gap_ids || []).filter((x) => ids.includes(x));
+        s.acked = [...new Set([...(s.ack_attempt === s.attempt ? s.acked || [] : []), ...pick])];
+        s.ack_attempt = s.attempt;
+        s.decisions.push({ decision: 'acknowledge_gaps', actor_id: 1, note: body.note || null, acknowledged_gaps: pick, at: now() });
+        return ok(present(s));
+      }
+      case 'POST approve': {
+        if (need()) return need();
+        if (s.status !== 'review') return err(409, 'market_research_not_reviewable', `Phiên ở trạng thái ${s.status}.`);
+        const c = content(s);
+        const ids = gaps(c).map((g) => g.id);
+        const acked = new Set([...(s.ack_attempt === s.attempt ? s.acked || [] : []), ...(body.acknowledge_gaps || [])]);
+        const missing = ids.filter((x) => !acked.has(x));
+        if (missing.length) return err(422, 'market_research_gaps_unacknowledged', 'Cần xác nhận các mục thiếu bằng chứng trước khi duyệt.', { gaps: missing });
+        const prev = current();
+        const snap = { ref: ref('mrsn'), version: ++state.snapSeq, approved_at: now(), acknowledged_gaps: [...acked], content: { ...c, approved_at: now(), acknowledged_gaps: [...acked] } };
+        snap.hash = crypto.createHash('sha256').update(JSON.stringify(snap.content)).digest('hex');
+        if (prev) { prev.superseded_at = now(); prev.superseded_by = snap.ref; }
+        state.snapshots.push(snap);
+        s.status = 'approved'; s.snapshot = snap.ref; s.decided_at = now();
+        s.decisions.push({ decision: 'approve', actor_id: 1, note: body.note || null, acknowledged_gaps: [...acked], at: now() });
+        s.exports.push({ kind: 'snapshot', status: 'skipped', drive_path: null, files: null, error: 'Google Drive chưa kết nối', exported_at: null });
+        return ok({ snapshot: presentSnapshot(snap), ...present(s) });
+      }
+      case 'POST request-changes': {
+        if (need()) return need();
+        if (s.status !== 'review') return err(409, 'market_research_not_reviewable', `Phiên ở trạng thái ${s.status}.`);
+        if (!String(body.note || '').trim()) return err(422, 'market_research_note_required', 'Nhập ghi chú.');
+        s.status = 'awaiting_agent'; s.review_note = body.note; s.attempt += 1; s.output = null; s.validated = null;
+        s.decisions.push({ decision: 'request_changes', actor_id: 1, note: body.note, acknowledged_gaps: null, at: now() });
+        return ok(present(s));
+      }
+      case 'POST reject':
+      case 'POST cancel': {
+        if (need()) return need();
+        s.status = action === 'reject' ? 'rejected' : 'cancelled'; s.decided_at = now(); s.lease = null;
+        s.decisions.push({ decision: action, actor_id: 1, note: body.note || null, acknowledged_gaps: null, at: now() });
+        return ok(present(s));
+      }
+      case 'GET history': {
+        if (siteId === 9) return err(404, 'market_research_cluster_required', 'Không xác định được cụm website (Industry Context).');
+        const cur = current();
+        return ok({ cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id) }, current_snapshot: cur ? presentSnapshot(cur) : null, snapshots: state.snapshots.slice().reverse().map((x) => presentSnapshot(x)), sessions: state.sessions.slice().reverse().map((x) => ({ session_ref: x.ref, status: x.status, trigger: x.trigger, attempt: x.attempt, created_at: x.created_at, submitted_at: x.submitted_at || null, decided_at: x.decided_at || null })) });
+      }
+      case 'GET snapshot': {
+        const snap = body.snapshot_ref ? state.snapshots.find((x) => x.ref === body.snapshot_ref) : current();
+        if (!snap) return err(404, 'market_research_snapshot_not_found', 'Cụm website chưa có snapshot Market Research đã duyệt.');
+        return ok({ snapshot: body.format === 'compact' ? compact(snap) : presentSnapshot(snap, true) });
+      }
+      case 'GET compare': {
+        const target = state.snapshots.find((x) => x.ref === body.target_ref);
+        const base = body.base_ref ? state.snapshots.find((x) => x.ref === body.base_ref) : (target ? state.snapshots.find((x) => x.version === target.version - 1) : null);
+        if (!target || !base) return err(404, 'market_research_snapshot_not_found', 'Không có phiên bản để so sánh.');
+        return ok(compareContents(base.content, target.content, base.ref));
+      }
+      case 'GET export-preview': {
+        const snap = body.snapshot_ref ? state.snapshots.find((x) => x.ref === body.snapshot_ref) : null;
+        if (!snap && need()) return need();
+        const doc = snap ? snap.content : content(s);
+        const md = [`# Market Research — Balo túi xách`, '', doc ? doc.summary : '', ...(doc ? Object.values(doc.sections).flatMap((d) => [`## ${d.label}`, ...d.findings.map((f) => `- [${f.claim_type}] ${f.statement}`)]) : [])].join('\n');
+        return ok({ kind: snap ? 'snapshot' : 'session', drive_folder: `SEO-OPS/market-research/${KEY}/${snap ? `snapshots/v${String(snap.version).padStart(3, '0')}-${snap.ref}` : `sessions/${s.ref}`}`, files: [{ name: snap ? 'snapshot.json' : 'session.json', mime: 'application/json', content: JSON.stringify(doc) }, { name: snap ? 'snapshot.md' : 'session.md', mime: 'text/markdown', content: md }] });
+      }
+      case 'POST export': return ok({ queued: false, reason: 'google_drive_unavailable', message: 'Google Drive chưa kết nối; tải file về máy thay thế.' });
+      default: return err(404, 'unknown_action', 'Unknown market-research action.');
+    }
+  }
+
+  return { handle, state, compactCurrent: () => (current() ? { available: true, ...compact(current()) } : { available: false, reason: open() ? 'not_approved' : 'not_started' }), consumerRules: () => CONSUMER_RULES };
+}
+
+const CONSUMER_RULES = [
+  'Market Research below is an Owner-approved immutable snapshot; cite it by snapshot_ref and finding key.',
+  'verified_fact: may be stated as fact; keep its source refs.',
+  'inference: present as an assessment ("có khả năng", "nhận định"), never as fact.',
+  'assumption: use only when labelled as an assumption; do not build mandatory targets on it.',
+  'missing_evidence: the topic is unknown; do not estimate numbers for it; you may recommend obtaining the evidence.',
+  'Findings with site_ids apply to those websites only; findings without site_ids describe the market.',
+  'Internal GSC numbers describe the Owner websites, not market size.',
+  'If research is stale or not approved (available=false), say so and do not use unapproved research.',
+];
+
+module.exports = { createMarketResearchFake, CONSUMER_RULES };

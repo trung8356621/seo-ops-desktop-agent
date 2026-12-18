@@ -1,6 +1,6 @@
 'use strict';
 
-const { compileGroupDirectionsPayload, prepareGroupDirectionsRuntimePrompt, MAX_PAYLOAD_CHARS } = require('./industry-direction-payload');
+const { compileGroupDirectionsPayload, prepareGroupDirectionsRuntimePrompt, MAX_PAYLOAD_CHARS, approvedMarketResearch } = require('./industry-direction-payload');
 const { wrapReadOnlyCall, assertNoMutation, previewGroupDirections } = require('./industry-direction-preview');
 const { WEBSITE_STRATEGY_CRITERIA, validateAgentStrategyOutput } = require('../../../shared/website-strategy');
 const { taskPrompt, parseTaskResult } = require('./foundation');
@@ -288,7 +288,17 @@ class Industry {
   }
   directionContext(key) { return this.call('direction-context', 'GET', { key }); }
   saveDirectionDrafts(key, items) { return this.call('direction-draft-save', 'POST', { key, items }); }
-  confirmDirections(key, items) { return this.call('direction-confirm', 'POST', { key, items }); }
+  async confirmDirections(key, items) {
+    try {
+      return await this.call('direction-confirm', 'POST', { key, items });
+    } catch (e) {
+      // Enforce mode only (Step 1.5 gate): route the Owner to Market Research instead of a generic error.
+      if (e && (e.status === 423 || e.code === 'market_research_required')) {
+        throw Object.assign(e, { kind: 'market_research_required', message: 'Cần duyệt Market Research (Bước 1.5) cho cụm website trước khi xác nhận Website Direction.' });
+      }
+      throw e;
+    }
+  }
 
   async generateGroupDirections(req) {
     if (this._directionsInFlight) throw tagged('busy', 'Đang Generate định hướng cho nhóm — chờ hoàn tất.');
@@ -310,7 +320,9 @@ class Industry {
     if (!sites.length) throw tagged('unsupported', 'Nhóm Industry không có website trong phạm vi được cấp quyền.');
     // Normalize Backend direction-context for the Agent. Keep Core/Discovery/Breakout/Match, Skill Catalog,
     // Website Profile and cluster context. Drop only bulky URL inventories that do not change the direction sentence.
-    const compiled = compileGroupDirectionsPayload(context, { criteria: WEBSITE_STRATEGY_CRITERIA });
+    // Prepare Step 1.5: approved Market Research (advisory gate — Direction still runs without it).
+    const marketResearch = approvedMarketResearch(context);
+    const compiled = compileGroupDirectionsPayload(context, { criteria: WEBSITE_STRATEGY_CRITERIA, marketResearch, marketResearchRules: context.market_research_rules });
     if (compiled.chars > MAX_PAYLOAD_CHARS) {
       throw tagged('unsupported', `Context định hướng nhóm vẫn quá lớn sau khi chuẩn hóa (${compiled.chars} ký tự).`);
     }
@@ -346,7 +358,7 @@ class Industry {
         confirmed: false,
       };
     });
-    return { items: fullItems, saved: true, conversationId: out.conversationId };
+    return { items: fullItems, saved: true, conversationId: out.conversationId, market_research: marketResearch ? { snapshot_ref: marketResearch.snapshot_ref, version: marketResearch.version, research_date: marketResearch.research_date } : null };
   }
 
   /**

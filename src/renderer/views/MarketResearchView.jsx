@@ -1,0 +1,340 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, unwrap } from '../api';
+
+/**
+ * Prepare Step 1.5 — Market Research.
+ * One click starts research; Desktop discovers skills, capabilities and imported datasets dynamically, runs the
+ * agent and shows progress. The Owner reviews findings, sources and missing evidence, acknowledges gaps, approves,
+ * requests changes, refreshes, compares versions and exports. Approved snapshots feed Direction and Strategy.
+ */
+
+const CLAIM = {
+  verified_fact: { label: 'Dữ kiện đã kiểm chứng', tone: 'mr-c-fact' },
+  inference: { label: 'Nhận định', tone: 'mr-c-inf' },
+  assumption: { label: 'Giả định', tone: 'mr-c-asm' },
+  missing_evidence: { label: 'Thiếu bằng chứng', tone: 'mr-c-miss' },
+};
+const CAP_STATUS = {
+  verified: ['Đã kiểm chứng', 'se-ok'], available: ['Có dữ liệu', 'se-ok'], server: ['Backend kiểm tra', ''], needs_probe: ['Cần gọi thử', 'se-warn'],
+  untested: ['Chưa kiểm chứng', 'se-warn'], unavailable: ['Không có', 'se-err'], declared: ['Đã khai báo', 'se-warn'], unverified: ['Chưa kiểm chứng', 'se-warn'], failed: ['Lỗi', 'se-err'],
+};
+const SESSION_STATUS = { awaiting_agent: 'Chờ agent', researching: 'Agent đang nghiên cứu', review: 'Chờ Owner duyệt', approved: 'Đã duyệt', rejected: 'Đã từ chối', cancelled: 'Đã hủy' };
+const STEP_STATUS = { pending: '○', running: '◔', retry: '↻', done: '✓', skipped: '–', failed: '✕', cancelled: '✕' };
+const SECTION_LABEL = { market_demand: 'Nhu cầu thị trường', customer_segments: 'Phân khúc khách hàng', search_intent: 'Ý định tìm kiếm', competitors: 'Đối thủ cạnh tranh', products_pricing: 'Sản phẩm & giá', opportunities: 'Cơ hội', seasonality: 'Tính mùa vụ', market_trends: 'Xu hướng thị trường', content_gaps: 'Khoảng trống nội dung', business_implications: 'Hàm ý kinh doanh' };
+const tokenTotal = (t) => (t ? (t.total ?? ((Number(t.input) || 0) + (Number(t.output) || 0))) : null);
+const BASIS = { external: 'Nguồn ngoài', internal: 'Dữ liệu nội bộ', mixed: 'Ngoài + nội bộ', findings: 'Từ phát hiện khác', none: 'Không nguồn' };
+
+function Badge({ children, tone = '' }) { return <span className={`se-badge ${tone}`}>{children}</span>; }
+function Err({ error }) { return error ? <div className="banner err small" data-mr-error="1">{error}</div> : null; }
+
+export function MarketResearchView({ siteId, siteLabel, onGo, onChanged }) {
+  const [tab, setTab] = useState('research');
+  const [ov, setOv] = useState(null);
+  const [session, setSession] = useState(null);
+  const [run, setRun] = useState(null);
+  const [runs, setRuns] = useState([]);
+  const [opts, setOpts] = useState({ web: true, skill: true, skillId: null, market: 'VN', notes: '', datasetIds: null });
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+
+  const ref = session?.session?.session_ref || ov?.cluster?.open_session?.session_ref || null;
+
+  const load = useCallback(async () => {
+    if (!siteId) return;
+    setError(null);
+    try {
+      const o = await unwrap(api.marketResearch.overview(siteId));
+      setOv(o);
+      if (onChanged) onChanged(o);
+      if (o.run) setRun(o.run);
+      const open = o.cluster?.open_session?.session_ref;
+      const lastRef = open || null;
+      if (lastRef) {
+        setSession(await unwrap(api.marketResearch.session(lastRef)));
+        setRuns(await unwrap(api.marketResearch.runs(lastRef)));
+      } else setSession((cur) => (cur && cur.session && ['approved', 'rejected', 'cancelled'].includes(cur.session.status) ? cur : null));
+      setOpts((cur) => cur.datasetIds ? cur : { ...cur, datasetIds: (o.discovery?.datasets || []).filter((d) => d.selected).map((d) => d.id), skillId: o.discovery?.skills?.selected?.id || null });
+    } catch (e) { setError(e.message); }
+  }, [siteId, onChanged]);
+
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => api.onEvent((ev) => {
+    if (ev.type !== 'marketResearch.progress') return;
+    setRun({ ...ev.run, running: ev.step !== null });
+    if (ev.step === null) {
+      unwrap(api.marketResearch.session(ev.sessionRef)).then(setSession).catch(() => {});
+      unwrap(api.marketResearch.runs(ev.sessionRef)).then(setRuns).catch(() => {});
+      load();
+    }
+  }), [load]);
+
+  const act = async (name, fn, okText = null) => {
+    setBusy(name); setError(null); setNotice(null);
+    try { const r = await fn(); if (okText) setNotice(okText); return r; } catch (e) { setError(e.message); return null; } finally { setBusy(null); }
+  };
+
+  const start = (refresh) => act('start', async () => {
+    const r = await unwrap(api.marketResearch.start(siteId, { ...opts, refresh, providerId: ov?.discovery?.provider?.id }));
+    setSession(r);
+    setRun({ id: r.run_id, status: 'running', running: true, steps: ov.steps.map((s) => ({ ...s, status: 'pending' })) });
+  });
+  const resume = () => act('resume', async () => { await unwrap(api.marketResearch.resume(ref, siteId, opts)); setRun((cur) => ({ ...(cur || {}), status: 'running', running: true })); });
+  const stop = () => act('stop', () => unwrap(api.marketResearch.stop(ref)), 'Đã gửi lệnh dừng.');
+
+  if (!siteId) return <div className="card muted">Chọn website để mở Market Research.</div>;
+  if (!ov && !error) return <div className="card skeleton">Đang đọc trạng thái Market Research…</div>;
+
+  const cluster = ov?.cluster;
+  const status = session?.session?.status || cluster?.open_session?.status || null;
+  const running = !!run?.running;
+  const current = cluster?.current_snapshot || null;
+  const canStart = cluster && !cluster.open_session && !running;
+  const canResume = ref && ['awaiting_agent', 'researching'].includes(status) && !running;
+
+  return (
+    <div className="stack mr" data-mr-view="1">
+      <div className="card">
+        <div className="se-head">
+          <div>
+            <h2 className="prepare-section-title">Bước 1.5 — Market Research</h2>
+            <div className="muted small">Nghiên cứu thị trường có bằng chứng cho {cluster ? `cụm "${cluster.name}" (${cluster.sites.map((s) => s.domain).join(', ')})` : siteLabel}. Owner duyệt trước khi dùng cho Định hướng website và Master Strategy.</div>
+          </div>
+          <div className="row">
+            <Badge tone={ov?.gate_mode === 'enforce' ? 'se-err' : 'se-warn'}>{ov?.gate_mode === 'enforce' ? 'Bắt buộc' : 'Khuyến nghị (advisory)'}</Badge>
+            {current && <Badge tone="se-ok">Snapshot v{current.version} · {current.research_date}</Badge>}
+            {status && <Badge tone={status === 'review' ? 'se-warn' : status === 'approved' ? 'se-ok' : ''}>{SESSION_STATUS[status] || status}</Badge>}
+          </div>
+        </div>
+        {ov?.unbound && <div className="banner warn small" data-mr-unbound="1">Website chưa gắn Industry Context (Bước 1) nên chưa có cụm để nghiên cứu.</div>}
+        {(ov?.notices || []).map((n) => <div key={n.id || n.kind} className="banner warn small">{n.message}</div>)}
+        <div className="tabs">
+          {[['research', 'Nghiên cứu'], ['review', 'Duyệt kết quả'], ['history', 'Lịch sử & xuất']].map(([id, label]) => <button key={id} type="button" className={tab === id ? 'on' : ''} onClick={() => setTab(id)} data-mr-tab={id}>{label}</button>)}
+        </div>
+        <Err error={error} />
+        {notice && <div className="banner ok small" data-mr-notice="1">{notice}</div>}
+
+        {tab === 'research' && (
+          <div className="stack">
+            <Discovery ov={ov} opts={opts} setOpts={setOpts} disabled={running} />
+            <div className="row">
+              {canStart && <button className="primary" disabled={busy === 'start'} onClick={() => start(!!current)} data-mr-act={current ? 'refresh' : 'start'}>{busy === 'start' ? 'Đang bắt đầu…' : current ? 'Làm mới nghiên cứu' : 'Bắt đầu nghiên cứu'}</button>}
+              {canResume && <button className="primary" disabled={busy === 'resume'} onClick={resume} data-mr-act="resume">Chạy agent cho phiên này</button>}
+              {running && <button onClick={stop} disabled={busy === 'stop'} data-mr-act="stop">Dừng</button>}
+              {status === 'review' && <button onClick={() => setTab('review')} data-mr-act="open-review">Mở phần duyệt →</button>}
+              <span className="muted small">Dữ liệu nhập là snapshot, không thay cho API trực tiếp. Không có công cụ nào thì agent ghi "thiếu bằng chứng", không bịa số.</span>
+            </div>
+            {run && <Progress run={run} runs={runs} />}
+          </div>
+        )}
+
+        {tab === 'review' && (session?.result
+          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} />
+          : <div className="muted small" data-mr-review-empty="1">Chưa có kết quả để duyệt{status ? ` (phiên: ${SESSION_STATUS[status] || status})` : ''}.</div>)}
+
+        {tab === 'history' && <History siteId={siteId} act={act} busy={busy} onOpen={async (r) => { const s = await act('open', () => unwrap(api.marketResearch.session(r))); if (s) { setSession(s); setRuns(await unwrap(api.marketResearch.runs(r)).catch(() => [])); setTab('review'); } }} />}
+      </div>
+      {current && <UsedBy current={current} onGo={onGo} />}
+    </div>
+  );
+}
+
+function Discovery({ ov, opts, setOpts, disabled }) {
+  const d = ov?.discovery;
+  if (!d) return null;
+  if (d.error) return <Err error={`Không đọc được kỹ năng/công cụ: ${d.error.message}`} />;
+  const toggleDs = (id) => setOpts((o) => ({ ...o, datasetIds: (o.datasetIds || []).includes(id) ? o.datasetIds.filter((x) => x !== id) : [...(o.datasetIds || []), id] }));
+  return (
+    <div className="grid2 mr-disc" data-mr-discovery="1">
+      <div className="stack mr-gap8">
+        <h3>Kỹ năng & agent</h3>
+        <label className="field">Kỹ năng nghiên cứu
+          <select value={opts.skill ? (opts.skillId || '') : ''} disabled={disabled} onChange={(e) => setOpts((o) => ({ ...o, skill: !!e.target.value, skillId: e.target.value || null }))} data-mr-skill="1">
+            <option value="">Không dùng kỹ năng</option>
+            {d.skills.candidates.map((s) => <option key={s.id} value={s.id}>{s.name} v{s.version} · {s.repository || 'local'}{s.license ? ` · ${s.license}` : ''}</option>)}
+          </select>
+        </label>
+        {!d.skills.candidates.length && <div className="muted small">Chưa có kỹ năng thật nào đang hoạt động. Cài kỹ năng ở Skills & Knowledge.</div>}
+        {d.skills.excluded.length > 0 && <div className="muted small" data-mr-excluded="1">Không dùng: {d.skills.excluded.map((s) => `${s.name} (${s.reason})`).join('; ')}</div>}
+        <div className="row small"><Badge tone={d.provider.mock ? 'se-warn' : ''}>{d.provider.label}</Badge><span className="muted">Model: {d.provider.model || 'mặc định của provider'} · Ngân sách: {d.budget.maxTurns} lượt, {d.budget.maxToolCalls} lệnh công cụ, {Math.round(d.budget.maxDurationMs / 60000)} phút</span></div>
+        <label className="row small mr-check"><input type="checkbox" checked={opts.web} disabled={disabled || !d.provider.web} onChange={(e) => setOpts((o) => ({ ...o, web: e.target.checked }))} data-mr-web="1" /> Cho agent tìm và đọc web (chỉ quyền network; không đọc/ghi file, không chạy lệnh)</label>
+        <div className="row"><label className="field mr-narrow">Thị trường<input value={opts.market} disabled={disabled} onChange={(e) => setOpts((o) => ({ ...o, market: e.target.value.slice(0, 64) }))} /></label>
+          <label className="field mr-grow">Ghi chú cho agent<input value={opts.notes} disabled={disabled} placeholder="Ví dụ: tập trung balo laptop văn phòng" onChange={(e) => setOpts((o) => ({ ...o, notes: e.target.value.slice(0, 2000) }))} data-mr-notes="1" /></label></div>
+      </div>
+      <div className="stack mr-gap8">
+        <h3>Chức năng & dữ liệu</h3>
+        <table className="dt" data-mr-capabilities="1"><tbody>
+          {d.capabilities.map((c) => <tr key={c.key} data-mr-cap={c.key} data-mr-cap-status={c.status}><td>{c.label}<div className="muted small">{c.detail}</div></td><td><Badge tone={(CAP_STATUS[c.status] || [])[1]}>{(CAP_STATUS[c.status] || [c.status])[0]}</Badge></td></tr>)}
+        </tbody></table>
+        <div data-mr-datasets="1">
+          <b className="small">Dataset SEO đã nhập ({d.datasets.length})</b>
+          {!d.datasets.length && <div className="muted small">Chưa có. Nhập báo cáo Ahrefs/Semrush/DataForSEO… ở Skills & Knowledge → Dữ liệu.</div>}
+          {d.datasets.map((x) => <label key={x.id} className="row small mr-ds mr-check"><input type="checkbox" disabled={disabled || !x.eligible} checked={(opts.datasetIds || []).includes(x.id)} onChange={() => toggleDs(x.id)} />{x.vendor_name} · {x.dataset_label} · {x.domain || `site ${x.site_id}`} · {x.rows} dòng · thu thập {x.collected_at}{x.freshness?.label ? ` (${x.freshness.label})` : ''}{!x.eligible && <span className="muted"> — {x.reason}</span>}</label>)}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Progress({ run, runs }) {
+  const last = runs && runs[0];
+  return (
+    <div className="card mr-progress" data-mr-progress={run.status}>
+      <div className="row between"><b>Tiến trình {run.id ? `· ${run.id}` : ''}</b><span className="muted small">{run.provider ? `${run.provider.id}${run.provider.mock ? ' (mock)' : ''} · hồ sơ ${run.provider.profile}` : ''}{run.skill ? ` · kỹ năng ${run.skill.id}` : ''}</span></div>
+      <ol className="mr-steps">
+        {(run.steps || []).map((s) => <li key={s.id} className={`mr-step-${s.status}`} data-mr-step={s.id} data-mr-step-status={s.status}><span>{STEP_STATUS[s.status] || '○'}</span><b>{s.label}</b>{s.detail && <small className="muted">{s.detail}</small>}</li>)}
+      </ol>
+      <div className="row small muted">
+        {run.tool_calls != null && <span>Lệnh công cụ: {run.tool_calls}</span>}
+        {run.outcomes && run.outcomes.length > 0 && <span>Outcome: {run.outcomes.join(' → ')}</span>}
+        {run.budget && <span data-mr-budget="1">Ngân sách đã dùng: {run.budget.turns} lượt · {run.budget.toolCalls} lệnh công cụ · {tokenTotal(run.budget.tokens) ?? '—'} token · {Math.round((run.budget.elapsedMs || 0) / 1000)} giây{run.budget.exceeded ? ` · VƯỢT ${run.budget.exceeded.limit || ''}` : ''}</span>}
+        {run.precheck && <span>Kiểm tra: {run.precheck.ok ? 'hợp lệ' : `${run.precheck.issues} lỗi`} · số chưa truy được nguồn: {run.precheck.untraced}</span>}
+      </div>
+      {run.error && <div className="banner err small" data-mr-run-error="1">{run.error.message}</div>}
+      {last && last.tool_calls && last.tool_calls.length > 0 && !run.running && (
+        <details className="small"><summary>Lệnh công cụ của agent ({last.tool_calls.length})</summary>
+          <table className="dt" data-mr-tool-calls="1"><thead><tr><th>Công cụ</th><th>Quyền</th><th>Tài nguyên</th><th>Kết quả</th></tr></thead><tbody>
+            {last.tool_calls.map((c) => <tr key={c.toolCallId}><td>{c.name || c.title}</td><td>{c.operation || '—'} · {c.allowed ? 'cho phép' : 'từ chối'}</td><td>{c.resource || '—'}</td><td>{c.status}</td></tr>)}
+          </tbody></table>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function Review({ session, runs, busy, act, setSession, onDone, onGo }) {
+  const s = session.session;
+  const r = session.result;
+  const a = session.actions || {};
+  const [ack, setAck] = useState(() => new Set(a.acknowledged_gaps || []));
+  const [note, setNote] = useState('');
+  const [open, setOpen] = useState(() => new Set(['market_demand']));
+  useEffect(() => { setAck(new Set(a.acknowledged_gaps || [])); }, [s.session_ref, s.attempt, a.gaps_hash]);
+  const lastRun = (runs || []).find((x) => x.precheck);
+  const flagged = useMemo(() => new Map(((lastRun && lastRun.precheck && lastRun.precheck.trace && lastRun.precheck.trace.flagged) || []).map((f) => [f.finding, f.number])), [lastRun]);
+  const sourceBy = useMemo(() => new Map((r.sources || []).map((x) => [x.ref, x])), [r]);
+  const gaps = session.gaps || [];
+  const pending = gaps.filter((g) => !(a.acknowledged_gaps || []).includes(g.id));
+  const ackSave = () => act('ack', async () => { const res = await unwrap(api.marketResearch.acknowledgeGaps(s.session_ref, [...ack], a.gaps_hash)); setSession(res); }, 'Đã ghi nhận các mục thiếu bằng chứng.');
+  const approve = () => act('approve', async () => { const res = await unwrap(api.marketResearch.approve(s.session_ref, [...ack])); setSession(res); onDone(); }, 'Đã duyệt. Snapshot mới được dùng cho Định hướng website và Master Strategy.');
+  const changes = () => act('changes', async () => { const res = await unwrap(api.marketResearch.requestChanges(s.session_ref, note)); setSession(res); setNote(''); onDone(); }, 'Đã gửi yêu cầu chỉnh sửa. Bấm "Chạy agent cho phiên này" ở tab Nghiên cứu.');
+  const reject = () => act('reject', async () => { const res = await unwrap(api.marketResearch.reject(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã từ chối kết quả.');
+  const cancel = () => act('cancel', async () => { const res = await unwrap(api.marketResearch.cancel(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã hủy phiên.');
+  const reviewable = s.status === 'review';
+  return (
+    <div className="stack" data-mr-review={s.status}>
+      <div className="row between wrap">
+        <div><b>Phiên {s.session_ref}</b> <span className="muted small">lần {s.attempt} · {s.trigger === 'refresh' ? 'làm mới' : 'mới'} · ngày nghiên cứu {r.research_date}{s.parent_snapshot_ref ? ` · so với ${s.parent_snapshot_ref}` : ''}</span></div>
+        <div className="row">{Object.entries(r.claim_counts || {}).map(([k, v]) => <span key={k} className={`se-badge ${CLAIM[k]?.tone || ''}`} data-mr-claim-count={k}>{CLAIM[k]?.label || k}: {v}</span>)}</div>
+      </div>
+      <div className="mr-summary">{r.summary}</div>
+      {lastRun && lastRun.precheck && <div className={`banner small ${lastRun.precheck.trace && lastRun.precheck.trace.untraced ? 'warn' : 'ok'}`} data-mr-trace={lastRun.precheck.trace ? lastRun.precheck.trace.untraced : 0}>Kiểm tra độc lập của Desktop: {lastRun.precheck.trace ? `${lastRun.precheck.trace.checked} số trong phát hiện, ${lastRun.precheck.trace.untraced} số không tìm thấy trong dữ liệu đầu vào hoặc trích dẫn nguồn` : '—'}.{lastRun.provider && lastRun.provider.mock ? ' Kết quả từ agent MOCK (không phải AI thật).' : ''}</div>}
+      {session.comparison && <Comparison cmp={session.comparison} />}
+
+      <div className="mr-sections" data-mr-sections="1">
+        {Object.entries(r.sections || {}).map(([key, sec]) => (
+          <div key={key} className="mr-sec" data-mr-section={key}>
+            <button type="button" className="mr-sec-head" onClick={() => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })}>
+              <b>{sec.label || SECTION_LABEL[key] || key}</b><span className="row">{sec.findings.map((f) => <i key={f.key} className={`mr-dot ${CLAIM[f.claim_type]?.tone || ''}`} title={CLAIM[f.claim_type]?.label} />)}<span className="muted small">{sec.findings.length} phát hiện</span></span>
+            </button>
+            {open.has(key) && <div className="mr-sec-body">
+              {sec.summary && <div className="muted small">{sec.summary}</div>}
+              {sec.findings.map((f) => (
+                <div key={f.key} className="mr-finding" data-mr-finding={`${key}/${f.key}`} data-mr-claim={f.claim_type}>
+                  <div className="row"><span className={`se-badge ${CLAIM[f.claim_type]?.tone || ''}`}>{CLAIM[f.claim_type]?.label || f.claim_type}</span>{f.confidence && <span className="muted small">tin cậy {f.confidence}</span>}{f.evidence_basis && <span className="muted small">· {BASIS[f.evidence_basis] || f.evidence_basis}</span>}{f.site_ids?.length > 0 && <span className="muted small">· chỉ cho site {f.site_ids.join(', ')}</span>}{flagged.has(`${key}/${f.key}`) && <span className="se-badge se-err" data-mr-untraced="1">số {flagged.get(`${key}/${f.key}`)} chưa truy được</span>}</div>
+                  <div>{f.statement}</div>
+                  {f.missing && <div className="muted small">Thiếu: {f.missing.what}{f.missing.capability ? ` · cần ${f.missing.capability}` : ''}{f.missing.how_to_obtain ? ` · cách lấy: ${f.missing.how_to_obtain}` : ''}</div>}
+                  {f.evidence_refs?.length > 0 && <div className="small mr-refs">Bằng chứng: {f.evidence_refs.map((x) => { const src = sourceBy.get(x); return <span key={x} className="mr-ref" title={src ? `${src.title || ''} ${src.url || ''}` : x}>{x}{src ? ` (${src.source_type})` : ''}</span>; })}</div>}
+                </div>
+              ))}
+            </div>}
+          </div>
+        ))}
+      </div>
+
+      <details data-mr-sources="1"><summary>Nguồn ({(r.sources || []).length})</summary>
+        <table className="dt"><thead><tr><th>Ref</th><th>Loại</th><th>Tiêu đề / URL</th><th>Ngày lấy</th><th>Chức năng</th></tr></thead><tbody>
+          {(r.sources || []).map((x) => <tr key={x.ref} data-mr-source={x.ref}><td>{x.ref}</td><td>{x.source_type}{x.origin ? ` · ${x.origin}` : ''}</td><td>{x.title}{x.url && <div className="muted small">{x.url}</div>}{x.excerpt && <div className="muted small">“{x.excerpt}”</div>}</td><td>{String(x.retrieved_at || '').slice(0, 10)}</td><td>{x.capability || x.tool || '—'}</td></tr>)}
+        </tbody></table>
+      </details>
+      {(session.imports || []).length > 0 && <div className="small muted" data-mr-imports="1">Dữ liệu nhập đã gắn: {session.imports.map((i) => `${i.source_ref} ${i.label} (${i.rows_stored}/${i.row_count} dòng, thu thập ${i.collected_at})`).join(' · ')}</div>}
+      <div className="small muted">Chức năng đã dùng: {(r.capabilities_used || []).join(', ') || '—'} · Còn thiếu: {(r.capabilities_missing || []).join(', ') || '—'}</div>
+
+      {gaps.length > 0 && (
+        <div className="card mr-gaps" data-mr-gaps={gaps.length}>
+          <div className="row between"><b>Thiếu bằng chứng ({gaps.length}) — Owner cần xác nhận trước khi duyệt</b>
+            {reviewable && <span className="row"><button type="button" onClick={() => setAck(new Set(gaps.map((g) => g.id)))} data-mr-act="ack-all-select">Chọn tất cả</button><button type="button" disabled={busy === 'ack' || !ack.size} onClick={ackSave} data-mr-act="ack">Xác nhận đã biết</button></span>}</div>
+          {gaps.map((g) => <label key={g.id} className="row small mr-check" data-mr-gap={g.id}><input type="checkbox" disabled={!reviewable} checked={ack.has(g.id)} onChange={() => setAck((cur) => { const n = new Set(cur); if (n.has(g.id)) n.delete(g.id); else n.add(g.id); return n; })} />{g.kind === 'capability_missing' ? `Thiếu chức năng: ${g.label}` : `${SECTION_LABEL[g.section] || g.section}: ${g.what || g.statement}`}{(a.acknowledged_gaps || []).includes(g.id) && <Badge tone="se-ok">đã xác nhận</Badge>}</label>)}
+        </div>
+      )}
+
+      {reviewable && (
+        <div className="stack mr-gap8" data-mr-decision="1">
+          <textarea rows={2} placeholder="Ghi chú cho agent (bắt buộc khi yêu cầu chỉnh sửa)" value={note} onChange={(e) => setNote(e.target.value)} data-mr-note="1" />
+          <div className="row">
+            <button className="primary" disabled={!a.can_approve || busy === 'approve' || pending.some((g) => !ack.has(g.id))} onClick={approve} data-mr-act="approve">Duyệt nghiên cứu</button>
+            <button disabled={busy === 'changes' || !note.trim()} onClick={changes} data-mr-act="request-changes">Yêu cầu chỉnh sửa</button>
+            <button disabled={busy === 'reject'} onClick={reject} data-mr-act="reject">Từ chối</button>
+            <button disabled={busy === 'cancel'} onClick={cancel} data-mr-act="cancel">Hủy phiên</button>
+            {pending.some((g) => !ack.has(g.id)) && <span className="muted small">Chọn và xác nhận hết các mục thiếu bằng chứng để duyệt.</span>}
+          </div>
+        </div>
+      )}
+      {s.status === 'approved' && session.snapshot && <div className="banner ok small" data-mr-approved={session.snapshot.snapshot_ref}>Đã duyệt thành snapshot v{session.snapshot.version} ({session.snapshot.snapshot_ref}). <button type="button" onClick={() => onGo && onGo('website-strategy')}>Mở Định hướng website →</button></div>}
+      <Exports target={s.status === 'approved' && session.snapshot ? { snapshotRef: session.snapshot.snapshot_ref } : { sessionRef: s.session_ref }} act={act} busy={busy} />
+    </div>
+  );
+}
+
+function Comparison({ cmp }) {
+  return (
+    <details className="card small" data-mr-comparison="1" open>
+      <summary>So với {cmp.base?.snapshot_ref}: +{cmp.summary?.added || 0} mới · {cmp.summary?.changed || 0} thay đổi · −{cmp.summary?.removed || 0} bỏ</summary>
+      <ul>{(cmp.changes || []).slice(0, 40).map((c) => <li key={`${c.section}/${c.key}`}>{c.section}/{c.key}: {c.change === 'added' ? 'mới' : c.change === 'removed' ? 'bỏ' : `đổi ${c.from || ''} → ${c.to || ''}`}</li>)}</ul>
+    </details>
+  );
+}
+
+function Exports({ target, act, busy }) {
+  const [files, setFiles] = useState(null);
+  const [saved, setSaved] = useState(null);
+  return (
+    <div className="row small" data-mr-export="1">
+      <button disabled={busy === 'preview'} onClick={() => act('preview', async () => setFiles(await unwrap(api.marketResearch.exportPreview(target))))} data-mr-act="export-preview">Xem file xuất</button>
+      <button disabled={busy === 'save'} onClick={() => act('save', async () => { const r = await unwrap(api.marketResearch.saveExport(target)); if (!r.canceled) setSaved(r); })} data-mr-act="export-save">Lưu file về máy</button>
+      <button disabled={busy === 'drive'} onClick={() => act('drive', async () => { const r = await unwrap(api.marketResearch.exportDrive(target)); setSaved({ drive: r }); })} data-mr-act="export-drive">Xuất lên Google Drive</button>
+      {files && <span className="muted" data-mr-export-files="1">{files.drive_folder}: {(files.files || []).map((f) => f.name).join(', ')}</span>}
+      {saved && saved.folder && <span className="muted" data-mr-export-saved="1">Đã lưu {saved.files.join(', ')} vào {saved.folder}</span>}
+      {saved && saved.drive && <span className="muted" data-mr-export-drive="1">{saved.drive.message || (saved.drive.queued ? 'Đã xếp hàng xuất Drive.' : 'Không xuất được lên Drive.')}</span>}
+    </div>
+  );
+}
+
+function History({ siteId, act, busy, onOpen }) {
+  const [h, setH] = useState(null);
+  const [cmp, setCmp] = useState(null);
+  useEffect(() => { unwrap(api.marketResearch.history(siteId)).then(setH).catch(() => setH({ snapshots: [], sessions: [] })); }, [siteId]);
+  if (!h) return <div className="muted small">Đang tải lịch sử…</div>;
+  return (
+    <div className="grid2" data-mr-history="1">
+      <div>
+        <b>Snapshot đã duyệt ({h.snapshots.length})</b>
+        <table className="dt"><tbody>{h.snapshots.map((x) => <tr key={x.snapshot_ref} data-mr-snapshot={x.snapshot_ref}><td>v{x.version}{x.current && <Badge tone="se-ok">đang dùng</Badge>}</td><td>{x.research_date}<div className="muted small">{x.snapshot_ref}</div></td><td>{x.version > 1 && <button disabled={busy === 'cmp'} onClick={() => act('cmp', async () => setCmp(await unwrap(api.marketResearch.compare(x.snapshot_ref))))} data-mr-act="compare">So với bản trước</button>}<Exports target={{ snapshotRef: x.snapshot_ref }} act={act} busy={busy} /></td></tr>)}</tbody></table>
+        {cmp && <Comparison cmp={cmp} />}
+      </div>
+      <div>
+        <b>Phiên ({h.sessions.length})</b>
+        <table className="dt"><tbody>{h.sessions.map((x) => <tr key={x.session_ref} data-mr-history-session={x.session_ref}><td>{x.session_ref}<div className="muted small">{String(x.created_at).slice(0, 16).replace('T', ' ')} · lần {x.attempt}</div></td><td>{SESSION_STATUS[x.status] || x.status}</td><td><button onClick={() => onOpen(x.session_ref)} data-mr-act="open-session">Xem</button></td></tr>)}</tbody></table>
+      </div>
+    </div>
+  );
+}
+
+function UsedBy({ current, onGo }) {
+  return (
+    <div className="card small" data-mr-used-by="1">
+      <b>Đang dùng cho bước sau:</b> snapshot v{current.version} ({current.snapshot_ref}, ngày nghiên cứu {current.research_date}) được gửi kèm quy tắc dùng bằng chứng (dữ kiện / nhận định / giả định / thiếu bằng chứng) vào prompt của Định hướng website (Bước 2) và Master Strategy (Bước 3).
+      <div className="row"><button type="button" onClick={() => onGo && onGo('website-strategy')} data-mr-go="website-strategy">Bước 2 — Định hướng website</button><button type="button" onClick={() => onGo && onGo('master-strategy')} data-mr-go="master-strategy">Bước 3 — Master Strategy</button></div>
+    </div>
+  );
+}

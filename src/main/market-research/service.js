@@ -1,0 +1,700 @@
+'use strict';
+
+/**
+ * Prepare Step 1.5 — Market Research runner (main process).
+ *
+ * One click: start (or refresh) a backend session → discover skills, tools and datasets → attach imported SEO
+ * datasets (`import`) → targeted GSC reads (`gsc-queries`) → probe agent capabilities with a real tool call →
+ * `claim` with the probe → one research turn on Native Agent Core → host pre-check → `submit`, repairing in the
+ * same agent session on local or backend (422) validation issues. The Owner then reviews, acknowledges gaps,
+ * approves, requests changes, refreshes or exports through the backend actions exposed here.
+ *
+ * Reuses: SEO-OPS workflow client (`call`), Skills & Knowledge (`skillEco`), SEO data import (`seoData`) and the
+ * AI Providers model preference. It never re-imports files and never puts the backend lease token in a prompt.
+ */
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const C = require('./contract');
+
+const BUDGET = Object.freeze({ maxTurns: 4, maxToolCalls: 12, maxDurationMs: 20 * 60 * 1000, maxConsecutiveErrors: 2 });
+const MAX_REPAIRS = 2;
+const LIVE_TOOL_STATUSES = new Set(['connected', 'connected_read_only', 'available']);
+/** Providers with a verified Core security profile that can run research; web tools need the restricted profile. */
+const RESEARCH_PROVIDERS = Object.freeze({
+  'google-antigravity': { label: 'Antigravity', web: true },
+  opencode: { label: 'OpenCode', web: true },
+  'mock-acp': { label: 'Mock ACP (giả lập, không phải AI thật)', web: true, mock: true },
+});
+// Skill Ecosystem cards: an installed skill is `active` with lifecycle 'approved'; these never run.
+const INACTIVE_LIFECYCLE = ['awaiting_review', 'inactive', 'previous', 'rejected', 'quarantined'];
+const SKILL_TERMS = ['market', 'research', 'competitor', 'plan', 'strategy', 'keyword', 'content', 'thị trường', 'đối thủ', 'chiến lược'];
+const STEP_LABELS = Object.freeze({
+  discover: 'Tìm kỹ năng, công cụ, dữ liệu',
+  import: 'Gắn dữ liệu SEO đã nhập',
+  gsc: 'Đọc GSC theo từ khóa',
+  probe: 'Kiểm tra công cụ của agent',
+  claim: 'Nhận phiên nghiên cứu',
+  research: 'Agent nghiên cứu',
+  precheck: 'Kiểm tra trước khi gửi',
+  submit: 'Gửi kết quả cho backend',
+});
+const STEPS = Object.freeze(Object.keys(STEP_LABELS));
+
+function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind }, extra); }
+function writeJson(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(value, null, 2)); fs.renameSync(tmp, file); }
+function readJson(file, fallback = null) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
+function sha(s) { return crypto.createHash('sha256').update(String(s)).digest('hex'); }
+function refArg(v) { const s = String(v || ''); if (!/^[A-Za-z0-9_-]{4,64}$/.test(s)) throw tagged('invalid', 'Mã phiên không hợp lệ.'); return s; }
+
+/** First JSON object in a model answer (fenced or bare). */
+function parseJson(text) {
+  const s = String(text || '');
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
+  const body = fence ? fence[1] : s;
+  const start = body.indexOf('{');
+  const end = body.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try { return JSON.parse(body.slice(start, end + 1)); } catch { return null; }
+}
+
+function errInfo(e) { return { kind: (e && (e.kind || e.code)) || 'error', code: (e && e.code) || null, message: String((e && e.message) || e).slice(0, 400), outcome: (e && e.outcome) || null }; }
+
+class MarketResearchService {
+  /**
+   * @param {object} o
+   * @param {(action: string, method: string, data: object) => Promise<object>} o.call backend `market-research` workflow
+   * @param {object} o.skillEco SkillEcosystemService
+   * @param {object} o.seoData SeoDataService
+   * @param {(opts: {providerId: string}) => object} o.createAgent Core agent factory
+   * @param {(providerId: string) => Promise<string|null>} [o.model] AI Providers model preference
+   * @param {string} [o.providerId]
+   * @param {string} o.rootDir local run records
+   */
+  constructor({ call, skillEco, seoData, createAgent, model = async () => null, providerId = 'google-antigravity', rootDir, emit = () => {}, now = () => Date.now() }) {
+    this.callWf = call;
+    this.skillEco = skillEco;
+    this.seoData = seoData;
+    this.createAgent = createAgent;
+    this.model = model;
+    this.providerId = providerId;
+    this.rootDir = rootDir;
+    this.emit = emit;
+    this.now = now;
+    this.active = new Map(); // session_ref → { controller, record, session }
+  }
+
+  call(action, method = 'GET', data = {}) { return this.callWf(action, method, data); }
+
+  // -----------------------------------------------------------------------------------------------
+  // Read models
+  // -----------------------------------------------------------------------------------------------
+
+  /** Step 1.5 state for a website: backend overview of its cluster, readiness, local discovery and run state. */
+  async overview(siteId) {
+    const ov = await this.call('overview', 'GET', {});
+    const cluster = (ov.clusters || []).find((c) => (c.sites || []).some((s) => Number(s.site_id) === Number(siteId))) || null;
+    const unbound = (ov.unbound_sites || []).some((s) => Number(s.site_id) === Number(siteId));
+    const siteIds = cluster ? cluster.sites.map((s) => Number(s.site_id)) : (siteId != null ? [Number(siteId)] : []);
+    const discovery = await this.discover(siteId, { siteIds }).catch((e) => ({ error: errInfo(e) }));
+    const ref = cluster && cluster.open_session ? cluster.open_session.session_ref : null;
+    let notices = [];
+    try { notices = ((await this.call('notices', 'GET', {})).notices || []).filter((n) => !cluster || !n.context || !n.context.industry_context_key || n.context.industry_context_key === cluster.industry_context_key); } catch { /* optional */ }
+    return {
+      gate_mode: ov.gate_mode || 'advisory',
+      cluster,
+      unbound,
+      discovery,
+      notices,
+      run: ref ? this.runState(ref) : null,
+      steps: STEPS.map((id) => ({ id, label: STEP_LABELS[id] })),
+    };
+  }
+
+  /**
+   * Dynamic discovery for one cluster: research skill candidates, every backend capability with its real Desktop
+   * state (live tools, provider web tools, imported datasets, server-verified ones), and eligible datasets.
+   */
+  async discover(siteId, { siteIds = null, skillId = null, providerId = null } = {}) {
+    const sites = (siteIds && siteIds.length ? siteIds : [siteId]).filter((x) => x != null).map(Number);
+    const provider = providerId && RESEARCH_PROVIDERS[providerId] ? providerId : this.providerId;
+    const [ov, tools] = await Promise.all([
+      this.skillEco ? this.skillEco.overview(siteId).catch(() => ({ skills: [] })) : { skills: [] },
+      this.skillEco ? this.skillEco.toolsView(siteId).catch(() => []) : [],
+    ]);
+    const skills = this.skillCandidates(ov.skills || [], skillId);
+    const datasets = [];
+    for (const sid of sites) {
+      for (const d of (this.seoData ? this.seoData.list({ siteId: sid }) : [])) {
+        const e = C.datasetEligible(d, sites);
+        datasets.push({ id: d.id, site_id: d.site_id, domain: d.domain, vendor: d.vendor, vendor_name: d.vendor_name, dataset_type: d.dataset_type, dataset_label: d.dataset_label, subject: d.subject, collected_at: d.collected_at, rows: d.rows, freshness: d.freshness || null, eligible: e.ok, market: !!e.market, reason: e.ok ? null : e.reason, selected: e.ok && !!e.market });
+      }
+    }
+    const model = await this.model(provider).catch(() => null);
+    const capabilities = C.CAPABILITY_KEYS.map((key) => this.capabilityState(key, { tools, datasets, provider }));
+    return {
+      site_ids: sites,
+      skills,
+      capabilities,
+      datasets,
+      provider: { id: provider, label: (RESEARCH_PROVIDERS[provider] || {}).label || provider, model, mock: !!(RESEARCH_PROVIDERS[provider] || {}).mock, web: !!(RESEARCH_PROVIDERS[provider] || {}).web },
+      providers: Object.entries(RESEARCH_PROVIDERS).filter(([id, p]) => !p.mock || id === this.providerId).map(([id, p]) => ({ id, label: p.label, web: p.web })),
+      budget: BUDGET,
+    };
+  }
+
+  /** MR-S1 / MR-S2: real (repository) active skills only, ranked by relevance; fixtures are listed as excluded. */
+  skillCandidates(list, wanted = null) {
+    const real = [];
+    const excluded = [];
+    for (const s of list) {
+      const origin = (s.origin && s.origin.kind) || (s.source && s.source.repository ? 'repository' : 'local');
+      const row = { id: s.id, name: s.name, version: s.version, category: s.category || null, origin, origin_label: (s.origin && s.origin.label) || null, repository: (s.source && s.source.repository) || null, license: (s.source && s.source.license) || null, lifecycle: s.lifecycle, active: !!s.active };
+      if (origin !== 'repository' || !s.active || INACTIVE_LIFECYCLE.includes(s.lifecycle)) { excluded.push({ ...row, reason: origin === 'fixture' ? 'Kỹ năng mẫu (mock), không dùng cho nghiên cứu thật.' : origin !== 'repository' ? 'Không có nguồn repository được kiểm chứng.' : 'Kỹ năng chưa kích hoạt.' }); continue; }
+      const text = `${s.id} ${s.name} ${s.description || ''} ${s.category || ''}`.toLowerCase();
+      row.score = SKILL_TERMS.reduce((n, t) => n + (text.includes(t) ? 1 : 0), 0) + (/seo-plan|market|competitor/.test(s.id) ? 3 : 0);
+      real.push(row);
+    }
+    real.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+    const selected = (wanted && real.find((s) => s.id === wanted)) || real[0] || null;
+    return { selected, candidates: real, excluded };
+  }
+
+  capabilityState(key, { tools, datasets, provider }) {
+    const def = C.CAPABILITIES[key];
+    const base = { key, label: def.label, verified_by: def.verified_by, source: def.source };
+    if (def.verified_by === 'server') {
+      if (key === 'imported_research') {
+        const n = datasets.filter((d) => d.eligible).length;
+        return { ...base, status: n ? 'available' : 'unavailable', detail: n ? `${n} dataset đã nhập có thể gắn làm bằng chứng (snapshot, không phải API trực tiếp).` : 'Chưa có dataset SEO đã nhập cho cụm này.', mode: 'snapshot' };
+      }
+      return { ...base, status: 'server', detail: 'Backend kiểm tra khi bắt đầu phiên.' };
+    }
+    if (def.source === 'provider') {
+      const p = RESEARCH_PROVIDERS[provider] || {};
+      return p.web
+        ? { ...base, status: 'needs_probe', detail: `Công cụ web của ${p.label}: chỉ dùng được sau khi gọi thử thật lúc nhận phiên.`, mode: 'live' }
+        : { ...base, status: 'unavailable', detail: 'Provider đã chọn không có công cụ web được kiểm chứng.' };
+    }
+    // Paid / live tools: only a connected tool with a LIVE capability counts; an import never does.
+    const live = (tools || []).filter((t) => t.mode === 'live' && LIVE_TOOL_STATUSES.has(t.status) && (t.provides || []).some((p) => def.desktop.includes(p.capability) && p.data_mode === 'live'));
+    const imported = datasets.filter((d) => d.eligible && C.DATASET_TYPES.includes(d.dataset_type) && importCovers(key, d.dataset_type));
+    if (live.length) return { ...base, status: 'untested', detail: `Đã kết nối ${live.map((t) => t.name).join(', ')}; Desktop chưa có lệnh gọi thử cho công cụ này nên chưa báo "verified" (D5).`, tools: live.map((t) => t.id), mode: 'live' };
+    return { ...base, status: 'unavailable', detail: imported.length ? `Không có API trực tiếp. Dữ liệu nhập (${imported.map((d) => d.vendor_name).join(', ')}) được dùng qua "Dữ liệu nhập", không thay cho công cụ này.` : 'Chưa kết nối công cụ trực tiếp nào cung cấp chức năng này.', fallback: imported.length ? 'imported_research' : null };
+  }
+
+  async session(ref) { return this.call('session', 'GET', { session_ref: refArg(ref) }); }
+  async history(siteId) { return this.call('history', 'GET', { site_id: siteId }); }
+  async snapshot(snapshotRef, format = 'full') { return this.call('snapshot', 'GET', { snapshot_ref: refArg(snapshotRef), format: format === 'compact' ? 'compact' : 'full' }); }
+  async compare(targetRef, baseRef = null) { return this.call('compare', 'GET', { target_ref: refArg(targetRef), ...(baseRef ? { base_ref: refArg(baseRef) } : {}) }); }
+  async exportPreview({ sessionRef = null, snapshotRef = null }) { return this.call('export-preview', 'GET', snapshotRef ? { snapshot_ref: refArg(snapshotRef) } : { session_ref: refArg(sessionRef) }); }
+  async exportDrive({ sessionRef = null, snapshotRef = null }) { return this.call('export', 'POST', snapshotRef ? { snapshot_ref: refArg(snapshotRef) } : { session_ref: refArg(sessionRef) }); }
+
+  /** Writes the backend export files into a folder the Owner picked (main-process dialog). */
+  async saveExport({ sessionRef = null, snapshotRef = null, dir }) {
+    if (!dir) throw tagged('invalid', 'Chưa chọn thư mục.');
+    const p = await this.exportPreview({ sessionRef, snapshotRef });
+    const folder = path.join(dir, String(p.drive_folder || 'market-research').split('/').map((x) => x.replace(/[^\w.-]+/g, '_')).join(path.sep));
+    fs.mkdirSync(folder, { recursive: true });
+    const written = [];
+    for (const f of p.files || []) {
+      const name = String(f.name || '').replace(/[^\w.-]+/g, '_');
+      if (!name) continue;
+      fs.writeFileSync(path.join(folder, name), String(f.content == null ? '' : f.content));
+      written.push(name);
+    }
+    return { folder, files: written, kind: p.kind };
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // Owner decisions (backend authority)
+  // -----------------------------------------------------------------------------------------------
+
+  async acknowledgeGaps(ref, { gapIds, gapsHash, note = null }) {
+    return this.call('acknowledge-gaps', 'POST', { session_ref: refArg(ref), gap_ids: gapIds === 'all' ? 'all' : (Array.isArray(gapIds) ? gapIds.map(String).slice(0, 500) : []), gaps_hash: gapsHash || null, ...(note ? { note: String(note).slice(0, 2000) } : {}) });
+  }
+
+  async approve(ref, { acknowledgeGaps = [], note = null } = {}) {
+    return this.call('approve', 'POST', { session_ref: refArg(ref), acknowledge_gaps: acknowledgeGaps.map(String).slice(0, 500), ...(note ? { note: String(note).slice(0, 2000) } : {}) });
+  }
+
+  async requestChanges(ref, note) {
+    if (!String(note || '').trim()) throw tagged('invalid', 'Nhập yêu cầu chỉnh sửa cho agent.');
+    return this.call('request-changes', 'POST', { session_ref: refArg(ref), note: String(note).slice(0, 2000) });
+  }
+
+  async reject(ref, note = null) { return this.call('reject', 'POST', { session_ref: refArg(ref), ...(note ? { note: String(note).slice(0, 2000) } : {}) }); }
+
+  async cancel(ref, note = null) {
+    this.stopLocal(ref, 'cancelled');
+    return this.call('cancel', 'POST', { session_ref: refArg(ref), ...(note ? { note: String(note).slice(0, 2000) } : {}) });
+  }
+
+  stopLocal(ref, reason = 'cancelled') {
+    const a = this.active.get(ref);
+    if (!a) return false;
+    a.cancelReason = reason;
+    a.controller.abort();
+    if (a.session && typeof a.session.cancel === 'function') a.session.cancel().catch(() => {});
+    return true;
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // One-click start / refresh / resume
+  // -----------------------------------------------------------------------------------------------
+
+  /**
+   * Starts (or refreshes) research for the website's cluster and runs the agent in the background.
+   * Returns at once with the backend session and the local run id; progress arrives as `marketResearch.progress`.
+   */
+  async start(siteId, opts = {}) {
+    const discovery = await this.discover(siteId, { skillId: opts.skillId, providerId: opts.providerId });
+    const web = opts.web !== false && discovery.provider.web;
+    const declared = [];
+    if (web) declared.push('web_search', 'web_fetch');
+    for (const c of discovery.capabilities) if (c.status === 'untested') declared.push(c.key);
+    const body = {
+      site_id: Number(siteId),
+      language: opts.language || 'vi',
+      ...(opts.market ? { market: String(opts.market).slice(0, 64) } : {}),
+      capabilities: [...new Set(declared)],
+      ...(opts.notes ? { notes: String(opts.notes).slice(0, 2000) } : {}),
+    };
+    const res = await this.call(opts.refresh ? 'refresh' : 'start', 'POST', body);
+    const sessionRef = res.session && res.session.session_ref;
+    if (!sessionRef) throw tagged('rejected', 'Backend không trả mã phiên nghiên cứu.');
+    const runId = this.launch(sessionRef, { ...opts, discovery, web });
+    return { ...res, run_id: runId };
+  }
+
+  /** Runs the agent for an existing open session (after "request changes" or an interrupted run). */
+  async resume(ref, siteId, opts = {}) {
+    const sessionRef = refArg(ref);
+    const discovery = await this.discover(siteId, { skillId: opts.skillId, providerId: opts.providerId });
+    const web = opts.web !== false && discovery.provider.web;
+    return { session_ref: sessionRef, run_id: this.launch(sessionRef, { ...opts, discovery, web }) };
+  }
+
+  launch(sessionRef, opts) {
+    if (this.active.has(sessionRef)) throw tagged('conflict', 'Phiên này đang chạy trên Desktop.');
+    const runId = `mrr_${crypto.randomBytes(8).toString('hex')}`;
+    const controller = new AbortController();
+    const entry = { controller, record: null, session: null, cancelReason: null };
+    this.active.set(sessionRef, entry);
+    const p = this.run(sessionRef, runId, opts, entry)
+      .catch(() => null)
+      .finally(() => { this.active.delete(sessionRef); });
+    entry.promise = p;
+    return runId;
+  }
+
+  /** Waits for a background run (tests and the E2E harness). */
+  async wait(sessionRef) { const a = this.active.get(sessionRef); if (a && a.promise) await a.promise; return this.runState(sessionRef); }
+
+  runsDir(ref) { return path.join(this.rootDir, 'runs', ref); }
+
+  runs(ref) {
+    const dir = this.runsDir(refArg(ref));
+    let files = [];
+    try { files = fs.readdirSync(dir).filter((f) => /^mrr_[a-f0-9]{16}\.json$/.test(f)); } catch { return []; }
+    return files.map((f) => readJson(path.join(dir, f))).filter(Boolean).sort((a, b) => (a.started_at < b.started_at ? 1 : -1));
+  }
+
+  run_(ref, id) { return readJson(path.join(this.runsDir(refArg(ref)), `${id}.json`)); }
+
+  runState(ref) {
+    const a = this.active.get(ref);
+    if (a && a.record) return { ...summary(a.record), running: true };
+    const last = this.runs(ref)[0];
+    return last ? { ...summary(last), running: false } : null;
+  }
+
+  // -----------------------------------------------------------------------------------------------
+  // The run
+  // -----------------------------------------------------------------------------------------------
+
+  async run(sessionRef, runId, opts, entry) {
+    const { discovery } = opts;
+    const signal = entry.controller.signal;
+    const providerId = discovery.provider.id;
+    const model = opts.model || discovery.provider.model || null;
+    const skill = discovery.skills.selected && opts.skill !== false ? discovery.skills.selected : null;
+    const rec = {
+      id: runId,
+      contract: 'seo-ops.market-research-run.v1',
+      session_ref: sessionRef,
+      started_at: new Date(this.now()).toISOString(),
+      status: 'running',
+      provider: { id: providerId, model, mock: discovery.provider.mock, profile: opts.web ? 'restricted' : 'skill-porting', web: !!opts.web },
+      skill: skill ? { id: skill.id, version: skill.version, repository: skill.repository, origin: skill.origin } : null,
+      external_run_ids: [],
+      steps: STEPS.map((id) => ({ id, label: STEP_LABELS[id], status: 'pending', detail: null, at: null })),
+      discovery: { capabilities: discovery.capabilities.map((c) => ({ key: c.key, status: c.status })), datasets: discovery.datasets.filter((d) => d.selected).map((d) => d.id), skills: discovery.skills.candidates.map((s) => s.id) },
+      imports: [],
+      gsc: [],
+      probe: [],
+      tool_calls: [],
+      permissions: [],
+      outcomes: [],
+      turns: [],
+      precheck: null,
+      submit: null,
+      budget: null,
+      knowledge: null,
+      error: null,
+    };
+    entry.record = rec;
+    const save = () => { try { writeJson(path.join(this.runsDir(sessionRef), `${runId}.json`), rec); } catch { /* best effort */ } };
+    const step = (id, status, detail = null) => {
+      const s = rec.steps.find((x) => x.id === id);
+      if (s) Object.assign(s, { status, detail, at: new Date(this.now()).toISOString() });
+      save();
+      this.emit({ type: 'marketResearch.progress', sessionRef, runId, step: id, status, detail, run: summary(rec) });
+    };
+    const aborted = () => { if (signal.aborted) throw tagged(entry.cancelReason || 'cancelled', 'Đã dừng nghiên cứu.'); };
+    let agent = null;
+    let session = null;
+    try {
+      step('discover', 'done', `${discovery.skills.candidates.length} kỹ năng thật · ${discovery.capabilities.filter((c) => ['available', 'needs_probe', 'untested', 'server'].includes(c.status)).length}/${discovery.capabilities.length} chức năng có thể dùng · ${discovery.datasets.filter((d) => d.selected).length} dataset`);
+
+      // 1. Attach imported datasets (existing SEO data import; the backend deduplicates by dataset id / hash).
+      const chosen = Array.isArray(opts.datasetIds) ? discovery.datasets.filter((d) => d.eligible && opts.datasetIds.includes(d.id)) : discovery.datasets.filter((d) => d.selected);
+      step('import', 'running', `${chosen.length} dataset`);
+      for (const d of chosen) {
+        aborted();
+        const meta = this.seoData.meta(d.id);
+        const env = C.datasetEnvelope(meta, this.seoData.rows(d.id));
+        try {
+          const r = await this.call('import', 'POST', { session_ref: sessionRef, ...env });
+          rec.imports.push({ dataset_id: d.id, vendor: d.vendor, dataset_type: d.dataset_type, source_ref: r.source_ref, import_ref: r.import_ref, duplicate: !!r.duplicate, rows_sent: env.rows.length, rows_total: env.dataset.rows });
+        } catch (e) {
+          rec.imports.push({ dataset_id: d.id, vendor: d.vendor, dataset_type: d.dataset_type, error: errInfo(e) });
+        }
+      }
+      const okImports = rec.imports.filter((i) => i.source_ref);
+      step('import', chosen.length && !okImports.length ? 'failed' : 'done', chosen.length ? `${okImports.length}/${chosen.length} dataset đã gắn (${okImports.map((i) => i.source_ref).join(', ') || '—'})` : 'Không có dataset nhập phù hợp');
+
+      // 2. Agent session (restricted + network-only allow rule when web is on; otherwise no tools at all).
+      aborted();
+      agent = this.createAgent({ providerId, web: !!opts.web });
+      const externalRunId = `mr:${sessionRef}:${runId}`;
+      rec.external_run_ids.push(externalRunId);
+      session = await agent.createSession({ providerId, profile: opts.web ? 'restricted' : 'skill-porting', background: true, externalRunId, budget: BUDGET });
+      entry.session = session;
+      const onEvent = (e) => this.capture(rec, e);
+      const turn = async (kind, prompt) => {
+        aborted();
+        const t = { kind, prompt_chars: prompt.length, prompt_hash: sha(prompt).slice(0, 16), started_at: new Date(this.now()).toISOString() };
+        rec.turns.push(t);
+        try {
+          const r = await session.run({ prompt, model, onEvent, signal });
+          t.outcome = r.outcome || { status: 'completed' };
+          t.chars = String(r.text || '').length;
+          rec.outcomes.push(t.outcome);
+          return r;
+        } catch (e) {
+          t.outcome = e.outcome || { status: signal.aborted ? 'cancelled' : 'error', reason: String(e.message || e).slice(0, 300) };
+          rec.outcomes.push(t.outcome);
+          throw Object.assign(e, { outcome: t.outcome });
+        } finally {
+          t.ended_at = new Date(this.now()).toISOString();
+          try { rec.budget = session.budgetStatus(); } catch { /* older core */ }
+          save();
+        }
+      };
+      const stopOn = (r, what) => {
+        const st = r && r.outcome && r.outcome.status;
+        if (st && st !== 'completed') throw tagged(st, `${what} kết thúc: ${outcomeLabel(st)}.`, { outcome: r.outcome });
+      };
+
+      // 3. Probe agent capabilities with a real test call (web_search / web_fetch); paid tools stay honest.
+      step('probe', 'running');
+      const probe = [];
+      const checkedAt = () => new Date(this.now()).toISOString();
+      if (opts.web) {
+        const before = rec.tool_calls.length;
+        const r = await turn('probe', probePrompt(discovery, opts));
+        stopOn(r, 'Lượt kiểm tra công cụ');
+        const calls = rec.tool_calls.slice(before).filter((c) => c.network && c.allowed && c.status === 'completed');
+        const search = calls.find((c) => c.resource_type === 'search') || calls.find((c) => /search/i.test(`${c.name} ${c.title}`));
+        const fetchCall = calls.find((c) => c.resource_type === 'url');
+        const answer = parseJson(r.text) || {};
+        probe.push(search
+          ? { capability: 'web_search', status: 'verified', checked_at: checkedAt(), tool_id: `${providerId}:${search.name || search.title || 'search'}`, evidence: `Gọi thử tìm kiếm "${String(search.resource || '').slice(0, 80)}" thành công qua quyền network đã cho phép${answer.results != null ? `; agent báo ${String(answer.results).slice(0, 10)} kết quả` : ''}.` }
+          : { capability: 'web_search', status: 'unavailable', checked_at: checkedAt(), limitations: ['Agent không gọi được công cụ tìm kiếm trong lượt kiểm tra.'] });
+        probe.push(fetchCall
+          ? { capability: 'web_fetch', status: 'verified', checked_at: checkedAt(), tool_id: `${providerId}:${fetchCall.name || fetchCall.title || 'fetch'}`, evidence: `Đọc thử ${String(fetchCall.resource || '').slice(0, 120)} thành công.` }
+          : { capability: 'web_fetch', status: search ? 'untested' : 'unavailable', checked_at: checkedAt(), limitations: ['Không có lệnh đọc URL thành công trong lượt kiểm tra.'] });
+      } else {
+        probe.push({ capability: 'web_search', status: 'unavailable', checked_at: checkedAt(), limitations: ['Chạy không dùng công cụ web (hồ sơ skill-porting).'] });
+        probe.push({ capability: 'web_fetch', status: 'unavailable', checked_at: checkedAt(), limitations: ['Chạy không dùng công cụ web (hồ sơ skill-porting).'] });
+      }
+      for (const c of discovery.capabilities) {
+        if (c.verified_by !== 'agent' || c.source === 'provider') continue;
+        probe.push({ capability: c.key, status: c.status === 'untested' ? 'untested' : 'unavailable', checked_at: checkedAt(), limitations: [String(c.detail || '').slice(0, 200)] });
+      }
+      rec.probe = probe;
+      step('probe', 'done', probe.map((p) => `${p.capability}: ${p.status}`).join(' · '));
+
+      // 4. Claim with the probe; the lease token stays in this process.
+      aborted();
+      step('claim', 'running');
+      const claim = await this.call('claim', 'POST', { session_ref: sessionRef, agent: `seo-ops-desktop/${providerId}`, capability_probe: probe });
+      const lease = claim.lease_token;
+      const input = claim.input || {};
+      const verified = (claim.capabilities && claim.capabilities.verified) || [];
+      rec.claim = { lease_expires_at: claim.lease_expires_at, verified, probe_issues: claim.probe_issues || [], citable_sources: (input.citable_sources || []).length, imported_data: (input.imported_data || []).length };
+      step('claim', 'done', `Đã nhận phiên · chức năng kiểm chứng: ${verified.join(', ') || 'không có'}`);
+
+      // 5. Targeted GSC reads (live backend data) for the strongest imported keywords.
+      const gscPackets = [];
+      if (verified.includes('gsc')) {
+        step('gsc', 'running');
+        const terms = keywordTerms(input.imported_data || []);
+        const siteList = ((input.input && input.input.cluster && input.input.cluster.site_ids) || discovery.site_ids).slice(0, 3);
+        if (terms.length) {
+          for (const sid of siteList) {
+            try {
+              const g = await this.call('gsc-queries', 'GET', { session_ref: sessionRef, site_id: sid, terms: terms.join(','), days: 90, limit: 50, sort: 'impressions' });
+              rec.gsc.push({ site_id: sid, terms: terms.length, rows: (g.rows || []).length, source_ref: g.source_ref || null });
+              gscPackets.push({ site_id: sid, ...g });
+            } catch (e) { rec.gsc.push({ site_id: sid, error: errInfo(e) }); }
+          }
+        }
+        step('gsc', 'done', terms.length ? `${rec.gsc.filter((g) => !g.error).length} lượt đọc GSC · ${terms.length} từ khóa` : 'Không có từ khóa nhập để đối chiếu; dùng số liệu GSC trong input');
+      } else {
+        step('gsc', 'skipped', 'GSC chưa được backend xác nhận cho cụm này');
+      }
+
+      // 6. Skill knowledge (Core resolveKnowledgeContext) + research turn.
+      let knowledge = null;
+      if (skill && this.skillEco) {
+        try {
+          knowledge = await this.skillEco.knowledgeContext(skill.id, { task: 'Market research for SEO strategy: demand, segments, search intent, competitors, pricing, seasonality, trends, content gaps', siteId: discovery.site_ids[0], capabilities: ['keyword.research', 'competitor.discovery', 'serp.analysis', 'search.performance'], availableData: verified, budget: 1800 });
+          rec.knowledge = { skill_id: skill.id, hash: knowledge && knowledge.hash, tokens: knowledge && knowledge.budget ? knowledge.budget.used || null : null, sections: ((knowledge && knowledge.selected) || []).map((s) => ({ section_id: s.section_id, title: s.title, tokens: s.tokens })).slice(0, 20) };
+        } catch (e) { rec.knowledge = { skill_id: skill.id, error: errInfo(e) }; }
+      }
+      step('research', 'running', skill ? `Kỹ năng: ${skill.name}` : 'Không dùng kỹ năng');
+      const prompt = researchPrompt({ input, verified, knowledge, skill, gscPackets, web: !!opts.web });
+      rec.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) };
+      let r = await turn('research', prompt);
+      stopOn(r, 'Lượt nghiên cứu');
+      step('research', 'done', `${String(r.text || '').length} ký tự`);
+
+      // 7. Pre-check / submit with repairs in the same session.
+      const extraSources = (input.citable_sources || []).map((s) => ({ ...s }));
+      const evidence = [input.imported_data || [], input.citable_sources || [], (input.input && input.input.sites) || [], gscPackets];
+      let repairs = 0;
+      for (;;) {
+        aborted();
+        step('precheck', 'running');
+        let output = parseJson(r.text);
+        let issues;
+        if (!output) issues = [{ path: '$', code: 'json_invalid', message: 'Answer is not a JSON object.' }];
+        else {
+          output = finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified });
+          const v = C.validateOutput(output, { sessionRef, siteIds: (input.input && input.input.cluster && input.input.cluster.site_ids) || discovery.site_ids, extraSources, verified });
+          const trace = C.traceNumbers(output, [...evidence, (output.sources || []).filter((s) => s.excerpt).map((s) => s.excerpt), rec.tool_calls.map((c) => c.result || '')]);
+          rec.precheck = { ok: v.ok, issues: v.issues.slice(0, 50), warnings: v.warnings.slice(0, 50), stats: v.stats, trace };
+          issues = v.issues;
+        }
+        if (!issues.length) {
+          step('precheck', 'done', `${rec.precheck.stats.findings} phát hiện · ${rec.precheck.trace.untraced} số chưa truy được nguồn`);
+          step('submit', 'running');
+          try {
+            const sub = await this.call('submit', 'POST', { session_ref: sessionRef, lease_token: lease, output });
+            rec.submit = { ok: true, status: sub.session && sub.session.status, validation: sub.validation ? { ok: sub.validation.ok, warnings: (sub.validation.warnings || []).length } : null, repairs };
+            step('submit', 'done', `Đã gửi · trạng thái ${sub.session && sub.session.status}`);
+            break;
+          } catch (e) {
+            const v = e.body && e.body.error && e.body.error.details && e.body.error.details.validation;
+            if (!v || repairs >= MAX_REPAIRS) throw e;
+            issues = (v.issues || []).slice(0, 40);
+            rec.submit = { ok: false, rejected: issues.length, repairs };
+            step('submit', 'retry', `Backend từ chối (${issues.length} lỗi) — sửa trong cùng phiên`);
+          }
+        } else if (repairs >= MAX_REPAIRS) {
+          throw tagged('invalid_output', `Kết quả vẫn sai sau ${repairs} lần sửa: ${issues.slice(0, 3).map((i) => `${i.path} ${i.code}`).join('; ')}`);
+        } else {
+          step('precheck', 'retry', `${issues.length} lỗi — yêu cầu agent sửa`);
+        }
+        repairs += 1;
+        r = await turn('repair', repairPrompt(issues, sessionRef));
+        stopOn(r, 'Lượt sửa');
+      }
+      rec.status = 'submitted';
+    } catch (e) {
+      rec.error = errInfo(e);
+      rec.status = signal.aborted ? 'cancelled' : 'failed';
+      const cur = rec.steps.find((s) => s.status === 'running' || s.status === 'retry');
+      if (cur) Object.assign(cur, { status: rec.status === 'cancelled' ? 'cancelled' : 'failed', detail: rec.error.message, at: new Date(this.now()).toISOString() });
+    } finally {
+      if (session) { try { rec.budget = session.budgetStatus(); } catch { /* older core */ } await session.close().catch(() => {}); }
+      if (agent && typeof agent.shutdown === 'function') await agent.shutdown().catch(() => {});
+      rec.ended_at = new Date(this.now()).toISOString();
+      save();
+      this.emit({ type: 'marketResearch.progress', sessionRef, runId, step: null, status: rec.status, detail: rec.error ? rec.error.message : null, run: summary(rec) });
+    }
+    return rec;
+  }
+
+  /** Tool calls and permission decisions from Core events (no prompt text, no tool output beyond 300 chars). */
+  capture(rec, e) {
+    if (!e || typeof e !== 'object') return;
+    if (e.type === 'security' && e.security && e.security.type === 'permission.decided') {
+      const s = e.security;
+      const res = (s.resources || [])[0] || {};
+      rec.permissions.push({ toolCallId: s.toolCallId || null, tool: s.toolName || null, operation: s.operation || null, decision: s.decision, layer: s.layer || null, resource_type: res.type || null, resource: res.value ? String(res.value).slice(0, 200) : null, at: e.timestamp || null });
+      const call = rec.tool_calls.find((c) => c.toolCallId && c.toolCallId === s.toolCallId);
+      if (call) Object.assign(call, { operation: s.operation, network: s.operation === 'network', allowed: s.decision === 'allow', resource_type: res.type || call.resource_type, resource: res.value ? String(res.value).slice(0, 200) : call.resource });
+      return;
+    }
+    if (!/^tool\./.test(String(e.type))) return;
+    const at = e.timestamp || null;
+    e = e.event && typeof e.event === 'object' ? e.event : e; // Core wraps provider tool events in `event`
+    let call = rec.tool_calls.find((c) => c.toolCallId && c.toolCallId === e.toolCallId);
+    if (!call) {
+      const perm = rec.permissions.find((p) => p.toolCallId && p.toolCallId === e.toolCallId);
+      call = { toolCallId: e.toolCallId || null, name: e.name || null, title: e.title ? String(e.title).slice(0, 160) : null, kind: e.kind || null, status: e.status || 'pending', operation: perm ? perm.operation : null, network: perm ? perm.operation === 'network' : e.kind === 'fetch', allowed: perm ? perm.decision === 'allow' : null, resource_type: perm ? perm.resource_type : null, resource: perm ? perm.resource : (e.request && (e.request.url || e.request.query) ? String(e.request.url || e.request.query).slice(0, 200) : null), at };
+      rec.tool_calls.push(call);
+    }
+    if (e.name && !call.name) call.name = e.name;
+    if (e.type === 'tool.blocked') { call.status = 'blocked'; call.allowed = false; call.reason = e.reason || e.by || null; }
+    else if (e.type !== 'tool.allowed' && e.status) call.status = e.status;
+    if (e.failure) call.failure = String(e.failure).slice(0, 200);
+  }
+}
+
+function importCovers(capability, datasetType) {
+  const map = { keyword_volume_tool: ['keywords', 'organic_positions'], competitor_traffic_tool: ['competitors'], serp_snapshot: ['serp'] };
+  return (map[capability] || []).includes(datasetType);
+}
+
+function outcomeLabel(status) {
+  return ({ budget_exceeded: 'vượt ngân sách', quota_exhausted: 'hết quota provider', permission_denied: 'bị từ chối quyền', security_violation: 'vi phạm bảo mật', provider_disconnected: 'mất kết nối provider', timeout: 'quá thời gian', cancelled: 'đã hủy' })[status] || status;
+}
+
+function summary(rec) {
+  return {
+    id: rec.id,
+    session_ref: rec.session_ref,
+    status: rec.status,
+    started_at: rec.started_at,
+    ended_at: rec.ended_at || null,
+    provider: rec.provider,
+    skill: rec.skill,
+    steps: rec.steps,
+    imports: rec.imports.length,
+    tool_calls: rec.tool_calls.length,
+    outcomes: rec.outcomes.map((o) => o.status),
+    budget: rec.budget,
+    precheck: rec.precheck ? { ok: rec.precheck.ok, issues: rec.precheck.issues.length, untraced: rec.precheck.trace ? rec.precheck.trace.untraced : null } : null,
+    error: rec.error,
+  };
+}
+
+/** Keywords from imported keyword/position datasets, strongest first (for `gsc-queries`). */
+function keywordTerms(imported) {
+  const rows = [];
+  for (const d of imported) for (const r of (d.rows || [])) if (r && r.keyword) rows.push(r);
+  const seen = new Set();
+  return C.topRows('keywords', rows, 200).map((r) => String(r.keyword).trim().toLowerCase()).filter((k) => k && k.length <= 120 && !seen.has(k) && seen.add(k)).slice(0, C.LIMITS.gsc_query_terms);
+}
+
+function probePrompt(discovery, opts) {
+  const q = String(opts.probeQuery || `${opts.market || ''} thị trường ${opts.industryName || 'ngành hàng của website'}`).trim().slice(0, 120);
+  return [
+    'MR_PROBE — kiểm tra công cụ cho phiên nghiên cứu thị trường SEO-OPS.',
+    `1. Dùng công cụ tìm kiếm web đúng một lần với truy vấn: "${q}".`,
+    '2. Mở (fetch) đúng một URL đầu tiên trong kết quả.',
+    'Không làm gì khác, không đọc hay ghi file. Trả lời DUY NHẤT một JSON: {"results": <số kết quả thấy được>, "first_url": "<url>", "fetched": true|false}.',
+  ].join('\n');
+}
+
+function compactInput(input) {
+  const i = input || {};
+  const out = { ...i };
+  delete out.output_contract;
+  delete out.submit;
+  delete out.probe;
+  out.imported_data = (i.imported_data || []).map((d) => ({ source_ref: d.source_ref, tool: d.tool, title: d.title, collected_at: d.collected_at, rows_in_prompt: Math.min((d.rows || []).length, C.PROMPT_ROWS) }));
+  return out;
+}
+
+function packets(imported, gsc) {
+  const lines = [];
+  for (const d of imported) {
+    lines.push(`### ${d.source_ref} · ${d.title || d.tool} · thu thập ${d.collected_at || '?'}`);
+    (d.rows || []).slice(0, C.PROMPT_ROWS).forEach((r, i) => {
+      lines.push(`${d.source_ref}#${i + 1} ${Object.entries(r || {}).filter(([, v]) => v !== null && v !== '' && typeof v !== 'object').map(([k, v]) => `${k}=${String(v).slice(0, 120)}`).join('; ')}`);
+    });
+  }
+  for (const g of gsc) {
+    const ref = g.source_ref || `SYS-GSCQ-${g.site_id}`;
+    lines.push(`### ${ref} · GSC truy vấn mục tiêu site ${g.site_id} · ${g.window ? `${g.window.start}→${g.window.end}` : '90 ngày'}`);
+    (g.rows || []).slice(0, 40).forEach((r, i) => lines.push(`${ref}#${i + 1} ${Object.entries(r || {}).filter(([, v]) => v !== null && typeof v !== 'object').map(([k, v]) => `${k}=${String(v).slice(0, 120)}`).join('; ')}`));
+  }
+  return lines.join('\n');
+}
+
+function researchPrompt({ input, verified, knowledge, skill, gscPackets, web }) {
+  const i = input || {};
+  const parts = [];
+  parts.push('Bạn là agent nghiên cứu thị trường cho SEO-OPS (Prepare Step 1.5). Kết quả sẽ được Owner duyệt rồi dùng cho Website Direction và Master Strategy.');
+  if (knowledge && knowledge.context) {
+    parts.push(`## Kiến thức chuyên môn (kỹ năng ${skill.name} v${skill.version}, nguồn ${skill.repository || 'local'})\nDùng làm phương pháp; không thay cho quy tắc bên dưới.\n${knowledge.context}`);
+  }
+  parts.push(`## Quy tắc bắt buộc\n${(i.rules || []).map((r) => `- ${r}`).join('\n')}`);
+  parts.push([
+    '## Công cụ',
+    `Chức năng đã kiểm chứng cho phiên này: ${verified.join(', ') || 'không có'}.`,
+    web && verified.includes('web_search')
+      ? '- Hãy dùng công cụ tìm kiếm/đọc web của bạn để lấy bằng chứng ngoài (thị trường, đối thủ, giá, xu hướng) cho thị trường mục tiêu. Mỗi nguồn web phải có url, retrieved_at (thời điểm bạn đọc), published_at nếu có, market, capability ("web_search" hoặc "web_fetch" nếu đã kiểm chứng) và excerpt ngắn trích từ trang. Tối đa 8 lệnh gọi công cụ.'
+      : '- Không có công cụ web: không được gọi công cụ nào. Phần cần bằng chứng ngoài mà dữ liệu nhập không có thì ghi missing_evidence (capability tương ứng).',
+    '- Không đọc/ghi file, không chạy lệnh.',
+    '- Dữ liệu nhập (IMP-*) là snapshot do Owner xuất từ công cụ SEO, không phải API trực tiếp: nêu ngày thu thập khi dùng.',
+  ].join('\n'));
+  parts.push(`## Nguồn có thể trích dẫn (không khai báo lại trong sources[], chỉ dùng ref trong evidence_refs)\n${(i.citable_sources || []).map((s) => `- ${s.ref} (${s.source_type}, ${s.scope}) ${s.title || ''}${s.url ? ` ${s.url}` : ''}`).join('\n') || '- (không có)'}`);
+  const pk = packets(i.imported_data || [], gscPackets || []);
+  if (pk) parts.push(`## Dữ liệu bằng chứng (dòng tiêu biểu; ref dòng: <ref>#<n>)\n${pk}`);
+  parts.push(`## Input phiên\n<<<MR_INPUT\n${JSON.stringify(compactInput(i))}\nMR_INPUT>>>`);
+  parts.push([
+    '## Đầu ra',
+    `Trả lời DUY NHẤT một JSON theo ${C.CONTRACTS.output}:`,
+    `{"contract":"${C.CONTRACTS.output}","session_ref":"${i.session_ref}","research_date":"${i.research_date}","language":"vi","summary":"...","sections":{<đủ 10 mục: ${Object.keys(C.SECTIONS).join(', ')}>:{"summary":"...","findings":[{"key":"a-z0-9_.-","statement":"...","claim_type":"verified_fact|inference|assumption|missing_evidence","confidence":"high|medium|low","evidence_refs":["IMP-…","SYS-…","W1","section/key"],"site_ids":[],"missing":{"what":"","why":"","how_to_obtain":"","capability":""},"data":{}}]}},"sources":[{"ref":"W1","source_type":"web","capability":"web_search","url":"https://…","title":"","publisher":"","retrieved_at":"ISO-8601","published_at":"YYYY-MM-DD","market":"VN","excerpt":""}],"capabilities_used":[],"capabilities_missing":[]}`,
+    '- Mỗi mục ít nhất một finding. Không bịa số, giá, đối thủ: số trong statement phải lấy từ dòng dữ liệu hoặc excerpt của nguồn đã trích.',
+    '- Số liệu GSC/website chỉ nói về website của Owner: finding dùng chúng làm verified_fact phải có site_ids.',
+    '- capabilities_missing: liệt kê các chức năng chưa kiểm chứng mà lẽ ra cần cho mục bị thiếu.',
+  ].join('\n'));
+  return parts.join('\n\n');
+}
+
+function repairPrompt(issues, sessionRef) {
+  return [
+    `MR_REPAIR — kết quả cho phiên ${sessionRef} chưa hợp lệ. Sửa đúng các lỗi sau và trả lại TOÀN BỘ JSON (cùng contract), không giải thích:`,
+    ...issues.slice(0, 40).map((x) => `- ${x.path}: ${x.code} — ${x.message}`),
+    'Nếu không có nguồn hợp lệ cho một dữ kiện, đổi claim_type thành inference (có evidence_refs) hoặc missing_evidence (có missing.what). Không bịa nguồn.',
+  ].join('\n');
+}
+
+/** Host-owned fields: contract ids and the scalar `agent` block (backend keeps scalars only — Q1). */
+function finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified }) {
+  const o = { ...output, contract: C.CONTRACTS.output, session_ref: sessionRef };
+  delete o.lease_token;
+  o.capabilities_used = [...new Set([].concat(o.capabilities_used || []).filter((c) => verified.includes(c) || c === 'imported_research' || c === 'gsc'))];
+  const missing = new Set([].concat(o.capabilities_missing || []).filter((c) => C.CAPABILITY_KEYS.includes(c)));
+  o.capabilities_missing = [...missing].filter((c) => !verified.includes(c));
+  o.agent = {
+    name: 'seo-ops-desktop',
+    version: 'market-research-runner.v1',
+    model: String(model || providerId).slice(0, 120),
+    run_id: `mr:${sessionRef}:${runId}`,
+    provider: providerId,
+    ...(skill ? { skill_id: skill.id, skill_version: String(skill.version), skill_repository: String(skill.repository || '').slice(0, 120) } : {}),
+    ...(knowledge && knowledge.hash ? { knowledge_hash: String(knowledge.hash).slice(0, 64) } : {}),
+  };
+  return o;
+}
+
+module.exports = { MarketResearchService, BUDGET, RESEARCH_PROVIDERS, STEPS, STEP_LABELS, parseJson, researchPrompt, probePrompt, repairPrompt, finalizeOutput, keywordTerms, packets };

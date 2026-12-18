@@ -422,7 +422,18 @@ const MARKET_RESEARCH_RULES = [
   'Preserve finding IDs and evidence references. Missing metrics stay unknown; do not invent search volume, traffic, rankings or demand.',
 ];
 
-function compileGroupDirectionsPayload(ctx, { criteria, marketResearch = null } = {}) {
+/**
+ * Prepare Step 1.5: the Owner-approved Market Research snapshot (market-research.compact.v1) carried by the backend
+ * direction-context. Only an available, current snapshot is used; drafts and superseded versions never are.
+ */
+function approvedMarketResearch(ctx) {
+  const mr = ctx && ctx.market_research;
+  if (!mr || typeof mr !== 'object' || mr.available !== true || mr.superseded === true || !mr.snapshot_ref) return null;
+  const { available: _a, readiness: _r, ...compact } = mr;
+  return compact;
+}
+
+function compileGroupDirectionsPayload(ctx, { criteria, marketResearch = null, marketResearchRules = null } = {}) {
   const compact = compactDirectionContext(ctx);
   const sites = Array.isArray(compact.payload.sites) ? compact.payload.sites : [];
   const criteriaDefs = Array.isArray(criteria) ? criteria : [];
@@ -441,7 +452,11 @@ function compileGroupDirectionsPayload(ctx, { criteria, marketResearch = null } 
   const rules = [...GROUP_DIRECTION_RULES];
   if (marketResearch) {
     payload.market_research = marketResearch;
-    rules.push(...MARKET_RESEARCH_RULES);
+    // Backend consumer_rules are the contract (claim types, site scope, internal GSC); keep the local
+    // "5 criteria stay fixed" rule because it is specific to Website Direction.
+    const consumer = Array.isArray(marketResearchRules) && marketResearchRules.length ? marketResearchRules
+      : (Array.isArray(marketResearch.consumer_rules) && marketResearch.consumer_rules.length ? marketResearch.consumer_rules : null);
+    rules.push(...(consumer ? [MARKET_RESEARCH_RULES[0], ...consumer] : MARKET_RESEARCH_RULES));
   }
   return { payload, rules, chars: JSON.stringify(payload).length, compactChars: compact.chars };
 }
@@ -475,6 +490,7 @@ function prepareGroupDirectionsRuntimePrompt({ payload, rules, inlinePrompt }) {
 module.exports = {
   compactDirectionContext,
   compileGroupDirectionsPayload,
+  approvedMarketResearch,
   prepareGroupDirectionsRuntimePrompt,
   groupDirectionsFileBackedPrompt,
   GROUP_DIRECTION_RULES,

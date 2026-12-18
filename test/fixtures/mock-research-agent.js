@@ -1,0 +1,175 @@
+'use strict';
+
+/**
+ * Mock ACP research agent for Prepare Step 1.5 tests and the Electron E2E (provider `mock-acp`).
+ * NOT a model and NOT a network client: it fakes `search_web` / `fetch_url` tool calls (ACP kind `fetch`, each
+ * asking for permission like a real provider) and builds a `market-research.agent-output.v1` answer only from the
+ * evidence rows in the prompt, so every number in it is traceable.
+ *
+ * Env: MOCK_MR_INVALID_FIRST=1 → first research answer breaks a validator rule (tests the repair loop).
+ *      MOCK_MR_DENY_TOOLS=1   → tool calls report failure even when allowed.
+ *      MOCK_MR_QUOTA=1        → every prompt ends with an ACP error that looks like a quota failure.
+ */
+const fs = require('node:fs');
+const path = require('node:path');
+const readline = require('node:readline');
+
+const sessions = new Map();
+let nextReq = 5000;
+let toolSeq = 0;
+const pending = new Map();
+const OPTIONS = [{ optionId: 'once', kind: 'allow_once', name: 'Allow once' }, { optionId: 'reject', kind: 'reject_once', name: 'Reject' }];
+const MOCK_URL = 'https://mock-market.example/vn/bao-cao-thi-truong-balo-2026';
+
+function send(msg) { process.stdout.write(`${JSON.stringify(msg)}\n`); }
+function update(sessionId, u) { send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: u } }); }
+function ask(method, params) { const id = nextReq++; send({ jsonrpc: '2.0', id, method, params }); return new Promise((resolve) => pending.set(id, resolve)); }
+function text(sessionId, t) { for (let i = 0; i < t.length; i += 400) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: t.slice(i, i + 400) } }); }
+
+const rl = readline.createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  let msg;
+  try { msg = JSON.parse(line); } catch { return; }
+  if (msg.method) { onRequest(msg); return; }
+  if (msg.id != null && pending.has(msg.id)) { pending.get(msg.id)(msg.result || msg); pending.delete(msg.id); }
+});
+rl.on('close', () => process.exit(0));
+
+async function tool(sessionId, name, rawInput) {
+  const id = `mr-tool-${++toolSeq}`;
+  update(sessionId, { sessionUpdate: 'tool_call', toolCallId: id, name, title: name, kind: 'fetch', status: 'pending', locations: [], rawInput });
+  const answer = await ask('session/request_permission', { sessionId, toolCall: { toolCallId: id, name, title: name, kind: 'fetch', status: 'pending', locations: [], rawInput }, options: OPTIONS });
+  const allowed = answer && answer.outcome && answer.outcome.outcome === 'selected' && answer.outcome.optionId === 'once';
+  if (!allowed || process.env.MOCK_MR_DENY_TOOLS === '1') {
+    update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'failed', content: [{ type: 'content', content: { type: 'text', text: 'The user declined this tool call' } }] });
+    return false;
+  }
+  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'in_progress' });
+  if (process.env.FAKE_JOB_ROOT) fs.appendFileSync(path.join(process.env.FAKE_JOB_ROOT, 'executed.log'), `${JSON.stringify({ id, name })}\n`);
+  update(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'mock result' } }] });
+  return true;
+}
+
+async function onRequest(msg) {
+  const { id, method, params } = msg;
+  const reply = (result) => send({ jsonrpc: '2.0', id, result });
+  if (method === 'initialize') {
+    return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: true, close: true }, mcpCapabilities: { http: false }, promptCapabilities: { embeddedContext: true } }, authMethods: [], agentInfo: { name: 'mock-research-agent', version: '1.0.0' } });
+  }
+  if (method === 'session/new') {
+    const sessionId = `mr-sess-${sessions.size + 1}`;
+    sessions.set(sessionId, { turns: 0, cancelled: false, last: null, probe: null });
+    return reply({ sessionId, configOptions: [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'mock-research', options: [{ value: 'mock-research', name: 'Mock Research (không phải AI)' }] }] });
+  }
+  if (method === 'session/resume' || method === 'session/load') return reply({ configOptions: [] });
+  if (method === 'session/set_config_option') return reply({ configOptions: [] });
+  if (method === 'session/close') return reply({});
+  if (method === 'session/cancel') { const s = sessions.get(params.sessionId); if (s) s.cancelled = true; return undefined; }
+  if (method !== 'session/prompt') return id !== undefined ? reply({}) : undefined;
+
+  const s = sessions.get(params.sessionId) || { turns: 0, last: null };
+  sessions.set(params.sessionId, s);
+  s.turns += 1;
+  s.cancelled = false;
+  const prompt = (params.prompt || []).filter((b) => b.type === 'text').map((b) => b.text).join('\n');
+  if (process.env.MOCK_MR_QUOTA === '1') return send({ jsonrpc: '2.0', id, error: { code: -32000, message: 'RESOURCE_EXHAUSTED: quota exceeded for model mock-research' } });
+  let out;
+  if (prompt.includes('MR_PROBE')) {
+    const q = (/truy vấn:\s*"([^"]*)"/.exec(prompt) || [])[1] || 'thị trường';
+    const searched = await tool(params.sessionId, 'search_web', { query: q });
+    const fetched = searched ? await tool(params.sessionId, 'read_url_content', { url: MOCK_URL }) : false;
+    s.probe = { searched, fetched };
+    out = JSON.stringify({ results: searched ? 3 : 0, first_url: searched ? MOCK_URL : null, fetched });
+  } else if (prompt.includes('MR_REPAIR')) {
+    out = JSON.stringify(s.good || s.last || {});
+  } else if (prompt.includes('<<<MR_INPUT')) {
+    const input = JSON.parse(/<<<MR_INPUT\n([\s\S]*?)\nMR_INPUT>>>/.exec(prompt)[1]);
+    const verified = ((/Chức năng đã kiểm chứng cho phiên này: ([^\n.]*)/.exec(prompt) || [])[1] || '').split(',').map((x) => x.trim()).filter(Boolean);
+    let web = false;
+    if (verified.includes('web_search')) web = await tool(params.sessionId, 'search_web', { query: `giá ${input.input && input.input.cluster ? input.input.cluster.name : ''} 2026` });
+    const good = build(input, prompt, verified, web);
+    s.good = good;
+    if ((process.env.MOCK_MR_INVALID_FIRST === '1' || String(input.input && input.input.owner_notes || '').includes('MOCK_INVALID_FIRST')) && !s.brokeOnce) {
+      s.brokeOnce = true;
+      const bad = JSON.parse(JSON.stringify(good));
+      bad.sections.market_trends.findings = [{ key: 'trend.unsourced', statement: 'Nhu cầu tăng mạnh.', claim_type: 'verified_fact', evidence_refs: [] }];
+      out = JSON.stringify(bad);
+    } else out = JSON.stringify(good);
+  } else {
+    out = 'Mock research agent: không có nhiệm vụ.';
+  }
+  s.last = out.startsWith('{') ? JSON.parse(out) : s.last;
+  text(params.sessionId, out);
+  return reply({ stopReason: s.cancelled ? 'cancelled' : 'end_turn', usage: { inputTokens: Math.ceil(prompt.length / 4), outputTokens: Math.ceil(out.length / 4) } });
+}
+
+/** Evidence rows from the prompt packets: `<REF>#<n> k=v; k=v`. */
+function rowsFrom(prompt) {
+  const by = {};
+  for (const line of prompt.split('\n')) {
+    const m = /^((?:IMP|SYS)-[A-Za-z0-9-]+)#(\d+) (.*)$/.exec(line);
+    if (!m) continue;
+    const row = {};
+    for (const kv of m[3].split('; ')) { const i = kv.indexOf('='); if (i > 0) row[kv.slice(0, i)] = kv.slice(i + 1); }
+    (by[m[1]] = by[m[1]] || []).push(row);
+  }
+  return by;
+}
+
+function build(input, prompt, verified, web) {
+  const rows = rowsFrom(prompt);
+  const imports = input.imported_data || [];
+  const cluster = (input.input && input.input.cluster) || {};
+  const siteIds = cluster.site_ids || [];
+  const sysGsc = (input.citable_sources || []).find((s) => /^SYS-GSC-\d+$/.test(s.ref));
+  const date = input.research_date;
+  const byType = (re) => imports.find((d) => re.test(`${d.title} ${d.tool}`) && rows[d.source_ref]);
+  const kw = imports.find((d) => rows[d.source_ref] && rows[d.source_ref].some((r) => r.keyword && r.volume));
+  const comp = imports.find((d) => rows[d.source_ref] && rows[d.source_ref].some((r) => r.domain && (r.common_keywords || r.organic_traffic)));
+  const missing = (key, what, capability, why) => ({ key, statement: `Chưa có bằng chứng: ${what}.`, claim_type: 'missing_evidence', confidence: 'low', evidence_refs: [], missing: { what, why, how_to_obtain: capability ? `Kết nối/kiểm chứng ${capability} hoặc nhập báo cáo tương ứng.` : 'Nhập báo cáo tương ứng.', capability } });
+  const sections = {};
+  const sources = [];
+  if (web) sources.push({ ref: 'W1', source_type: 'web', capability: 'web_search', url: 'https://mock-market.example/vn/bao-cao-thi-truong-balo-2026', title: 'Báo cáo thị trường (MOCK — không phải nguồn thật)', publisher: 'mock-market.example', retrieved_at: new Date().toISOString(), published_at: date, market: 'VN', excerpt: 'MOCK: giá bán phổ biến 450.000 đ – 1.200.000 đ.' });
+
+  if (kw) {
+    const top = rows[kw.source_ref].filter((r) => r.keyword && r.volume).sort((a, b) => Number(b.volume) - Number(a.volume))[0];
+    sections.market_demand = { summary: `Nhu cầu đo từ ${kw.title} (thu thập ${kw.collected_at}).`, findings: [{ key: 'demand.top-keyword', statement: `Từ khóa "${top.keyword}" có ${top.volume} lượt tìm/tháng theo ${kw.title} (thu thập ${kw.collected_at}).`, claim_type: 'verified_fact', confidence: 'medium', evidence_refs: [kw.source_ref], data: { keyword: top.keyword, volume: Number(top.volume) } }] };
+    const intents = {};
+    for (const r of rows[kw.source_ref]) if (r.intent) intents[r.intent] = (intents[r.intent] || 0) + 1;
+    const ik = Object.keys(intents).sort((a, b) => intents[b] - intents[a])[0];
+    sections.search_intent = { findings: [ik ? { key: 'intent.dominant', statement: `Ý định "${ik}" chiếm nhiều nhất trong các từ khóa tiêu biểu đã nhập (${intents[ik]} từ khóa).`, claim_type: 'inference', confidence: 'medium', evidence_refs: [kw.source_ref], data: intents } : missing('intent.unknown', 'phân loại ý định tìm kiếm', 'serp_snapshot', 'Dữ liệu nhập không có cột intent')] };
+  } else {
+    sections.market_demand = { findings: [missing('demand.volume', 'volume tìm kiếm thị trường', 'keyword_volume_tool', 'Không có dataset từ khóa và không có công cụ volume trực tiếp')] };
+    sections.search_intent = { findings: [missing('intent.unknown', 'phân loại ý định tìm kiếm', 'serp_snapshot', 'Không có dữ liệu từ khóa')] };
+  }
+  if (comp) {
+    const top = rows[comp.source_ref].filter((r) => r.domain).sort((a, b) => Number(b.common_keywords || 0) - Number(a.common_keywords || 0))[0];
+    sections.competitors = { findings: [{ key: 'competitor.top-overlap', statement: `${top.domain} trùng ${top.common_keywords} từ khóa với website theo ${comp.title} (thu thập ${comp.collected_at}).`, claim_type: 'verified_fact', confidence: 'medium', evidence_refs: [comp.source_ref], data: { domain: top.domain, common_keywords: Number(top.common_keywords) } }] };
+  } else sections.competitors = { findings: [missing('competitor.list', 'danh sách đối thủ organic', 'competitor_traffic_tool', 'Không có dataset đối thủ')] };
+  sections.products_pricing = web
+    ? { findings: [{ key: 'pricing.range', statement: 'Nguồn web (MOCK) nêu giá bán phổ biến 450.000 đ – 1.200.000 đ.', claim_type: 'verified_fact', confidence: 'low', evidence_refs: ['W1'] }] }
+    : { findings: [missing('pricing.range', 'khoảng giá thị trường', 'web_fetch', 'Không có công cụ đọc web')] };
+  sections.customer_segments = { findings: [{ key: 'segment.assumed', statement: 'Giả định: nhóm mua chính là khách mua lẻ trực tuyến; cần xác nhận bằng khảo sát hoặc dữ liệu bán hàng.', claim_type: 'assumption', confidence: 'low', evidence_refs: [] }] };
+  sections.seasonality = { findings: [missing('season.peaks', 'đỉnh mùa vụ theo tháng', 'trend_tool', 'Không có công cụ xu hướng')] };
+  sections.market_trends = { findings: [missing('trend.direction', 'xu hướng thị trường 12 tháng', 'trend_tool', 'Không có công cụ xu hướng')] };
+  sections.opportunities = { findings: [sections.market_demand.findings[0].claim_type === 'verified_fact'
+    ? { key: 'opportunity.top-keyword', statement: 'Có khả năng đây là cụm nhu cầu nên ưu tiên nội dung trước.', claim_type: 'inference', confidence: 'medium', evidence_refs: ['market_demand/demand.top-keyword'] }
+    : missing('opportunity.unknown', 'cơ hội dựa trên nhu cầu', 'keyword_volume_tool', 'Thiếu nhu cầu')] };
+  sections.content_gaps = { findings: [sysGsc && siteIds.length
+    ? { key: 'gap.gsc-coverage', statement: 'Dữ liệu GSC của website cho thấy phạm vi truy vấn hiện có; đối chiếu với từ khóa nhập để tìm khoảng trống.', claim_type: 'inference', confidence: 'low', evidence_refs: [sysGsc.ref], site_ids: [siteIds[0]] }
+    : missing('gap.coverage', 'độ phủ truy vấn hiện tại', 'gsc', 'GSC chưa có dữ liệu')] };
+  sections.business_implications = { findings: [{ key: 'implication.priority', statement: 'Nhận định: ưu tiên nội dung theo cụm nhu cầu đã có bằng chứng, chưa đặt mục tiêu số cho các mục thiếu bằng chứng.', claim_type: 'inference', confidence: 'low', evidence_refs: ['opportunities/' + sections.opportunities.findings[0].key] }] };
+  const used = ['imported_research', ...(sysGsc ? ['gsc'] : []), ...(web ? ['web_search'] : [])].filter((c) => verified.includes(c) || c === 'imported_research');
+  return {
+    contract: 'market-research.agent-output.v1',
+    session_ref: input.session_ref,
+    research_date: date,
+    language: 'vi',
+    summary: `MOCK — nghiên cứu tổng hợp từ ${imports.length} dataset nhập${web ? ' và 1 nguồn web giả lập' : ''}; các mục thiếu bằng chứng được ghi rõ.`,
+    sections,
+    sources,
+    capabilities_used: used,
+    capabilities_missing: ['trend_tool', ...(web ? [] : ['web_search', 'web_fetch'])],
+  };
+}

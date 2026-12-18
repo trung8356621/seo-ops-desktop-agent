@@ -718,6 +718,8 @@ app.whenReady().then(() => {
   const { SkillEcosystemService } = require('./skill-ecosystem/service');
   const { SeoDataService } = require('./seo-data/service');
   const { SkillRunService } = require('./skill-runtime/service');
+  const { MarketResearchService, RESEARCH_PROVIDERS } = require('./market-research/service');
+  const { researchAgentFactory } = require('./market-research/agent');
   // Demo (synthetic skills, deterministic mock porter, no AI): DESKTOP_AGENT_SKILL_DEMO=1 only.
   const skillDemo = process.env.DESKTOP_AGENT_SKILL_DEMO === '1';
   const sendEvent = (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); };
@@ -814,6 +816,59 @@ app.whenReady().then(() => {
   handle('skillRun:cancelAi', (runId) => skillRuns.cancelAi(str(runId, 40)));
   handle('skillRun:aiHistory', (id) => skillRuns.aiHistory(skillId(id)));
   handle('skillRun:compareAi', (id) => skillRuns.compareAi(skillId(id)));
+  // Prepare Step 1.5 — Market Research: backend `market-research` workflow + Core research agent (Antigravity,
+  // restricted profile with a network-only allow rule). DESKTOP_AGENT_MR_MOCK_AGENT (tests/E2E only) swaps in the
+  // Desktop mock research agent on the `mock-acp` provider: no real AI.
+  const mrMock = process.env.DESKTOP_AGENT_MR_MOCK_AGENT && /\.js$/.test(process.env.DESKTOP_AGENT_MR_MOCK_AGENT) && require('node:fs').existsSync(process.env.DESKTOP_AGENT_MR_MOCK_AGENT) ? process.env.DESKTOP_AGENT_MR_MOCK_AGENT : null;
+  const marketResearch = new MarketResearchService({
+    call: (action, method, data) => P().call('market-research', action, method, data),
+    skillEco, seoData, rootDir: path.join(userData, 'market-research'), emit: sendEvent,
+    providerId: mrMock ? 'mock-acp' : 'google-antigravity',
+    createAgent: researchAgentFactory({ baseDir: path.join(userData, 'market-research', 'agent'), mockAgentPath: mrMock }),
+    model: async (providerId) => { try { return providerAuth ? ((await providerAuth.preferences()).models || {})[providerId] || null : null; } catch { return null; } },
+  });
+  const mrRef = (v) => { const x = str(v, 64); if (!/^[A-Za-z0-9_-]{4,64}$/.test(x)) throw new Error('invalid session ref'); return x; };
+  const dsArgMr = (v) => { const x = str(v, 40); if (!/^ds_[a-f0-9]{20}$/.test(x)) throw new Error('invalid dataset id'); return x; };
+  const mrOpts = (o) => {
+    const v = o && typeof o === 'object' ? o : {};
+    const out = { refresh: v.refresh === true, web: v.web !== false, skill: v.skill !== false };
+    if (v.skillId != null) out.skillId = skillId(v.skillId);
+    if (v.providerId != null) { if (!Object.prototype.hasOwnProperty.call(RESEARCH_PROVIDERS, v.providerId)) throw new Error('invalid provider'); out.providerId = v.providerId; }
+    if (v.model != null && v.model !== '') { if (!/^[A-Za-z0-9._:/-]{1,80}$/.test(String(v.model))) throw new Error('invalid model'); out.model = String(v.model); }
+    if (v.market) out.market = str(v.market, 64);
+    if (v.notes) out.notes = str(v.notes, 2000);
+    if (Array.isArray(v.datasetIds)) out.datasetIds = v.datasetIds.slice(0, 50).map(dsArgMr);
+    return out;
+  };
+  const noteArg = (v) => (v == null || v === '' ? null : str(v, 2000));
+  const exportArg = (o) => (o && o.snapshotRef ? { snapshotRef: mrRef(o.snapshotRef) } : { sessionRef: mrRef(o && o.sessionRef) });
+  handle('mr:overview', (siteId) => marketResearch.overview(int(siteId)));
+  handle('mr:discover', (siteId, o) => marketResearch.discover(int(siteId), { skillId: o && o.skillId ? skillId(o.skillId) : null, providerId: o && RESEARCH_PROVIDERS[o.providerId] ? o.providerId : null }));
+  handle('mr:start', (siteId, o) => marketResearch.start(int(siteId), mrOpts(o)));
+  handle('mr:resume', (ref, siteId, o) => marketResearch.resume(mrRef(ref), int(siteId), mrOpts(o)));
+  handle('mr:stop', (ref) => marketResearch.stopLocal(mrRef(ref), 'cancelled'));
+  handle('mr:session', (ref) => marketResearch.session(mrRef(ref)));
+  handle('mr:runs', (ref) => marketResearch.runs(mrRef(ref)));
+  handle('mr:runState', (ref) => marketResearch.runState(mrRef(ref)));
+  handle('mr:history', (siteId) => marketResearch.history(int(siteId)));
+  handle('mr:snapshot', (ref, format) => marketResearch.snapshot(mrRef(ref), format === 'compact' ? 'compact' : 'full'));
+  handle('mr:compare', (target, base) => marketResearch.compare(mrRef(target), base ? mrRef(base) : null));
+  handle('mr:acknowledgeGaps', (ref, gapIds, gapsHash, note) => marketResearch.acknowledgeGaps(mrRef(ref), { gapIds: gapIds === 'all' ? 'all' : (Array.isArray(gapIds) ? gapIds.slice(0, 500).map((g) => str(g, 200)) : []), gapsHash: gapsHash ? str(gapsHash, 80) : null, note: noteArg(note) }));
+  handle('mr:approve', (ref, ack, note) => marketResearch.approve(mrRef(ref), { acknowledgeGaps: Array.isArray(ack) ? ack.slice(0, 500).map((g) => str(g, 200)) : [], note: noteArg(note) }));
+  handle('mr:requestChanges', (ref, note) => marketResearch.requestChanges(mrRef(ref), str(note || '', 2000)));
+  handle('mr:reject', (ref, note) => marketResearch.reject(mrRef(ref), noteArg(note)));
+  handle('mr:cancel', (ref, note) => marketResearch.cancel(mrRef(ref), noteArg(note)));
+  handle('mr:exportPreview', (o) => marketResearch.exportPreview(exportArg(o)));
+  handle('mr:exportDrive', (o) => marketResearch.exportDrive(exportArg(o)));
+  handle('mr:saveExport', async (o) => {
+    const target = exportArg(o);
+    const dir = process.env.DESKTOP_AGENT_MR_EXPORT_DIR || (await (async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Chọn thư mục lưu Market Research', properties: ['openDirectory', 'createDirectory'] });
+      return canceled || !filePaths || !filePaths[0] ? null : filePaths[0];
+    })());
+    if (!dir) return { canceled: true };
+    return marketResearch.saveExport({ ...target, dir });
+  });
   const tokenArg = (v) => { const x = str(v, 40); if (!/^[a-f0-9]{32}$/.test(x)) throw new Error('invalid import token'); return x; };
   const dsArg = (v) => { const x = str(v, 40); if (!/^ds_[a-f0-9]{20}$/.test(x)) throw new Error('invalid dataset id'); return x; };
   const typeArg = (v) => { const x = str(v, 40); if (!/^[a-z_]{2,40}$/.test(x)) throw new Error('invalid dataset type'); return x; };

@@ -783,3 +783,40 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 /* Real AI skill run */
 .se-ai { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .se-pre { white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; background: #f6f8fc; border: 1px solid var(--line2); border-radius: 6px; padding: 8px; font-size: 11.5px; }
+
+/* Prepare Step 1.5 — Market Research */
+.banner.err { background: var(--err-soft); color: var(--err); }
+.mr h3 { margin: 0; font-size: 13px; }
+.mr-gap8 { gap: 8px; }
+.mr-disc { align-items: start; gap: 18px; }
+.mr-narrow { width: 110px; }
+.mr-grow { flex: 1; min-width: 220px; }
+.mr-ds { gap: 6px; padding: 2px 0; }
+.mr-progress { margin: 0; }
+.mr-steps { list-style: none; padding: 0; margin: 8px 0; display: grid; gap: 4px; }
+.mr-steps li { display: grid; grid-template-columns: 22px 220px 1fr; gap: 6px; align-items: baseline; font-size: 12.5px; }
+.mr-steps li span { text-align: center; color: var(--muted); }
+.mr-steps .mr-step-done span { color: var(--ok); }
+.mr-steps .mr-step-running span, .mr-steps .mr-step-retry span { color: var(--brand); font-weight: 700; }
+.mr-steps .mr-step-failed span, .mr-steps .mr-step-cancelled span { color: var(--err); }
+.mr-summary { background: #f7f8fc; border: 1px solid var(--line2); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+.mr-sections { display: grid; gap: 6px; }
+.mr-sec { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.mr-sec-head { width: 100%; display: flex; justify-content: space-between; align-items: center; border: 0; border-radius: 0; background: #fafbfe; padding: 8px 12px; }
+.mr-sec-body { padding: 8px 12px; display: grid; gap: 8px; }
+.mr-finding { border-left: 3px solid var(--line); padding: 2px 0 2px 10px; display: grid; gap: 3px; font-size: 13px; }
+.mr-finding[data-mr-claim="verified_fact"] { border-left-color: var(--ok); }
+.mr-finding[data-mr-claim="inference"] { border-left-color: var(--brand); }
+.mr-finding[data-mr-claim="assumption"] { border-left-color: var(--warn); }
+.mr-finding[data-mr-claim="missing_evidence"] { border-left-color: var(--err); }
+.mr-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.mr-c-fact { background: var(--ok-soft); color: var(--ok); }
+.mr-c-inf { background: var(--brand-soft); color: #2c3fae; }
+.mr-c-asm { background: var(--warn-soft); color: var(--warn); }
+.mr-c-miss { background: var(--err-soft); color: var(--err); }
+.mr-dot.mr-c-fact { background: var(--ok); } .mr-dot.mr-c-inf { background: var(--brand); } .mr-dot.mr-c-asm { background: var(--warn); } .mr-dot.mr-c-miss { background: var(--err); }
+.mr-refs { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.mr-ref { font-family: ui-monospace, Consolas, monospace; font-size: 11px; background: #eef0f6; border-radius: 4px; padding: 0 5px; }
+.mr-gaps { margin: 0; display: grid; gap: 4px; }
+.mr-check { flex-wrap: nowrap; align-items: flex-start; cursor: pointer; }
+.mr-check input[type="checkbox"] { width: auto; flex: 0 0 auto; margin: 2px 0 0; }

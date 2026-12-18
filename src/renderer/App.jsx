@@ -49,6 +49,7 @@ const LEGACY_FALLBACK = [
 const ALL_VIEWS = [...NAV, ...MORE, ...LEGACY_PRIMARY];
 const PREPARE_STEP_BY_VIEW = {
   industry: 'industry',
+  'market-research': 'market-research',
   'website-strategy': 'website-strategy',
   'master-strategy': 'master-strategy',
   foundation: 'foundation',
