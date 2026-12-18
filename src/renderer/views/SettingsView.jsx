@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { api, unwrap } from '../api';
+import { ProviderAuthPanel } from './providers/ProviderAuthPanel';
 
 const STATUS_TEXT = {
   available: 'Khả dụng', installed: 'Đã cài đặt', not_installed: 'Chưa cài đặt', auth_required: 'Chưa đăng nhập',
@@ -12,7 +13,6 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
   const [error, setError] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
   const [notice, setNotice] = useState(null);
-  const [loggingIn, setLoggingIn] = useState(null);
   if (!form) return <div className="skeleton">Đang tải…</div>;
   const set = (name, value) => { setForm({ ...form, [name]: value }); if (fieldErrors[name]) setFieldErrors({ ...fieldErrors, [name]: undefined }); };
   const save = async () => {
@@ -33,18 +33,6 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
   const fe = (name) => (fieldErrors[name] ? <span className="field-error" role="alert">{fieldErrors[name]}</span> : null);
   const acceptRisk = async (id) => { setNotice(null); try { await unwrap(api.acceptProviderRisk(id)); } catch (e) { setNotice(e.message); } await onRefreshProviders(); };
   const revokeRisk = async (id) => { await unwrap(api.revokeProviderRisk(id)).catch(() => {}); await onRefreshProviders(); };
-  const loginProvider = async (id) => {
-    if (loggingIn) return;
-    setLoggingIn(id);
-    setNotice('Đang mở cửa sổ đăng nhập của Provider. Hoàn tất đăng nhập trong browser và giữ cửa sổ terminal mở đến khi nó tự đóng.');
-    try {
-      const r = await unwrap(api.loginProvider(id));
-      setNotice(r.confirmed
-        ? `Đăng nhập ${r.name || r.methodId} đã được xác nhận bằng ACP session/new (${r.models} model).`
-        : 'Chưa xác nhận đăng nhập.');
-    } catch (e) { setNotice(e.message); } finally { setLoggingIn(null); }
-    await onRefreshProviders();
-  };
 
   return (
     <div className="settings">
@@ -68,8 +56,10 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
       </section>
       <StorageCard session={session} />
       <BackupCard enabled={!!(session && session.connected && session.principal && session.principal.verifiedBy === 'backend')} />
+      <ProviderAuthPanel legacyProviders={providers} onChanged={onRefreshProviders} />
       <section className="card">
-        <h3>AI Provider</h3>
+        <h3>Runtime &amp; model của Provider</h3>
+        <p className="muted small">Đăng nhập, đổi tài khoản và đăng xuất nằm ở mục AI Providers phía trên.</p>
         <ul className="providers">
           {providers.map((p) => (
             <li key={p.id}>
@@ -79,13 +69,6 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
               {p.riskAccepted && p.warning && <div className="banner warn small">⚠ {p.warning} Shell và thao tác ghi vẫn bị từ chối.</div>}
               {!p.usable && p.optIn && <button onClick={() => acceptRisk(p.id)}>Bật cho thử nghiệm cá nhân…</button>}
               {p.riskAccepted && <button onClick={() => revokeRisk(p.id)}>Tắt</button>}
-              {p.kind === 'acp' && p.usable && (
-                <div className="row">
-                  <button onClick={() => loginProvider(p.id)} data-act="provider-login" disabled={!!loggingIn} aria-busy={loggingIn === p.id}>
-                    {loggingIn === p.id ? 'Đang chờ đăng nhập…' : p.authOptional ? 'Đăng nhập Provider (tuỳ chọn)…' : 'Đăng nhập Provider…'}
-                  </button>
-                </div>
-              )}
               {p.authOptional && p.usable && (
                 <div className="muted small">Model miễn phí OpenCode dùng được không cần đăng nhập. Chỉ đăng nhập nếu Provider yêu cầu cho model khác.</div>
               )}

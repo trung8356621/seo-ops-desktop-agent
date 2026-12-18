@@ -1,0 +1,37 @@
+/* Settings → AI Providers (provider-auth). Uses the app's design tokens from styles.css. */
+.pa-card .pa-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
+.pa-card .pa-head h3 { margin: 0 0 2px; }
+.pa-list { display: flex; flex-direction: column; gap: 8px; }
+.pa-row { display: flex; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+.pa-logo { flex: 0 0 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 12px; color: #fff; background: #7b86a6; }
+.pa-logo-google-antigravity { background: linear-gradient(135deg, #4285f4, #34a853); }
+.pa-logo-opencode { background: #1b2236; }
+.pa-logo-openai-codex { background: #10a37f; }
+.pa-logo-anthropic-claude-code { background: #c96442; }
+.pa-main { flex: 1; min-width: 0; }
+.pa-title { display: flex; align-items: center; gap: 8px; }
+.pa-pills { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
+.pa-kv { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 4px 0; font-size: 12px; }
+.pa-kv dt { color: var(--muted); }
+.pa-kv dd { margin: 0; }
+.pa-usage { display: block; }
+.pa-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pa-guide { margin: 6px 0 0; padding-left: 18px; }
+.pa-diag { margin-top: 6px; font-size: 12px; }
+.pa-diag pre { white-space: pre-wrap; word-break: break-word; max-height: 160px; overflow: auto; background: var(--line2); padding: 6px 8px; border-radius: 6px; }
+.pa-overlay { position: fixed; inset: 0; background: rgba(21, 27, 46, .38); display: grid; place-items: center; z-index: 50; }
+.pa-modal { width: min(480px, calc(100vw - 40px)); background: var(--panel); border-radius: 12px; box-shadow: 0 12px 40px rgba(20, 30, 60, .25); padding: 14px 16px; }
+.pa-modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.pa-methods { display: flex; flex-direction: column; gap: 8px; }
+.pa-method { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 10px 12px; }
+.pa-method:hover { border-color: var(--brand); background: var(--brand-soft); }
+.pa-wait { display: flex; flex-direction: column; gap: 10px; }
+.pa-code { font: 600 26px/1.2 Consolas, "Cascadia Mono", monospace; letter-spacing: 3px; text-align: center; padding: 10px; border: 1px dashed var(--brand); border-radius: 10px; background: var(--brand-soft); user-select: all; }
+.pa-modal-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.pa-radio { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.pa-radio input { width: auto; margin-top: 3px; }
+.pa-spinner { display: inline-block; width: 12px; height: 12px; margin-right: 8px; border: 2px solid var(--brand-soft); border-top-color: var(--brand); border-radius: 50%; animation: pa-spin .8s linear infinite; vertical-align: -2px; }
+@keyframes pa-spin { to { transform: rotate(360deg); } }
+
+.pa-model-list { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; padding-right: 4px; }
+.pa-model-list .pill { margin-left: 6px; }

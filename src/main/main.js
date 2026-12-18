@@ -9,6 +9,7 @@ const { LocalDb, SqliteConversationStore } = require('./store/local-db');
 const { JsonStore } = require('./core/store/json-store');
 const { SessionService } = require('./session-service');
 const { buildProviders } = require('./providers');
+const { registerProviderAuthIpc } = require('./provider-auth/ipc');
 const webSession = require('./seoops/web-session');
 const { createSeoOpsAdapter } = require('./adapters/seo-ops');
 const { ManagerService } = require('./manager-service');
@@ -17,6 +18,7 @@ const { resolvePhysicalDir } = require('./runtime/redirected-path');
 const RENDERER_INDEX = path.join(__dirname, '..', '..', 'dist', 'renderer', 'index.html');
 let win = null;
 let service = null;
+let providerAuth = null;
 
 // Test/dev only: isolated profile directory (used by the Electron smoke test).
 if (process.env.DESKTOP_AGENT_USER_DATA) app.setPath('userData', process.env.DESKTOP_AGENT_USER_DATA);
@@ -734,6 +736,12 @@ app.whenReady().then(() => {
     if (typeof conn.testConnection !== 'function') throw Object.assign(new Error('Provider không hỗ trợ Test Connection.'), { kind: 'unsupported' });
     return conn.testConnection();
   });
+  // AI Providers: GUI sign-in through Native Agent Core (hidden provider CLIs, no terminal window, validated URLs only).
+  providerAuth = registerProviderAuthIpc({
+    handle, userData, runtimeDir: path.join(profile.physical, 'runtime'), settingsStore, sessions: service, providers: service.providers, shell,
+    emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
+    quotaHold: (id) => service.quotaBlock(id),
+  });
   handle('conv:list', (siteId, dataLanguage, provider) => service.listConversations(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:create', (siteId, dataLanguage, provider) => service.createConversation(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:get', (siteId, dataLanguage, provider, id) => service.getConversation(int(siteId), str(dataLanguage, 16), str(provider, 64), str(id, 64)));
@@ -777,6 +785,7 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  if (providerAuth) providerAuth.shutdown().catch(() => {});
   if (service) service.shutdown();
   if (service && service.localDb) service.localDb.close();
   app.quit();
