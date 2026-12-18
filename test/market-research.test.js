@@ -266,3 +266,33 @@ test('Direction and Strategy: only the approved current snapshot is passed, with
   assert.equal(await f.marketResearchFor(7), null);
   assert.deepEqual(calls[0], ['market-research', 'snapshot', { site_id: 7, format: 'compact' }]);
 });
+
+test('finalizeOutput derives capabilities from cited evidence when the agent omits them', () => {
+  const { finalizeOutput } = require('../src/main/market-research/service');
+  const out = finalizeOutput({ sections: { market_demand: { findings: [
+    { key: 'a', claim_type: 'verified_fact', evidence_refs: ['SYS-GSC-1'] },
+    { key: 'b', claim_type: 'missing_evidence', missing: { what: 'volume', capability: 'keyword_volume_tool' } },
+    { key: 'c', claim_type: 'missing_evidence', missing: { what: 'x', capability: 'not_a_capability' } },
+  ] } } }, { sessionRef: 'mr_x', providerId: 'google-antigravity', runId: 'mrr_1', verified: ['gsc'] });
+  assert.deepEqual(out.capabilities_used, ['gsc']);
+  assert.deepEqual(out.capabilities_missing, ['keyword_volume_tool']);
+});
+
+
+test('researchPrompt keeps every site and folds GSC query lists into one deduplicated table', () => {
+  const { researchPrompt } = require('../src/main/market-research/service');
+  const row = (q, n) => ({ query: q, clicks: n, impressions: n * 10, ctr: 0.1, position: 5 });
+  const lists = { top_impressions: Array.from({ length: 50 }, (_, k) => row(`q${k}`, k)), top_clicks: Array.from({ length: 50 }, (_, k) => row(`q${k}`, k)) };
+  const sites = [1, 2, 3].map((id) => ({ site_id: id, domain: `s${id}.test`, gsc: { site_id: id, performance: { days_with_data: 90 }, queries: { distinct_queries: 50, lists } } }));
+  const input = { session_ref: 'mr_x', rules: [], input: { sites, industry_context: { name: 'x', core: { a: 1 }, discovery: { big: 1 }, breakout: { big: 1 }, match: { big: 1 } } } };
+  const p = researchPrompt({ input, verified: ['gsc'], knowledge: null, skill: null, gscPackets: '', web: false });
+  const o = JSON.parse(p.slice(p.indexOf('<<<MR_INPUT') + 11, p.indexOf('MR_INPUT>>>')));
+  assert.equal(o.input.sites.length, 3);
+  const t = o.input.sites[2].gsc.queries.query_table;
+  assert.equal(t.rows.length, 20);
+  assert.equal(t.rows[0][t.columns.indexOf('lists')], 'top_impressions,top_clicks');
+  assert.equal(o.input.sites[2].gsc.queries.lists, undefined);
+  assert.deepEqual(o.input.industry_context.omitted_for_prompt, ['discovery', 'breakout', 'match']);
+  assert.deepEqual(o.input.industry_context.core, { a: 1 });
+  assert.equal(input.input.sites[0].gsc.queries.lists.top_clicks.length, 50, 'caller input is not mutated');
+});

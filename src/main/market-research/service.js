@@ -630,7 +630,46 @@ function compactInput(input) {
   delete out.submit;
   delete out.probe;
   out.imported_data = (i.imported_data || []).map((d) => ({ source_ref: d.source_ref, tool: d.tool, title: d.title, collected_at: d.collected_at, rows_in_prompt: Math.min((d.rows || []).length, C.PROMPT_ROWS) }));
+  if (i.input && typeof i.input === 'object') {
+    // Prompt budget: with the full production input (405k chars) the model reported the GSC detail of sites 2-6 as
+    // cut off although it was in the prompt. Keep every site, in compact form, instead of all detail for a few.
+    const inner = { ...i.input };
+    if (inner.industry_context && typeof inner.industry_context === 'object') {
+      const { discovery, breakout, match, ...ic } = inner.industry_context;
+      inner.industry_context = { ...ic, omitted_for_prompt: ['discovery', 'breakout', 'match'].filter((k) => inner.industry_context[k] != null) };
+    }
+    if (Array.isArray(inner.sites)) inner.sites = inner.sites.map(compactSite);
+    out.input = inner;
+  }
   return out;
+}
+
+const QUERY_LIST_ROWS = 20;
+const QUERY_COLUMNS = ['query', 'clicks', 'impressions', 'ctr', 'position', 'clicks_28d', 'impressions_28d', 'clicks_prev_28d', 'impressions_prev_28d'];
+
+/** One site for the prompt: GSC query lists deduplicated into one table (top rows per list, list tags kept). */
+function compactSite(site) {
+  if (!site || typeof site !== 'object' || !site.gsc || !site.gsc.queries || !site.gsc.queries.lists) return site;
+  const q = site.gsc.queries;
+  const rows = new Map();
+  for (const [list, items] of Object.entries(q.lists || {})) {
+    for (const r of (Array.isArray(items) ? items : []).slice(0, QUERY_LIST_ROWS)) {
+      if (!r || !r.query) continue;
+      if (!rows.has(r.query)) rows.set(r.query, { row: QUERY_COLUMNS.map((c) => (r[c] === undefined ? null : r[c])), lists: [] });
+      rows.get(r.query).lists.push(list);
+    }
+  }
+  const { lists, ...rest } = q;
+  return {
+    ...site,
+    gsc: {
+      ...site.gsc,
+      queries: {
+        ...rest,
+        query_table: { columns: [...QUERY_COLUMNS, 'lists'], rows: [...rows.values()].map((x) => [...x.row, x.lists.join(',')]), rows_per_list: QUERY_LIST_ROWS, lists: Object.keys(lists || {}) },
+      },
+    },
+  };
 }
 
 function packets(imported, gsc) {
@@ -693,8 +732,15 @@ function repairPrompt(issues, sessionRef) {
 function finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified }) {
   const o = { ...output, contract: C.CONTRACTS.output, session_ref: sessionRef };
   delete o.lease_token;
-  o.capabilities_used = [...new Set([].concat(o.capabilities_used || []).filter((c) => verified.includes(c) || c === 'imported_research' || c === 'gsc'))];
-  const missing = new Set([].concat(o.capabilities_missing || []).filter((c) => C.CAPABILITY_KEYS.includes(c)));
+  // Agents often omit these lists: the host also derives them from the evidence actually cited.
+  const findings = Object.values(o.sections || {}).flatMap((sec) => (sec && Array.isArray(sec.findings) ? sec.findings : []));
+  const refs = findings.flatMap((f) => (Array.isArray(f.evidence_refs) ? f.evidence_refs : []));
+  const used = new Set([].concat(o.capabilities_used || []));
+  if (verified.includes('gsc') && refs.some((r) => /^SYS-GSC/.test(String(r)))) used.add('gsc');
+  if (refs.some((r) => /^IMP-/.test(String(r)))) used.add('imported_research');
+  for (const src of Array.isArray(o.sources) ? o.sources : []) if (src && src.capability && verified.includes(src.capability)) used.add(src.capability);
+  o.capabilities_used = [...used].filter((c) => verified.includes(c) || c === 'imported_research' || c === 'gsc');
+  const missing = new Set([].concat(o.capabilities_missing || [], findings.map((f) => f && f.missing && f.missing.capability).filter(Boolean)).filter((c) => C.CAPABILITY_KEYS.includes(c)));
   o.capabilities_missing = [...missing].filter((c) => !verified.includes(c));
   o.agent = {
     name: 'seo-ops-desktop',
