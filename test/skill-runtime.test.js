@@ -145,3 +145,105 @@ test('UI: run results render in Vietnamese with evidence; Skills view is never l
   assert.equal(life.viewAllowed(locked, 'skills'), true);
   assert.ok(!life.lockedViews(locked).includes('skills'));
 });
+
+// ---------------------------------------------------------------------------------------------
+// Real AI run plumbing with a scripted agent (no provider): context, selection, host reads, verification
+// ---------------------------------------------------------------------------------------------
+function scriptedAgent(replies, seen) {
+  return () => ({
+    async createSession(opts) {
+      seen.sessions.push(opts);
+      let turns = 0;
+      return {
+        verification: { verified: true, checkedAt: '2026-12-18T00:00:00Z', providerVersion: 'fake' },
+        async run({ prompt, model }) {
+          seen.prompts.push(prompt); seen.models.push(model);
+          const reply = replies[turns++];
+          const text = typeof reply === 'function' ? reply(prompt) : reply;
+          return { status: 'completed', text, outcome: { status: 'completed', externalRunId: opts.externalRunId, code: null } };
+        },
+        budgetStatus: () => ({ limits: opts.budget, turns, toolCalls: 0, tokens: null, exceeded: null }),
+        async close() {},
+      };
+    },
+    async shutdown() {},
+  });
+}
+
+test('AI run: skill knowledge in context, agent-selected capabilities read from imports, citations verified, invented numbers flagged', async () => {
+  const { eco, seoData, runs } = setup();
+  await eco.installDemo();
+  importFixture(seoData, 'ahrefs_site7.test-organic-keywords_2026-12-10.csv');
+  importFixture(seoData, 'generic_competitors.csv');
+  const seen = { sessions: [], prompts: [], models: [] };
+  const select = JSON.stringify({ request: ['keyword.difficulty', 'competitor.discovery', 'serp.analysis'], why: {} });
+  const answer = (refs) => (prompt) => { const vol = Number(/E1#1 [^\n]*volume=(\d+)/.exec(prompt)[1]); return JSON.stringify({
+    summary: 's',
+    findings: [
+      { title: 'Ưu tiên từ khóa đầu', priority: 'cao', action: 'Tối ưu trang', rationale: `Lượng tìm kiếm ${vol}`, evidence: [{ ref: 'E1#1', field: 'volume', value: vol }] },
+      { title: 'Đối thủ mạnh', priority: 'trung bình', action: 'Theo dõi', rationale: 'Đối thủ có 99999 traffic', evidence: [{ ref: refs, field: 'common_keywords', value: 1 }] },
+      { title: 'Không bằng chứng', action: 'x', evidence: [] },
+    ],
+    missing_data: [{ capability: 'serp.analysis', impact: 'không có SERP' }],
+    capabilities_used: ['keyword.difficulty'],
+  }); };
+  runs.createAnalysisAgent = scriptedAgent([select, answer('E2#1')], seen);
+  runs.defaultModel = async () => 'gemini-4-neon';
+  const s = await runs.startAi('keyword-opportunity-review', 7, { withSkill: true });
+  let r;
+  for (let i = 0; i < 200 && !(r = runs.aiHistory('keyword-opportunity-review').find((x) => x.id === s.id)); i++) await new Promise((res) => setTimeout(res, 10));
+  assert.equal(r.status, 'completed', JSON.stringify(r.error));
+  assert.equal(seen.sessions[0].profile, 'skill-porting');
+  assert.equal(seen.sessions[0].externalRunId, s.id);
+  assert.equal(seen.sessions[0].budget.maxTurns, 2);
+  assert.deepEqual(seen.models, ['gemini-4-neon', 'gemini-4-neon']);
+  assert.match(seen.prompts[0], /KIẾN THỨC KỸ NĂNG/, 'skill knowledge reaches the agent');
+  assert.ok(r.context.knowledge.sections.length > 0);
+  assert.deepEqual(r.tool_calls.map((t) => [t.capability, t.available]), [['keyword.difficulty', true], ['competitor.discovery', true], ['serp.analysis', false]]);
+  assert.match(seen.prompts[1], /E1#1 keyword=/);
+  assert.match(seen.prompts[1], /\[KHÔNG CÓ\] serp\.analysis/);
+  const v = r.verification;
+  assert.equal(v.findings[0].status, 'verified');
+  assert.equal(v.findings[1].citations[0].status, 'mismatch', 'a wrong value is caught');
+  assert.deepEqual(v.findings[1].untraced, ['99999'], 'a number not in the data is flagged');
+  assert.equal(v.findings[2].status, 'no_evidence');
+  assert.deepEqual(v.missing_data.covered, ['serp.analysis']);
+  assert.deepEqual(r.outcomes.map((o) => o.status), ['completed', 'completed']);
+
+  // Control run without the skill: same catalog, no knowledge block.
+  runs.createAnalysisAgent = scriptedAgent([select, answer('E2#1')], seen);
+  const c = await runs.startAi('keyword-opportunity-review', 7, { withSkill: false });
+  for (let i = 0; i < 200 && !runs.aiHistory('keyword-opportunity-review').find((x) => x.id === c.id); i++) await new Promise((res) => setTimeout(res, 10));
+  assert.doesNotMatch(seen.prompts[2], /KIẾN THỨC KỸ NĂNG/);
+  const cmp = runs.compareAi('keyword-opportunity-review');
+  assert.ok(cmp.same_catalog && cmp.same_model);
+  assert.ok(cmp.with_skill.knowledge_tokens > 0 && cmp.without_skill.knowledge_tokens === 0);
+});
+
+test('AI run: a provider outcome other than completed is recorded, not turned into findings', async () => {
+  const { eco, runs } = setup();
+  await eco.installDemo();
+  runs.createAnalysisAgent = () => ({
+    async createSession(opts) {
+      return { verification: {}, async run() { const e = Object.assign(new Error('quota'), { kind: 'quota_exhausted', outcome: { status: 'quota_exhausted', externalRunId: opts.externalRunId } }); throw e; }, budgetStatus: () => ({}), async close() {} };
+    },
+    async shutdown() {},
+  });
+  const s = await runs.startAi('link-technical-health', 7, {});
+  let r;
+  for (let i = 0; i < 200 && !(r = runs.aiHistory('link-technical-health').find((x) => x.id === s.id)); i++) await new Promise((res) => setTimeout(res, 10));
+  assert.equal(r.status, 'failed');
+  assert.equal(r.outcomes[0].status, 'quota_exhausted');
+  assert.equal(r.outcomes[0].externalRunId, s.id);
+  assert.equal(r.result, null);
+});
+
+test('origin: bundled demo skills are labelled as mock fixtures, never as real skills', async () => {
+  const { eco } = setup();
+  await eco.installDemo();
+  const o = await eco.overview(7);
+  assert.ok(o.skills.length >= 2);
+  for (const s of o.skills) assert.equal(s.origin.kind, 'fixture', s.id);
+  const d = await eco.detail('link-technical-health', 7);
+  assert.equal(d.origin.label, 'Mẫu tổng hợp (mock)');
+});

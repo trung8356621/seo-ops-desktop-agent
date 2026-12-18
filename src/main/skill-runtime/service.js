@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { analyzerFor, listAnalyzers } = require('./analyzers');
 const { NATIVE_PROBES } = require('../skill-ecosystem/seo-tool-catalog');
+const AI = require('./ai-run');
 
 /**
  * Skill execution preview and demonstration runs ("Chạy thử").
@@ -34,8 +35,12 @@ class SkillRunService {
    * @param {string} o.rootDir run history root
    * @param {(e: object) => void} [o.emit]
    */
-  constructor({ skillEco, seoData = null, rootDir, emit = () => {}, now = () => Date.now() }) {
+  constructor({ skillEco, seoData = null, rootDir, emit = () => {}, now = () => Date.now(), createAnalysisAgent = null, defaultModel = async () => null, providerId = 'google-antigravity' }) {
     this.eco = skillEco;
+    /** Real AI runs: () => Native Agent Core agent (no tools, no MCP); null disables AI runs. */
+    this.createAnalysisAgent = createAnalysisAgent;
+    this.defaultModel = defaultModel;
+    this.providerId = providerId;
     this.seoData = seoData;
     this.rootDir = rootDir;
     this.emit = emit;
@@ -277,6 +282,187 @@ class SkillRunService {
   }
 
   history(skillId) { return readJson(this.file(skillId), []); }
+
+  // -------------------------------------------------------------------------------------------
+  // real AI runs (Native Agent Core)
+  // -------------------------------------------------------------------------------------------
+
+  aiFile(skillId) { return path.join(this.rootDir, this.eco.account().key, 'ai', `${skillId}.json`); }
+
+  /** Verification is re-derived from the stored result and packets, so a corrected verifier applies to old runs (no AI call). */
+  aiHistory(skillId) {
+    return readJson(this.aiFile(skillId), []).map((r) => (r.result && Array.isArray(r.packets) ? { ...r, verification: AI.verify(r.result, r.packets, { requested: (r.selection && r.selection.requested) || [] }) } : r));
+  }
+
+  /** Read one capability for the agent (read-only) as an evidence packet with row references. */
+  async packet(capability, siteId, id) {
+    const base = { id, capability };
+    if (this.seoData) {
+      const ds = this.seoData.datasetsFor(siteId, capability);
+      if (ds.length) {
+        const d = ds[0];
+        const order = ['volume', 'traffic', 'clicks', 'impressions', 'common_keywords', 'organic_traffic', 'referring_domains', 'domain_rating', 'inlinks'];
+        const key = order.find((k) => this.seoData.rows(d.id).some((r) => typeof r[k] === 'number'));
+        const all = this.seoData.rows(d.id).slice().sort((a, b) => (key ? (Number(b[key]) || 0) - (Number(a[key]) || 0) : 0));
+        const rows = all.slice(0, AI.ROWS_PER_PACKET).map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v != null && v !== '' && String(v).length <= 120).slice(0, 9)));
+        return { ...base, available: true, source: `${d.vendor_name} · ${d.dataset_label} (${d.file_name})`, source_id: d.tool_id, mode: 'snapshot', as_of: d.collected_at, freshness: d.freshness, dataset_id: d.id, rows_total: all.length, sort: key || null, rows };
+      }
+    }
+    if (capability === 'search.performance' && siteId != null) {
+      const g = await this.eco.refreshGsc(siteId);
+      const r = g && g.row;
+      if (r && r.metrics && r.metrics.available) {
+        const m = r.metrics;
+        return { ...base, available: true, source: 'Google Search Console (qua SEO-OPS, cấp website)', source_id: GSC_TOOL, mode: 'backend', as_of: (r.daily || {}).updated_at || null, rows_total: 1, rows: [{ property: (r.connection || {}).property_url, days_with_data: (r.daily || {}).present_days, clicks_12m: m.clicks, impressions_12m: m.impressions, ctr: m.ctr, avg_position: m.position, coverage: r.coverage ? r.coverage.status_label : null }] };
+      }
+    }
+    const tool = Object.entries(NATIVE_PROBES).find(([tid]) => (this.eco.toolProvides ? this.eco.toolProvides(tid, capability) : false));
+    if (tool && siteId != null) {
+      const acc = this.eco.account();
+      if (acc.connected) {
+        const out = await acc.seo.client.dataRead(Number(siteId), 'all', tool[1], { limit: AI.ROWS_PER_PACKET });
+        const items = Array.isArray(out && out.items) ? out.items : Array.isArray(out && out.data) ? out.data : [];
+        if (items.length) {
+          const rows = items.slice(0, AI.ROWS_PER_PACKET).map((it) => Object.fromEntries(Object.entries(it).filter(([, v]) => v != null && typeof v !== 'object' && String(v).length <= 120).slice(0, 8)));
+          return { ...base, available: true, source: `SEO-OPS ${tool[1]} (seo.data_read)`, source_id: tool[0], mode: 'backend', as_of: null, rows_total: items.length, rows };
+        }
+      }
+    }
+    return { ...base, available: false, reason: 'Không có nguồn dữ liệu cho website này (chưa nhập file, chưa có API).' };
+  }
+
+  /**
+   * Real AI run in the background. `withSkill=false` is the control run: same task, catalog, model and budget,
+   * without the skill knowledge. Progress arrives as `skillRun.ai` events; the record is kept in AI run history.
+   */
+  async startAi(skillId, siteId, { withSkill = true, model = null, task = null } = {}) {
+    if (!this.createAnalysisAgent) throw Object.assign(new Error('Chưa cấu hình provider AI cho chạy thật.'), { kind: 'unavailable' });
+    if (siteId == null) throw Object.assign(new Error('Chọn website trước khi chạy.'), { kind: 'invalid_config' });
+    if ([...this.active.values()].some((c) => c.ai)) throw Object.assign(new Error('Đang có một lượt chạy AI khác.'), { kind: 'busy' });
+    const d = await this.eco.detail(skillId, siteId);
+    await this.eco.refreshGsc(siteId).catch(() => null);
+    const site = this.site(siteId);
+    const tools = await this.eco.toolsView(siteId);
+    const catalog = AI.buildCatalog(tools, { coverage: this.seoData ? this.seoData.coverage(siteId) : {}, gsc: this.eco.gscEntry(siteId) });
+    const chosenModel = model || (await this.defaultModel()) || null;
+    const theTask = task || `Áp dụng kỹ năng "${d.name}" cho website: ${String(d.description || '').slice(0, 300)}`;
+    const run = {
+      id: `ai_${crypto.randomBytes(8).toString('hex')}`,
+      kind: 'ai', mode: withSkill ? 'with_skill' : 'without_skill',
+      skill_id: skillId, skill_name: d.name, skill_version: d.version, skill_source: d.source || null, skill_origin: d.origin || null,
+      site, provider: this.providerId, model: chosenModel, task: theTask,
+      started_at: new Date(this.now()).toISOString(), finished_at: null, status: 'running', step: 'context',
+      context: null, tool_calls: [], packets: [], outcomes: [], budget: null, raw: [], result: null, verification: null, error: null, events: [],
+    };
+    let knowledge = null;
+    if (withSkill) {
+      knowledge = await this.eco.knowledgeContext(skillId, { task: theTask, siteId, availableData: catalog.filter((c) => c.available).map((c) => c.capability), budget: 1800 });
+    }
+    const prompt1 = AI.selectionPrompt({ task: theTask, site: site ? site.domain || `#${site.site_id}` : '—', catalog, knowledge: knowledge ? knowledge.context : null });
+    run.context = {
+      knowledge: knowledge ? { tokens: knowledge.budget.used, sections: knowledge.selected.map((s) => ({ skill_id: s.skill_id, section_id: s.section_id, title: s.title, type: s.type, origin: s.origin, tokens: s.tokens })), hash: knowledge.hash, omitted: knowledge.omitted.length } : null,
+      catalog: catalog.map((c) => ({ capability: c.capability, name: c.name, available: c.available, sources: c.sources.map((s) => `${s.name} · ${s.mode}`) })),
+      catalog_hash: crypto.createHash('sha256').update(AI.catalogText(catalog)).digest('hex').slice(0, 16),
+      prompts: [prompt1],
+    };
+    const ctl = { cancelled: false, ai: true, abort: new AbortController() };
+    this.active.set(run.id, ctl);
+    this.emit({ type: 'skillRun.ai', run: publicRun(run) });
+    this.executeAi(run, prompt1, siteId, ctl).catch((e) => { run.status = 'failed'; run.error = errInfo(e); }).finally(() => this.finishAi(run));
+    return publicRun(run);
+  }
+
+  async executeAi(run, prompt1, siteId, ctl) {
+    const agent = this.createAnalysisAgent();
+    let session = null;
+    const onEvent = (e) => {
+      if (['turn.outcome', 'budget.exceeded', 'turn.failed', 'turn.cancelled', 'permission.requested', 'tool.call', 'security'].includes(e.type)) {
+        run.events.push({ type: e.type, externalRunId: e.externalRunId || null, turnId: e.turnId || null, at: e.timestamp || null, detail: e.event ? JSON.parse(JSON.stringify(e.event, (k, v) => (k === 'text' ? undefined : v))) : null });
+      }
+    };
+    const turn = async (prompt) => {
+      try {
+        const r = await session.run({ prompt, onEvent, signal: ctl.abort.signal, model: run.model || null });
+        run.outcomes.push(r.outcome || { status: r.status });
+        run.raw.push(r.text || '');
+        return r;
+      } catch (err) {
+        run.outcomes.push(err.outcome || { status: 'error', code: err.kind || err.code || null, reason: String(err.message || err).slice(0, 300) });
+        throw err;
+      }
+    };
+    try {
+      run.step = 'session';
+      this.emit({ type: 'skillRun.ai', run: publicRun(run) });
+      session = await agent.createSession({ providerId: this.providerId, profile: 'skill-porting', background: true, externalRunId: run.id, budget: AI.BUDGET });
+      run.session = { profile: 'skill-porting', verified: !!(session.verification), checked_at: (session.verification && session.verification.checkedAt) || null, provider_version: (session.verification && session.verification.providerVersion) || null };
+      run.step = 'select';
+      this.emit({ type: 'skillRun.ai', run: publicRun(run) });
+      const r1 = await turn(prompt1);
+      if (r1.outcome && r1.outcome.status !== 'completed') throw Object.assign(new Error(`Lượt chọn chức năng kết thúc: ${r1.outcome.status}`), { kind: r1.outcome.status });
+      const sel = AI.parseJson(r1.text);
+      const requested = sel.ok && Array.isArray(sel.value.request) ? [...new Set(sel.value.request.map(String))].slice(0, AI.MAX_REQUEST) : [];
+      run.selection = { requested, why: sel.ok ? sel.value.why || {} : {}, parse_error: sel.ok ? null : sel.error };
+      if (ctl.cancelled) throw Object.assign(new Error('Đã hủy.'), { kind: 'cancelled' });
+      run.step = 'read';
+      this.emit({ type: 'skillRun.ai', run: publicRun(run) });
+      let n = 0;
+      for (const cap of requested) {
+        const p = await this.packet(cap, siteId, `E${n + 1}`).catch((e) => ({ id: `E${n + 1}`, capability: cap, available: false, reason: String(e.message || e).slice(0, 200) }));
+        if (p.available) n += 1; else p.id = null;
+        run.packets.push(p);
+        run.tool_calls.push({ type: 'host.capability_read', capability: cap, packet: p.id, source: p.source || null, mode: p.mode || null, rows_total: p.rows_total || 0, rows_sent: p.rows ? p.rows.length : 0, available: p.available, read_only: true });
+      }
+      const prompt2 = AI.analysisPrompt({ packets: run.packets });
+      run.context.prompts.push(prompt2);
+      run.step = 'analyze';
+      this.emit({ type: 'skillRun.ai', run: publicRun(run) });
+      const r2 = await turn(prompt2);
+      if (r2.outcome && r2.outcome.status !== 'completed') throw Object.assign(new Error(`Lượt phân tích kết thúc: ${r2.outcome.status}`), { kind: r2.outcome.status });
+      const res = AI.parseJson(r2.text);
+      if (!res.ok) throw Object.assign(new Error(res.error), { kind: 'invalid_output' });
+      run.result = res.value;
+      run.verification = AI.verify(res.value, run.packets, { requested });
+      run.status = 'completed';
+    } catch (err) {
+      run.status = ctl.cancelled || (err && err.kind === 'cancelled') ? 'cancelled' : 'failed';
+      run.error = errInfo(err);
+    } finally {
+      if (session) {
+        try { run.budget = session.budgetStatus(); } catch { /* older core */ }
+        await session.close().catch(() => {});
+      }
+      if (typeof agent.shutdown === 'function') await agent.shutdown().catch(() => {});
+    }
+  }
+
+  finishAi(run) {
+    run.finished_at = new Date(this.now()).toISOString();
+    run.step = 'done';
+    this.active.delete(run.id);
+    const file = this.aiFile(run.skill_id);
+    const list = readJson(file, []);
+    list.unshift(publicRun(run));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(list.slice(0, MAX_RUNS), null, 1));
+    this.emit({ type: 'skillRun.ai', run: publicRun(run) });
+  }
+
+  cancelAi(runId) {
+    const c = this.active.get(String(runId));
+    if (!c || !c.ai) return { cancelled: false };
+    c.cancelled = true;
+    c.abort.abort();
+    return { cancelled: true };
+  }
+
+  /** Latest completed run with and without the skill, side by side. */
+  compareAi(skillId) {
+    const h = this.aiHistory(skillId);
+    const a = h.find((r) => r.mode === 'with_skill' && r.status === 'completed');
+    const b = h.find((r) => r.mode === 'without_skill' && r.status === 'completed' && (!a || r.model === a.model));
+    return AI.compareRuns(a || null, b || null);
+  }
 }
 
 function describeSource(src) {
@@ -287,5 +473,7 @@ function describeSource(src) {
 }
 
 function publicRun(r) { return JSON.parse(JSON.stringify(r)); }
+
+function errInfo(e) { return { kind: (e && (e.kind || e.code)) || 'error', message: String((e && e.message) || e).slice(0, 400), outcome: (e && e.outcome) || null }; }
 
 module.exports = { SkillRunService };

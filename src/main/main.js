@@ -19,6 +19,7 @@ const RENDERER_INDEX = path.join(__dirname, '..', '..', 'dist', 'renderer', 'ind
 let win = null;
 let service = null;
 let providerAuth = null;
+let sessionCatalogProbe = null;
 
 // Test/dev only: isolated profile directory (used by the Electron smoke test).
 if (process.env.DESKTOP_AGENT_USER_DATA) app.setPath('userData', process.env.DESKTOP_AGENT_USER_DATA);
@@ -751,7 +752,30 @@ app.whenReady().then(() => {
     }),
   });
   skillEco.startSchedule();
-  const skillRuns = new SkillRunService({ skillEco, seoData, rootDir: path.join(userData, 'skill-runs'), emit: sendEvent });
+  // Real AI skill runs: Antigravity through the verified Core `skill-porting` profile (no tools, no MCP; Desktop
+  // supplies read-only evidence). Model = the AI Providers selection for Antigravity.
+  const agyModel = async () => { try { return providerAuth ? ((await providerAuth.preferences()).models || {})['google-antigravity'] || null : null; } catch { return null; } };
+  const analysisAgent = (appId, dir) => () => require('@trung8356621/native-agent-core').createAgent({
+    appId,
+    provider: 'google-antigravity',
+    workspace: path.join(userData, dir, 'workspace'),
+    jobsDir: path.join(userData, dir, 'jobs'),
+    permissionPolicy: { allowedTools: [], autoAllowTools: false },
+    logger: { info() {}, warn() {}, error() {}, debug() {} },
+  });
+  skillEco.portingModel = agyModel;
+  const skillRuns = new SkillRunService({ skillEco, seoData, rootDir: path.join(userData, 'skill-runs'), emit: sendEvent, createAnalysisAgent: analysisAgent('seo-ops-desktop-skill-runs', path.join('skill-runs', 'agy')), defaultModel: agyModel });
+  // Prompt-less model catalog (session/new only, zero-turn budget) for the AI Providers model picker.
+  sessionCatalogProbe = async (providerId) => {
+    if (providerId !== 'google-antigravity') throw Object.assign(new Error('Chỉ Antigravity có hồ sơ bảo mật đã kiểm chứng để đọc catalog.'), { kind: 'unsupported' });
+    const agent = analysisAgent('seo-ops-desktop-model-catalog', path.join('provider-auth', 'catalog'))();
+    try {
+      const s = await agent.createSession({ providerId, profile: 'skill-porting', background: true, budget: { maxTurns: 0 } });
+      const options = s.configOptions || [];
+      await s.close().catch(() => {});
+      return options;
+    } finally { await agent.shutdown().catch(() => {}); }
+  };
   const siteArg = (v) => (v === null || v === undefined || v === '' ? null : int(v));
   const skillId = (v) => { const x = str(v, 128); if (!/^[a-z0-9][a-z0-9-]{0,127}$/.test(x)) throw new Error('invalid skill id'); return x; };
   const verArg = (v) => { const x = String(v == null ? '' : v); if (!/^[0-9]{1,6}$/.test(x)) throw new Error('invalid version'); return x; };
@@ -787,6 +811,10 @@ app.whenReady().then(() => {
   handle('skillRun:start', (id, siteId) => skillRuns.start(skillId(id), siteArg(siteId)));
   handle('skillRun:cancel', (runId) => skillRuns.cancel(str(runId, 40)));
   handle('skillRun:history', (id) => skillRuns.history(skillId(id)));
+  handle('skillRun:startAi', (id, siteId, o) => skillRuns.startAi(skillId(id), siteArg(siteId), { withSkill: !(o && o.withSkill === false), model: o && o.model ? (/^[A-Za-z0-9._:-]{1,80}$/.test(String(o.model)) ? String(o.model) : (() => { throw new Error('invalid model'); })()) : null }));
+  handle('skillRun:cancelAi', (runId) => skillRuns.cancelAi(str(runId, 40)));
+  handle('skillRun:aiHistory', (id) => skillRuns.aiHistory(skillId(id)));
+  handle('skillRun:compareAi', (id) => skillRuns.compareAi(skillId(id)));
   const tokenArg = (v) => { const x = str(v, 40); if (!/^[a-f0-9]{32}$/.test(x)) throw new Error('invalid import token'); return x; };
   const dsArg = (v) => { const x = str(v, 40); if (!/^ds_[a-f0-9]{20}$/.test(x)) throw new Error('invalid dataset id'); return x; };
   const typeArg = (v) => { const x = str(v, 40); if (!/^[a-z_]{2,40}$/.test(x)) throw new Error('invalid dataset type'); return x; };
@@ -835,6 +863,7 @@ app.whenReady().then(() => {
     handle, userData, runtimeDir: path.join(profile.physical, 'runtime'), settingsStore, sessions: service, providers: service.providers, shell,
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
     quotaHold: (id) => service.quotaBlock(id),
+    sessionCatalog: (id) => (sessionCatalogProbe ? sessionCatalogProbe(id) : Promise.reject(new Error('unavailable'))),
   });
   handle('conv:list', (siteId, dataLanguage, provider) => service.listConversations(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:create', (siteId, dataLanguage, provider) => service.createConversation(int(siteId), str(dataLanguage, 16), str(provider, 64)));

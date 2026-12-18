@@ -300,6 +300,10 @@ contextBridge.exposeInMainWorld('agent', {
     start: (id, siteId) => call('skillRun:start', id, siteId),
     cancel: (runId) => call('skillRun:cancel', runId),
     history: (id) => call('skillRun:history', id),
+    startAi: (id, siteId, options) => call('skillRun:startAi', id, siteId, options || {}),
+    cancelAi: (runId) => call('skillRun:cancelAi', runId),
+    aiHistory: (id) => call('skillRun:aiHistory', id),
+    compareAi: (id) => call('skillRun:compareAi', id),
   },
   seoData: {
     catalog: () => call('seoData:catalog'),

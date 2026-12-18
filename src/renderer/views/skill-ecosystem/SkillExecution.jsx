@@ -84,6 +84,8 @@ export function ExecutionPanel({ skillId, siteId, onImport }) {
         {run && <RunView run={run} />}
       </section>
 
+      <AiRunPanel skillId={skillId} siteId={siteId} />
+
       <section className="se-exec-block" data-se="exec-history">
         <h4>Lịch sử chạy</h4>
         {history.length === 0 ? <div className="muted small">Chưa có lần chạy nào.</div> : (
@@ -179,6 +181,131 @@ function Evidence({ ev, knowledge = [] }) {
       {ev.property && <div>↳ Property: {ev.property}{ev.window ? ` · cửa sổ ${ev.window.start} → ${ev.window.end}` : ''} · đọc lúc {new Date(ev.read_at).toLocaleTimeString('vi-VN')}</div>}
       {ev.resource && <div>↳ seo.data_read · tài nguyên {ev.resource} · chỉ đọc</div>}
       {knowledge.length > 0 && <div>↳ Căn cứ kiến thức: {knowledge.map((k) => k.title).join('; ')}</div>}
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Real AI run (Native Agent Core): with the skill vs. control run without it
+// ---------------------------------------------------------------------------------------------
+
+const AI_STEP = { context: 'Chuẩn bị context', session: 'Mở phiên bảo mật', select: 'Lượt 1 · agent chọn chức năng', read: 'Host đọc dữ liệu (chỉ đọc)', analyze: 'Lượt 2 · agent phân tích', done: 'Xong' };
+const OUTCOME = { completed: 'Hoàn tất', cancelled: 'Đã hủy', permission_denied: 'Bị từ chối quyền', quota_exhausted: 'Hết hạn mức', budget_exceeded: 'Vượt ngân sách', provider_disconnected: 'Provider mất kết nối', timeout: 'Hết thời gian', security_violation: 'Vi phạm bảo mật', error: 'Lỗi' };
+const CITE = { verified: ['ok', 'Khớp dữ liệu'], mismatch: ['err', 'Sai giá trị'], unknown_ref: ['err', 'Không có mã này'], unknown_field: ['warn', 'Không có cột này'] };
+const FIND = { verified: ['ok', 'Đã kiểm chứng'], partial: ['warn', 'Kiểm chứng một phần'], unverified: ['err', 'Không kiểm chứng được'], no_evidence: ['err', 'Không có bằng chứng'] };
+
+export function AiRunPanel({ skillId, siteId }) {
+  const [history, setHistory] = useState([]);
+  const [run, setRun] = useState(null);
+  const [cmp, setCmp] = useState(null);
+  const [err, setErr] = useState(null);
+  const reload = useCallback(async () => {
+    const [h, c] = await Promise.all([unwrap(api.skillRun.aiHistory(skillId)), unwrap(api.skillRun.compareAi(skillId))]);
+    setHistory(h); setCmp(c);
+  }, [skillId]);
+  useEffect(() => { reload().catch(() => {}); }, [reload]);
+  useEffect(() => api.onEvent((ev) => {
+    if (ev.type !== 'skillRun.ai' || !ev.run || ev.run.skill_id !== skillId) return;
+    setRun(ev.run);
+    if (ev.run.step === 'done') reload().catch(() => {});
+  }), [skillId, reload]);
+  const start = async (withSkill) => {
+    setErr(null);
+    try { setRun(await unwrap(api.skillRun.startAi(skillId, siteId || null, { withSkill }))); } catch (e) { setErr(e.message); }
+  };
+  const running = run && run.step !== 'done';
+  return (
+    <section className="se-exec-block" data-se="ai-run">
+      <div className="row between">
+        <h4>Chạy bằng AI (thật)</h4>
+        <div className="row">
+          {running && <button onClick={() => api.skillRun.cancelAi(run.id)} data-act="ai-cancel">Hủy</button>}
+          <button className="primary" disabled={running || !siteId} onClick={() => start(true)} data-act="ai-start-skill">Chạy với kỹ năng</button>
+          <button disabled={running || !siteId} onClick={() => start(false)} data-act="ai-start-control">Chạy đối chứng (không kỹ năng)</button>
+        </div>
+      </div>
+      <div className="muted small">Gọi model thật qua Native Agent Core (hồ sơ bảo mật không công cụ, 2 lượt, có ngân sách). Agent chỉ thấy dữ liệu ứng dụng đọc hộ (chỉ đọc); mọi trích dẫn được ứng dụng kiểm chứng lại với dữ liệu gốc. Tốn hạn mức của provider.</div>
+      {err && <div className="banner danger small">{err}</div>}
+      {run && <AiRunView run={run} />}
+      {cmp && cmp.with_skill && cmp.without_skill && <AiCompare cmp={cmp} />}
+      {history.length > 0 && (
+        <ul className="compact-list small" data-se="ai-history">{history.map((h) => (
+          <li key={h.id}><button className="link" onClick={() => setRun(h)}>{new Date(h.started_at).toLocaleString('vi-VN')}</button> · {h.mode === 'with_skill' ? 'Có kỹ năng' : 'Đối chứng'} · {h.model || 'model mặc định'} · {(h.outcomes || []).map((o) => OUTCOME[o.status] || o.status).join(' → ') || h.status}{h.verification ? ` · ${h.verification.totals.verified}/${h.verification.totals.citations} trích dẫn khớp` : ''}</li>
+        ))}</ul>
+      )}
+    </section>
+  );
+}
+
+export function AiRunView({ run }) {
+  const v = run.verification;
+  return (
+    <div className="se-ai" data-se="ai-view" data-ai-status={run.status} data-ai-mode={run.mode}>
+      <dl className="se-kv small">
+        <dt>Chế độ</dt><dd>{run.mode === 'with_skill' ? `Có kỹ năng ${run.skill_name} v${run.skill_version}` : 'Đối chứng: không có kiến thức kỹ năng'}</dd>
+        {run.skill_origin && <><dt>Nguồn kỹ năng</dt><dd data-ai-origin={run.skill_origin.kind}><B t={run.skill_origin.kind === 'fixture' ? 'warn' : 'info'}>{run.skill_origin.label}</B> {run.skill_origin.detail}</dd></>}
+        <dt>Provider / model</dt><dd>{run.provider} · {run.model || 'model mặc định'}{run.session ? ` · hồ sơ ${run.session.profile}${run.session.verified ? ' (đã kiểm chứng)' : ''}` : ''}</dd>
+        <dt>Mã lượt chạy</dt><dd><code>{run.id}</code> (externalRunId)</dd>
+        <dt>Tiến độ</dt><dd>{AI_STEP[run.step] || run.step}{run.outcomes && run.outcomes.length ? ` · kết quả provider: ${run.outcomes.map((o) => OUTCOME[o.status] || o.status).join(' → ')}` : ''}</dd>
+        {run.budget && <><dt>Ngân sách</dt><dd>{run.budget.turns}/{run.budget.limits && run.budget.limits.maxTurns} lượt · {run.budget.toolCalls} lệnh công cụ{run.budget.tokens ? ` · ${(run.budget.tokens.total ?? run.budget.tokens).toLocaleString('vi-VN')} token${run.budget.tokens.input != null ? ` (vào ${run.budget.tokens.input.toLocaleString('vi-VN')}, ra ${run.budget.tokens.output.toLocaleString('vi-VN')})` : ''}` : ' · provider không báo token'} · {Math.round((run.budget.elapsedMs || 0) / 1000)} giây{run.budget.exceeded ? ` · vượt ${run.budget.exceeded.limit}` : ''}</dd></>}
+      </dl>
+      {run.error && <div className="banner danger small" data-se="ai-error">{run.error.message}{run.error.outcome ? ` (${OUTCOME[run.error.outcome.status] || run.error.outcome.status})` : ''}</div>}
+      {run.context && (
+        <details className="small" data-se="ai-context"><summary>Context gửi cho agent ({run.context.knowledge ? `${run.context.knowledge.sections.length} mục kiến thức, ~${run.context.knowledge.tokens} token` : 'không có kiến thức kỹ năng'} · {run.context.catalog.length} chức năng trong danh mục)</summary>
+          {run.context.knowledge && <ul className="compact-list">{run.context.knowledge.sections.map((s) => <li key={s.section_id}>{s.title} <span className="muted">[{s.type} · {s.origin} · ~{s.tokens} token]</span></li>)}</ul>}
+          {run.context.prompts.map((p, i) => <details key={i}><summary>Prompt lượt {i + 1} ({p.length} ký tự)</summary><pre className="se-pre">{p}</pre></details>)}
+        </details>
+      )}
+      {run.selection && (
+        <div className="small" data-se="ai-selection"><b>Agent chọn chức năng:</b> {run.selection.requested.join(', ') || '—'}
+          <ul className="compact-list">{run.tool_calls.map((t) => <li key={t.capability} data-ai-call={t.capability} data-available={String(t.available)}><B t={t.available ? 'ok' : 'muted'}>{t.available ? t.packet : 'Thiếu'}</B> {t.capability}{t.available ? ` ← ${t.source} · ${t.mode === 'snapshot' ? 'ảnh chụp' : 'backend'} · gửi ${t.rows_sent}/${t.rows_total} dòng` : ' — không có nguồn'}{run.selection.why && run.selection.why[t.capability] ? <span className="muted"> · {run.selection.why[t.capability]}</span> : null}</li>)}</ul>
+        </div>
+      )}
+      {v && (
+        <div data-se="ai-findings">
+          <div className="se-kpis">
+            <div className="se-kpi"><b>{v.totals.findings}</b><span>phát hiện</span></div>
+            <div className="se-kpi"><b>{v.totals.verified}/{v.totals.citations}</b><span>trích dẫn khớp dữ liệu</span></div>
+            <div className="se-kpi"><b>{v.totals.untraced_numbers}</b><span>số liệu không truy được</span></div>
+            <div className="se-kpi"><b>{v.missing_data.covered.length}/{v.missing_data.expected.length}</b><span>dữ liệu thiếu được báo</span></div>
+          </div>
+          {run.result && run.result.summary && <div className="small">{run.result.summary}</div>}
+          {v.findings.map((f) => (
+            <div key={f.index} className="se-finding" data-ai-finding={f.status}>
+              <div><B t={FIND[f.status][0]}>{FIND[f.status][1]}</B> <b>{f.title}</b>{f.priority ? <span className="muted"> · ưu tiên {f.priority}</span> : null}</div>
+              {f.action && <div className="small">Hành động: {f.action}</div>}
+              {f.rationale && <div className="muted small">{f.rationale}</div>}
+              <ul className="compact-list small">{f.citations.map((c, i) => <li key={i}><B t={(CITE[c.status] || ['muted'])[0]}>{(CITE[c.status] || [c.status])[1]}</B> {c.ref} · {c.field} = {String(c.value)}{c.status === 'mismatch' ? ` (dữ liệu: ${c.actual})` : ''}</li>)}</ul>
+              {f.untraced.length > 0 && <div className="se-limit small">Số liệu không có trong dữ liệu: {f.untraced.join(', ')}</div>}
+            </div>
+          ))}
+          <div className="small"><b>Dữ liệu còn thiếu (agent báo):</b> {v.missing_data.reported.join(', ') || '—'}{v.missing_data.not_reported.length ? <span className="se-limit"> · chưa báo: {v.missing_data.not_reported.join(', ')}</span> : null}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AiCompare({ cmp }) {
+  const a = cmp.with_skill;
+  const b = cmp.without_skill;
+  const rows = [
+    ['Kiến thức kỹ năng (token)', a.knowledge_tokens, b.knowledge_tokens],
+    ['Chức năng agent chọn', a.requested.join(', '), b.requested.join(', ')],
+    ['Phát hiện', a.findings, b.findings],
+    ['Trích dẫn khớp / tổng', `${a.verified}/${a.citations}`, `${b.verified}/${b.citations}`],
+    ['Phát hiện không có bằng chứng', a.findings_without_evidence, b.findings_without_evidence],
+    ['Số liệu không truy được', a.untraced_numbers, b.untraced_numbers],
+    ['Nguồn dữ liệu được trích', a.packets_cited, b.packets_cited],
+    ['Dữ liệu thiếu được báo', a.missing_reported, b.missing_reported],
+    ['Token (provider báo)', a.tokens != null ? a.tokens.toLocaleString('vi-VN') : '—', b.tokens != null ? b.tokens.toLocaleString('vi-VN') : '—'],
+    ['Thời gian (giây)', a.duration_ms != null ? Math.round(a.duration_ms / 1000) : '—', b.duration_ms != null ? Math.round(b.duration_ms / 1000) : '—'],
+  ];
+  return (
+    <div data-se="ai-compare">
+      <div className="small"><b>So sánh có / không kỹ năng</b> · cùng model: {cmp.same_model ? 'có' : 'không'} · cùng danh mục dữ liệu: {cmp.same_catalog ? 'có' : 'không'}</div>
+      <table className="se-table small"><thead><tr><th></th><th>Có kỹ năng</th><th>Không kỹ năng</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r[0]}><td>{r[0]}</td><td>{String(r[1])}</td><td>{String(r[2])}</td></tr>)}</tbody></table>
     </div>
   );
 }

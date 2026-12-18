@@ -76,6 +76,23 @@ function toolPermissions(t) {
   return [access.has('write') ? 'Đọc và ghi' : 'Chỉ đọc'];
 }
 
+/**
+ * Where a skill really comes from, so real ported skills are never confused with the bundled synthetic fixtures:
+ * fixture = ported by Core's deterministic mock porter (demo), real = ported by an AI provider from a repository or folder.
+ */
+function originOf(doc) {
+  const pv = doc.provenance || {};
+  const src = doc.source || {};
+  const fixture = pv.provider === 'mock' || /mock/i.test(String(pv.model || ''));
+  return {
+    kind: fixture ? 'fixture' : src.kind === 'github' ? 'repository' : 'local',
+    label: fixture ? 'Mẫu tổng hợp (mock)' : src.kind === 'github' ? 'Kỹ năng thật' : 'Kỹ năng từ thư mục máy',
+    detail: fixture
+      ? 'Kỹ năng minh họa đi kèm ứng dụng, chuyển đổi bằng bộ port giả lập (không dùng AI).'
+      : `${src.repository ? `${src.repository}@${String(src.commit_sha || '').slice(0, 7)}` : src.path || ''}${src.license ? ` · ${src.license}` : ''} · port bởi ${pv.provider || '—'}${pv.model ? ` / ${pv.model}` : ''}`,
+  };
+}
+
 function hashKey(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 24);
 }
@@ -242,6 +259,12 @@ class SkillEcosystemService {
     return entry;
   }
 
+  /** True when a catalog tool declares this capability (host-side lookup, no registry state). */
+  toolProvides(toolId, capability) {
+    const t = SEO_TOOLS.find((x) => x.id === toolId);
+    return !!(t && t.provides.some((p) => p.capability === capability));
+  }
+
   gscEntry(siteId) {
     const acc = this.account();
     return siteId == null ? null : this.gsc.get(`${acc.key}|${siteId}`) || null;
@@ -261,7 +284,8 @@ class SkillEcosystemService {
           const agent = self.createPortingAgent();
           // A Native Agent runtime goes through the secured skill-porting profile (no tools, version pin,
           // fail-closed isolation checks). Tests and demos may pass a deterministic porter directly.
-          adapter = typeof agent.complete === 'function' ? agent : core.skills.createAgentPortingAdapter(agent, { providerId: 'google-antigravity', timeoutMs: 15 * 60 * 1000 });
+          const model = typeof self.portingModel === 'function' ? await self.portingModel() : null;
+          adapter = typeof agent.complete === 'function' ? agent : core.skills.createAgentPortingAdapter(agent, { providerId: 'google-antigravity', timeoutMs: 15 * 60 * 1000, ...(model ? { model } : {}) });
         }
         return adapter.complete(input);
       },
@@ -312,6 +336,7 @@ class SkillEcosystemService {
       description: doc.description,
       category: doc.category,
       source: { kind: doc.source.kind, repository: doc.source.repository, path: doc.source.path, commit: doc.source.commit_sha, license: doc.source.license },
+      origin: originOf(doc),
       version: doc.native_version,
       lifecycle,
       active: !!state.active_version,
@@ -405,6 +430,7 @@ class SkillEcosystemService {
       schema_version: doc.schema_version,
       source: doc.source,
       provenance: { provider: doc.provenance.provider, model: doc.provenance.model, ported_at: doc.provenance.ported_at, template: doc.provenance.porting_template_version },
+      origin: originOf(doc),
       knowledge: { derived: layers.knowledge.derived, sections: layers.knowledge.sections.map(({ tokens, content_hash, ...s }) => s), gaps: layers.knowledge.gaps, summary: layers.knowledge.summary },
       requirements,
       execution: readiness.execution_steps,
@@ -763,6 +789,12 @@ class SkillEcosystemService {
   async uninstall(skillId) { return this.ctx().manager.uninstall(String(skillId)).catch((e) => { throw vnError(e); }); }
 
   /** Demo only: import, port (mock porter, no AI) and activate the bundled synthetic demo skills. */
+  /** Selective knowledge of one installed skill for a task (Core knowledgeContext; budgeted, secrets redacted). */
+  async knowledgeContext(skillId, { task = '', siteId = null, capabilities = [], availableData = [], budget = 1800 } = {}) {
+    const c = this.ctx();
+    return c.ecosystem.knowledgeContext({ skillIds: [String(skillId)], task, capabilities, availableData, budget }, this.context(siteId));
+  }
+
   async installDemo() {
     if (!this.demo) throw Object.assign(new Error('Chế độ demo chưa bật.'), { kind: 'unsupported' });
     const wait = async (id) => { for (let i = 0; i < 3000; i++) { const j = this.getJob(id); if (!['queued', 'running'].includes(j.status)) return j; await new Promise((r) => setTimeout(r, 25)); } throw new Error('timeout'); };

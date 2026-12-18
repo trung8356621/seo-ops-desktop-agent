@@ -1,0 +1,170 @@
+# Market Research Step 1.5: Desktop integration contract
+
+Status: **draft for coordination, 2026-12-18.** Documentation only. Laravel and Native Agent Core are unchanged.
+
+This contract states how the Desktop takes part in Prepare Step 1.5:
+- which skills it offers,
+- which capabilities it can honestly report,
+- how its imported SEO datasets reach the backend,
+- how it runs the research agent.
+
+It reuses what Desktop already ships and verified on 2026-12-18:
+- Skills & Knowledge
+- SEO data import
+- the real AI skill run (`skill-runtime/ai-run.js`)
+
+It targets the backend API in `addons/docs/modules/MARKET_RESEARCH_DESKTOP_INTEGRATION.md` (`market-research.api.v1`). The backend is local and not yet deployed.
+
+| Layer | Owner | Contract ids |
+|---|---|---|
+| Backend workflow | Laravel `content-projects` | `market-research.api.v1`, `market-research.agent-input.v1`, `market-research.agent-output.v1`, `market-research.capability-probe.v1`, `seo-data.dataset.v1` |
+| Desktop host | `desktop-agent` | `seo-skill-ecosystem.v1` tools, `seo-data` datasets, `SkillRunService` AI runs (this document) |
+| Agent runtime | `native-agent-core` @ `f761012` | `createSession({profile, externalRunId, budget})`, `run() → outcome` |
+
+## 1. Skill discovery
+
+These Desktop APIs already exist in the main process. The IPC name is given in brackets.
+
+| Need | API | Notes |
+|---|---|---|
+| Installed skills for a site | `skillEco.overview(siteId)` [`skillEco:overview`] | `skills[]` with `id, name, version, source, lifecycle`, plus the real readiness for that site |
+| Skill detail and requirements | `skillEco.detail(skillId, siteId)` [`skillEco:detail`] | Requirements resolved against the site: `available`, `partial` or `missing`, and the selected source (`snapshot` or `backend`) |
+| Knowledge for a task | `skillEco.knowledgeContext(skillId, {task, siteId, availableData, budget})` (main only) | Core `resolveKnowledgeContext`. Returns `{context, selected[], hash, budget}`; the hash is recorded with the run |
+| Execution preview | `skillRun.plan(skillId, siteId)` [`skillRun:plan`] | Tools, sources and fallbacks; no AI |
+
+**Rule MR-S1.** Step 1.5 uses at most one research skill per run, chosen by the Owner or by default.
+- Recommended default: none until a market-research skill is ported.
+- Fallback: `seo-plan` (AgriciDaniel/claude-seo, MIT) is the closest ported skill.
+
+The skill's `knowledgeContext` is prepended to the backend `agent-input`; it never replaces the backend `rules`. Record `skill_id`, `skill_version`, `knowledge.hash` and `knowledge.tokens` in the output's `agent` block as `skill`, for example `agent.skill = {id, version, hash}`. The backend ignores unknown keys today. Making the field official is open question **Q1**.
+
+**Rule MR-S2.** A skill is shown as *real* only when `source.repository` is set and `lifecycle` is `active`. The demo skills (`source: desktop-demo`) are labelled as mock fixtures, and Step 1.5 must not offer them.
+
+## 2. Capabilities: Desktop taxonomy and backend keys
+
+The backend lists for each research capability the Desktop taxonomy capabilities that satisfy it (`MarketResearchContract::CAPABILITIES[*].desktop`). Desktop reports the following:
+
+| Backend capability | verified_by | Desktop source | How Desktop decides |
+|---|---|---|---|
+| `gsc` | server | `seo-ops.gsc-sync` (`search.performance`) | Not reported by Desktop; the server checks it. Desktop only shows the server value. |
+| `google_drive` | server | — | Not reported. |
+| `imported_research` | server | `import.*` datasets | Not reported. It becomes true when an `import` with a `seo-data.dataset.v1` envelope succeeds (section 3). |
+| `keyword_volume_tool` | agent | `keyword.volume` / `keyword.research` from a **live** API tool only | `verified` only after a real test call of a connected paid tool. An imported Ahrefs or Semrush file is **not** this capability; it is `imported_research`. |
+| `competitor_traffic_tool` | agent | `competitor.discovery` from a live API tool | Same rule as above. |
+| `serp_snapshot` | agent | `serp.analysis` from a live API tool | Same rule as above. |
+| `web_search`, `web_fetch`, `trend_tool` | agent | provider built-in tools | **Not available** in the verified no-tool profile (`skill-porting`) that Desktop uses for real runs. Report `unavailable`, never `verified`. Enabling them needs a Core profile with an audited web tool allow-list (open question **C1**). |
+
+**Rule MR-C1 (probe).** At `claim` time Desktop sends `capability_probe` (`market-research.capability-probe.v1`) with one entry for each agent-verified capability:
+- `status: verified` only with `tool_id` plus `evidence` from an actual successful call made in this claim.
+- Otherwise `unavailable` (not connected or not supported) or `untested`.
+- Never `verified` because a tool is merely registered, connected or declared.
+
+**Rule MR-C2.** Imported snapshots satisfy *read-only* requirements in Desktop. Step 1.5 does not upload every dataset automatically: the Owner picks which datasets to attach (see section 3), and they become `IMP-*` citable sources.
+
+## 3. Imported datasets → `seo-data.dataset.v1`
+
+Desktop keeps file parsing, mapping, normalisation and dedupe; the backend keeps no second parser. The envelope is filled straight from the Desktop dataset meta (`seo-data/service.js` `commit()`):
+
+| Envelope field | Desktop meta | Notes |
+|---|---|---|
+| `dataset.id` | `id` (`ds_…`) | Stable; reuse it on retry so the backend can deduplicate |
+| `vendor`, `vendor_name`, `tool_id` | same | The vendors match `DATASET_VENDORS` exactly |
+| `dataset_type`, `dataset_label` | same | The backend maps `keywords` and `organic_positions` to `keyword_volume_tool`, `competitors` to `competitor_traffic_tool`, `serp` to `serp_snapshot`, for gap analysis only |
+| `site_id`, `domain` | same | Must belong to the research cluster (otherwise 422) |
+| `subject` | `own` or `competitor` | Desktop has no `market` subject yet (gap **D3**) |
+| `collected_at` | `collected_at` (date from the file name, the content or the Owner) | Required; must not be in the future |
+| `imported_at`, `file_hash`, `rows`, `capabilities`, `warnings`, `note` | same | `rows` = total rows in Desktop |
+| `mode` | always `snapshot` | The backend rejects anything else |
+| `status` | `active` | Replaced datasets are not sent |
+| `rows` (top-level list) | `seoData.rows(id)` sliced | Send the top N by the dataset's primary metric (Desktop uses `ROWS_PER_PACKET` = 12 for its own runs). The limit is open question **Q2** |
+
+The send path is `POST market-research/import {session_ref, contract: "seo-data.dataset.v1", dataset, rows}`, and the response returns `source_ref: IMP-…`.
+
+Desktop already drops secret-like columns at import (`api_key`, `cookie`, …) and rejects cookie or session exports. The backend checks again (`secret_detected`).
+
+**Freshness.** Desktop's `freshness` (`fresh`, `aging`, `stale`) comes from each dataset type's `max_age_days`. The backend applies `max_source_age_days` for each section; on a conflict the backend wins. Desktop shows both.
+
+## 4. Agent execution
+
+### 4.1 Session
+
+```js
+const session = await agent.createSession({
+  providerId: 'google-antigravity',            // or the Owner's selected provider with a verified profile
+  profile: 'skill-porting',                    // no tools, no MCP; the host supplies all material
+  background: true,
+  externalRunId: `mr:${session_ref}:${attempt}`, // ties provider events/outcomes to the backend session
+  budget: { maxTurns: 3, maxToolCalls: 1, maxDurationMs: 15 * 60 * 1000, maxConsecutiveErrors: 1 },
+});
+const r = await session.run({ prompt, model }); // model = AI Providers selection for this provider
+```
+
+- `maxToolCalls: 1`, not 0. Core checks `toolCalls >= max` before every turn, so 0 refuses the first turn with `budget_exceeded`. This was observed in the real run on 2026-12-18 before any prompt was sent. The no-tool guarantee comes from the profile.
+- `maxTurns: 3` allows one research turn plus up to two repair turns after a backend 422 (`details.validation.issues`, sent back in the same session). This is the same pattern the Desktop skill porter uses.
+- `model` is validated by Core against the session catalog. Desktop's model picker reads the same catalog prompt-less (`session/new` with `budget: {maxTurns: 0}`).
+- Desktop holds the backend `lease_token` in the main process only. It is never put in a prompt.
+
+### 4.2 Prompt assembly (host)
+
+1. Skill knowledge (section 1), marked as background expertise.
+2. Backend `input` (`agent-input.v1`): `required_sections`, `claim_types`, `rules`, `citable_sources`, `imported_data`, `input`, and `output_contract`.
+3. Evidence packets from the backend `SYS-*` and `IMP-*` sources, rendered as `REF k=v; …` rows. This is the same pattern as Desktop's `E<n>#<row>` packets, except that the refs are the backend's.
+4. An instruction to answer with pure `market-research.agent-output.v1` JSON.
+
+### 4.3 Outcome mapping (Core `outcome.status` → Desktop action → backend)
+
+| Core outcome | Desktop action | Backend call |
+|---|---|---|
+| `completed` and the JSON parses | Desktop pre-check (4.4), then `submit` | `submit` |
+| `completed` but the JSON is invalid | One repair turn in the same session | — |
+| `budget_exceeded` | Stop and keep the lease; show "Vượt ngân sách" | none (the lease expires) |
+| `quota_exhausted` | Stop; show provider quota; the Owner may switch the model or provider | none |
+| `permission_denied`, `security_violation` | Stop; report as a security incident; do not retry automatically | none |
+| `provider_disconnected`, `timeout` (`retryable: true`) | One retry with a new attempt id while the lease is valid | none, or `claim` again |
+| `cancelled` | Stop | none |
+
+Desktop stores every turn's `outcome` with the run, using the same record shape as `SkillRunService` AI runs:
+- `externalRunId`
+- `outcomes[]`
+- `budget` (from `session.budgetStatus()`)
+- `context.knowledge`
+- `tool_calls[]` (host reads)
+- `verification`
+
+### 4.4 Host pre-check before submit
+
+Desktop runs the same independent check it uses for skill runs (`ai-run.js verify`), adapted to backend refs:
+- Every `evidence_refs` entry exists in `citable_sources` or `sources[]`, or is a `section/key` reference.
+- `data` values that cite an `IMP-*` or `SYS-GSC-*` row match the supplied rows (numbers within 1%).
+- Numbers in `statement` that appear in no supplied row and in no cited external source are flagged. A flagged finding is shown to the Owner during review; the submit is not blocked, because the backend validator decides that.
+- `capabilities_missing` ⊇ the capabilities the probe did not verify.
+
+## 5. What Desktop still needs to build (not done)
+
+| # | Item | Depends on |
+|---|---|---|
+| D1 | Prepare Step 1.5 screen in Planning (between Industry Context and Website Direction): `overview` → `start` → agent loop → review → approve with per-gap checkboxes | Backend deploy |
+| D2 | `MarketResearchRunner` in the main process: `queue`, `claim` (with probe), prompt assembly, Core session (4.1), repair loop, `submit` | D1 |
+| D3 | `subject: market` option in the SEO data import wizard | — |
+| D4 | "Attach to research" action on datasets (section 3) | Backend `import` |
+| D5 | Probe implementation for live paid tools (`keyword_volume_tool` …); none is connected today, so all of them report `unavailable` | Paid API connections |
+
+## 6. Open questions / missing contracts
+
+| # | Owner | Question |
+|---|---|---|
+| Q1 | Backend | Make `agent.skill {id, version, hash}` and `agent.external_run_id` official output fields so reviews show which skill and run produced a snapshot. |
+| Q2 | Backend | Maximum rows per imported dataset in `import`, and whether the server ranks or samples rows. Desktop default: top 50 by primary metric. |
+| Q3 | Backend | `gsc-queries` action (named in `rules`) is not in the integration guide's action table. Confirm its input and output. |
+| Q4 | Backend | The lease duration compared with Core budget `maxDurationMs`: Desktop needs lease ≥ budget + submit time, or a `renew` action. |
+| C1 | Core | A verified profile with an audited read-only web tool allow-list (`web_search`, `web_fetch`) so `web_search` can ever be `verified`. Today only the no-tool `skill-porting` profile is verified for Antigravity. |
+| C3 | Core | `maxToolCalls: 0` cannot express "no tool calls": it blocks the first turn. Either document 0 as invalid or check it only when a call is announced. |
+
+## 7. Evidence that the building blocks work
+
+Real run, 2026-12-18, see `D:\AI-Workspace\docs\seo-ops\SEO-OPS-Native-Agent-Integration\reports\SEO-OPS-Desktop-Real-AI-Skill-Run-2026-12-18.md`:
+- Antigravity and a model chosen in the UI
+- the real `seo-plan` ported by the agent
+- synthetic datasets through the import pipeline
+- a two-turn session with `externalRunId`, budget and outcomes
+- host-verified citations, with and without the skill

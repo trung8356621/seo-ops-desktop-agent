@@ -165,6 +165,7 @@ export function SkillRow({ skill: s, onOpen, actions }) {
         <div className="row">
           <b className="se-name">{s.name}</b>
           <Badge tone={primaryTone}>{lbl(PRIMARY, s.readiness.primary)}</Badge>
+          {s.origin && <Badge tone={s.origin.kind === 'fixture' ? 'warn' : 'info'} title={s.origin.detail}><span data-skill-origin={s.origin.kind}>{s.origin.label}</span></Badge>}
           {s.active ? <Badge tone="ok">Đang dùng</Badge> : <Badge>{s.lifecycle === 'awaiting_review' ? 'Chưa kích hoạt' : 'Tạm ngưng'}</Badge>}
           {s.update && s.update.status === 'update_available' && <Badge tone="info">Có cập nhật</Badge>}
         </div>

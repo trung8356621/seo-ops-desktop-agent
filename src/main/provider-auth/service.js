@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const core = require('@trung8356621/native-agent-core');
+const { catalogView } = require('../provider-session-config');
 
 /**
  * Desktop "AI Providers" settings: provider detection, GUI sign-in and logout through Native Agent Core.
@@ -68,7 +69,9 @@ class ProviderAuthService {
    * @param {object} [o.sessions] SessionService (runtime restart + model discovery after sign-in)
    * @param {object[]} [o.providers] Desktop provider descriptors (security dimension)
    */
-  constructor({ settings, runtimeDir, dataDir, openExternal, emit, sessions = null, providers = [], simulation = process.env.DESKTOP_AGENT_AUTH_SIMULATION === '1', env = process.env, adapters = null, quotaHold = null }) {
+  constructor({ settings, runtimeDir, dataDir, openExternal, emit, sessions = null, providers = [], simulation = process.env.DESKTOP_AGENT_AUTH_SIMULATION === '1', env = process.env, adapters = null, quotaHold = null, sessionCatalog = null }) {
+    /** Optional prompt-less catalog reader: (providerId) => ACP configOptions from a Core secured session (no inference). */
+    this.sessionCatalog = sessionCatalog;
     this.emit = typeof emit === 'function' ? emit : () => {};
     this.sessions = sessions;
     this.prefsFile = path.join(dataDir, 'provider-preferences.json');
@@ -98,6 +101,7 @@ class ProviderAuthService {
     this.lastUrls = new Map();
     this.openExternal = openExternal;
     this.auth.on('auth', (event) => this.onAuthEvent(event));
+    this.catalogCache = new Map();
     this.prefs = core.createProviderPreferences({
       get: () => readJson(this.prefsFile, {}),
       set: (value) => fs.writeFileSync(this.prefsFile, JSON.stringify(value, null, 2)),
@@ -223,6 +227,24 @@ class ProviderAuthService {
       if ((!row || !row.models) && discover && typeof s.discoverProviderModels === 'function') {
         try { await s.discoverProviderModels(providerId); row = await legacy(); } catch (err) { out.error = core.errorInfo(err).message || String(err.message || err); }
       }
+      if ((!row || !row.models) && discover && this.sessionCatalog) {
+        // The chat runtime is not usable here (e.g. its platform risk gate): read the catalog from a verified Core
+        // session instead (session/new only, zero-turn budget, never a prompt).
+        try {
+          const cat = catalogView(await this.sessionCatalog(providerId));
+          if (cat.model && cat.model.values.length) {
+            out.error = null;
+            out.source = 'session';
+            out.models = cat.model.values.map((v) => ({ id: v.value, name: v.name || v.value, description: v.description || null, tier: v.tier || null }));
+            out.thoughtLevels = cat.thoughtLevel ? cat.thoughtLevel.values.map((v) => ({ id: v.value, name: v.name || v.value })) : null;
+            out.current = { model: out.defaultModel || (cat.model.current && cat.model.current.value) || null, thoughtLevel: null };
+            out.note = 'Danh sách đọc từ phiên bảo mật của Native Agent Core (không gửi prompt).';
+            this.catalogCache.set(providerId, out);
+            return out;
+          }
+        } catch (err) { out.error = out.error || core.errorInfo(err).message || String(err.message || err); }
+      }
+      if ((!row || !row.models) && this.catalogCache.has(providerId)) return { ...this.catalogCache.get(providerId), defaultModel: out.defaultModel, current: { model: out.defaultModel, thoughtLevel: null } };
       if (row) {
         out.current = { model: row.prefs.model || null, thoughtLevel: row.prefs.thoughtLevel || null };
         out.effective = row.effectiveModel || null;
@@ -264,7 +286,7 @@ class ProviderAuthService {
     let runtime = null;
     const s = this.sessions;
     const known = s && (s.providers || []).find((p) => p.id === providerId);
-    if (known && choices.source === 'session' && typeof s.saveProviderPrefs === 'function') {
+    if (known && choices.source === 'session' && typeof s.saveProviderPrefs === 'function' && !this.catalogCache.has(providerId)) {
       const patch = { model };
       if (thoughtLevel !== undefined) patch.thoughtLevel = thoughtLevel;
       runtime = await s.saveProviderPrefs(providerId, patch);

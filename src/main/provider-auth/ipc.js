@@ -11,7 +11,7 @@ const opt = (v, re, max = 80) => (v == null ? null : (typeof v === 'string' && v
  * Registers the `providerAuth:*` IPC channels (allowlisted, validated). Returns the service for shutdown.
  * Kept out of main.js so the shared file only gains one call.
  */
-function registerProviderAuthIpc({ handle, userData, runtimeDir, settingsStore, sessions, providers, shell, emit, quotaHold }) {
+function registerProviderAuthIpc({ handle, userData, runtimeDir, settingsStore, sessions, providers, shell, emit, quotaHold, sessionCatalog = null }) {
   let service;
   try {
     service = new ProviderAuthService({
@@ -23,6 +23,7 @@ function registerProviderAuthIpc({ handle, userData, runtimeDir, settingsStore, 
       sessions,
       providers,
       quotaHold,
+      sessionCatalog,
     });
   } catch (err) {
     // An older Native Agent Core without the auth SDK: the rest of Desktop keeps working; the panel explains why.
