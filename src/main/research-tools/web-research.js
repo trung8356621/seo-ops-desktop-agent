@@ -229,6 +229,17 @@ class Ledger {
       records: this.records.map((r) => ({ ref: r.ref, kind: r.kind, backend: r.backend || null, query: r.query || null, url: r.url, title: r.title, retrieved_at: r.retrieved_at, published_at: r.published_at || null, own_site: r.own_site || false, results: r.results ? r.results.length : undefined, chars: r.chars, http_status: r.http_status, content_hash: r.content_hash })),
     };
   }
+
+  /**
+   * The retrieved public text behind each WEB-n, as the agent could read it (search result titles/snippets, page
+   * text). Kept in the local run record so findings can be audited against their cited source after the run: search
+   * snippets change between retrievals and cannot be reproduced later.
+   */
+  evidenceRecords() {
+    return this.records.map((r) => (r.kind === 'search'
+      ? { ref: r.ref, kind: r.kind, query: r.query || null, retrieved_at: r.retrieved_at, results: r.results.map((x) => ({ position: x.position, title: x.title, url: x.url, snippet: x.snippet })) }
+      : { ref: r.ref, kind: r.kind, url: r.url, retrieved_at: r.retrieved_at, title: r.title || null, content_hash: r.content_hash, text: r.text || '' }));
+  }
 }
 
 module.exports = { WebResearch, Ledger, CAPABILITIES, DEFAULT_LIMITS, duckduckgoHtml };

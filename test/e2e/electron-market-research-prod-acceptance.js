@@ -130,6 +130,18 @@ const COPY = ['settings.json', 'seo-ops-key.bin', 'Local State', 'native-manager
       await page.locator('[data-mr-decision]').screenshot({ path: path.join(outDir, 'P07-decision-not-clicked.png') }).catch(() => {});
     }
 
+    // MR_EXPORT_REFS (read phase): export these sessions (Markdown + JSON + session.json) without any agent run.
+    if (PHASE === 'read' && process.env.MR_EXPORT_REFS) {
+      for (const ref of process.env.MR_EXPORT_REFS.split(',').map((x) => x.trim()).filter(Boolean)) {
+        const dir = path.join(exportDir, ref);
+        fs.mkdirSync(dir, { recursive: true });
+        const sess = await retry(`session_${ref}`, () => call((r) => window.agent.marketResearch.session(r), ref)).catch((e) => ({ error: e.message }));
+        fs.writeFileSync(path.join(dir, 'session.json'), JSON.stringify(sess, null, 2));
+        const files = sess.error ? { error: sess.error } : await call((a) => window.agent.marketResearch.saveExport(a), { sessionRef: ref, dir }).catch((e) => ({ error: e.message }));
+        log(`export_${ref}`, { status: sess.session && sess.session.status, files });
+      }
+    }
+
     if (PHASE === 'run') {
       if (String(target) !== String(process.env.MR_SITE || '')) throw new Error('run phase needs MR_SITE set explicitly');
       const cancelRef = process.env.MR_CANCEL_REF || null;
@@ -196,9 +208,14 @@ const COPY = ['settings.json', 'seo-ops-key.bin', 'Local State', 'native-manager
       fs.writeFileSync(path.join(outDir, 'session.json'), JSON.stringify(sess, null, 2));
       log('session', { status: sess.session.status, attempt: sess.session.attempt, claim_counts: sess.result && sess.result.claim_counts, sources: sess.result && sess.result.sources.length, gaps: (sess.gaps || []).length, validation: sess.validation });
       if (sess.result) {
-        const files = await call((r) => window.agent.marketResearch.saveExport({ sessionRef: r, dir: r.dir }), { sessionRef: ref, dir: exportDir }).catch((e) => ({ error: e.message }));
+        const files = await call((a) => window.agent.marketResearch.saveExport(a), { sessionRef: ref, dir: exportDir }).catch((e) => ({ error: e.message }));
         log('export', files);
         await page.reload();
+        await page.locator('.who .pill-ok').waitFor({ timeout: 60000 });
+        await page.locator('[data-scope="site"]').selectOption(String(target));
+        await page.locator('[data-nav="prepare"]').click();
+        await page.locator('[data-prepare-tab="settings"]').click();
+        await page.locator('[data-prepare-step="market-research"]').click();
         await page.locator('[data-mr-view]').waitFor({ timeout: 60000 });
         await page.locator('[data-mr-tab="research"]').click();
         await page.locator('[data-mr-progress]').waitFor({ timeout: 30000 }).catch(() => {});

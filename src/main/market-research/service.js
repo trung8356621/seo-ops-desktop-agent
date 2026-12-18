@@ -587,7 +587,7 @@ class MarketResearchService {
       if (cur) Object.assign(cur, { status: rec.status === 'cancelled' ? 'cancelled' : 'failed', detail: rec.error.message, at: new Date(this.now()).toISOString() });
     } finally {
       if (session) { try { rec.budget = session.budgetStatus(); } catch { /* older core */ } await session.close().catch(() => {}); }
-      if (ledger) rec.web = ledger.summary();
+      if (ledger) { rec.web = ledger.summary(); rec.web_evidence = ledger.evidenceRecords(); }
       if (mcp) await mcp.close().catch(() => {});
       if (agent && typeof agent.shutdown === 'function') await agent.shutdown().catch(() => {});
       rec.ended_at = new Date(this.now()).toISOString();

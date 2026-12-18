@@ -78,6 +78,13 @@ test('ledger: page read with date and focus, robots.txt honoured, budgets enforc
   const l2 = w.newLedger({});
   await assert.rejects(() => l2.fetch({ url: 'https://xuong-b.example.vn/noi-bo/gia-von' }), (e) => e.kind === 'robots_disallowed');
   assert.ok(ledger.evidenceText().join('\n').includes('95.000 đ'));
+  // The run record keeps the retrieved text per WEB-n so findings stay auditable after the run.
+  const ev = ledger.evidenceRecords();
+  assert.deepEqual(ev.map((r) => r.ref), ledger.summary().records.map((r) => r.ref));
+  const page = ev.find((r) => r.kind === 'fetch');
+  assert.match(page.text, /MOQ\) 100 chiếc/);
+  const hits = ev.find((r) => r.kind === 'search');
+  assert.ok(hits.results.length > 0 && hits.results.every((x) => x.url && 'snippet' in x));
 });
 
 test('self-test: one real search and one page read through the same code the agent uses', async () => {
