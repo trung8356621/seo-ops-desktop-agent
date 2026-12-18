@@ -1,0 +1,2 @@
+# Netscape HTTP Cookie File
+.example.test	TRUE	/	TRUE	0	session	SYNTHETIC

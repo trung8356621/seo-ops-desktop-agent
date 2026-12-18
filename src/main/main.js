@@ -712,6 +712,100 @@ app.whenReady().then(() => {
   handle('skills:researchScope', (r) => P().researchScope(researchReq(r)));
   handle('skills:research', (r) => P().researchSkill({ ...researchReq(r), confirmHash: r.confirmHash ? str(r.confirmHash, 64) : null }));
   handle('skills:reviewSource', (id, key, review) => S().reviewSource(str(id, 80), str(key, 400), { status: str((review && review.status) || '', 16), note: review && review.note ? str(review.note, 500) : '', superseded_by: review && review.superseded_by ? str(review.superseded_by, 2000) : null }));
+  // Skills & Knowledge ecosystem (community skills: knowledge / requirements / execution, tool catalog, demand,
+  // updates). Import, discovery, matching and update checks never call a model. Porting runs only after the
+  // user confirms, as a background job through the verified Antigravity skill-porting profile (fail-closed).
+  const { SkillEcosystemService } = require('./skill-ecosystem/service');
+  const { SeoDataService } = require('./seo-data/service');
+  const { SkillRunService } = require('./skill-runtime/service');
+  // Demo (synthetic skills, deterministic mock porter, no AI): DESKTOP_AGENT_SKILL_DEMO=1 only.
+  const skillDemo = process.env.DESKTOP_AGENT_SKILL_DEMO === '1';
+  const sendEvent = (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); };
+  let skillEco = null;
+  // Manual SEO report import (CSV/JSON). Files are chosen in a main-process dialog; the renderer never gets a path.
+  const seoData = new SeoDataService({
+    rootDir: path.join(userData, 'seo-data'),
+    accountKey: () => (skillEco ? skillEco.account().key : 'local'),
+    emit: (event) => { if (skillEco) skillEco.ctx(); sendEvent(event); },
+    pickPath: async () => {
+      const r = await dialog.showOpenDialog(win, { title: 'Chọn file báo cáo SEO (CSV / JSON)', properties: ['openFile'], filters: [{ name: 'Báo cáo SEO', extensions: ['csv', 'tsv', 'txt', 'json', 'jsonl'] }] });
+      return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
+    },
+  });
+  skillEco = new SkillEcosystemService({
+    seoData,
+    demo: skillDemo,
+    rootDir: path.join(userData, 'skill-ecosystem', 'store'),
+    getSeo: () => (service ? service.seo : null),
+    emit: sendEvent,
+    state: localDb ? { get: (k, f) => localDb.getState(k, f), set: (k, v) => localDb.setState(k, v) } : undefined,
+    // Read-only GSC status from SEO Planning (Manager session); used only to show that stored data exists.
+    readGscStatus: (siteId) => PV2().call('gsc-status', 'GET', { site_id: siteId }),
+    createPortingAgent: skillDemo ? () => require('@trung8356621/native-agent-core').skills.createMockPortingAgent() : () => require('@trung8356621/native-agent-core').createAgent({
+      appId: 'seo-ops-desktop-skills',
+      provider: 'google-antigravity',
+      workspace: path.join(userData, 'skill-ecosystem', 'agy', 'workspace'),
+      jobsDir: path.join(userData, 'skill-ecosystem', 'agy', 'jobs'),
+      permissionPolicy: { allowedTools: [], autoAllowTools: false },
+      logger: { info() {}, warn() {}, error() {}, debug() {} },
+    }),
+  });
+  skillEco.startSchedule();
+  const skillRuns = new SkillRunService({ skillEco, seoData, rootDir: path.join(userData, 'skill-runs'), emit: sendEvent });
+  const siteArg = (v) => (v === null || v === undefined || v === '' ? null : int(v));
+  const skillId = (v) => { const x = str(v, 128); if (!/^[a-z0-9][a-z0-9-]{0,127}$/.test(x)) throw new Error('invalid skill id'); return x; };
+  const verArg = (v) => { const x = String(v == null ? '' : v); if (!/^[0-9]{1,6}$/.test(x)) throw new Error('invalid version'); return x; };
+  const jobArg = (v) => { const x = str(v, 40); if (!/^job_[a-f0-9]{20}$/.test(x)) throw new Error('invalid job id'); return x; };
+  const previewArg = (v) => { const x = str(v, 60); if (!/^preview_[a-f0-9]{8,40}$/.test(x)) throw new Error('invalid preview id'); return x; };
+  const skillIds = (v) => { if (!Array.isArray(v) || v.length > 50) throw new Error('invalid skill list'); return v.map(skillId); };
+  const toolArg = (v) => { const x = str(v, 80); if (!/^[a-z0-9][a-z0-9._-]{0,79}$/.test(x)) throw new Error('invalid tool id'); return x; };
+  handle('skillEco:overview', (siteId) => skillEco.overview(siteArg(siteId)));
+  handle('skillEco:detail', (id, siteId, version) => skillEco.detail(skillId(id), siteArg(siteId), version == null ? null : verArg(version)));
+  handle('skillEco:knowledge', () => skillEco.knowledgeIndex());
+  handle('skillEco:tools', (siteId) => skillEco.toolsView(siteArg(siteId)));
+  handle('skillEco:demand', (siteId) => skillEco.demand(siteArg(siteId)));
+  handle('skillEco:testTool', (toolId, siteId) => skillEco.testTool(toolArg(toolId), int(siteId)));
+  handle('skillEco:recheck', (siteId) => skillEco.recheck(siteArg(siteId)));
+  handle('skillEco:discover', (input) => skillEco.startDiscover(str(input, 500)));
+  handle('skillEco:port', (snapshotId, ids) => skillEco.startPort({ snapshotId: str(snapshotId, 40), skillIds: skillIds(ids) }));
+  handle('skillEco:jobs', () => skillEco.listJobs());
+  handle('skillEco:job', (id) => skillEco.getJob(jobArg(id)));
+  handle('skillEco:cancel', (id) => skillEco.cancelJob(jobArg(id)));
+  handle('skillEco:resume', (id) => skillEco.resumeJob(jobArg(id)));
+  handle('skillEco:preview', (id, siteId) => skillEco.preview(previewArg(id), siteArg(siteId)));
+  handle('skillEco:activatePreview', (id, ids) => skillEco.activate({ previewId: previewArg(id), skillIds: skillIds(ids) }));
+  handle('skillEco:rejectPreview', (id, ids) => skillEco.reject(previewArg(id), skillIds(ids)));
+  handle('skillEco:activate', (id, version) => skillEco.activate({ skillId: skillId(id), version: verArg(version) }));
+  handle('skillEco:deactivate', (id) => skillEco.deactivate(skillId(id)));
+  handle('skillEco:rollback', (id, version) => skillEco.rollback(skillId(id), version == null ? null : verArg(version)));
+  handle('skillEco:uninstall', (id) => skillEco.uninstall(skillId(id)));
+  handle('skillEco:checkUpdates', () => skillEco.checkUpdates());
+  handle('skillEco:prepareUpdate', (id) => skillEco.startPrepareUpdate(skillId(id)));
+  handle('skillEco:compare', (id, version, siteId) => skillEco.compare(skillId(id), verArg(version), siteArg(siteId)));
+  handle('skillEco:installDemo', () => skillEco.installDemo());
+  handle('skillRun:plan', (id, siteId) => skillRuns.plan(skillId(id), siteArg(siteId)));
+  handle('skillRun:start', (id, siteId) => skillRuns.start(skillId(id), siteArg(siteId)));
+  handle('skillRun:cancel', (runId) => skillRuns.cancel(str(runId, 40)));
+  handle('skillRun:history', (id) => skillRuns.history(skillId(id)));
+  const tokenArg = (v) => { const x = str(v, 40); if (!/^[a-f0-9]{32}$/.test(x)) throw new Error('invalid import token'); return x; };
+  const dsArg = (v) => { const x = str(v, 40); if (!/^ds_[a-f0-9]{20}$/.test(x)) throw new Error('invalid dataset id'); return x; };
+  const typeArg = (v) => { const x = str(v, 40); if (!/^[a-z_]{2,40}$/.test(x)) throw new Error('invalid dataset type'); return x; };
+  const mapArg = (m) => { const o = obj(m || {}, 4000); const out = {}; for (const [k, v] of Object.entries(o)) { if (!/^[a-z_]{1,40}$/.test(k)) continue; if (v != null && v !== '') out[k] = str(v, 300); } return out; };
+  handle('seoData:catalog', () => seoData.catalog());
+  handle('seoData:pick', () => seoData.pick());
+  handle('seoData:propose', (token, type) => seoData.propose(tokenArg(token), typeArg(type)));
+  handle('seoData:preview', (token, o) => seoData.preview(tokenArg(token), { datasetType: typeArg(o && o.datasetType), mapping: mapArg(o && o.mapping), siteId: siteArg(o && o.siteId), vendor: o && o.vendor ? str(o.vendor, 40) : null }));
+  handle('seoData:commit', (token, o) => seoData.commit(tokenArg(token), {
+    vendor: str(o && o.vendor, 40), datasetType: typeArg(o && o.datasetType), mapping: mapArg(o && o.mapping), siteId: siteArg(o && o.siteId),
+    domain: o && o.domain ? str(o.domain, 200) : null, collectedAt: str((o && o.collectedAt) || '', 20), subject: o && o.subject === 'competitor' ? 'competitor' : 'own',
+    duplicatePolicy: ['keep_both', 'replace', 'skip'].includes(o && o.duplicatePolicy) ? o.duplicatePolicy : 'keep_both', note: o && o.note ? str(o.note, 300) : '',
+  }));
+  handle('seoData:list', (siteId) => seoData.list({ siteId: siteArg(siteId) }));
+  handle('seoData:get', (id, offset) => seoData.get(dsArg(id), { offset: Math.max(0, Number(offset) || 0), limit: 50 }));
+  handle('seoData:remove', (id) => seoData.remove(dsArg(id)));
+  handle('seoData:history', (siteId) => seoData.history({ siteId: siteArg(siteId) }));
+  handle('skillEco:settings', () => skillEco.getSettings());
+  handle('skillEco:setSettings', (patch) => skillEco.setSettings(obj(patch, 1000)));
   // Manual Backup ZIP (local data only; settings / keys / provider auth / runtime folders are never included).
   handle('backup:save', async () => {
     // Manager-only: the backend must have verified this connection as Manager-or-above (Manager API principal).

@@ -1,0 +1,94 @@
+{
+  "tasks": [
+    {
+      "result": [
+        {
+          "keyword": "balo laptop",
+          "datetime": "2026-12-11 02:00:00 +00:00",
+          "items": [
+            {
+              "type": "organic",
+              "rank_group": 1,
+              "rank_absolute": 1,
+              "domain": "competitor-a.test",
+              "title": "Kết quả 1 cho balo laptop",
+              "url": "https://competitor-a.test/balo-laptop"
+            },
+            {
+              "type": "organic",
+              "rank_group": 2,
+              "rank_absolute": 2,
+              "domain": "site7.test",
+              "title": "Kết quả 2 cho balo laptop",
+              "url": "https://site7.test/balo-laptop"
+            },
+            {
+              "type": "organic",
+              "rank_group": 3,
+              "rank_absolute": 3,
+              "domain": "marketplace-b.test",
+              "title": "Kết quả 3 cho balo laptop",
+              "url": "https://marketplace-b.test/balo-laptop"
+            },
+            {
+              "type": "organic",
+              "rank_group": 4,
+              "rank_absolute": 4,
+              "domain": "competitor-c.test",
+              "title": "Kết quả 4 cho balo laptop",
+              "url": "https://competitor-c.test/balo-laptop"
+            },
+            {
+              "type": "organic",
+              "rank_group": 5,
+              "rank_absolute": 5,
+              "domain": "blog-a.test",
+              "title": "Kết quả 5 cho balo laptop",
+              "url": "https://blog-a.test/balo-laptop"
+            },
+            {
+              "type": "organic",
+              "rank_group": 6,
+              "rank_absolute": 6,
+              "domain": "news-b.test",
+              "title": "Kết quả 6 cho balo laptop",
+              "url": "https://news-b.test/balo-laptop"
+            },
+            {
+              "type": "organic",
+              "rank_group": 7,
+              "rank_absolute": 7,
+              "domain": "competitor-a.test",
+              "title": "Kết quả 7 cho balo laptop",
+              "url": "https://competitor-a.test/balo-laptop"
+            },
+            {
+              "type": "video",
+              "rank_group": 8,
+              "rank_absolute": 8,
+              "domain": "video-d.test",
+              "title": "Kết quả 8 cho balo laptop",
+              "url": "https://video-d.test/balo-laptop"
+            },
+            {
+              "type": "organic",
+              "rank_group": 9,
+              "rank_absolute": 9,
+              "domain": "shop-e.test",
+              "title": "Kết quả 9 cho balo laptop",
+              "url": "https://shop-e.test/balo-laptop"
+            },
+            {
+              "type": "organic",
+              "rank_group": 10,
+              "rank_absolute": 10,
+              "domain": "competitor-c.test",
+              "title": "Kết quả 10 cho balo laptop",
+              "url": "https://competitor-c.test/balo-laptop"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -284,6 +284,13 @@ function createContentPlanningFake() {
         for (const id of ids) { state.publishes.push({ manual: true, task_id: id, writer_ids: writerIds, month: input.month }); state.monthly[`${state.taskSite[id]}:${input.month}`] = (state.monthly[`${state.taskSite[id]}:${input.month}`] || 0) + 1; }
         return ok({ result: { success: true, message: `${ids.length} items moved`, metadata: { moved_count: ids.length, project_count: 1, unallocated_count: 0 } } });
       }
+      // Planning V2 GSC status read model (synthetic): site 7 connected with data, site 5 needs a property mapping.
+      case 'planning.gsc-status': {
+        const row = (id) => (id === 7
+          ? { site_id: 7, domain: 'site7.test', blank: false, permission: 'connected', permission_label: 'Đã kết nối', connection: { state: 'connected', state_label: 'Đã kết nối', mapping: 'mapped', mapping_label: 'Đã ánh xạ property', property_url: 'sc-domain:site7.test', can_sync: true, block_reason: null }, daily: { present_days: 118, updated_at: '2026-12-16' }, metrics: { clicks: 4820, impressions: 196400, ctr: 0.0245, position: 13.6, available: true, updated_at: '2026-12-16' }, coverage: { status: 'partial', status_label: 'Thiếu một phần' }, last_sync_at: '2026-12-16T03:00:00Z', read_error: null, google_pending: false }
+          : { site_id: id, domain: `site${id}.test`, blank: true, permission: 'mapping_required', permission_label: 'Cần ánh xạ property', connection: { state: 'connected', state_label: 'Đã kết nối Google', mapping: 'missing', mapping_label: 'Chưa ánh xạ', property_url: null, can_sync: false, block_reason: 'Website chưa được ánh xạ với property Search Console.' }, daily: { present_days: 0, updated_at: null }, metrics: { available: false }, coverage: { status: 'missing', status_label: 'Chưa có dữ liệu' }, last_sync_at: null, read_error: null, google_pending: false });
+        return ok({ window: { start: '2025-12-01', end: '2026-12-16' }, sites: (sid !== null ? [sid] : siteIds).map(row) });
+      }
       default: return err(404, 'unknown_action', `Unknown workflow action ${key}.`);
     }
   }

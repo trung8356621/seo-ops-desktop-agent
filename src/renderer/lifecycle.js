@@ -56,7 +56,8 @@ export function deriveLifecycle(status) {
     plans: growthReady,
     'content-projects': growthReady,
     'seo-audit': growthReady,
-    skills: growthReady,
+    // Skills & Knowledge is independent from the website workflow (see defaultAccess).
+    skills: true,
     'link-pool': growthReady,
     templates: growthReady,
     planning: true,
@@ -129,7 +130,8 @@ function defaultAccess(open) {
     plans: open,
     'content-projects': open,
     'seo-audit': open,
-    skills: open,
+    // Skills & Knowledge (skills, tools, imported data) is not part of the website workflow: never gated.
+    skills: true,
     'link-pool': open,
     templates: open,
     planning: open,

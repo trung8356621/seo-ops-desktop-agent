@@ -1,0 +1,27 @@
+sep=;
+Page ascore;Source title;Source url;Target url;Anchor;Nofollow;First seen;Last seen
+5;Nguồn 0;https://blog-a.test/p0;https://site7.test/;trang chủ;true;2026-06-01;2026-11-30
+19;Nguồn 1;https://blog-a.test/p1;https://site7.test/;balo;true;2026-06-01;2026-11-30
+25;Nguồn 2;https://mag-g.test/p2;https://site7.test/;trang chủ;false;2026-06-01;2026-11-30
+25;Nguồn 3;https://mag-g.test/p3;https://site7.test/;site7.test;false;2026-06-01;2026-11-30
+27;Nguồn 4;https://site-h.test/p4;https://site7.test/;site7.test;false;2026-06-01;2026-11-30
+24;Nguồn 5;https://mag-g.test/p5;https://site7.test/;balo;true;2026-06-01;2026-11-30
+1;Nguồn 6;https://site-h.test/p6;https://site7.test/;balo;true;2026-06-01;2026-11-30
+39;Nguồn 7;https://blog-a.test/p7;https://site7.test/;balo;true;2026-06-01;2026-11-30
+45;Nguồn 8;https://blog-a.test/p8;https://site7.test/;trang chủ;false;2026-06-01;2026-11-30
+0;Nguồn 9;https://site-h.test/p9;https://site7.test/;site7.test;false;2026-06-01;2026-11-30
+57;Nguồn 10;https://blog-a.test/p10;https://site7.test/;balo;true;2026-06-01;2026-11-30
+58;Nguồn 11;https://mag-g.test/p11;https://site7.test/;balo;false;2026-06-01;2026-11-30
+50;Nguồn 12;https://site-h.test/p12;https://site7.test/;site7.test;true;2026-06-01;2026-11-30
+6;Nguồn 13;https://mag-g.test/p13;https://site7.test/;site7.test;true;2026-06-01;2026-11-30
+17;Nguồn 14;https://mag-g.test/p14;https://site7.test/;site7.test;false;2026-06-01;2026-11-30
+37;Nguồn 15;https://blog-a.test/p15;https://site7.test/;site7.test;false;2026-06-01;2026-11-30
+37;Nguồn 16;https://site-h.test/p16;https://site7.test/;balo;false;2026-06-01;2026-11-30
+9;Nguồn 17;https://mag-g.test/p17;https://site7.test/;site7.test;true;2026-06-01;2026-11-30
+27;Nguồn 18;https://site-h.test/p18;https://site7.test/;trang chủ;false;2026-06-01;2026-11-30
+39;Nguồn 19;https://blog-a.test/p19;https://site7.test/;balo;true;2026-06-01;2026-11-30
+50;Nguồn 20;https://mag-g.test/p20;https://site7.test/;site7.test;false;2026-06-01;2026-11-30
+7;Nguồn 21;https://mag-g.test/p21;https://site7.test/;trang chủ;true;2026-06-01;2026-11-30
+32;Nguồn 22;https://site-h.test/p22;https://site7.test/;trang chủ;true;2026-06-01;2026-11-30
+4;Nguồn 23;https://mag-g.test/p23;https://site7.test/;trang chủ;true;2026-06-01;2026-11-30
+49;Nguồn 24;https://blog-a.test/p24;https://site7.test/;site7.test;false;2026-06-01;2026-11-30

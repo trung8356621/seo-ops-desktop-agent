@@ -10,6 +10,7 @@ import { SeoAuditView } from './views/SeoAuditView';
 import { QuarantineView } from './views/QuarantineView';
 import { LinkPoolView } from './views/LinkPoolView';
 import { SkillsView } from './views/SkillsView';
+import { SkillEcosystemView } from './views/skill-ecosystem/SkillEcosystemView';
 import { FoundationView } from './views/FoundationView';
 import { MasterStrategyView } from './views/MasterStrategyView';
 import { IndustryView } from './views/IndustryView';
@@ -267,7 +268,7 @@ export default function App() {
         {primaryNav.map(([k, label, icon]) => {
           const blocked = !!(lifeSiteId && !viewAllowed(life, k));
           return (
-            <button key={k} className={`nav ${view === k ? 'on' : ''}`} onClick={() => { if (blocked) goLifecycle(life.cta && life.cta.view); else setView(k); }} disabled={!session.connected && !['settings'].includes(k)} data-nav={k} title={navTitle(k)}>
+            <button key={k} className={`nav ${view === k ? 'on' : ''}`} onClick={() => { if (blocked) goLifecycle(life.cta && life.cta.view); else setView(k); }} disabled={!session.connected && !['settings', 'skills'].includes(k)} data-nav={k} title={navTitle(k)}>
               <span className="ico">{icon}</span><span>{label}</span>{blocked && <span className="nav-lock">🔒</span>}
             </button>
           );
@@ -401,7 +402,14 @@ export default function App() {
           {view === 'seo-audit' && session.connected && <SeoAuditView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'link-pool' && session.connected && siteId && <LinkPoolView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} />}
           {view === 'quarantine' && session.connected && <QuarantineView siteId={siteId} dataLanguage={scope.dataLanguage} />}
-          {view === 'skills' && session.connected && <SkillsView siteId={siteId || (resources[0] && resources[0].id)} dataLanguage={scope.dataLanguage} provider={provider} />}
+          {view === 'skills' && (
+            <SkillEcosystemView
+              siteId={siteId || (resources[0] && resources[0].id) || null}
+              connected={session.connected}
+              onOpenSettings={() => setView('settings')}
+              systemSkills={session.connected ? <SkillsView siteId={siteId || (resources[0] && resources[0].id)} dataLanguage={scope.dataLanguage} provider={provider} /> : null}
+            />
+          )}
           {view === 'settings' && (
             <SettingsView settings={settings} session={session} providers={providers} connecting={connecting}
               onSaved={async (s) => { setSettings(s); await connect(0); await refreshProviders(); }} onRefreshProviders={refreshProviders} onReconnect={() => connect(0)} />

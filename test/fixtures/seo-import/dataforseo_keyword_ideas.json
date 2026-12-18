@@ -1,0 +1,223 @@
+{
+  "version": "0.1.20250101",
+  "status_code": 20000,
+  "tasks": [
+    {
+      "id": "synthetic-task",
+      "status_code": 20000,
+      "result": [
+        {
+          "seed_keyword": "balo",
+          "datetime": "2026-12-09 08:00:00 +00:00",
+          "items_count": 12,
+          "items": [
+            {
+              "se_type": "google",
+              "keyword": "balo laptop",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 7219,
+                "cpc": 0.94,
+                "competition": 0.68
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 67
+              },
+              "search_intent_info": {
+                "main_intent": "commercial"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo laptop 15.6 inch",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 5506,
+                "cpc": 0.65,
+                "competition": 0
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 9
+              },
+              "search_intent_info": {
+                "main_intent": "commercial"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo chống nước",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 568,
+                "cpc": 0.72,
+                "competition": 0.12
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 17
+              },
+              "search_intent_info": {
+                "main_intent": "transactional"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo du lịch",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 5336,
+                "cpc": 0.34,
+                "competition": 0.25
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 57
+              },
+              "search_intent_info": {
+                "main_intent": "informational"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo học sinh",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 5546,
+                "cpc": 1.21,
+                "competition": 0.18
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 22
+              },
+              "search_intent_info": {
+                "main_intent": "transactional"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo nam đẹp",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 3334,
+                "cpc": 0.83,
+                "competition": 0.41
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 44
+              },
+              "search_intent_info": {
+                "main_intent": "informational"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo nữ thời trang",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 6922,
+                "cpc": 0.57,
+                "competition": 0.36
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 77
+              },
+              "search_intent_info": {
+                "main_intent": "informational"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "túi chống sốc laptop",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 7592,
+                "cpc": 0.33,
+                "competition": 0.96
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 73
+              },
+              "search_intent_info": {
+                "main_intent": "informational"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo công sở",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 4642,
+                "cpc": 0.91,
+                "competition": 0.89
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 14
+              },
+              "search_intent_info": {
+                "main_intent": "transactional"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo phượt",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 3634,
+                "cpc": 1.08,
+                "competition": 0.75
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 55
+              },
+              "search_intent_info": {
+                "main_intent": "transactional"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo trẻ em",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 146,
+                "cpc": 0.42,
+                "competition": 0.76
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 44
+              },
+              "search_intent_info": {
+                "main_intent": "commercial"
+              }
+            },
+            {
+              "se_type": "google",
+              "keyword": "balo giá rẻ",
+              "location_code": 2704,
+              "language_code": "vi",
+              "keyword_info": {
+                "search_volume": 4512,
+                "cpc": 1.3,
+                "competition": 0.01
+              },
+              "keyword_properties": {
+                "keyword_difficulty": 76
+              },
+              "search_intent_info": {
+                "main_intent": "informational"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
