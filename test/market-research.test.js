@@ -143,6 +143,28 @@ test('no web: skill-porting profile, no tool calls, external sections reported a
   assert.ok(!out.capabilities_used.includes('web_search'));
 });
 
+test('requireWeb: no working web tool stops before claim; the session stays open for another provider', async () => {
+  const { mr, fake } = setup();
+  process.env.MOCK_MR_DENY_TOOLS = '1';
+  let session;
+  try {
+    ({ session } = await mr.start(7, { requireWeb: true }));
+    const state = await mr.wait(session.session_ref);
+    assert.equal(state.status, 'failed');
+    assert.equal(state.error.kind, 'web_unavailable');
+  } finally { delete process.env.MOCK_MR_DENY_TOOLS; }
+  const rec = mr.runs(session.session_ref)[0];
+  assert.deepEqual(rec.turns.map((t) => t.kind), ['probe']);
+  assert.equal(rec.steps.find((x) => x.id === 'claim').status, 'pending');
+  assert.equal(fake.state.sessions[0].status, 'awaiting_agent');
+  // Transcript of the probe turn kept locally.
+  const dir = mr.runsDir(session.session_ref);
+  assert.ok(require('node:fs').readdirSync(dir).some((f) => /\.turn-1-probe\.json$/.test(f)));
+  // Another run on the same session works (resume).
+  await mr.resume(session.session_ref, 7, {});
+  assert.equal((await mr.wait(session.session_ref)).status, 'submitted');
+});
+
 test('review: gaps acknowledged with hash → approve → snapshot, history, refresh, compare, export', async () => {
   const { mr } = setup();
   const first = await mr.start(7, {});

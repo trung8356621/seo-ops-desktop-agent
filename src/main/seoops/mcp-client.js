@@ -25,6 +25,10 @@ class SeoOpsMcpClient {
     // KF V6 Candidate Grouping V2 embeds the whole run inventory + Tag/Catalog concept matches server-side (no
     // Provider) — minutes on a 1k+ inventory, never 20s. Still below nginx 900s.
     if (/workflows\/foundation\/semantic-groups\b/.test(path)) return Math.max(this.timeoutMs, 600000);
+    // Market Research (Prepare Step 1.5): writes carry a whole research output / dataset and must not be lost to a
+    // queued php-fpm worker after the agent has already spent provider quota; reads get the foundation margin+.
+    if (/workflows\/market-research\/(start|refresh|claim|import|submit|approve|acknowledge-gaps|request-changes|export)\b/.test(path)) return Math.max(this.timeoutMs, 120000);
+    if (/workflows\/market-research\//.test(path)) return Math.max(this.timeoutMs, 60000);
     return this.timeoutMs;
   }
 

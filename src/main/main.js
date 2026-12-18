@@ -831,7 +831,7 @@ app.whenReady().then(() => {
   const dsArgMr = (v) => { const x = str(v, 40); if (!/^ds_[a-f0-9]{20}$/.test(x)) throw new Error('invalid dataset id'); return x; };
   const mrOpts = (o) => {
     const v = o && typeof o === 'object' ? o : {};
-    const out = { refresh: v.refresh === true, web: v.web !== false, skill: v.skill !== false };
+    const out = { refresh: v.refresh === true, web: v.web !== false, skill: v.skill !== false, requireWeb: v.requireWeb === true };
     if (v.skillId != null) out.skillId = skillId(v.skillId);
     if (v.providerId != null) { if (!Object.prototype.hasOwnProperty.call(RESEARCH_PROVIDERS, v.providerId)) throw new Error('invalid provider'); out.providerId = v.providerId; }
     if (v.model != null && v.model !== '') { if (!/^[A-Za-z0-9._:/-]{1,80}$/.test(String(v.model))) throw new Error('invalid model'); out.model = String(v.model); }

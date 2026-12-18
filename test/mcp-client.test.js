@@ -38,6 +38,8 @@ test('manager transport: network failure names path; heavy foundation reads use 
   assert.equal(client.resolveTimeoutMs('workflows/foundation/overview'), 45000);
   assert.equal(client.resolveTimeoutMs('workflows/foundation/batch'), 20000);
   assert.equal(client.resolveTimeoutMs('workflows/foundation/semantic-groups'), 600000, 'V6 Candidate Grouping V2 is a long server-side Semantic job');
+  assert.equal(client.resolveTimeoutMs('workflows/market-research/submit'), 120000, 'research output must not be lost to a queued worker');
+  assert.equal(client.resolveTimeoutMs('workflows/market-research/overview'), 60000);
   assert.equal(client.resolveTimeoutMs('workflows/industry/direction-context'), 120000);
   assert.equal(client.resolveTimeoutMs('workflows/industry/workspace'), 120000);
   await assert.rejects(

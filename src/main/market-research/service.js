@@ -387,13 +387,19 @@ class MarketResearchService {
         aborted();
         const t = { kind, prompt_chars: prompt.length, prompt_hash: sha(prompt).slice(0, 16), started_at: new Date(this.now()).toISOString() };
         rec.turns.push(t);
+        const transcript = (answer) => {
+          // Local evidence only (userData/market-research/runs): exact context and answer of each turn.
+          try { writeJson(path.join(this.runsDir(sessionRef), `${runId}.turn-${rec.turns.length}-${kind}.json`), { kind, prompt, answer: answer == null ? null : String(answer) }); } catch { /* best effort */ }
+        };
         try {
           const r = await session.run({ prompt, model, onEvent, signal });
+          transcript(r.text);
           t.outcome = r.outcome || { status: 'completed' };
           t.chars = String(r.text || '').length;
           rec.outcomes.push(t.outcome);
           return r;
         } catch (e) {
+          transcript(null);
           t.outcome = e.outcome || { status: signal.aborted ? 'cancelled' : 'error', reason: String(e.message || e).slice(0, 300) };
           rec.outcomes.push(t.outcome);
           throw Object.assign(e, { outcome: t.outcome });
@@ -436,6 +442,11 @@ class MarketResearchService {
       }
       rec.probe = probe;
       step('probe', 'done', probe.map((p) => `${p.capability}: ${p.status}`).join(' · '));
+      // requireWeb: stop before claiming when no web tool works, so the session stays open (awaiting_agent) for
+      // another provider instead of producing a research draft without external evidence.
+      if (opts.requireWeb && !probe.some((p) => ['web_search', 'web_fetch'].includes(p.capability) && p.status === 'verified')) {
+        throw tagged('web_unavailable', `Provider ${providerId} không dùng được công cụ web; phiên chưa được nhận, có thể chạy lại bằng provider khác.`);
+      }
 
       // 4. Claim with the probe; the lease token stays in this process.
       aborted();
