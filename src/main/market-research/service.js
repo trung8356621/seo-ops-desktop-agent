@@ -19,7 +19,9 @@ const path = require('node:path');
 const C = require('./contract');
 const { startResearchMcp } = require('../research-tools/mcp-server');
 
-const BUDGET = Object.freeze({ maxTurns: 4, maxToolCalls: 12, maxDurationMs: 20 * 60 * 1000, maxConsecutiveErrors: 2 });
+// maxToolCalls covers Desktop web tools (research-tools DEFAULT_LIMITS: 5 searches + 6 pages) plus headroom for
+// calls refused by the Desktop budget; Core ends the turn and discards its output when this is exceeded.
+const BUDGET = Object.freeze({ maxTurns: 4, maxToolCalls: 16, maxDurationMs: 20 * 60 * 1000, maxConsecutiveErrors: 2 });
 const MAX_REPAIRS = 2;
 const LIVE_TOOL_STATUSES = new Set(['connected', 'connected_read_only', 'available']);
 /** Providers with a verified Core security profile that can run research; web tools need the restricted profile. */
@@ -777,7 +779,7 @@ function researchPrompt({ input, verified, knowledge, skill, gscPackets, web, ev
     ...(web && verified.includes('web_search')
       ? [
         '- Công cụ web DUY NHẤT: MCP server "seo-ops-research" của SEO-OPS Desktop — `web_search` {query} và `web_fetch` {url, focus}. Công cụ web có sẵn của provider bị chặn; đừng gọi.',
-        `- Thị trường: ${market}. Tìm và đọc bằng chứng ngoài cho: đối thủ (domain có own_site=true là website của Owner, không phải đối thủ), giá/MOQ/thời gian sản xuất công bố, nhu cầu và phân khúc, xu hướng, mùa vụ. Tối đa 6 lượt tìm và 8 trang; ưu tiên đọc trang của đối thủ và trang báo giá.`,
+        `- Thị trường: ${market}. Tìm và đọc bằng chứng ngoài cho: đối thủ (domain có own_site=true là website của Owner, không phải đối thủ), giá/MOQ/thời gian sản xuất công bố, nhu cầu và phân khúc, xu hướng, mùa vụ. Tối đa 5 lượt tìm và 6 trang (tổng 11 lệnh công cụ); ưu tiên đọc trang của đối thủ và trang báo giá. Khi công cụ báo hết ngân sách (budget_exceeded), dừng gọi công cụ và viết JSON kết quả ngay.`,
         '- Mỗi kết quả trả về source_ref dạng WEB-n. Trích dẫn đúng WEB-n trong evidence_refs; KHÔNG tự khai báo WEB-n trong sources[] — Desktop tự thêm url, thời điểm lấy, ngày đăng và đoạn trích từ nhật ký truy xuất. Chỉ trích dẫn WEB-n mà bạn đã nhận từ công cụ trong phiên này.',
         '- Số liệu từ web là verified_fact chỉ khi có nguyên văn trong nội dung trang đã đọc (web_fetch) hoặc đoạn snippet tìm kiếm; suy đoán của bạn là inference. Kết quả tìm kiếm chỉ chứng minh trang tồn tại và xếp trong kết quả, không chứng minh thị phần.',
       ]

@@ -11,6 +11,10 @@
  *   cannot use web tools, the same open session is resumed once with the fallback provider. The result is left in
  *   `review` as a draft: nothing is approved, acknowledged or sent downstream. Exports (Markdown + JSON) are saved.
  *
+ * MR_CANCEL_REF (run phase): the cluster's open draft is first exported (Markdown + JSON + session.json under
+ *   export-previous/) and then cancelled with a note. The backend keeps a cancelled session's content and history;
+ *   only then is one new session started. Nothing else is changed.
+ *
  * MR_KEY_FILE: a temporary Desktop Manager key provisioned for this acceptance. The file is read once and deleted;
  * the key is sealed into the isolated copy through the app's own settings IPC (OS keystore) and is never printed.
  * The Owner's stored key is then not copied.
@@ -128,11 +132,32 @@ const COPY = ['settings.json', 'seo-ops-key.bin', 'Local State', 'native-manager
 
     if (PHASE === 'run') {
       if (String(target) !== String(process.env.MR_SITE || '')) throw new Error('run phase needs MR_SITE set explicitly');
+      const cancelRef = process.env.MR_CANCEL_REF || null;
+      if (cancelRef) {
+        if (!ov.cluster.open_session || ov.cluster.open_session.session_ref !== cancelRef) throw new Error(`MR_CANCEL_REF ${cancelRef} is not the cluster's open session`);
+        const prevDir = path.join(outDir, 'export-previous');
+        fs.mkdirSync(prevDir, { recursive: true });
+        const before = await retry('previous_session', () => call((r) => window.agent.marketResearch.session(r), cancelRef));
+        fs.writeFileSync(path.join(prevDir, 'session-before-cancel.json'), JSON.stringify(before, null, 2));
+        const prevRuns = path.join(OWNER, 'market-research', 'runs', cancelRef);
+        const prevFiles = await call((a) => window.agent.marketResearch.saveExport(a), { sessionRef: cancelRef, dir: prevDir }).catch((e) => ({ error: e.message }));
+        log('previous_export', { status: before.session.status, attempt: before.session.attempt, claim_counts: before.result && before.result.claim_counts, sources: before.result && before.result.sources.length, files: prevFiles, local_runs: fs.existsSync(prevRuns) });
+        if (!before.result || prevFiles.error) throw new Error('previous draft could not be exported; not cancelling');
+        await page.screenshot({ path: path.join(outDir, 'P00-previous-draft-before-cancel.png') });
+        const c = await call((a) => window.agent.marketResearch.cancel(a.ref, a.note), { ref: cancelRef, note: process.env.MR_CANCEL_NOTE || 'Hủy để chạy lại nghiên cứu có nguồn web (công cụ web chỉ đọc của Desktop). Nội dung bản nháp được giữ trong lịch sử.' });
+        const after = await call((r) => window.agent.marketResearch.session(r), cancelRef);
+        fs.writeFileSync(path.join(prevDir, 'session-after-cancel.json'), JSON.stringify(after, null, 2));
+        log('previous_cancelled', { status: after.session.status, findings_kept: after.result ? Object.values(after.result.claim_counts || {}).reduce((a, b) => a + b, 0) : 0, sources_kept: after.result ? after.result.sources.length : 0, response: c && c.session ? c.session.status : null });
+        if (after.session.status !== 'cancelled') throw new Error('previous session not cancelled; stopping');
+        const ov2 = await retry('overview_after_cancel', () => call((id) => window.agent.marketResearch.overview(Number(id)), target));
+        if (ov2.cluster.open_session) throw new Error(`cluster still has an open session ${ov2.cluster.open_session.session_ref}`);
+        ov.cluster = ov2.cluster;
+      }
       const resumeRef = process.env.MR_RESUME_REF || null; // continue an existing open session (no new session)
       if (resumeRef && (!ov.cluster.open_session || ov.cluster.open_session.session_ref !== resumeRef)) throw new Error(`MR_RESUME_REF ${resumeRef} is not the cluster's open session`);
       if (!resumeRef && ov.cluster.open_session) throw new Error(`cluster already has an open session ${ov.cluster.open_session.session_ref} (${ov.cluster.open_session.status}); not starting another`);
       const noWeb = process.env.MR_WEB === '0';
-      const opts = { requireWeb: !noWeb, web: !noWeb, market: process.env.MR_MARKET || 'VN', notes: process.env.MR_NOTES || '' };
+      const opts = { requireWeb: !noWeb, web: !noWeb, market: process.env.MR_MARKET || 'VN', notes: process.env.MR_NOTES || '', ...(ov.cluster && ov.cluster.name ? { industryName: ov.cluster.name } : {}) };
       let ref = resumeRef;
       for (const [i, providerId] of PROVIDERS.entries()) {
         const popts = { ...opts, providerId, ...(MODELS[providerId] ? { model: MODELS[providerId] } : {}) };
@@ -171,13 +196,13 @@ const COPY = ['settings.json', 'seo-ops-key.bin', 'Local State', 'native-manager
       fs.writeFileSync(path.join(outDir, 'session.json'), JSON.stringify(sess, null, 2));
       log('session', { status: sess.session.status, attempt: sess.session.attempt, claim_counts: sess.result && sess.result.claim_counts, sources: sess.result && sess.result.sources.length, gaps: (sess.gaps || []).length, validation: sess.validation });
       if (sess.result) {
-        const files = await call((r) => window.agent.marketResearch.saveExport({ sessionRef: r }), ref).catch((e) => ({ error: e.message }));
+        const files = await call((r) => window.agent.marketResearch.saveExport({ sessionRef: r, dir: r.dir }), { sessionRef: ref, dir: exportDir }).catch((e) => ({ error: e.message }));
         log('export', files);
         await page.reload();
         await page.locator('[data-mr-view]').waitFor({ timeout: 60000 });
         await page.locator('[data-mr-tab="research"]').click();
         await page.locator('[data-mr-progress]').waitFor({ timeout: 30000 }).catch(() => {});
-        await page.locator('[data-mr-progress] details').evaluate((el) => { el.open = true; }).catch(() => {});
+        await page.locator('[data-mr-progress] details').evaluateAll((ds) => ds.forEach((el) => { el.open = true; })).catch(() => {});
         await shot('P02-progress.png', page.locator('[data-mr-progress]')).catch(() => {});
         await page.locator('[data-mr-tab="review"]').click();
         await page.locator('[data-mr-review]').waitFor({ timeout: 30000 });

@@ -843,6 +843,7 @@ app.whenReady().then(() => {
     if (v.providerId != null) { if (!Object.prototype.hasOwnProperty.call(RESEARCH_PROVIDERS, v.providerId)) throw new Error('invalid provider'); out.providerId = v.providerId; }
     if (v.model != null && v.model !== '') { if (!/^[A-Za-z0-9._:/-]{1,80}$/.test(String(v.model))) throw new Error('invalid model'); out.model = String(v.model); }
     if (v.market) out.market = str(v.market, 64);
+    if (v.industryName) out.industryName = str(v.industryName, 200);
     if (v.notes) out.notes = str(v.notes, 2000);
     if (Array.isArray(v.datasetIds)) out.datasetIds = v.datasetIds.slice(0, 50).map(dsArgMr);
     return out;

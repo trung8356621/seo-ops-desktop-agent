@@ -19,7 +19,9 @@ const { fetchText, Robots, checkUrl } = require('./fetcher');
 const { extractPage, excerptOf, decode, clean } = require('./extract');
 
 const CAPABILITIES = Object.freeze({ search: 'web.search', fetch: 'web.fetch' });
-const DEFAULT_LIMITS = Object.freeze({ searches: 6, fetches: 8, results: 8, pageChars: 6000 });
+// Searches + fetches stay below the run's Core tool-call budget (market-research BUDGET.maxToolCalls), so the
+// Desktop budget answers first with a tool error and the agent can still finish its answer.
+const DEFAULT_LIMITS = Object.freeze({ searches: 5, fetches: 6, results: 8, pageChars: 6000 });
 const MARKET_REGION = { VN: 'vn-vi', US: 'us-en', UK: 'uk-en', GB: 'uk-en', SG: 'sg-en', AU: 'au-en', JP: 'jp-jp', KR: 'kr-kr', TH: 'th-th', ID: 'id-id' };
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind }, extra); }

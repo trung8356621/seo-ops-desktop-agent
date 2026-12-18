@@ -75,11 +75,11 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged }) {
   };
 
   const start = (refresh) => act('start', async () => {
-    const r = await unwrap(api.marketResearch.start(siteId, { ...opts, refresh, providerId: ov?.discovery?.provider?.id }));
+    const r = await unwrap(api.marketResearch.start(siteId, { ...opts, refresh, providerId: ov?.discovery?.provider?.id, industryName: ov?.cluster?.name || undefined }));
     setSession(r);
     setRun({ id: r.run_id, status: 'running', running: true, steps: ov.steps.map((s) => ({ ...s, status: 'pending' })) });
   });
-  const resume = () => act('resume', async () => { await unwrap(api.marketResearch.resume(ref, siteId, opts)); setRun((cur) => ({ ...(cur || {}), status: 'running', running: true })); });
+  const resume = () => act('resume', async () => { await unwrap(api.marketResearch.resume(ref, siteId, { ...opts, industryName: ov?.cluster?.name || undefined })); setRun((cur) => ({ ...(cur || {}), status: 'running', running: true })); });
   const stop = () => act('stop', () => unwrap(api.marketResearch.stop(ref)), 'Đã gửi lệnh dừng.');
 
   if (!siteId) return <div className="card muted">Chọn website để mở Market Research.</div>;

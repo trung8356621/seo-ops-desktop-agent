@@ -133,3 +133,10 @@ test('catalog: Desktop web tools registered with taxonomy capabilities (dynamic 
     for (const p of t.provides) { assert.ok(caps.has(p.capability), p.capability); assert.equal(p.data.mode, 'live'); }
   }
 });
+
+test('budgets: Desktop web budget stays below the Core tool-call budget (Core would discard the turn)', () => {
+  const { DEFAULT_LIMITS } = require('../src/main/research-tools/web-research');
+  const { BUDGET, probePrompt } = require('../src/main/market-research/service');
+  assert.ok(DEFAULT_LIMITS.searches + DEFAULT_LIMITS.fetches + 3 <= BUDGET.maxToolCalls, JSON.stringify({ DEFAULT_LIMITS, BUDGET }));
+  assert.equal(typeof probePrompt, 'function');
+});
