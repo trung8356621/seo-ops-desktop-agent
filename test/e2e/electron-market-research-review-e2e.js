@@ -279,7 +279,18 @@ const PILOT = process.env.MR_PILOT_DIR || 'D:/AI-Workspace/seo-ops/prepare-unifi
     await r2.locator('[data-mr-act="counter-confirm"]').click();
     await page.locator('[data-mr-act="audit-again"]').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-mr-audit-older]').length > 0, null, { timeout: 120000 });
-    await page.locator(`[data-mr-audit="${fk}"] details`).evaluate((d) => { d.open = true; });
+    // Compact view: latest conclusion + advisory badge up front; full texts kept (not cut) in closed sections.
+    const compact = await page.locator(`[data-mr-audit="${fk}"]`).evaluate((el) => ({
+      advisory: !!el.querySelector('[data-mr-advisory]'), latest: (el.querySelector('[data-mr-audit-latest]') || {}).textContent || '',
+      closed: [...el.querySelectorAll('details')].every((d) => !d.open), sections: [...el.querySelectorAll('details')].map((d) => d.getAttribute('data-mr-audit-full') || 'older'),
+      objection: (el.querySelector('[data-mr-audit-objection]') || {}).textContent || '', height: Math.round(el.getBoundingClientRect().height),
+    }));
+    const st1b = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
+    const cur = st1b.audits.find((x) => x.finding === fk && !x.superseded_by);
+    pass('RV5b_compact_review', compact.advisory && compact.closed && compact.objection === cur.objection && compact.latest.trim() === (cur.revised && cur.revised.statement ? cur.revised.statement : cur.original.statement) && ['original', 'objection', 'reasoning', 'citations', 'older'].every((k) => compact.sections.includes(k)),
+      { ...compact, objection: compact.objection.slice(0, 80), stored_objection_chars: cur.objection.length });
+    await shot('R06b-compact-audit.png', page.locator(`[data-mr-finding="${fk}"]`));
+    await page.locator(`[data-mr-audit="${fk}"] [data-mr-audit-older]`).evaluate((d) => { d.open = true; });
     await shot('R07-audit-history.png', page.locator(`[data-mr-finding="${fk}"]`));
     const st2 = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
     const h = st2.audits.filter((x) => x.finding === fk);

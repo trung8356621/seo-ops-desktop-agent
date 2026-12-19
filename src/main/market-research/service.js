@@ -260,6 +260,10 @@ class MarketResearchService {
   }
 
   async session(ref) { return this.call('session', 'GET', { session_ref: refArg(ref) }); }
+  /** SEO-OPS API Connections relevant to research (configured / active; never "verified" by themselves). */
+  async tools() { return this.call('tools', 'GET', {}); }
+  /** SERP Quick Audit through the Owner's SerpApi connection on SEO-OPS (dry_run: plan and searches left only). */
+  async serpQuickAudit(body) { return this.call('serp-quick-audit', 'POST', body); }
   async history(siteId) { return this.call('history', 'GET', { site_id: siteId }); }
   async snapshot(snapshotRef, format = 'full') { return this.call('snapshot', 'GET', { snapshot_ref: refArg(snapshotRef), format: format === 'compact' ? 'compact' : 'full' }); }
   async compare(targetRef, baseRef = null) { return this.call('compare', 'GET', { target_ref: refArg(targetRef), ...(baseRef ? { base_ref: refArg(baseRef) } : {}) }); }

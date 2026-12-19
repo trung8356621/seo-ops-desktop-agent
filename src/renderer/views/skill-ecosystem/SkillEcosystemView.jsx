@@ -28,7 +28,8 @@ export function Badge({ tone: t = 'muted', children, title }) {
  * `systemSkills` renders the existing SEO-OPS system skills (kept as its own tab).
  */
 export function SkillEcosystemView({ siteId, connected, onOpenSettings, systemSkills }) {
-  const [tab, setTab] = useState('library');
+  // One-shot hint from Market Research ("Nhập dữ liệu" for a missing-evidence finding) opens the data tab.
+  const [tab, setTab] = useState(() => { try { const h = sessionStorage.getItem('se.openTab'); if (h) { sessionStorage.removeItem('se.openTab'); return h; } } catch { /* storage off */ } return 'library'; });
   const [overview, setOverview] = useState(null);
   const [detailId, setDetailId] = useState(null);
   const [importOpen, setImportOpen] = useState(false);

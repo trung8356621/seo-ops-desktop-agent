@@ -222,6 +222,10 @@ function build(input, prompt, verified, web) {
     ? { key: 'gap.gsc-coverage', statement: 'Dữ liệu GSC của website cho thấy phạm vi truy vấn hiện có; đối chiếu với từ khóa nhập để tìm khoảng trống.', claim_type: 'inference', confidence: 'low', evidence_refs: [sysGsc.ref], site_ids: [siteIds[0]] }
     : missing('gap.coverage', 'độ phủ truy vấn hiện tại', 'gsc', 'GSC chưa có dữ liệu')] };
   sections.business_implications = { findings: [{ key: 'implication.priority', statement: 'Nhận định: ưu tiên nội dung theo cụm nhu cầu đã có bằng chứng, chưa đặt mục tiêu số cho các mục thiếu bằng chứng.', claim_type: 'inference', confidence: 'low', evidence_refs: ['opportunities/' + sections.opportunities.findings[0].key] }] };
+  // MOCK_SERP_GAP (Owner note, tests only): one extra finding that needs a SERP snapshot (tool readiness tests).
+  if (String(input.input && input.input.owner_notes || '').includes('MOCK_SERP_GAP')) {
+    sections.search_intent = { ...(sections.search_intent || {}), findings: [...((sections.search_intent && sections.search_intent.findings) || []), missing('intent.serp-features', 'tính năng SERP (People Also Ask, Local Pack, quảng cáo) cho truy vấn chính', 'serp_snapshot', 'Không có công cụ SERP')] };
+  }
   const used = ['imported_research', ...(sysGsc ? ['gsc'] : []), ...(web && !desktopWeb ? ['web_search'] : [])].filter((c) => verified.includes(c) || c === 'imported_research');
   return {
     contract: 'market-research.agent-output.v1',

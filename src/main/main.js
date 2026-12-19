@@ -940,6 +940,12 @@ app.whenReady().then(() => {
   handle('mr:auditRemove', (ref, id) => mrReview.removeQueued(mrRef(ref), str(id, 20)));
   // The renderer passes the global Agent Provider; review.auditProvider refuses a missing or unsupported one
   // (no fallback to the research provider). The model is the one selected for that provider in Provider settings.
+  // Tool readiness bar, SERP Quick Audit (1–3 SerpApi searches on SEO-OPS; never starts research) and evidence links.
+  const qaOpts = (o) => { const v = o && typeof o === 'object' ? o : {}; return { queries: (Array.isArray(v.queries) ? v.queries : []).slice(0, 5).map((q) => str(q, 120)), gl: v.gl ? str(v.gl, 2) : null, hl: v.hl ? str(v.hl, 5) : null, device: v.device ? str(v.device, 10) : null, location: v.location ? str(v.location, 120) : null }; };
+  handle('mr:tools', (siteId, ref, o) => mrReview.toolReadiness(siteId == null ? null : int(siteId), ref ? mrRef(ref) : null, { providerId: o && o.providerId ? str(o.providerId, 60) : null }));
+  handle('mr:quickAuditPlan', (ref, o) => mrReview.quickAuditPlan(mrRef(ref), qaOpts(o)));
+  handle('mr:quickAudit', (ref, o) => mrReview.quickAudit(mrRef(ref), qaOpts(o)));
+  handle('mr:linkEvidence', (ref, finding, ids) => mrReview.linkEvidence(mrRef(ref), str(finding, 130), (Array.isArray(ids) ? ids : []).slice(0, 10).map((x) => str(x, 40))));
   handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
   handle('mr:copyFindingPrompt', async (ref, finding, o) => {

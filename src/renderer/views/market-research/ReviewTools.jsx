@@ -5,7 +5,8 @@ import { api, unwrap } from '../../api';
  * Market Research review tools (Desktop-only, advisory):
  *   - per finding: Copy Prompt, evidence JSON, counterargument + confirm (→ persistent audit queue), audit history;
  *   - the audit queue with edit/remove and one "Audit again (N)" button;
- *   - External Context (JSON / Markdown / pasted text / Drive file) for the Research tab.
+ *   - External Context (JSON / Markdown / pasted text / Drive file) for the Research tab;
+ *   - missing-evidence findings whose tool/data is unavailable are blocked for AI re-audit until evidence exists.
  * Audits never change the backend research and never approve anything.
  */
 
@@ -25,6 +26,7 @@ export function useAudit(sessionRef) {
   }, [sessionRef]);
   useEffect(() => { setState(null); reload(); }, [reload]);
   useEffect(() => api.onEvent((ev) => {
+    if (ev.type === 'marketResearch.tools' && ev.sessionRef === sessionRef) { reload(); return; }
     if (ev.type !== 'marketResearch.audit' || ev.sessionRef !== sessionRef) return;
     reload();
     // One message at a time, matching the runtime state: a finished run replaces the "running" notice.
@@ -93,6 +95,12 @@ export function FindingTools({ fkey, review, contexts }) {
   const hist = review.history.get(fkey) || [];
   const aff = review.affected.get(fkey) || [];
   const ref = review.sessionRef;
+  const block = (review.blocked || {})[fkey] || null;
+  const [linkOpen, setLinkOpen] = useState(false);
+  const linked = ((review.state && review.state.evidence_links) || {})[fkey] || [];
+  const [linkIds, setLinkIds] = useState(linked);
+  const saveLink = async () => { const r = await review.act('link', () => unwrap(api.marketResearch.linkEvidence(ref, fkey, linkIds)), linkIds.length ? 'Đã gắn bối cảnh làm bằng chứng (chưa xác minh) cho phát hiện.' : 'Đã bỏ bằng chứng gắn.'); if (r) { review.setState(r); setLinkOpen(false); } };
+  const ta = review.toolActions || {};
   const copy = async () => {
     setMsg(null);
     try { const r = await unwrap(api.marketResearch.copyFindingPrompt(ref, fkey, { contextIds: q ? q.context_ids : ctxIds, objection: (q && q.objection) || text || null })); setMsg(`Đã chép prompt (${r.chars.toLocaleString('vi-VN')} ký tự, ${r.evidence} bằng chứng)${r.too_large ? ' — prompt lớn, nên dùng gói JSON' : ''}.`); } catch (e) { setMsg(e.message); }
@@ -124,38 +132,89 @@ export function FindingTools({ fkey, review, contexts }) {
           <button type="button" className="mini mr-split-caret" aria-haspopup="menu" aria-expanded={!!menu} aria-label="Tùy chọn khác" title="Tùy chọn khác" onClick={toggleMenu} data-mr-act="prompt-menu">▾</button>
           {menu && <span className="mr-split-menu" role="menu" style={{ top: menu.top, left: menu.left }}><button type="button" role="menuitem" onClick={packet} data-mr-act="evidence-json">Tải file bằng chứng (.json)</button></span>}
         </span>
-        {!q && <button type="button" className="mini" disabled={review.running} onClick={() => setOpen((o) => !o)} data-mr-act="counter-open">{open ? 'Đóng phản biện' : 'Phản biện'}</button>}
-        {q && <span className="se-badge se-warn" data-mr-queued={fkey}>Trong hàng đợi audit{q.status === 'processing' ? ' · đang xử lý' : ''}</span>}
+        {!q && <button type="button" className="mini" disabled={review.running || !!block} title={block ? 'Chưa có dữ liệu cần thiết; audit lại bằng AI sẽ không có thêm bằng chứng.' : undefined} onClick={() => setOpen((o) => !o)} data-mr-act="counter-open">{open ? 'Đóng phản biện' : 'Phản biện'}</button>}
+        {q && <span className="se-badge se-warn" data-mr-queued={fkey}>{block ? 'Trong hàng đợi · chờ bằng chứng' : `Trong hàng đợi audit${q.status === 'processing' ? ' · đang xử lý' : ''}`}</span>}
         {aff.length > 0 && <span className="se-badge se-err" data-mr-affected={fkey} title={aff.map((a) => `${a.by}: ${VERDICT[a.verdict]?.[0] || a.verdict}`).join('\n')}>Bị ảnh hưởng bởi phản biện {aff.map((a) => a.by).join(', ')}</span>}
         {msg && <span className="muted" data-mr-ftools-msg="1">{msg}</span>}
       </div>
-      {open && !q && (
+      {block && (
+        <div className="banner warn small mr-blocked" data-mr-blocked={fkey} data-mr-blocked-cap={block.capability}>
+          <div><b>Đang chờ bằng chứng · {block.label}.</b> {block.message}{q ? ' Phản biện đã xác nhận vẫn giữ trong hàng đợi.' : ''}</div>
+          <div className="row wrap">
+            {block.capability !== 'trend_tool' && block.capability !== 'imported_research' && <button type="button" className="mini" onClick={() => ta.configure && ta.configure()} data-mr-blocked-act="configure">Cấu hình API Connection ↗</button>}
+            {block.capability === 'serp_snapshot' && <button type="button" className="mini" onClick={() => ta.quickAudit && ta.quickAudit()} data-mr-blocked-act="quick-audit">Quick Audit SERP</button>}
+            {block.import_types.length > 0 && <button type="button" className="mini" onClick={() => ta.importData && ta.importData()} title={`Loại dữ liệu: ${block.import_types.join(', ')}; gắn vào phiên khi chạy lại`} data-mr-blocked-act="import">Nhập dữ liệu</button>}
+            {contexts.options.length > 0 && <button type="button" className="mini" onClick={() => { setLinkIds(linked); setLinkOpen((o) => !o); }} data-mr-blocked-act="link">Gắn bối cảnh ngoài làm bằng chứng</button>}
+          </div>
+        </div>
+      )}
+      {linkOpen && (
+        <div className="stack mr-gap8" data-mr-link={fkey}>
+          <ContextPicker options={contexts.options} value={linkIds} onChange={setLinkIds} />
+          <div className="row"><button type="button" className="primary" disabled={review.busy === 'link'} onClick={saveLink} data-mr-act="link-save">Lưu bằng chứng gắn</button><span className="muted small">Bằng chứng do Owner cung cấp, chưa xác minh; chỉ mở audit cho phát hiện này.</span></div>
+        </div>
+      )}
+      {!block && linked.length > 0 && <div className="muted small" data-mr-linked={fkey}>Bằng chứng gắn (chưa xác minh): {linked.length} tài liệu bối cảnh. <button type="button" className="linklike" onClick={() => { setLinkIds(linked); setLinkOpen((o) => !o); }}>Sửa</button></div>}
+      {open && !q && !block && (
         <div className="stack mr-gap8 mr-counter" data-mr-counter={fkey}>
           <textarea rows={3} value={text} maxLength={12000} placeholder="Phản biện của Owner: điều gì sai/thiếu, bằng chứng nào mâu thuẫn, kết luận nên là gì…" onChange={(e) => setText(e.target.value)} data-mr-counter-text="1" />
           <ContextPicker options={contexts.options} value={ctxIds} onChange={setCtxIds} />
           <div className="row"><button type="button" className="primary" disabled={text.trim().length < 10 || review.busy === 'queue'} onClick={confirm} data-mr-act="counter-confirm">Xác nhận phản biện</button><span className="muted small">Chưa chạy AI: phản biện vào hàng đợi, bấm "Audit lại" khi sẵn sàng.</span></div>
         </div>
       )}
-      {hist.length > 0 && <AuditHistory list={hist} />}
+      {hist.length > 0 && <AuditHistory list={hist} block={block} />}
     </div>
   );
 }
 
-function AuditHistory({ list }) {
+const CONF = { high: 'cao', medium: 'trung bình', low: 'thấp' };
+/** Evidence the audit added beyond the finding's original refs (report, context, SERP, other sources). */
+const newEvidence = (a) => (a.evidence || []).filter((e) => !(a.original.evidence_refs || []).includes(e.ref));
+
+/**
+ * Compact audit result: latest conclusion, claim type and confidence, key new evidence, unresolved requirements,
+ * provider and status. Original conclusion, full counterargument, reasoning, citations and revisions stay complete
+ * in collapsed sections (nothing stored is shortened).
+ */
+function AuditHistory({ list, block = null }) {
   const [a, ...older] = list;
+  const rev = a.revised;
+  const latest = rev && rev.statement ? rev.statement : a.original.statement;
+  const claim = rev ? rev.claim_type : a.original.claim_type;
+  const conf = rev ? rev.confidence : a.original.confidence;
+  const fresh = newEvidence(a);
+  const unresolved = [
+    ...(block ? [`${block.label}${block.what ? `: ${block.what}` : ''}`] : []),
+    ...(a.verdict === 'needs_evidence' && !block ? ['Agent cần thêm bằng chứng trước khi kết luận.'] : []),
+    ...(a.untraced_numbers && a.untraced_numbers.length ? [`Số chưa truy được nguồn: ${a.untraced_numbers.join(', ')}`] : []),
+    ...(a.report && a.report.status === 'unverified' && fresh.some((e) => e.unverified) ? [`${a.report.ref} là báo cáo Owner dán vào, chưa xác minh.`] : []),
+  ];
+  const long = String(latest || '').length > 280;
   return (
-    <div className="mr-audit" data-mr-audit={a.finding} data-mr-verdict={a.verdict}>
-      <div className="row wrap small"><b>Kết quả audit lại</b><span className={`se-badge ${VERDICT[a.verdict]?.[1] || ''}`}>{VERDICT[a.verdict]?.[0] || a.verdict}</span><span className="muted">{when(a.at)} · {a.provider_label || a.provider}{a.model ? ` / ${a.model}` : ''} · tư vấn, chưa áp dụng vào nghiên cứu</span></div>
-      <div className="mr-audit-grid small">
-        <span className="muted">Kết luận gốc</span><span data-mr-audit-original="1">{a.original.statement} <span className="muted">({CLAIM_SHORT[a.original.claim_type] || a.original.claim_type})</span></span>
-        <span className="muted">Phản biện</span><span data-mr-audit-objection="1">{a.objection}</span>
-        <span className="muted">Kết luận sau audit</span><span data-mr-audit-revised="1">{a.revised ? <>{a.revised.statement || '—'} <span className="muted">({CLAIM_SHORT[a.revised.claim_type] || a.revised.claim_type}{a.revised.confidence ? ` · tin cậy ${a.revised.confidence}` : ''})</span></> : <span className="muted">Giữ nguyên kết luận gốc.</span>}</span>
-        <span className="muted">Lý do</span><span>{a.reasoning || '—'}</span>
-        <span className="muted">Bằng chứng</span><span data-mr-audit-evidence={a.evidence.length}>{a.evidence.length ? a.evidence.map((e) => <span key={e.ref} className="mr-ref" title={[e.title, e.url, e.date, e.excerpt].filter(Boolean).join('\n')}>{e.ref}</span>) : '—'}{a.context && a.context.length > 0 && <span className="muted"> · bối cảnh đã kèm: {[...new Set(a.context.map((c) => c.doc_name))].join(', ')}</span>}</span>
-        {a.untraced_numbers && a.untraced_numbers.length > 0 && <><span className="muted">Cảnh báo</span><span className="se-err-text">Số chưa truy được nguồn: {a.untraced_numbers.join(', ')}</span></>}
-        {a.dependents && a.dependents.length > 0 && <><span className="muted">Phát hiện phụ thuộc</span><span data-mr-audit-dependents={a.dependents.length}>{a.dependents.map((d) => `${d.finding}${d.via === 'agent' ? ' (agent đề xuất)' : ''}`).join(', ')}</span></>}
+    <div className="mr-audit mr-audit-compact" data-mr-audit={a.finding} data-mr-verdict={a.verdict}>
+      <div className="row wrap small mr-audit-head">
+        <b>Audit lại</b>
+        <span className={`se-badge ${VERDICT[a.verdict]?.[1] || ''}`}>{VERDICT[a.verdict]?.[0] || a.verdict}</span>
+        <span className="se-badge" data-mr-audit-claim={claim}>{CLAIM_SHORT[claim] || claim}{conf ? ` · tin cậy ${CONF[conf] || conf}` : ''}</span>
+        <span className="se-badge se-warn" data-mr-advisory="1" title="Kết quả lưu trên Desktop; không sửa nghiên cứu trên SEO-OPS, không tự duyệt.">Tư vấn · chưa áp dụng</span>
+        <span className="muted" data-mr-audit-by={a.provider}>{a.provider_label || a.provider}{a.model ? ` / ${a.model}` : ''} · {when(a.at)}</span>
       </div>
-      {older.length > 0 && <details className="small" data-mr-audit-older={older.length}><summary>Lịch sử ({older.length} lần trước)</summary>{older.map((o) => <div key={o.id} className="muted">{when(o.at)} · {VERDICT[o.verdict]?.[0] || o.verdict} · phản biện: “{o.objection}” → {o.revised ? o.revised.statement : 'giữ nguyên'}</div>)}</details>}
+      <div className={`mr-audit-latest${long ? ' clamp' : ''}`} data-mr-audit-latest="1" title={long ? latest : undefined}>{latest}</div>
+      {fresh.length > 0 && <div className="row wrap small" data-mr-audit-new-evidence={fresh.length}><span className="muted">Bằng chứng mới:</span>{fresh.slice(0, 4).map((e) => <span key={e.ref} className={`mr-ref${e.unverified ? ' mr-ref-unverified' : ''}`} title={[e.title, e.url, e.date, e.excerpt].filter(Boolean).join('\n')}>{e.ref}{e.title ? ` · ${String(e.title).slice(0, 40)}` : ''}</span>)}{fresh.length > 4 && <span className="muted">+{fresh.length - 4}</span>}</div>}
+      {unresolved.length > 0 && <div className="small mr-audit-open" data-mr-audit-unresolved={unresolved.length}><span className="muted">Chưa giải quyết:</span> {unresolved.join(' · ')}</div>}
+      {a.dependents && a.dependents.length > 0 && <div className="small muted" data-mr-audit-dependents={a.dependents.length}>Phát hiện phụ thuộc cần xem lại: {a.dependents.map((d) => `${d.finding}${d.via === 'agent' ? ' (agent đề xuất)' : ''}`).join(', ')}</div>}
+      <div className="mr-audit-more small">
+        {long && <details data-mr-audit-full="latest"><summary>Kết luận sau audit (đầy đủ)</summary><div data-mr-audit-revised="1">{latest}</div></details>}
+        {!long && <span hidden data-mr-audit-revised="1">{rev ? rev.statement : ''}</span>}
+        <details data-mr-audit-full="original"><summary>Kết luận gốc</summary><div data-mr-audit-original="1">{a.original.statement} <span className="muted">({CLAIM_SHORT[a.original.claim_type] || a.original.claim_type}{a.original.confidence ? ` · tin cậy ${CONF[a.original.confidence] || a.original.confidence}` : ''})</span></div></details>
+        <details data-mr-audit-full="objection"><summary>Phản biện đầy đủ{a.report ? ` (${a.report.ref} bản ${a.report.rev})` : ''}</summary><div className="mr-prewrap" data-mr-audit-objection="1">{a.objection}</div></details>
+        <details data-mr-audit-full="reasoning"><summary>Lý do</summary><div className="mr-prewrap">{a.reasoning || '—'}</div></details>
+        <details data-mr-audit-full="citations"><summary>Trích dẫn ({a.evidence.length})</summary>
+          <div data-mr-audit-evidence={a.evidence.length}>{a.evidence.length ? a.evidence.map((e) => <div key={e.ref} className="mr-cite"><b>{e.ref}</b>{e.unverified ? <span className="se-badge se-warn">chưa xác minh</span> : null} {e.title || ''}{e.date ? <span className="muted"> · {when(e.date)}</span> : null}{e.url ? <div className="mr-url">{e.url}</div> : null}{e.excerpt ? <div className="muted">{e.excerpt}</div> : null}</div>) : '—'}
+            {a.context && a.context.length > 0 && <div className="muted">Bối cảnh đã kèm: {[...new Set(a.context.map((c) => c.doc_name))].join(', ')}</div>}</div>
+        </details>
+        {older.length > 0 && <details data-mr-audit-older={older.length}><summary>Lịch sử ({older.length} lần trước)</summary>{older.map((o) => <div key={o.id} className="mr-audit-old"><span className="muted">{when(o.at)} · {o.provider_label || o.provider}</span> · {VERDICT[o.verdict]?.[0] || o.verdict}<div>Phản biện: <span className="mr-prewrap">{o.objection}</span></div><div>Kết luận: {o.revised ? o.revised.statement : 'giữ nguyên'}</div>{o.reasoning ? <div className="muted mr-prewrap">{o.reasoning}</div> : null}</div>)}</details>}
+      </div>
     </div>
   );
 }
@@ -175,6 +234,9 @@ export function AuditQueue({ review, contexts, provider = '', providers = [], au
   const sel = provider ? (providers.find((p) => p.id === provider) || { id: provider, label: provider }) : null;
   const supported = !sel || !auditProviders.length || auditProviders.some((p) => p.id === sel.id);
   const blocked = !sel ? 'Chưa chọn Agent Provider: chọn ở thanh trên cùng.' : !supported ? `${sel.label} chưa hỗ trợ audit lại Market Research (hỗ trợ: ${auditProviders.map((p) => p.label).join(', ')}).` : null;
+  // Findings waiting for a tool's data are kept in the queue but not sent to the AI (no new evidence to audit with).
+  const waiting = s.queue.filter((q) => (review.blocked || {})[q.finding]);
+  const runnable = n - waiting.length;
   const run = async () => { const r = await review.act('run', () => unwrap(api.marketResearch.auditAgain(ref, { providerId: sel ? sel.id : null }))); if (r) review.reload(); };
   const rp = review.running && s.running && s.running.provider;
   return (
@@ -183,16 +245,17 @@ export function AuditQueue({ review, contexts, provider = '', providers = [], au
         <b>Hàng đợi phản biện ({n})</b>
         <span className="row">
           {review.running ? <><span className="se-badge se-warn" data-mr-audit-running="1" data-mr-audit-provider={rp ? rp.id : ''}>Đang audit lại {s.running.items} phát hiện · {rp ? `${rp.label}${rp.model ? ` / ${rp.model}` : ' / model mặc định'}` : ''}…</span><button type="button" onClick={() => review.act('stop', () => unwrap(api.marketResearch.stopAudit(ref)))} data-mr-act="audit-stop">Dừng</button></>
-            : <><span className="muted small" data-mr-audit-with={sel ? sel.id : ''}>{sel ? `Chạy bằng ${sel.label} (model theo cài đặt provider)` : ''}</span><button type="button" className="primary" disabled={!n || !!blocked || review.busy === 'run'} title={blocked || undefined} onClick={run} data-mr-act="audit-again">Audit lại ({n})</button></>}
+            : <><span className="muted small" data-mr-audit-with={sel ? sel.id : ''}>{sel ? `Chạy bằng ${sel.label} (model theo cài đặt provider)` : ''}</span><button type="button" className="primary" disabled={!runnable || !!blocked || review.busy === 'run'} title={blocked || (!runnable && n ? 'Các phát hiện trong hàng đợi đang chờ bằng chứng' : undefined)} onClick={run} data-mr-act="audit-again" data-mr-audit-runnable={runnable}>Audit lại ({runnable})</button></>}
         </span>
       </div>
       {!review.running && n > 0 && blocked && <div className="banner warn small" data-mr-audit-blocked="1">{blocked}</div>}
+      {waiting.length > 0 && <div className="banner warn small" data-mr-queue-waiting={waiting.length}>{waiting.length} phát hiện đang chờ bằng chứng ({[...new Set(waiting.map((q) => review.blocked[q.finding].label))].join(', ')}): giữ trong hàng đợi, không gửi cho AI cho đến khi có dữ liệu phù hợp.</div>}
       <div className="muted small">Chỉ các phát hiện trong hàng đợi được xem lại, bằng bằng chứng gốc của phiên và bối cảnh đã chọn. Kết quả lưu thành lịch sử trên Desktop; không sửa nghiên cứu trên SEO-OPS, không tự duyệt.</div>
       {review.error && <div className="banner err small" data-mr-audit-error="1">{review.error}</div>}
       {review.notice && <div className="banner ok small" data-mr-audit-notice="1">{review.notice}</div>}
       {s.queue.map((q) => (
         <div key={q.id} className="mr-qitem" data-mr-qitem={q.finding}>
-          <div className="row between wrap small"><b>{q.finding}</b><span className="muted">{when(q.updated_at)}{q.context_ids && q.context_ids.length ? ` · ${q.context_ids.length} bối cảnh` : ''}</span></div>
+          <div className="row between wrap small"><b>{q.finding}{(review.blocked || {})[q.finding] ? <span className="se-badge se-warn" data-mr-qitem-waiting={q.finding}> chờ {review.blocked[q.finding].short}</span> : null}</b><span className="muted">{when(q.updated_at)}{q.context_ids && q.context_ids.length ? ` · ${q.context_ids.length} bối cảnh` : ''}</span></div>
           {edit && edit.id === q.id ? (
             <div className="stack mr-gap8">
               <textarea rows={3} value={edit.text} maxLength={12000} onChange={(e) => setEdit({ ...edit, text: e.target.value })} data-mr-qedit-text="1" />

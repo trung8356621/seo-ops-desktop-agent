@@ -16,6 +16,8 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
   const KEY = 'balo';
   const SITES = [{ site_id: 5, domain: 'site5.test' }, { site_id: 7, domain: 'site7.test' }];
   const state = { sessions: [], snapshots: [], imports: [], calls: [], seq: 0, snapSeq: 0 };
+  // SEO-OPS API Connections as seen by the `tools` action; tests switch SerpApi on/off and make searches fail.
+  state.tools = { serpapi: { configured: false, active: false, connection_id: null }, credits: 250, failSerp: false, searches: 0 };
   const now = () => new Date().toISOString();
   const today = () => now().slice(0, 10);
   const ref = (p) => `${p}_${crypto.randomBytes(6).toString('hex')}`;
@@ -325,6 +327,44 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
         const doc = snap ? snap.content : content(s);
         const md = [`# Market Research — Balo túi xách`, '', doc ? doc.summary : '', ...(doc ? Object.values(doc.sections).flatMap((d) => [`## ${d.label}`, ...d.findings.map((f) => `- [${f.claim_type}] ${f.statement}`)]) : [])].join('\n');
         return ok({ kind: snap ? 'snapshot' : 'session', drive_folder: `SEO-OPS/market-research/${KEY}/${snap ? `snapshots/v${String(snap.version).padStart(3, '0')}-${snap.ref}` : `sessions/${s.ref}`}`, files: [{ name: '00-input.json', mime: 'application/json', content: JSON.stringify({ contract: C.CONTRACTS.input, session_ref: (snap ? snap.session_ref : s.ref) || null, input_hash: 'fake', input: input(snap ? (find(snap.session_ref) || s || {}) : s) }) }, { name: snap ? 'snapshot.json' : 'session.json', mime: 'application/json', content: JSON.stringify(doc) }, { name: snap ? 'snapshot.md' : 'session.md', mime: 'text/markdown', content: md }, ...(snap ? [] : [{ name: '03-sources.json', mime: 'application/json', content: JSON.stringify({ session_ref: s.ref, sources: [...((s.output && s.output.sources) || []).map((x) => ({ ...x, origin: 'agent' })), ...state.imports.filter((i) => i.session === s.ref).map((i) => ({ ref: i.source_ref, origin: 'import', source_type: 'import', tool: i.tool, title: i.title, retrieved_at: i.collected_at, rows: i.rows }))] }) }])] });
+      }
+      case 'GET tools': {
+        const t = state.tools;
+        const row = (provider, label, capabilities, st, extra = {}) => ({ provider, label, capabilities, quick_audit: provider === 'serpapi', config_path: provider === 'serpapi' ? '/seo/settings/api/serp/serpapi/edit' : '/seo/settings/api', configured: !!st.configured, active: !!st.active, status: st.active ? 'active' : st.configured ? 'disabled' : 'not_configured', status_label: st.active ? 'Đang hoạt động' : st.configured ? 'Đã tắt' : 'Chưa cấu hình', connection_id: st.connection_id || null, last_checked_at: null, usage_label: st.active ? `Còn ${t.credits} lượt` : null, ...extra });
+        return ok({ tools: [
+          row('serpapi', 'SerpApi', ['serp_snapshot'], t.serpapi),
+          row('serper', 'Serper', ['serp_snapshot'], {}), row('searchapi', 'SearchApi', ['serp_snapshot'], {}),
+          row('dataforseo', 'DataForSEO', ['keyword_volume_tool', 'serp_snapshot', 'competitor_traffic_tool'], {}),
+          row('keywords_everywhere', 'Keywords Everywhere', ['keyword_volume_tool'], {}), row('seranking', 'SE Ranking', ['keyword_volume_tool', 'competitor_traffic_tool'], {}),
+          row('google_search_console', 'Google Search Console', ['gsc'], { configured: gsc, active: gsc }),
+        ], config_path: '/seo/settings/api', checked_at: now(), quick_audit_max_queries: 3 });
+      }
+      case 'POST serp-quick-audit': {
+        const miss = need(); if (miss) return miss;
+        const t = state.tools;
+        const qs = [...new Set((body.queries || []).map((q) => String(q).trim()).filter(Boolean))];
+        if (!qs.length || qs.length > 3) return err(422, 'quick_audit_queries_invalid', 'Quick Audit cần 1–3 truy vấn.');
+        if (!t.serpapi.active) return err(409, 'tool_not_connected', 'SerpApi chưa được kết nối hoặc đang tắt trong API Connections của SEO-OPS.', { provider: 'serpapi', config_path: '/seo/settings/api/serp/serpapi/edit' });
+        const config = { engine: 'google', gl: body.gl || 'vn', hl: body.hl || 'vi', device: body.device || 'desktop', num: 10 };
+        const plan = { provider: 'serpapi', label: 'SerpApi', connection_id: t.serpapi.connection_id, queries: qs, requests: qs.length, config, credits_remaining: t.credits, plan_label: 'Free', usage_checked: true };
+        if (body.dry_run === true) return ok({ session_ref: s.ref, dry_run: true, plan });
+        t.searches += qs.length;
+        const ran = now();
+        const feature = (label, present, sample = []) => (present ? { label, status: 'present', count: sample.length || 1, sample } : { label, status: 'not_observed' });
+        const results = qs.map((q, i) => (t.failSerp
+          ? { query: q, ok: false, status: 'invalid_credentials', http_status: 401, error: 'Invalid API key. api_key=[redacted]', duration_ms: 5, evidence: null }
+          : { query: q, ok: true, status: 'success_found', http_status: 200, error: null, duration_ms: 900, evidence: {
+            contract: 'seo-ops.market-research-serp-evidence.v1', query: q, config,
+            provenance: { provider: 'serpapi', search_id: `fake${t.searches}${i}`, status: 'Success', created_at: ran, processed_at: ran, google_url: `https://www.google.com.vn/search?q=${encodeURIComponent(q)}&gl=vn&hl=vi`, json_endpoint: `https://serpapi.com/searches/fake${t.searches}${i}.json` },
+            search_information: { total_results: 120000, query_displayed: q },
+            organic: [{ position: 1, title: 'Xưởng may balo A', link: 'https://xuong-a.example.vn/balo', domain: 'xuong-a.example.vn', snippet: 'May balo theo yêu cầu' }, { position: 2, title: 'Balo B trên sàn', link: 'https://shopee.vn/balo-b', domain: 'shopee.vn' }],
+            organic_count: 2,
+            features: { ads: feature('Quảng cáo (Ads)', false), local_results: feature('Local Pack / bản đồ', true, ['Xưởng C · Q.12']), related_questions: feature('People Also Ask', true, ['May balo giá bao nhiêu?']), ai_overview: feature('AI Overview', false), shopping_results: feature('Shopping', false) },
+            present_unparsed: ['popular_products'],
+            limits: 'Một truy vấn, một vị trí/thiết bị, một thời điểm.',
+          } }));
+        if (!t.failSerp) t.credits -= qs.length;
+        return ok({ session_ref: s.ref, dry_run: false, plan, ran_at: ran, requests_used: qs.length, credits_after: t.credits, results });
       }
       case 'POST export': return ok({ queued: false, reason: 'google_drive_unavailable', message: 'Google Drive chưa kết nối; tải file về máy thay thế.' });
       default: return err(404, 'unknown_action', 'Unknown market-research action.');

@@ -576,3 +576,153 @@ test('search-result sources are flagged as snippets in the brief', () => {
   assert.match(p, /WEB-3[^\n]*URL: https:\/\/duckduckgo\.com\/\?q=thi%20truong%20balo[^\n]*\n\s+Lưu ý: đây là trang kết quả tìm kiếm/);
   assert.doesNotMatch(R.externalPrompt({ ctx: BRIEF_CTX, fe: briefFe('verified_fact') }), /Lưu ý: đây là trang kết quả tìm kiếm/);
 });
+
+// ---- Tool readiness, SERP Quick Audit and evidence-gated re-audit (mock SEO-OPS; no real SerpApi search) ----
+const T = require('../src/main/market-research/tools');
+
+async function serpSetup() {
+  const seoData = new SeoDataService({ rootDir: tmp('mrt-sd-'), accountKey: () => 'p_x' });
+  const fake = createMarketResearchFake({ gsc: true });
+  const call = async (action, method, data) => {
+    const r = fake.handle(action, method, JSON.parse(JSON.stringify(data || {})), [5, 7, 9]);
+    if (r.status >= 200 && r.status < 300) return r.body;
+    const e = r.body.error || {};
+    throw Object.assign(new Error(e.message || `HTTP ${r.status}`), { kind: 'rejected', code: e.code, status: r.status, body: r.body });
+  };
+  const root = tmp('mrt-runs-');
+  const mr = new MarketResearchService({
+    call, seoData, rootDir: root, providerId: 'mock-acp',
+    skillEco: { async overview() { return { skills: [] }; }, async toolsView() { return []; } },
+    createAgent: researchAgentFactory({ baseDir: tmp('mrt-agent-'), mockAgentPath: MOCK_AGENT }),
+    model: async () => 'mock-research', webResearch: new WebResearch({ fetcher: fakeFetch }),
+  });
+  // No imports: market demand, intent and competitors become missing-evidence findings; MOCK_SERP_GAP adds a SERP one.
+  const started = await mr.start(7, { providerId: 'mock-acp', notes: 'MOCK_SERP_GAP' });
+  const ref = started.session.session_ref;
+  const st = await mr.wait(ref);
+  assert.equal(st.status, 'submitted', JSON.stringify(st.error));
+  const events = [];
+  const review = new R.MarketResearchReview({ research: mr, seoData, rootDir: root, emit: (e) => events.push(e) });
+  return { mr, review, ref, fake, events, root };
+}
+
+test('tool readiness: missing (red with affected count), gray when not required, newly connected = yellow + Quick Audit offer', async () => {
+  const { review, ref, fake } = await serpSetup();
+  const r1 = await review.toolReadiness(7, ref);
+  const serp = r1.items.find((i) => i.key === 'serp_snapshot');
+  assert.equal(serp.state, 'red');
+  assert.equal(serp.affected, 2, 'intent.unknown + intent.serp-features need SERP');
+  assert.ok(serp.actions.some((a) => a.kind === 'configure' && /\/seo\/settings\/api/.test(a.path)));
+  assert.ok(serp.actions.some((a) => a.kind === 'import' && a.dataset_types.includes('serp')));
+  assert.equal(r1.items.find((i) => i.key === 'trend_tool').state, 'red');
+  assert.equal(r1.items.find((i) => i.key === 'gsc').state, 'green');
+  assert.ok(r1.blocked['search_intent/intent.serp-features']);
+  assert.ok(!JSON.stringify(r1).match(/api_key|secret/i), 'no credentials in readiness');
+  // Owner connects SerpApi on SEO-OPS: yellow (untested), offered once as new, still blocked (a connection is not evidence).
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  const r2 = await review.toolReadiness(7, ref);
+  const s2 = r2.items.find((i) => i.key === 'serp_snapshot');
+  assert.equal(s2.state, 'yellow');
+  assert.ok(s2.actions.some((a) => a.kind === 'quick_audit'));
+  assert.deepEqual(r2.new_connections.map((c) => c.provider), ['serpapi']);
+  assert.ok(r2.blocked['search_intent/intent.serp-features'], 'connection alone does not unlock');
+  const r3 = await review.toolReadiness(7, ref);
+  assert.deepEqual(r3.new_connections, [], 'reported as new only once');
+  // Without a session (Prepare / first run) nothing is required: SERP is gray.
+  const r4 = await review.toolReadiness(7, null);
+  assert.equal(r4.items.find((i) => i.key === 'trend_tool').state, 'gray');
+});
+
+test('blocked audit: missing-evidence finding cannot be queued; unrelated findings still can; counterarguments kept', async () => {
+  const { review, ref } = await serpSetup();
+  await assert.rejects(review.queueObjection(ref, { finding: 'search_intent/intent.serp-features', objection: 'SERP đã có Local Pack rõ ràng, cần xem lại.' }), (e) => e.kind === 'blocked' && /SERP/.test(e.message));
+  const st = await review.queueObjection(ref, { finding: 'business_implications/implication.priority', objection: 'Ưu tiên này chưa tính kênh B2B trực tiếp.' });
+  assert.equal(st.queue.length, 1);
+  await assert.rejects(review.queueObjection(ref, { finding: 'market_demand/demand.volume', objection: 'Volume phải lớn hơn nhiều.' }), (e) => e.kind === 'blocked' && /volume/i.test(e.message));
+});
+
+test('Quick Audit: dry run shows usage without searching; failure is recorded and keeps the finding blocked', async () => {
+  const { review, ref, fake } = await serpSetup();
+  await assert.rejects(review.quickAuditPlan(ref, { queries: ['may balo'] }), (e) => e.code === 'tool_not_connected');
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await assert.rejects(review.quickAuditPlan(ref, { queries: ['a', 'b', 'c', 'd'] }), (e) => e.kind === 'invalid');
+  const plan = await review.quickAuditPlan(ref, { queries: ['may balo theo yêu cầu', 'may balo theo yêu cầu', 'xưởng may balo'] });
+  assert.equal(plan.dry_run, true);
+  assert.equal(plan.plan.requests, 2, 'duplicates removed');
+  assert.equal(plan.plan.credits_remaining, 250);
+  assert.equal(fake.state.tools.searches, 0, 'dry run makes no search');
+  fake.state.tools.failSerp = true;
+  const r = await review.quickAudit(ref, { queries: ['may balo theo yêu cầu'] });
+  assert.equal(r.quick_audit.status, 'failed');
+  assert.deepEqual(r.quick_audit.unlocked, []);
+  assert.ok(/redacted/.test(r.quick_audit.results[0].error));
+  const rd = await review.toolReadiness(7, ref);
+  const s = rd.items.find((i) => i.key === 'serp_snapshot');
+  assert.equal(s.state, 'yellow');
+  assert.ok(/lỗi/.test(s.detail));
+  assert.ok(rd.blocked['search_intent/intent.serp-features']);
+});
+
+test('Quick Audit success: SERP evidence with provenance unlocks SERP findings only; re-audit cites it; no research run', async () => {
+  const { review, ref, fake, mr } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  const sessionsBefore = fake.state.sessions.length;
+  const r = await review.quickAudit(ref, { queries: ['may balo theo yêu cầu', 'xưởng may balo'] });
+  assert.equal(r.quick_audit.status, 'completed');
+  assert.equal(r.quick_audit.requests_used, 2);
+  assert.equal(r.quick_audit.credits_after, 248);
+  assert.deepEqual(r.quick_audit.unlocked.sort(), ['search_intent/intent.serp-features', 'search_intent/intent.unknown']);
+  assert.ok(r.quick_audit.features_observed.includes('related_questions'));
+  const e = r.evidence[0];
+  assert.match(e.ref, /^SERP-[a-f0-9]{8}$/);
+  assert.equal(e.provenance.provider, 'serpapi');
+  assert.ok(e.provenance.search_id && e.retrieved_at);
+  assert.equal(e.features.ads.status, 'not_observed', 'unobserved stays unobserved, not "absent"');
+  assert.equal(fake.state.sessions.length, sessionsBefore, 'Quick Audit never starts research');
+  const rd = await review.toolReadiness(7, ref);
+  assert.equal(rd.items.find((i) => i.key === 'serp_snapshot').state, 'green');
+  assert.ok(!rd.blocked['search_intent/intent.serp-features']);
+  assert.ok(rd.blocked['market_demand/demand.volume'], 'other capabilities stay blocked');
+  // The unlocked finding can now be queued and re-audited; the prompt carries the SERP evidence.
+  await review.queueObjection(ref, { finding: 'search_intent/intent.serp-features', objection: 'SERP có People Also Ask và Local Pack; hãy đánh giá lại.' });
+  await review.auditAgain(ref, { providerId: 'mock-acp' });
+  const st = await review.waitAudit(ref);
+  const b = st.batches[0];
+  assert.equal(b.status, 'completed', JSON.stringify(b.error));
+  const turn = JSON.parse(fs.readFileSync(path.join(review.rootDir, 'audits', 'turns', `${b.id}.turn-1.json`), 'utf8'));
+  assert.ok(turn.prompt.includes(st.serp[0].ref) && /SerpApi Quick Audit/.test(turn.prompt) && /không có nghĩa là thị trường không có/.test(turn.prompt), 'SERP evidence in the audit prompt');
+  const a = st.audits.find((x) => x.finding === 'search_intent/intent.serp-features');
+  assert.ok(a && a.advisory === true && a.applied === false);
+  assert.ok(st.serp.length === 2);
+  // Export carries SERP evidence with provenance (no key).
+  const ex = review.exportExtras(ref);
+  assert.ok(/serp_evidence/.test(ex.content) && /search_id/.test(ex.content) && !/api_key=/.test(ex.content));
+  assert.equal((await mr.session(ref)).session.status, 'review', 'research untouched');
+});
+
+test('evidence-based unlock via linked External Context; Audit again refuses a queue that is all blocked', async () => {
+  const { review, ref } = await serpSetup();
+  const id = (await review.importContext(7, { kind: 'markdown', content: '# Xu hướng\nGoogle Trends VN 12 tháng: "may balo" cao điểm tháng 7–8 (đo 2026-12-10).', source: { type: 'paste' }, collectedAt: '2026-12-10' })).context.id;
+  assert.ok(id);
+  assert.ok((await review.toolReadiness(7, ref)).blocked['seasonality/season.peaks']);
+  review.linkEvidence(ref, 'seasonality/season.peaks', [id]);
+  const rd = await review.toolReadiness(7, ref);
+  assert.ok(!rd.blocked['seasonality/season.peaks'], 'linked context unlocks that finding');
+  assert.ok(rd.blocked['market_trends/trend.direction'], 'not other trend findings');
+  const st = await review.queueObjection(ref, { finding: 'seasonality/season.peaks', objection: 'Có dữ liệu Trends: đỉnh tháng 7–8.' });
+  assert.equal(st.queue.length, 1);
+  // Unlinking blocks it again, but the queued counterargument stays; Audit again refuses without losing it.
+  review.linkEvidence(ref, 'seasonality/season.peaks', []);
+  await assert.rejects(review.auditAgain(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'blocked');
+  assert.equal(review.auditState(ref).queue.length, 1);
+  assert.equal(review.auditState(ref).queue[0].objection, 'Có dữ liệu Trends: đỉnh tháng 7–8.');
+});
+
+test('tools.suggestQueries / evidenceFor / readiness are pure', () => {
+  const q = T.suggestQueries({ sites: [{ gsc: { queries: { lists: { top_impressions: [{ query: 'A', impressions: 5 }, { query: 'b', impressions: 50 }] } } } }, { gsc: { queries: { lists: { top_impressions: [{ query: 'a', impressions: 100 }] } } } }] });
+  assert.deepEqual(q, ['a', 'b']);
+  assert.equal(T.evidenceFor('keyword_volume_tool', { datasets: [{ eligible: true, dataset_type: 'keywords', source_ref: 'IMP1' }] }).available, true);
+  assert.equal(T.evidenceFor('keyword_volume_tool', { datasets: [{ eligible: true, dataset_type: 'competitors', source_ref: 'IMP1' }] }).available, false);
+  const items = T.readiness({ session: { gaps: [] }, tools: { tools: [] } });
+  assert.ok(items.every((i) => i.state === 'gray' || ['web_search', 'web_fetch'].includes(i.key)));
+});

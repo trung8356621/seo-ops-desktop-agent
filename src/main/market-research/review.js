@@ -12,6 +12,11 @@
  *    evidence) and findings that cite an audited finding are flagged as dependents.
  * 3. Self-contained prompts and JSON evidence packets for external AI tools.
  *
+ * 4. Tool readiness and SERP Quick Audit (1–3 searches through the Owner's existing SerpApi connection on SEO-OPS):
+ *    the evidence is kept with its provenance as SERP-<id>. A missing-evidence finding stays blocked for AI
+ *    re-audit until suitable evidence exists (SERP evidence, an import attached to the session, or External
+ *    Context the Owner links to it); a connection alone never unlocks it.
+ *
  * Nothing here writes to the backend research, approves, or reruns research: audits are advisory records next to
  * the backend result. State lives in userData/market-research/{context,audits}.
  */
@@ -20,6 +25,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./contract');
+const T = require('./tools');
 const { RESEARCH_PROVIDERS } = require('./service');
 
 const AUDIT_CONTRACT = 'seo-ops.market-research-audit.v1';
@@ -467,6 +473,25 @@ function isSearchPage(e) {
   try { const u = new URL(String(e.url || '')); return /(^|\.)duckduckgo\.com$/.test(u.hostname) || (/(^|\.)(google|bing)\.[a-z.]+$/.test(u.hostname) && /^\/search/.test(u.pathname)); } catch { return false; }
 }
 
+/** Stable ref of one SERP Quick Audit result. */
+function serpRef(e) { return `SERP-${sha(`${(e.provenance && e.provenance.search_id) || ''}|${e.query}|${e.retrieved_at}`).slice(0, 8)}`; }
+/** SERP evidence as a citable source for the AI re-audit (unobserved features are stated as such, never as absent). */
+function serpSource(e) {
+  const feats = Object.values(e.features || {});
+  const present = feats.filter((f) => f.status === 'present').map((f) => `${f.label} (${f.count})${f.sample && f.sample.length ? `: ${f.sample.slice(0, 2).join(' | ')}` : ''}`);
+  const unseen = feats.filter((f) => f.status === 'not_observed').map((f) => f.label);
+  const top = (e.organic || []).slice(0, 10).map((o) => `#${o.position} ${o.domain || ''} — ${o.title || ''}`).join('; ');
+  const cfg = e.config || {};
+  return {
+    ref: e.ref, kind: 'source', source_type: 'serp_api', origin: 'SerpApi Quick Audit', title: `SERP Google "${e.query}" · ${[cfg.gl, cfg.hl, cfg.device, cfg.location].filter(Boolean).join('/')}`,
+    url: (e.provenance && e.provenance.google_url) || null, retrieved_at: e.retrieved_at,
+    excerpt: clip(`Top kết quả: ${top || '—'}. Tính năng có trong lần lấy này: ${present.join('; ') || 'không thấy tính năng nào'}. Không thấy trong lần lấy này (không có nghĩa là thị trường không có): ${unseen.join(', ') || '—'}.${(e.present_unparsed || []).length ? ` Khối khác chưa phân tích: ${e.present_unparsed.join(', ')}.` : ''}`, 1600),
+  };
+}
+function serpSummary(e) { return { ref: e.ref, query: e.query, config: e.config, retrieved_at: e.retrieved_at, provenance: e.provenance, organic: (e.organic || []).slice(0, 10), features: e.features, present_unparsed: e.present_unparsed || [], search_information: e.search_information || {}, quick_audit_id: e.quick_audit_id }; }
+/** Imports attached to the backend session: the only datasets a re-audit can cite (IMP refs). */
+function importsOf(session) { return ((session && session.imports) || []).map((i) => ({ id: i.import_ref || i.source_ref, source_ref: i.source_ref, dataset_type: i.dataset_type, eligible: true, label: i.label })); }
+
 function renderEvidence(e) {
   if (e.kind === 'finding') return `- ${e.ref} (phát hiện khác, ${e.claim_type}): ${e.statement}`;
   if (e.kind === 'input_site') return `- ${e.ref} (GSC trong input của phiên, ${e.domain || `site ${e.site_id}`}): ${clip(JSON.stringify(e.gsc), 900)}`;
@@ -474,7 +499,7 @@ function renderEvidence(e) {
   const head = `- ${e.ref} (${e.source_type || '?'}${e.origin ? `, ${e.origin}` : ''}) ${e.title || ''}${e.url ? ` · URL: ${e.url}` : ''} · lấy ${String(e.retrieved_at || e.research_date || '?').slice(0, 19)}${e.published_at ? ` · đăng ${e.published_at}` : ''}`;
   const lines = [head];
   if (isSearchPage(e)) lines.push('  Lưu ý: đây là trang kết quả tìm kiếm; đoạn trích dưới đây chỉ là snippet, chưa phải nội dung nguồn gốc.');
-  if (e.excerpt) lines.push(`  Trích: "${clip(e.excerpt, 700)}"`);
+  if (e.excerpt) lines.push(`  Trích: "${clip(e.excerpt, e.source_type === 'serp_api' ? 1600 : 700)}"`);
   if (e.row) lines.push(`  Dòng trích dẫn: ${flat(e.row, 500)}`);
   else if (Array.isArray(e.rows) && e.rows.length) e.rows.slice(0, 8).forEach((row, i) => lines.push(`  #${i + 1} ${flat(row, 300)}`));
   return lines.join('\n');
@@ -992,6 +1017,9 @@ class MarketResearchReview {
   auditState(ref) {
     const s = readJson(this.auditFile(ref), null) || { contract: AUDIT_CONTRACT, session_ref: ref, queue: [], audits: [], batches: [] };
     if (!s.reports || typeof s.reports !== 'object') s.reports = {};
+    if (!Array.isArray(s.serp)) s.serp = [];
+    if (!Array.isArray(s.quick_audits)) s.quick_audits = [];
+    if (!s.evidence_links || typeof s.evidence_links !== 'object') s.evidence_links = {};
     const run = this.running.get(ref);
     return { ...s, running: run ? { batch_id: run.batch_id, items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null } : null };
   }
@@ -1027,6 +1055,8 @@ class MarketResearchReview {
     if (!all.has(key)) throw tagged('not_found', `Không tìm thấy phát hiện ${key}.`);
     if (this.running.has(ref)) throw tagged('conflict', 'Đang audit lại; chờ xong rồi thêm phản biện.');
     const s = this.auditState(ref);
+    const block = this.blockedOf(session, s).get(key);
+    if (block) throw tagged('blocked', `${block.message} Cấu hình công cụ, chạy Quick Audit, nhập dữ liệu hoặc gắn bối cảnh ngoài trước.`, { requirement: block });
     const ids = this.cleanContextIds(contextIds);
     const existing = s.queue.find((q) => q.finding === key);
     if (!existing && s.queue.length >= LIMITS.queue) throw tagged('invalid', `Hàng đợi tối đa ${LIMITS.queue} phát hiện.`);
@@ -1095,6 +1125,8 @@ class MarketResearchReview {
     const s = this.auditState(sessionRef);
     if (!s.queue.length) throw tagged('invalid', 'Hàng đợi phản biện trống.');
     const data = await this.sessionData(sessionRef);
+    const blocked = this.blockedOf(data.session, s);
+    if (s.queue.every((q) => blocked.has(q.finding))) throw tagged('blocked', `Các phát hiện trong hàng đợi đang chờ bằng chứng (${[...new Set(s.queue.map((q) => blocked.get(q.finding).label))].join(', ')}). Audit lại bằng AI sẽ không có thêm dữ liệu; hàng đợi vẫn giữ nguyên.`);
     // The model selected for that provider (Provider settings), resolved now: what is shown is what runs.
     provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
     const batchId = `aub_${crypto.randomBytes(6).toString('hex')}`;
@@ -1141,10 +1173,20 @@ class MarketResearchReview {
       const deps = dependentsOf(session.result, state.queue.map((q) => q.finding));
       const work = [];
       const stale = [];
+      const waiting = [];
+      const blocked = this.blockedOf(session, state);
+      const reqs = T.requirements(session).byFinding;
+      const serpSources = (state.serp || []).slice(0, 6).map(serpSource);
       for (const q of state.queue) {
         if (!all.has(q.finding)) { stale.push(q); continue; }
-        const fe = findingEvidence(session, idx, q.finding);
-        const ctxItems = this.contextItems(q.context_ids || [], { siteIds: fe.finding.site_ids.length ? fe.finding.site_ids : null, max: 40 });
+        // Evidence-gated: a finding missing a tool's data is not re-audited until that data exists.
+        if (blocked.has(q.finding)) { q.last_error = `Đang chờ bằng chứng: ${blocked.get(q.finding).label}. Chưa audit lại.`; waiting.push(q); continue; }
+        const fe0 = findingEvidence(session, idx, q.finding);
+        const req = reqs.get(q.finding);
+        const withSerp = serpSources.length && ((req && req.capability === 'serp_snapshot') || ['search_intent', 'competitors'].includes(fe0.section));
+        const fe = withSerp ? { ...fe0, evidence: [...fe0.evidence, ...serpSources] } : fe0;
+        const linked = (state.evidence_links || {})[q.finding] || [];
+        const ctxItems = this.contextItems([...new Set([...(q.context_ids || []), ...linked])], { siteIds: fe.finding.site_ids.length ? fe.finding.site_ids : null, max: 40 });
         // Queued before reports existed: register the objection now (same stable ref, revision 1).
         if (!q.report_ref) { const r0 = this.registerReport(state, sessionRef, q.finding, q.objection); Object.assign(q, { report_ref: r0.ref, report_rev: r0.revisions[r0.revisions.length - 1].rev }); }
         const report = this.reportItem(state, q.finding, q.report_rev);
@@ -1154,8 +1196,9 @@ class MarketResearchReview {
         work.push({ q, fe, ctxItems, report, allowed, deps: deps.get(q.finding) || [], finding: q.finding, original: fe.finding, findingKeys: new Set(all.keys()), evidenceText: [fe.evidence, ctxItems.map((c) => c.text), fe.finding.statement], reportText: report ? report.text : null });
       }
       for (const q of stale) q.last_error = 'Phát hiện không còn trong kết quả hiện tại (phiên đã chạy lại).';
+      batch.waiting = waiting.map((q) => q.finding);
       this.saveAudit(sessionRef, state);
-      if (!work.length) throw tagged('stale', 'Các phát hiện trong hàng đợi không còn trong kết quả hiện tại.');
+      if (!work.length) throw tagged(waiting.length ? 'blocked' : 'stale', waiting.length ? 'Các phát hiện trong hàng đợi đang chờ bằng chứng.' : 'Các phát hiện trong hàng đợi không còn trong kết quả hiện tại.');
       const prompt = auditPrompt(ctx, work);
       batch.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) };
       agent = this.research.createAgent({ providerId: provider, web: false, mcp: null });
@@ -1204,7 +1247,7 @@ class MarketResearchReview {
         });
         done.add(a.finding);
       }
-      fresh.queue = fresh.queue.filter((q) => !done.has(q.finding)).map((q) => ({ ...q, status: 'queued' }));
+      fresh.queue = fresh.queue.filter((q) => !done.has(q.finding)).map((q) => ({ ...q, status: 'queued', ...(batch.waiting.includes(q.finding) ? { last_error: (state.queue.find((x) => x.finding === q.finding) || {}).last_error || null } : {}) }));
       const b = fresh.batches.find((x) => x.id === batchId);
       Object.assign(b, batch, { status: 'completed', ended_at: this.iso(), audited: [...done], stale: stale.map((q) => q.finding) });
       this.saveAudit(sessionRef, fresh);
@@ -1214,7 +1257,7 @@ class MarketResearchReview {
       const who = `${selected.label}${mdl ? ` / ${mdl}` : ''}`;
       const msg = `${who}: ${e.message}`;
       const fresh = this.auditState(sessionRef);
-      fresh.queue = fresh.queue.map((q) => ({ ...q, status: 'queued', last_error: /không còn trong kết quả/.test(q.last_error || '') ? q.last_error : clip(msg, 300) }));
+      fresh.queue = fresh.queue.map((q) => ({ ...q, status: 'queued', last_error: /không còn trong kết quả|Đang chờ bằng chứng/.test(q.last_error || '') ? q.last_error : clip(msg, 300) }));
       const b = fresh.batches.find((x) => x.id === batchId);
       if (b) Object.assign(b, batch, { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', ended_at: this.iso(), error: { kind: e.kind || 'error', message: clip(msg, 400) } });
       this.saveAudit(sessionRef, fresh);
@@ -1225,14 +1268,132 @@ class MarketResearchReview {
     }
   }
 
+  // ---- tool readiness, SERP Quick Audit, evidence links ------------------------------------------
+
+  blockedOf(session, s) { return T.blockedFindings({ session, serp: (s && s.serp) || [], datasets: importsOf(session), links: (s && s.evidence_links) || {} }); }
+  checksFile() { return path.join(this.rootDir, 'tool-checks.json'); }
+  toolChecks() { const c = readJson(this.checksFile(), null) || {}; return { checks: c.checks || {}, seen: c.seen || {} }; }
+
+  /**
+   * Readiness bar for a website's cluster and (optionally) a session: API Connections from SEO-OPS, Desktop web
+   * tools, Quick Audit checks, SERP evidence, attached imports and linked context. Read-only except that newly seen
+   * connections are remembered (they are reported as new once).
+   */
+  async toolReadiness(siteId, ref = null, { providerId = null } = {}) {
+    let session = null;
+    let input = null;
+    if (ref) {
+      try { const d = await this.sessionData(ref); session = d.session; input = d.idx.input; } catch { session = await this.research.session(sessionRefArg(ref)).catch(() => null); }
+    }
+    const [discovery, tools] = await Promise.all([
+      siteId != null ? Promise.resolve(this.research.discover(siteId, { providerId, selected: true })).catch(() => null) : null,
+      Promise.resolve(this.research.tools()).catch((e) => ({ error: { kind: e.kind || 'error', message: clip(e.message, 300) }, tools: [] })),
+    ]);
+    const { checks, seen } = this.toolChecks();
+    const s = ref ? this.auditState(sessionRefArg(ref)) : { serp: [], evidence_links: {}, quick_audits: [] };
+    const datasets = importsOf(session);
+    const items = T.readiness({ session, discovery, tools, checks, serp: s.serp, datasets, links: s.evidence_links, seen, now: this.now() });
+    const blocked = T.blockedFindings({ session, serp: s.serp, datasets, links: s.evidence_links });
+    const fresh = (tools.tools || []).filter((t) => t.active && t.connection_id != null && seen[t.provider] !== t.connection_id);
+    if (fresh.length) { const c = readJson(this.checksFile(), null) || {}; c.seen = { ...(c.seen || {}), ...Object.fromEntries(fresh.map((t) => [t.provider, t.connection_id])) }; writeJson(this.checksFile(), c); }
+    const market = String((input && input.research_market) || 'VN').toLowerCase();
+    return {
+      checked_at: this.iso(), session_ref: ref || null, items, blocked: Object.fromEntries(blocked),
+      new_connections: fresh.map((t) => ({ provider: t.provider, label: t.label, quick_audit: !!t.quick_audit, capabilities: t.capabilities })),
+      tools_error: tools.error || null, config_path: tools.config_path || '/seo/settings/api',
+      quick_audit: { max_queries: tools.quick_audit_max_queries || 3, suggested: T.suggestQueries(input), defaults: { gl: /^[a-z]{2}$/.test(market) ? market : 'vn', hl: String((input && input.research_language) || 'vi').slice(0, 5), device: 'desktop' }, last: s.quick_audits[0] || null, checks },
+      serp: s.serp.map(serpSummary),
+      links: s.evidence_links,
+    };
+  }
+
+  qaBody({ queries = [], gl = null, hl = null, device = null, location = null } = {}) {
+    const qs = [...new Set((Array.isArray(queries) ? queries : []).map((q) => String(q || '').trim().slice(0, 120)).filter(Boolean))];
+    if (!qs.length || qs.length > 3) throw tagged('invalid', 'Quick Audit cần 1–3 truy vấn.');
+    return { queries: qs, ...(gl && /^[a-z]{2}$/i.test(gl) ? { gl: String(gl).toLowerCase() } : {}), ...(hl && /^[a-z]{2}(-[A-Za-z]{2})?$/.test(hl) ? { hl: String(hl) } : {}), ...(['desktop', 'mobile', 'tablet'].includes(device) ? { device } : {}), ...(location ? { location: String(location).slice(0, 120) } : {}) };
+  }
+
+  /** Quick Audit plan: requests it will use and searches left (no search is made). */
+  async quickAuditPlan(ref, opts = {}) {
+    const sessionRef = sessionRefArg(ref);
+    return this.research.serpQuickAudit({ session_ref: sessionRef, ...this.qaBody(opts), dry_run: true });
+  }
+
+  /**
+   * Runs the SERP Quick Audit (1–3 SerpApi searches on SEO-OPS), saves each result as SERP evidence with its
+   * provenance, records the check for the connection and reports the findings it concerns. It never starts a
+   * research run or an AI audit.
+   */
+  async quickAudit(ref, opts = {}) {
+    const sessionRef = sessionRefArg(ref);
+    const body = this.qaBody(opts);
+    if (this.qaRunning) throw tagged('conflict', 'Đang chạy Quick Audit.');
+    const session = await Promise.resolve(this.research.session(sessionRef)).catch(() => null);
+    const before = new Set(this.blockedOf(session, this.auditState(sessionRef)).keys());
+    const id = `qa_${crypto.randomBytes(6).toString('hex')}`;
+    const at = this.iso();
+    this.qaRunning = true;
+    let res;
+    try {
+      res = await this.research.serpQuickAudit({ session_ref: sessionRef, ...body });
+    } catch (e) {
+      const s = this.auditState(sessionRef);
+      const msg = clip(e.message, 400);
+      s.quick_audits = [{ id, at, provider: 'serpapi', queries: body.queries, status: 'failed', requests_used: null, error: { kind: e.kind || e.code || 'error', message: msg }, refs: [], affected_findings: [], unlocked: [] }, ...s.quick_audits].slice(0, 20);
+      this.saveAudit(sessionRef, s);
+      const c = readJson(this.checksFile(), null) || {};
+      c.checks = c.checks || {};
+      c.checks.serpapi = { ...(c.checks.serpapi || {}), last: { ok: false, at, error: msg, requests_used: null } };
+      writeJson(this.checksFile(), c);
+      this.emit({ type: 'marketResearch.tools', sessionRef, status: 'failed' });
+      throw tagged(e.kind || 'error', `Quick Audit lỗi: ${msg}`);
+    } finally { this.qaRunning = false; }
+    const results = Array.isArray(res && res.results) ? res.results : [];
+    const connectionId = res && res.plan ? res.plan.connection_id : null;
+    const evidence = results.filter((r) => r.ok && r.evidence).map((r) => { const e = { ...r.evidence, provider: 'serpapi', connection_id: connectionId, retrieved_at: res.ran_at || at, quick_audit_id: id }; return { ...e, ref: serpRef(e) }; });
+    const s = this.auditState(sessionRef);
+    s.serp = [...evidence, ...s.serp].slice(0, 60);
+    const after = this.blockedOf(session, s);
+    const affected = [...T.requirements(session).byFinding.values()].filter((r) => r.capability === 'serp_snapshot').map((r) => r.finding);
+    const status = evidence.length === results.length && results.length ? 'completed' : evidence.length ? 'partial' : 'failed';
+    const features = [...new Set(evidence.flatMap((e) => Object.entries(e.features || {}).filter(([, f]) => f.status === 'present').map(([k]) => k)))];
+    const rec = {
+      id, at, ran_at: res.ran_at || at, provider: 'serpapi', connection_id: connectionId, queries: body.queries, config: res.plan ? res.plan.config : null,
+      requests_used: res.requests_used != null ? res.requests_used : results.length, credits_before: res.plan ? res.plan.credits_remaining : null, credits_after: res.credits_after != null ? res.credits_after : null,
+      status, results: results.map((r) => ({ query: r.query, ok: !!r.ok, status: r.status || null, error: r.error ? clip(r.error, 300) : null, ref: (evidence.find((e) => e.query === r.query) || {}).ref || null })),
+      refs: evidence.map((e) => e.ref), features_observed: features, affected_findings: affected, unlocked: [...before].filter((f) => !after.has(f)),
+    };
+    s.quick_audits = [rec, ...s.quick_audits].slice(0, 20);
+    this.saveAudit(sessionRef, s);
+    const c = readJson(this.checksFile(), null) || {};
+    c.checks = c.checks || {};
+    const prev = c.checks.serpapi || {};
+    c.checks.serpapi = { connection_id: connectionId, last_ok_at: evidence.length ? rec.ran_at : (prev.connection_id === connectionId ? prev.last_ok_at || null : null), last: { ok: evidence.length > 0, at: rec.ran_at, error: evidence.length ? null : ((results.find((r) => !r.ok) || {}).error || 'Không có kết quả.'), requests_used: rec.requests_used, features_observed: features } };
+    writeJson(this.checksFile(), c);
+    this.emit({ type: 'marketResearch.tools', sessionRef, status });
+    return { quick_audit: rec, evidence: evidence.map(serpSummary) };
+  }
+
+  /** Links External Context documents to a finding as the evidence it was missing (unverified, Owner-supplied). */
+  linkEvidence(ref, finding, contextIds = []) {
+    const sessionRef = sessionRefArg(ref);
+    const key = findingKey(finding);
+    const ids = this.cleanContextIds(contextIds).filter((id) => { try { return !!this.context(id); } catch { return /^ds_/.test(id); } });
+    const s = this.auditState(sessionRef);
+    if (ids.length) s.evidence_links[key] = ids; else delete s.evidence_links[key];
+    this.saveAudit(sessionRef, s);
+    this.emit({ type: 'marketResearch.tools', sessionRef, status: 'linked' });
+    return this.auditState(sessionRef);
+  }
+
   /** Desktop review state appended to local exports (audits + context provenance; no content). */
   exportExtras(ref) {
     let s;
     try { s = this.auditState(ref); } catch { return null; }
-    if (!s.audits.length && !s.queue.length && !Object.keys(s.reports || {}).length) return null;
+    if (!s.audits.length && !s.queue.length && !Object.keys(s.reports || {}).length && !s.serp.length && !s.quick_audits.length) return null;
     const ids = new Set([...s.audits.flatMap((a) => (a.context || []).map((c) => c.doc_id)), ...s.queue.flatMap((q) => q.context_ids || [])]);
     const docs = this.ctxIndex().docs.filter((d) => ids.has(d.id));
-    return { name: '90-desktop-review.json', content: JSON.stringify({ contract: AUDIT_CONTRACT, exported_at: this.iso(), advisory: true, session_ref: ref, queue: s.queue, audits: s.audits, batches: s.batches, reports: s.reports || {}, context_documents: docs }, null, 2) };
+    return { name: '90-desktop-review.json', content: JSON.stringify({ contract: AUDIT_CONTRACT, exported_at: this.iso(), advisory: true, session_ref: ref, queue: s.queue, audits: s.audits, batches: s.batches, reports: s.reports || {}, serp_evidence: s.serp.map(serpSummary), quick_audits: s.quick_audits, evidence_links: s.evidence_links, context_documents: docs }, null, 2) };
   }
 }
 
@@ -1259,4 +1420,4 @@ function auditPrompt(ctx, work) {
   return parts.join('\n\n');
 }
 
-module.exports = { MarketResearchReview, normalizeContext, dependentsOf, findingsOf, evidenceIndex, findingEvidence, externalPrompt, industryContext, industryText, marketOf, gscScope, gscPeriods, EXTERNAL_EVIDENCE_RULES, validateAudit, auditPrompt, AUDIT_CONTRACT, PACKET_CONTRACT, CONTEXT_CONTRACT, VERDICTS, AUDIT_BUDGET };
+module.exports = { MarketResearchReview, serpSource, serpRef, importsOf, normalizeContext, dependentsOf, findingsOf, evidenceIndex, findingEvidence, externalPrompt, industryContext, industryText, marketOf, gscScope, gscPeriods, EXTERNAL_EVIDENCE_RULES, validateAudit, auditPrompt, AUDIT_CONTRACT, PACKET_CONTRACT, CONTEXT_CONTRACT, VERDICTS, AUDIT_BUDGET };

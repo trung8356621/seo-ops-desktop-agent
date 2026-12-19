@@ -1,0 +1,173 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { api, unwrap } from '../../api';
+
+/**
+ * Market Research tool readiness bar (all three tabs) and SERP Quick Audit.
+ * Status comes from SEO-OPS API Connections (no credentials on Desktop), Desktop web tools, Quick Audit checks and
+ * the evidence the session already has. Quick Audit spends 1–3 SerpApi searches only after the Owner confirms the
+ * usage shown first; it never starts research or an AI audit.
+ */
+
+const DOT = { green: 'Sẵn sàng', yellow: 'Cần kiểm chứng', red: 'Thiếu', gray: 'Không cần' };
+const REFRESH_GAP_MS = 20000;
+const when = (v) => (v ? String(v).slice(0, 16).replace('T', ' ') : '—');
+
+/** Readiness for the website (and open session), refreshed on focus (throttled), on tool events and on demand. */
+export function useTools(siteId, sessionRef, provider) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const last = useRef(0);
+  const reload = useCallback(async () => {
+    if (!siteId) return;
+    last.current = Date.now();
+    setLoading(true);
+    try { setData(await unwrap(api.marketResearch.tools(siteId, sessionRef || null, { providerId: provider || null }))); setError(null); } catch (e) { setError(e.message); } finally { setLoading(false); }
+  }, [siteId, sessionRef, provider]);
+  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => {
+    // Back from the SEO-OPS API Connections page (or anywhere else): re-read, at most every 20 s.
+    const onFocus = () => { if (Date.now() - last.current > REFRESH_GAP_MS) reload(); };
+    const onVis = () => { if (document.visibilityState === 'visible') onFocus(); };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+    return () => { window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onVis); };
+  }, [reload]);
+  useEffect(() => api.onEvent((ev) => {
+    if (ev.type === 'marketResearch.tools' || (ev.type === 'marketResearch.context') || (ev.type === 'marketResearch.progress' && ev.step === null)) reload();
+  }), [reload]);
+  return { data, error, loading, reload, blocked: (data && data.blocked) || {} };
+}
+
+/** Actions shared by the bar, blocked findings and Quick Audit. */
+export function toolActions({ tools, onGo, setQa }) {
+  return {
+    configure: async (path) => { try { await unwrap(api.openSeoOps(path || (tools.data && tools.data.config_path) || '/seo/settings/api')); } catch (e) { window.alert(e.message); } },
+    importData: () => { try { sessionStorage.setItem('se.openTab', 'data'); } catch { /* storage off */ } if (onGo) onGo('skills'); },
+    quickAudit: () => setQa(true),
+  };
+}
+
+export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa }) {
+  const [sel, setSel] = useState(null);
+  const d = tools.data;
+  if (!d && !tools.error) return <div className="mr-toolbar muted small" data-mr-toolbar="loading">Đang đọc trạng thái công cụ…</div>;
+  const items = (d && d.items) || [];
+  const item = items.find((i) => i.key === sel);
+  const fresh = (d && d.new_connections) || [];
+  return (
+    <div className="mr-toolbar-wrap" data-mr-toolbar="1">
+      <div className="mr-toolbar row wrap">
+        <span className="muted small">Công cụ:</span>
+        {items.map((i) => (
+          <button key={i.key} type="button" className={`mr-tool mr-tool-${i.state}${sel === i.key ? ' on' : ''}`} onClick={() => setSel(sel === i.key ? null : i.key)} title={`${i.label}: ${DOT[i.state]}\n${i.detail}`} data-mr-tool={i.key} data-mr-tool-state={i.state}>
+            <span className="mr-dot" aria-hidden="true" />{i.short}{i.state === 'red' && i.affected > 0 ? <b className="mr-tool-n" data-mr-tool-affected={i.affected}>{i.affected}</b> : null}
+          </button>
+        ))}
+        <span className="mr-toolbar-end row">
+          <span className="muted small" data-mr-tools-checked={d ? d.checked_at : ''}>{d ? `kiểm tra ${when(d.checked_at)}` : ''}</span>
+          <button type="button" className="mini" disabled={tools.loading} onClick={tools.reload} data-mr-act="tools-refresh" title="Đọc lại trạng thái API Connections và bằng chứng">{tools.loading ? '…' : '↻ Làm mới'}</button>
+        </span>
+      </div>
+      {tools.error && <div className="banner err small" data-mr-tools-error="1">Không đọc được trạng thái công cụ: {tools.error}</div>}
+      {d && d.tools_error && <div className="banner warn small" data-mr-tools-error="api">Không đọc được API Connections từ SEO-OPS: {d.tools_error.message}. Trạng thái API hiển thị là chưa xác định.</div>}
+      {fresh.length > 0 && !qaOpen && (
+        <div className="banner ok small row wrap" data-mr-new-connection={fresh.map((c) => c.provider).join(',')}>
+          <span>Kết nối mới trên SEO-OPS: <b>{fresh.map((c) => c.label).join(', ')}</b>. Kết nối chưa có nghĩa là đã có dữ liệu phù hợp.</span>
+          {fresh.some((c) => c.quick_audit) && <button type="button" className="mini" disabled={!sessionRef} title={sessionRef ? undefined : 'Cần một phiên nghiên cứu để lưu bằng chứng'} onClick={() => setQa(true)} data-mr-act="quick-audit-offer">Quick Audit (1–3 lượt)</button>}
+        </div>
+      )}
+      {item && (
+        <div className={`mr-tool-detail mr-tool-${item.state}`} data-mr-tool-detail={item.key}>
+          <div className="row wrap small"><b>{item.label}</b><span className="muted">{DOT[item.state]}{item.required ? ` · ${item.needing} phát hiện cần` : ' · phiên hiện tại không cần'}{item.affected ? ` · ${item.affected} đang bị chặn audit` : ''}</span></div>
+          <div className="small">{item.detail}</div>
+          {item.connections.length > 0 && <div className="muted small">Kết nối: {item.connections.map((c) => `${c.label} (${c.status_label}${c.usage_label ? ` · ${c.usage_label}` : ''})`).join(', ')}</div>}
+          {item.evidence.length > 0 && <div className="muted small">Bằng chứng: {item.evidence.slice(0, 6).join(', ')}</div>}
+          <div className="row wrap">
+            {item.actions.map((a) => (
+              a.kind === 'configure' ? <button key="cfg" type="button" className="mini" onClick={() => actions.configure(a.path)} data-mr-tool-act="configure">{a.label} ↗</button>
+                : a.kind === 'import' ? <button key="imp" type="button" className="mini" onClick={actions.importData} data-mr-tool-act="import" title={`Loại dữ liệu: ${a.dataset_types.join(', ')}`}>{a.label}</button>
+                  : a.kind === 'quick_audit' ? <button key="qa" type="button" className="mini" disabled={!sessionRef} title={sessionRef ? undefined : 'Cần một phiên nghiên cứu để lưu bằng chứng'} onClick={() => setQa(true)} data-mr-tool-act="quick-audit">Quick Audit</button> : null
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** SERP Quick Audit: plan (requests + searches left) → explicit confirm → evidence with provenance. */
+export function QuickAudit({ tools, sessionRef, onClose }) {
+  const qa = (tools.data && tools.data.quick_audit) || { max_queries: 3, suggested: [], defaults: { gl: 'vn', hl: 'vi', device: 'desktop' } };
+  const [queries, setQueries] = useState(() => (qa.suggested && qa.suggested.length ? qa.suggested.slice(0, 1) : ['']));
+  const [cfg, setCfg] = useState(() => ({ ...qa.defaults }));
+  const [plan, setPlan] = useState(null);
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const [error, setError] = useState(null);
+  const clean = queries.map((q) => q.trim()).filter(Boolean);
+  const body = { queries: clean, ...cfg };
+  const change = (fn) => { setPlan(null); setResult(null); fn(); };
+  const run = async (name, fn) => { setBusy(name); setError(null); try { return await fn(); } catch (e) { setError(e.message); return null; } finally { setBusy(null); } };
+  const preview = () => run('plan', async () => setPlan(await unwrap(api.marketResearch.quickAuditPlan(sessionRef, body))));
+  const go = () => run('run', async () => { const r = await unwrap(api.marketResearch.quickAudit(sessionRef, body)); setResult(r); setPlan(null); tools.reload(); });
+  const p = plan && plan.plan;
+  const rec = result && result.quick_audit;
+  return (
+    <div className="card mr-qa" data-mr-quick-audit="1">
+      <div className="row between wrap"><b>Quick Audit SERP (SerpApi qua SEO-OPS)</b><button type="button" className="mini" onClick={onClose} data-mr-act="quick-audit-close">Đóng</button></div>
+      <div className="muted small">Kiểm chứng kết nối bằng 1–{qa.max_queries} truy vấn thật. Mỗi truy vấn dùng 1 lượt tìm kiếm của gói SerpApi. Không chạy lại nghiên cứu, không gọi AI. Kết quả lưu làm bằng chứng SERP kèm nguồn gốc.</div>
+      <div className="stack mr-gap8">
+        {queries.map((q, i) => (
+          <div key={i} className="row">
+            <input type="text" value={q} maxLength={120} placeholder="Truy vấn, ví dụ: may balo theo yêu cầu" onChange={(e) => change(() => setQueries(queries.map((x, j) => (j === i ? e.target.value : x))))} data-mr-qa-query={i} />
+            {queries.length > 1 && <button type="button" className="mini" onClick={() => change(() => setQueries(queries.filter((_, j) => j !== i)))} aria-label="Bỏ truy vấn">✕</button>}
+          </div>
+        ))}
+        <div className="row wrap small">
+          {queries.length < qa.max_queries && <button type="button" className="mini" onClick={() => change(() => setQueries([...queries, '']))} data-mr-act="qa-add">+ Thêm truy vấn</button>}
+          {(qa.suggested || []).filter((s) => !queries.includes(s)).slice(0, 3).map((s) => <button key={s} type="button" className="mini" disabled={queries.length >= qa.max_queries && !queries.includes('')} onClick={() => change(() => setQueries(queries.includes('') ? queries.map((x) => (x === '' ? s : x)).filter((x, j, a) => a.indexOf(x) === j) : [...queries, s].slice(0, qa.max_queries)))} title="Truy vấn GSC nhiều hiển thị nhất của cụm">+ {s}</button>)}
+        </div>
+        <div className="row wrap small">
+          <label>Quốc gia <input type="text" size={3} value={cfg.gl || ''} onChange={(e) => change(() => setCfg({ ...cfg, gl: e.target.value.toLowerCase().slice(0, 2) }))} data-mr-qa-gl="1" /></label>
+          <label>Ngôn ngữ <input type="text" size={5} value={cfg.hl || ''} onChange={(e) => change(() => setCfg({ ...cfg, hl: e.target.value.slice(0, 5) }))} data-mr-qa-hl="1" /></label>
+          <label>Thiết bị <select value={cfg.device || 'desktop'} onChange={(e) => change(() => setCfg({ ...cfg, device: e.target.value }))} data-mr-qa-device="1"><option value="desktop">desktop</option><option value="mobile">mobile</option></select></label>
+          <label>Vị trí <input type="text" size={16} value={cfg.location || ''} placeholder="mặc định của kết nối" onChange={(e) => change(() => setCfg({ ...cfg, location: e.target.value || null }))} /></label>
+        </div>
+        {!p && !rec && <div className="row"><button type="button" disabled={!clean.length || clean.length > qa.max_queries || !!busy} onClick={preview} data-mr-act="qa-plan">{busy === 'plan' ? 'Đang kiểm tra…' : 'Xem lượt sẽ dùng'}</button><span className="muted small">Bước này không tốn lượt tìm kiếm.</span></div>}
+        {p && (
+          <div className="banner warn small" data-mr-qa-plan={p.requests}>
+            Sẽ dùng <b>{p.requests} lượt</b> tìm kiếm {p.label} (kết nối #{p.connection_id}) · {p.credits_remaining != null ? <>còn <b data-mr-qa-credits={p.credits_remaining}>{p.credits_remaining}</b> lượt{p.plan_label ? ` (gói ${p.plan_label})` : ''}</> : 'không đọc được số lượt còn lại'} · {[p.config.gl, p.config.hl, p.config.device, p.config.location].filter(Boolean).join(' / ')} · top {p.config.num}.
+            <div className="row"><button type="button" className="primary" disabled={!!busy} onClick={go} data-mr-act="qa-run">{busy === 'run' ? 'Đang lấy SERP…' : `Chạy Quick Audit (${p.requests} lượt)`}</button><button type="button" onClick={() => setPlan(null)}>Hủy</button></div>
+          </div>
+        )}
+        {error && <div className="banner err small" data-mr-qa-error="1">{error}</div>}
+        {rec && <QuickAuditResult rec={rec} evidence={result.evidence} />}
+      </div>
+    </div>
+  );
+}
+
+function QuickAuditResult({ rec, evidence }) {
+  return (
+    <div className="stack mr-gap8" data-mr-qa-result={rec.status}>
+      <div className={`banner small ${rec.status === 'completed' ? 'ok' : rec.status === 'partial' ? 'warn' : 'err'}`}>
+        {rec.status === 'failed' ? 'Quick Audit lỗi' : 'Quick Audit xong'} · đã dùng {rec.requests_used ?? '?'} lượt{rec.credits_after != null ? ` · còn ${rec.credits_after}` : ''} · {when(rec.ran_at)}.
+        {rec.unlocked.length > 0 ? <> Đã mở audit cho: <b data-mr-qa-unlocked={rec.unlocked.length}>{rec.unlocked.join(', ')}</b>.</> : rec.status !== 'failed' && rec.affected_findings.length ? ` Phát hiện liên quan: ${rec.affected_findings.join(', ')}.` : ''}
+      </div>
+      {rec.results.filter((r) => !r.ok).map((r) => <div key={r.query} className="small se-err-text">“{r.query}”: {r.error || r.status}</div>)}
+      {evidence.map((e) => {
+        const feats = Object.entries(e.features || {});
+        return (
+          <details key={e.ref} className="mr-serp small" data-mr-serp={e.ref}>
+            <summary><b>{e.ref}</b> · “{e.query}” · {(e.organic || []).length} kết quả organic · có: {feats.filter(([, f]) => f.status === 'present').map(([, f]) => f.label).join(', ') || 'không thấy tính năng nào'}</summary>
+            <div className="muted">Nguồn: SerpApi · search_id {e.provenance && e.provenance.search_id} · {when(e.retrieved_at)} · {[e.config && e.config.gl, e.config && e.config.hl, e.config && e.config.device].filter(Boolean).join('/')}{e.provenance && e.provenance.google_url ? <> · {e.provenance.google_url}</> : null}</div>
+            <ol className="mr-serp-list">{(e.organic || []).slice(0, 10).map((o) => <li key={`${o.position}-${o.link}`}>{o.domain} — {o.title}</li>)}</ol>
+            <div>Không thấy trong lần lấy này (không có nghĩa là không tồn tại): {feats.filter(([, f]) => f.status === 'not_observed').map(([, f]) => f.label).join(', ') || '—'}</div>
+            {(e.present_unparsed || []).length > 0 && <div className="muted">Khối khác chưa phân tích: {e.present_unparsed.join(', ')}</div>}
+          </details>
+        );
+      })}
+    </div>
+  );
+}

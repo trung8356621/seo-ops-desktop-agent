@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
 import { ReviewViews } from './market-research/ReviewViews';
 import { AuditQueue, ExternalContext, useAudit, useContexts } from './market-research/ReviewTools';
+import { QuickAudit, ToolBar, toolActions, useTools } from './market-research/ToolReadiness';
 
 /**
  * Prepare Step 1.5 — Market Research.
@@ -42,6 +43,10 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
   const contexts = useContexts(siteId);
 
   const ref = session?.session?.session_ref || ov?.cluster?.open_session?.session_ref || null;
+  // Tool readiness (all tabs) and SERP Quick Audit for the session on screen.
+  const tools = useTools(siteId, ref, provider);
+  const [qaOpen, setQa] = useState(false);
+  const tActs = toolActions({ tools, onGo, setQa });
 
   const load = useCallback(async () => {
     if (!siteId) return;
@@ -116,6 +121,8 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
         </div>
         {ov?.unbound && <div className="banner warn small" data-mr-unbound="1">Website chưa gắn Industry Context (Bước 1) nên chưa có cụm để nghiên cứu.</div>}
         {(ov?.notices || []).map((n) => <div key={n.id || n.kind} className="banner warn small">{n.message}</div>)}
+        <ToolBar tools={tools} actions={tActs} sessionRef={ref} qaOpen={qaOpen} setQa={setQa} />
+        {qaOpen && ref && <QuickAudit tools={tools} sessionRef={ref} onClose={() => setQa(false)} />}
         <div className="tabs">
           {[['research', 'Nghiên cứu'], ['review', 'Duyệt kết quả'], ['history', 'Lịch sử & xuất']].map(([id, label]) => <button key={id} type="button" className={tab === id ? 'on' : ''} onClick={() => setTab(id)} data-mr-tab={id}>{label}</button>)}
         </div>
@@ -139,7 +146,7 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
         )}
 
         {tab === 'review' && (session?.result
-          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} clusterSites={ov?.cluster?.sites || []} contexts={contexts} provider={provider} providers={providers} auditProviders={ov?.discovery?.providers || []} />
+          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} clusterSites={ov?.cluster?.sites || []} contexts={contexts} provider={provider} providers={providers} auditProviders={ov?.discovery?.providers || []} tools={tools} toolActs={tActs} />
           : <div className="muted small" data-mr-review-empty="1">Chưa có kết quả để duyệt{status ? ` (phiên: ${SESSION_STATUS[status] || status})` : ''}.</div>)}
 
         {tab === 'history' && <History siteId={siteId} act={act} busy={busy} onOpen={async (r) => { const s = await act('open', () => unwrap(api.marketResearch.session(r))); if (s) { setSession(s); setRuns(await unwrap(api.marketResearch.runs(r)).catch(() => [])); setTab('review'); } }} />}
@@ -224,7 +231,7 @@ function Progress({ run, runs }) {
   );
 }
 
-function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSites, contexts, provider, providers, auditProviders }) {
+function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSites, contexts, provider, providers, auditProviders, tools = null, toolActs = null }) {
   const s = session.session;
   const r = session.result;
   const a = session.actions || {};
@@ -243,7 +250,9 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
   const reject = () => act('reject', async () => { const res = await unwrap(api.marketResearch.reject(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã từ chối kết quả.');
   const cancel = () => act('cancel', async () => { const res = await unwrap(api.marketResearch.cancel(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã hủy phiên.');
   const reviewable = s.status === 'review';
-  const review = useAudit(s.session_ref);
+  const audit = useAudit(s.session_ref);
+  // Blocked findings (missing a tool's data) and the actions to configure / import / Quick Audit travel with the review.
+  const review = { ...audit, blocked: (tools && tools.blocked) || {}, toolActions: toolActs || {} };
   return (
     <div className="stack" data-mr-review={s.status}>
       <div className="row between wrap">
