@@ -115,7 +115,7 @@ export function FindingTools({ fkey, review, contexts }) {
       </div>
       {open && !q && (
         <div className="stack mr-gap8 mr-counter" data-mr-counter={fkey}>
-          <textarea rows={3} value={text} maxLength={4000} placeholder="Phản biện của Owner: điều gì sai/thiếu, bằng chứng nào mâu thuẫn, kết luận nên là gì…" onChange={(e) => setText(e.target.value)} data-mr-counter-text="1" />
+          <textarea rows={3} value={text} maxLength={12000} placeholder="Phản biện của Owner: điều gì sai/thiếu, bằng chứng nào mâu thuẫn, kết luận nên là gì…" onChange={(e) => setText(e.target.value)} data-mr-counter-text="1" />
           <ContextPicker options={contexts.options} value={ctxIds} onChange={setCtxIds} />
           <div className="row"><button type="button" className="primary" disabled={text.trim().length < 10 || review.busy === 'queue'} onClick={confirm} data-mr-act="counter-confirm">Xác nhận phản biện</button><span className="muted small">Chưa chạy AI: phản biện vào hàng đợi, bấm "Audit lại" khi sẵn sàng.</span></div>
         </div>
@@ -173,7 +173,7 @@ export function AuditQueue({ review, contexts }) {
           <div className="row between wrap small"><b>{q.finding}</b><span className="muted">{when(q.updated_at)}{q.context_ids && q.context_ids.length ? ` · ${q.context_ids.length} bối cảnh` : ''}</span></div>
           {edit && edit.id === q.id ? (
             <div className="stack mr-gap8">
-              <textarea rows={3} value={edit.text} maxLength={4000} onChange={(e) => setEdit({ ...edit, text: e.target.value })} data-mr-qedit-text="1" />
+              <textarea rows={3} value={edit.text} maxLength={12000} onChange={(e) => setEdit({ ...edit, text: e.target.value })} data-mr-qedit-text="1" />
               <ContextPicker options={contexts.options} value={edit.ctx} onChange={(ctx) => setEdit({ ...edit, ctx })} />
               <div className="row"><button type="button" className="primary" disabled={edit.text.trim().length < 10 || review.busy === 'edit'} onClick={save} data-mr-act="queue-save">Lưu</button><button type="button" onClick={() => setEdit(null)}>Hủy</button></div>
             </div>

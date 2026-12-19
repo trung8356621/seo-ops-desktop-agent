@@ -155,7 +155,12 @@ test('prompt + evidence packet are self-contained and resolve the original snaps
   assert.ok(p.prompt.includes('Bối cảnh ngành') && p.prompt.includes('Balo túi xách'));
   assert.match(p.prompt, /IMP-[^\n]+\n\s+#1 /, 'imported rows from the original snapshot are inlined');
   assert.ok(p.prompt.includes('CTX1-1') && p.prompt.includes('Số liệu này chỉ là snapshot cũ.'));
-  assert.ok(p.prompt.includes(R.AUDIT_CONTRACT));
+  assert.ok(!p.prompt.includes(R.AUDIT_CONTRACT) && !/"audits"\s*:/.test(p.prompt), 'external prompt does not ask for the internal audit JSON');
+  assert.ok(p.prompt.includes('Nhiệm vụ điều tra độc lập') && p.prompt.includes('## Định dạng báo cáo'));
+  const siteKey = [...all.keys()].find((k) => (all.get(k).site_ids || []).length);
+  assert.ok(siteKey, 'a site-scoped finding exists');
+  const ps = (await review.findingPrompt(ref, siteKey)).prompt;
+  assert.match(ps, /## Dữ liệu Google Search Console trong snapshot \(kỳ đo\)[\s\S]*dữ liệu 2026-06-20 → 2026-12-15 \(180 ngày có dữ liệu\)[\s\S]*28 ngày cuối \(kết thúc 2026-12-15\)/, 'GSC snapshot data with its measurement period');
   const pk = await review.evidencePacket(ref, [...all.keys()].slice(0, 5), { contextIds: [ctx.id] });
   assert.equal(pk.contract, R.PACKET_CONTRACT);
   assert.equal(pk.findings.length, 5);
@@ -163,6 +168,157 @@ test('prompt + evidence packet are self-contained and resolve the original snaps
   assert.ok(pk.findings.some((f) => f.evidence.some((e) => e.kind === 'source' && Array.isArray(e.rows) && e.rows.length)));
   assert.equal(pk.external_context.documents[0].source.name, 'p1.json');
   await assert.rejects(review.findingPrompt(ref, 'market_demand/nope'), /Không tìm thấy/);
+});
+
+// The copied prompt is an independent investigation brief for any external assistant, per claim type.
+const BRIEF_CTX = { cluster: 'Balo túi xách', industry_context_key: 'b2b-bag', sites: [{ site_id: 1, domain: 'a.vn' }, { site_id: 2, domain: 'b.vn' }], market: 'VN', language: 'vi', research_date: '2026-12-18', summary: 'Tóm tắt', industry_context: { industry: 'Gia công balo' } };
+const briefFe = (claim_type, extra = {}) => ({
+  key: 'market_demand/x', section_label: 'Nhu cầu thị trường', section_summary: null,
+  finding: { key: 'x', statement: `Phát hiện mẫu loại ${claim_type}: thị trường đạt 218,8 triệu USD năm 2024.`, claim_type, confidence: 'medium', evidence_basis: 'web', site_ids: [1], evidence_refs: ['WEB-3', 'input:site:1'], missing: null, data: null, ...extra },
+  evidence: [
+    { ref: 'WEB-3', kind: 'source', source_type: 'web', title: 'Trang nguồn', url: 'https://example.com/r', retrieved_at: '2026-12-18T01:00:00Z', excerpt: 'đoạn trích' },
+    { ref: 'input:site:1', kind: 'input_site', site_id: 1, domain: 'a.vn', gsc: { available: true, captured_at: '2026-12-18T00:00:00Z', first_date: '2025-12-01', last_date: '2026-12-15', days_with_data: 380, total_12m: { clicks: 1200 }, last_28: { current: { clicks: 120 }, previous: { clicks: 130 } }, last_90: null, top_queries: [{ query: 'balo in logo', clicks: 30, impressions: 900, position: 7.1 }], query_window_days: 90, limitations: [] } },
+  ],
+});
+const CLAIM_EXPECT = {
+  verified_fact: /dữ kiện đã kiểm chứng[\s\S]*nguyên văn[\s\S]*Tính lại/,
+  inference: /suy luận[\s\S]*cả bằng chứng ủng hộ lẫn bằng chứng trái chiều/,
+  assumption: /giả định[\s\S]*bằng chứng ủng hộ và bằng chứng trái chiều/,
+  missing_evidence: /thiếu bằng chứng[\s\S]*Đừng chỉ xác nhận lại[\s\S]*chủ động đi tìm/,
+};
+for (const claim of Object.keys(CLAIM_EXPECT)) {
+  test(`external investigation prompt (${claim}): provider-agnostic, iterative, honest, Vietnamese report`, () => {
+    const p = R.externalPrompt({ ctx: BRIEF_CTX, fe: briefFe(claim, claim === 'missing_evidence' ? { missing: ['quy mô thị trường balo VN'] } : {}), objection: 'Nghi vấn của Owner', contextItems: [{ ref: 'CTX1-1', doc_name: 'Pilot 01', type: 'evidence', text: 'bối cảnh', collected_at: '2026-12-16' }], dependents: ['opportunities/y'], all: new Map([['opportunities/y', { statement: 'phụ thuộc' }]]) });
+    // claim-specific instructions, and only those
+    assert.match(p, CLAIM_EXPECT[claim]);
+    for (const other of Object.keys(CLAIM_EXPECT).filter((c) => c !== claim)) assert.doesNotMatch(p, CLAIM_EXPECT[other], `${claim} prompt has no ${other} block`);
+    if (claim === 'missing_evidence') assert.ok(p.includes('quy mô thị trường balo VN'), 'what is missing is passed on');
+    // independent research with whatever the assistant has; no internal contract
+    assert.ok(p.includes('tự điều tra') && p.includes('không giả định bạn có công cụ'));
+    assert.ok(!p.includes(R.AUDIT_CONTRACT) && !/MR_AUDIT|"audits"\s*:|evidence_refs"/.test(p));
+    assert.doesNotMatch(p, /\b(Dot|Gemini|ChatGPT|Claude|Perplexity|Semrush|Ahrefs)\b/, 'no provider, tool or subscription assumed');
+    // iterative process, 7 steps
+    for (let i = 1; i <= 7; i++) assert.match(p, new RegExp(`\\n${i}\\. `), `step ${i}`);
+    assert.match(p, /nhiều biến thể truy vấn/);
+    assert.match(p, /nguồn độc lập/);
+    assert.match(p, /Một kết quả tìm kiếm hay một đoạn trích \(snippet\) đơn lẻ không đủ/);
+    // honesty about access
+    assert.match(p, /không duyệt web hay mở nguồn được, hãy nói rõ/);
+    assert.match(p, /Không bao giờ nói đã tra cứu/);
+    // evidence discipline
+    assert.match(p, /URL nguồn, ngày truy cập/);
+    assert.match(p, /công thức/);
+    assert.match(p, /Không bịa số/);
+    assert.match(p, /số đại diện/);
+    assert.match(p, /Đã xác minh[\s\S]*Ước tính[\s\S]*Giả định[\s\S]*Chưa giải quyết/);
+    // finding-specific context preserved
+    assert.ok(p.includes('Gia công balo') && p.includes('Mục tiêu nghiên cứu') && p.includes('Nhu cầu thị trường'));
+    assert.ok(p.includes('a.vn, b.vn') && p.includes('Phạm vi phát hiện: riêng a.vn'));
+    assert.ok(p.includes(`Phát hiện mẫu loại ${claim}`) && p.includes(`**${claim}**`));
+    assert.ok(p.includes('WEB-3') && p.includes('https://example.com/r') && p.includes('đoạn trích'));
+    assert.match(p, /dữ liệu 2025-12-01 → 2026-12-15[\s\S]*28 ngày cuối \(kết thúc 2026-12-15\)[\s\S]*balo in logo/);
+    assert.ok(p.includes('CTX1-1') && p.includes('Nghi vấn của Owner') && p.includes('opportunities/y'));
+    // human-readable report sections, in order
+    const order = ['### Kết luận phản biện', '### Bằng chứng bổ sung', '### Những điểm chưa xác minh được', '### Nội dung đề xuất sửa', '### Nguồn tham khảo'].map((h) => p.indexOf(h));
+    assert.ok(order.every((i) => i > 0) && order.every((v, i) => !i || v > order[i - 1]), 'report sections present and ordered');
+    assert.match(p, /không JSON/);
+  });
+}
+
+test('pasted investigation report fits the objection box and queue (12,000 chars)', async () => {
+  const { review, ref } = await setup();
+  const { all } = await review.sessionData(ref);
+  const key = [...all.keys()][0];
+  const report = `### Kết luận phản biện\n${'Báo cáo điều tra dài với nguồn https://example.com/a ngày 2026-12-19. '.repeat(120)}`;
+  assert.ok(report.length > 4000 && report.length < 12000);
+  await review.queueObjection(ref, { finding: key, objection: report });
+  assert.equal(review.auditState(ref).queue.find((x) => x.finding === key).objection, report.trim(), 'stored whole, not clipped at the old 4,000 chars');
+});
+
+// Confirmed counterargument = finding-scoped external evidence (RPT-…), unverified, with revisions.
+const REPORT_V1 = `### Kết luận phản biện
+Đã duyệt web. Theo https://example.org/imarc-vn (truy cập 2026-12-19, đăng 2025-03-02), quy mô thị trường đạt 218,8 triệu USD; báo cáo đầy đủ cần trả phí.
+### Nguồn tham khảo
+1. IMARC · https://example.org/imarc-vn · 2026-12-19`;
+
+test('confirmed counterargument is registered as finding-scoped unverified evidence with a stable ref and revisions', async () => {
+  const { review, ref, root } = await setup().then((x) => ({ ...x, root: x.review.rootDir }));
+  const { all } = await review.sessionData(ref);
+  const key = [...all.keys()][0];
+  let s = await review.queueObjection(ref, { finding: key, objection: REPORT_V1 });
+  const rpt = s.reports[key];
+  assert.match(rpt.ref, /^RPT-[a-f0-9]{8}$/);
+  assert.equal(rpt.status, 'unverified');
+  assert.equal(rpt.origin, 'owner_pasted');
+  assert.equal(rpt.revisions.length, 1);
+  assert.equal(rpt.revisions[0].text, REPORT_V1, 'original text preserved verbatim');
+  assert.deepEqual(rpt.revisions[0].urls, ['https://example.org/imarc-vn']);
+  assert.deepEqual(rpt.revisions[0].dates, ['2026-12-19', '2025-03-02']);
+  assert.ok(rpt.revisions[0].at && rpt.created_at);
+  const q = s.queue.find((x) => x.finding === key);
+  assert.equal(q.report_ref, rpt.ref);
+  assert.equal(q.report_rev, 1);
+  // same text: no new revision; changed text: new revision, same ref
+  s = await review.queueObjection(ref, { finding: key, objection: REPORT_V1 });
+  assert.equal(s.reports[key].revisions.length, 1);
+  s = await review.queueObjection(ref, { finding: key, objection: `${REPORT_V1}\nBổ sung: https://example.net/gso 2026-12-18` });
+  assert.equal(s.reports[key].ref, rpt.ref);
+  assert.equal(s.reports[key].revisions.length, 2);
+  assert.deepEqual(s.reports[key].revisions[1].urls, ['https://example.org/imarc-vn', 'https://example.net/gso']);
+  s = review.updateQueued(ref, q.id, { objection: 'Sửa lại: chỉ còn nghi vấn về phạm vi số liệu.' });
+  assert.equal(s.reports[key].revisions.length, 3);
+  assert.equal(s.queue.find((x) => x.finding === key).report_rev, 3);
+  assert.equal(s.reports[key].revisions[0].text, REPORT_V1, 'history keeps earlier revisions');
+  // removing the queue item keeps the report; a fresh instance resolves the same stable ref
+  s = review.removeQueued(ref, q.id);
+  assert.equal(s.queue.length, 0);
+  assert.equal(s.reports[key].revisions.length, 3);
+  const again = new R.MarketResearchReview({ research: review.research, rootDir: root });
+  assert.equal((await again.queueObjection(ref, { finding: key, objection: REPORT_V1 })).reports[key].ref, rpt.ref);
+  const other = [...all.keys()][1];
+  assert.notEqual((await again.queueObjection(ref, { finding: other, objection: REPORT_V1 })).reports[other].ref, rpt.ref, 'ref is per finding');
+  // exported with the Desktop review
+  const ex = JSON.parse(review.exportExtras(ref).content);
+  assert.equal(ex.reports[key].revisions.length, 4);
+});
+
+test('re-audit includes the pasted report without a context import; it is cited as unverified and never alone makes a verified_fact', async () => {
+  const { review, ref } = await setup();
+  const { all } = await review.sessionData(ref);
+  const key = [...all.keys()].find((k) => all.get(k).claim_type === 'inference') || [...all.keys()][0];
+  await review.queueObjection(ref, { finding: key, objection: REPORT_V1 });
+  await review.auditAgain(ref);
+  const s = await review.waitAudit(ref);
+  const b = s.batches[0];
+  assert.equal(b.status, 'completed', JSON.stringify(b.error));
+  const turn = JSON.parse(fs.readFileSync(path.join(review.rootDir, 'audits', 'turns', `${b.id}.turn-1.json`), 'utf8'));
+  const rptRef = s.reports[key].ref;
+  assert.ok(turn.prompt.includes(`### ${rptRef}`) && turn.prompt.includes('CHƯA XÁC MINH') && turn.prompt.includes('https://example.org/imarc-vn'), 'report text is in the audit prompt');
+  assert.ok(turn.prompt.includes(`xem báo cáo ${rptRef}`), 'objection points at the report instead of duplicating it');
+  assert.match(turn.prompt, /MR_AUDIT_ITEMS[\s\S]*RPT-[a-f0-9]{8}[\s\S]*MR_AUDIT_ITEMS>>>/, 'report ref is an allowed ref');
+  assert.match(turn.prompt, /Ref RPT-… là báo cáo điều tra do Owner dán/);
+  const a = s.audits.find((x) => x.finding === key);
+  assert.deepEqual({ ref: a.report.ref, rev: a.report.rev, status: a.report.status }, { ref: rptRef, rev: 1, status: 'unverified' });
+  assert.equal(a.advisory, true);
+  assert.equal(a.applied, false);
+  assert.equal(s.queue.length, 0);
+  assert.equal(s.reports[key].revisions.length, 1, 'report survives the audit');
+});
+
+test('validateAudit: report-only support cannot make a verified_fact; report numbers stay untraced and are listed', () => {
+  const base = { finding: 'a/x', original: { claim_type: 'inference' }, allowed: new Set(['WEB-1', 'RPT-0123abcd', 'a/x', 'b/y']), findingKeys: new Set(['a/x', 'b/y']), evidenceText: ['nguồn gốc không có số'], reportText: 'quy mô 218,8 triệu USD' };
+  const out = (claim, refs, statement = 'Quy mô 218,8 triệu USD, tăng 9%.') => R.validateAudit({ audits: [{ finding: 'a/x', verdict: 'revised', revised_statement: statement, revised_claim_type: claim, evidence_refs: refs }] }, [base]);
+  const onlyReport = out('verified_fact', ['RPT-0123abcd']);
+  assert.ok(onlyReport.issues.some((i) => i.code === 'fact_from_unverified_report'));
+  assert.ok(onlyReport.issues.some((i) => i.code === 'fact_from_unverified_report') && !onlyReport.ok);
+  assert.ok(out('verified_fact', ['RPT-0123abcd', 'b/y']).issues.some((i) => i.code === 'fact_from_unverified_report'), 'a finding ref does not count either');
+  assert.ok(!out('verified_fact', ['RPT-0123abcd', 'WEB-1']).issues.some((i) => /fact_/.test(i.code)), 'with a snapshot source it is the normal rule');
+  const inf = out('inference', ['RPT-0123abcd']);
+  assert.ok(inf.ok, JSON.stringify(inf.issues));
+  assert.deepEqual(inf.audits[0].untraced_numbers.sort(), ['218,8', '9%'].sort());
+  assert.deepEqual(inf.audits[0].report_numbers, ['218,8'], 'numbers found only in the report are listed, and still untraced');
+  const upheld = R.validateAudit({ audits: [{ finding: 'a/x', verdict: 'upheld', evidence_refs: ['RPT-0123abcd'] }] }, [{ ...base, original: { claim_type: 'verified_fact' } }]);
+  assert.ok(upheld.issues.some((i) => i.code === 'fact_from_unverified_report'), 'upholding a verified_fact on the report alone is refused too');
 });
 
 test('dependents: findings citing section/key are flagged transitively', () => {

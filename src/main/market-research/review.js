@@ -26,7 +26,7 @@ const PACKET_CONTRACT = 'seo-ops.market-research-evidence-packet.v1';
 const CONTEXT_CONTRACT = 'seo-ops.market-research-external-context.v1';
 const AUDIT_BUDGET = Object.freeze({ maxTurns: 2, maxToolCalls: 1, maxDurationMs: 10 * 60 * 1000, maxConsecutiveErrors: 1 });
 const VERDICTS = Object.freeze({ upheld: 'Giữ nguyên', revised: 'Sửa kết luận', withdrawn: 'Rút phát hiện', needs_evidence: 'Cần thêm bằng chứng' });
-const LIMITS = Object.freeze({ contentBytes: 2 * 1024 * 1024, items: 400, itemChars: 1500, queue: 40, objection: 4000, promptChars: 60000, packetRows: 15 });
+const LIMITS = Object.freeze({ contentBytes: 2 * 1024 * 1024, items: 400, itemChars: 1500, queue: 40, objection: 12000, promptChars: 60000, packetRows: 15 });
 const SECRET_PATTERNS = [
   /\bsk-(?:live|proj|ant)?-?[A-Za-z0-9_-]{16,}/, /\bya29\.[A-Za-z0-9_-]{10,}/, /\bAIza[0-9A-Za-z_-]{30,}/,
   /\bAuthorization:\s*Bearer\s+\S{12,}/i, /\bSet-Cookie:/i, /"(?:access_token|refresh_token|client_secret|password)"\s*:\s*"[^"]{6,}"/i,
@@ -37,6 +37,13 @@ function tagged(kind, message, extra = {}) { return Object.assign(new Error(mess
 function sha(s) { return crypto.createHash('sha256').update(typeof s === 'string' ? s : String(s)).digest('hex'); }
 function writeJson(file, value) { fs.mkdirSync(path.dirname(file), { recursive: true }); const tmp = `${file}.${process.pid}.tmp`; fs.writeFileSync(tmp, JSON.stringify(value, null, 2)); fs.renameSync(tmp, file); }
 function readJson(file, fallback = null) { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } }
+// Owner-pasted investigation reports: finding-scoped, externally supplied, never verified by the host.
+const REPORT_LABEL = 'Báo cáo điều tra bên ngoài (Owner dán, chưa xác minh)';
+function reportRef(sessionRef, finding) { return `RPT-${sha(`${sessionRef}|${finding}`).slice(0, 8)}`; }
+function urlsIn(text) { return [...new Set((String(text).match(/https?:\/\/[^\s<>()\[\]"'`]+/g) || []).map((u) => u.replace(/[.,;:!?…]+$/, '')))].slice(0, 50); }
+function datesIn(text) { return [...new Set(String(text).match(/\b(?:19|20)\d{2}-\d{2}-\d{2}\b/g) || [])].slice(0, 30); }
+function isReportRef(r) { return /^RPT-[a-f0-9]{8}$/.test(String(r)); }
+
 function clip(v, n) { const s = v == null ? '' : String(v); return s.length > n ? `${s.slice(0, n - 1)}…` : s; }
 function dateOf(v) { const s = typeof v === 'string' ? v.trim() : ''; return /^\d{4}-\d{2}-\d{2}/.test(s) && !Number.isNaN(Date.parse(s.slice(0, 10))) ? s.slice(0, 10) : null; }
 function httpUrl(v) { try { const u = new URL(String(v)); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; } }
@@ -315,7 +322,22 @@ function findingEvidence(session, idx, key) {
 function compactGsc(site) {
   const g = (site && site.gsc) || {};
   const p = g.performance || {};
-  return { available: g.available !== false, total_12m: p.total_12m || null, last_28: p.windows && p.windows.last_28 ? p.windows.last_28 : null, last_90: p.windows && p.windows.last_90 ? p.windows.last_90 : null, captured_at: g.captured_at || null };
+  const q = g.queries || {};
+  const top = (q.lists && (q.lists.top_impressions || q.lists.top_clicks)) || [];
+  return {
+    available: g.available !== false,
+    captured_at: g.captured_at || null,
+    // Measurement period: GSC data range in the snapshot; windows end at last_date and compare with the window before.
+    first_date: p.first_date || null,
+    last_date: p.last_date || null,
+    days_with_data: p.days_with_data ?? null,
+    total_12m: p.total_12m || null,
+    last_28: p.windows && p.windows.last_28 ? p.windows.last_28 : null,
+    last_90: p.windows && p.windows.last_90 ? p.windows.last_90 : null,
+    top_queries: q.available === false ? null : top.slice(0, 5).map((x) => ({ query: x.query, clicks: x.clicks ?? null, impressions: x.impressions ?? null, position: x.position ?? null })),
+    query_window_days: q.window_days ?? null,
+    limitations: Array.isArray(g.limitations) ? g.limitations.slice(0, 5) : [],
+  };
 }
 
 function renderEvidence(e) {
@@ -343,22 +365,116 @@ function auditRules() {
     '- verified_fact chỉ khi có evidence_refs trỏ tới nguồn/dòng chứa nguyên văn số hoặc sự kiện; suy luận là inference; chưa có bằng chứng là missing_evidence.',
     '- Mọi số trong revised_statement phải có trong bằng chứng đã cho. Nêu ngày thu thập khi dùng dữ liệu nhập hoặc bối cảnh ngoài.',
     '- affects: chỉ liệt kê phát hiện khác (section/key) mà kết luận mới làm thay đổi.',
+    '- Ref RPT-… là báo cáo điều tra do Owner dán từ nguồn hoặc AI bên ngoài, CHƯA được xác minh. Có thể trích dẫn để đặt câu hỏi, hạ mức hoặc sửa kết luận. Nhưng RPT không đủ để nâng hay giữ một khẳng định ở mức verified_fact: cần nguồn trong snapshot hoặc bối cảnh ngoài. Số liệu chỉ có trong RPT phải ghi rõ "theo báo cáo bên ngoài, chưa xác minh".',
   ].join('\n');
 }
 
-/** Self-contained prompt for an external AI tool (one finding). */
-function externalPrompt({ ctx, fe, objection = null, contextItems = [], dependents = [], all = new Map() }) {
-  const parts = [];
-  parts.push('# Phản biện một phát hiện nghiên cứu thị trường (SEO-OPS Market Research, Bước 1.5)');
-  parts.push('Bạn là chuyên gia nghiên cứu thị trường và SEO. Prompt này tự chứa đầy đủ bối cảnh: không cần truy cập hệ thống nào khác. Hãy kiểm tra phát hiện dưới đây dựa trên bằng chứng gốc và trả lời theo định dạng ở cuối.');
-  parts.push(`## Bối cảnh ngành\n- Cụm: ${ctx.cluster || '—'} (${ctx.industry_context_key || '—'})\n- Website của Owner: ${ctx.sites.map((s) => s.domain || `site ${s.site_id}`).join(', ') || '—'}\n- Thị trường: ${ctx.market || '—'} · ngôn ngữ ${ctx.language} · ngày nghiên cứu ${ctx.research_date || '—'}${ctx.summary ? `\n- Tóm tắt nghiên cứu: ${clip(ctx.summary, 1200)}` : ''}${ctx.industry_context ? `\n- Industry Context (rút gọn): ${clip(JSON.stringify(ctx.industry_context), 3500)}` : ''}`);
+// What the external investigator must do, by the finding's claim type.
+const INVESTIGATE_BY_CLAIM = Object.freeze({
+  verified_fact: [
+    'Phát hiện đang được ghi là **dữ kiện đã kiểm chứng**. Đừng mặc nhiên tin điều đó:',
+    '- Mở lại từng nguồn được trích dẫn. Xác nhận con số hoặc sự kiện có **nguyên văn** trong nguồn: đúng đơn vị, đúng năm, đúng địa lý, đúng nhóm sản phẩm.',
+    '- Ghi ngày công bố của nguồn. Kiểm tra xem có số liệu mới hơn hoặc mâu thuẫn từ nguồn độc lập khác không.',
+    '- Tính lại mọi số được suy ra (tỷ lệ, CAGR, chênh lệch, tổng) và trình bày công thức.',
+    '- Nếu nguồn gốc không chứa số liệu, hoặc chỉ là trang tổng hợp hay kết quả tìm kiếm, hãy tìm tài liệu gốc. Không tìm được thì nói rõ là chưa xác minh.',
+  ],
+  inference: [
+    'Phát hiện là một **suy luận** từ dữ liệu có sẵn. Hãy điều tra chuỗi lập luận:',
+    '- Xác định các tiền đề mà suy luận dựa vào, rồi kiểm chứng từng tiền đề bằng nguồn bên ngoài.',
+    '- Tìm **cả bằng chứng ủng hộ lẫn bằng chứng trái chiều**: số liệu trực tiếp, nghiên cứu, dữ liệu thị trường, hành vi tìm kiếm.',
+    '- Đánh giá suy luận có thể nâng thành dữ kiện (có dữ liệu trực tiếp), nên giữ, hay nên sửa hoặc rút lại.',
+  ],
+  assumption: [
+    'Phát hiện là một **giả định** chưa được dữ liệu chứng minh. Hãy kiểm tra nó:',
+    '- Nêu rõ giả định đang khẳng định điều gì và nó sẽ đúng trong điều kiện nào.',
+    '- Tìm **bằng chứng ủng hộ và bằng chứng trái chiều**: số liệu ngành, benchmark, nghiên cứu, ví dụ thực tế của đối thủ.',
+    '- Chỉ ra dữ liệu nào sẽ xác nhận hoặc bác bỏ giả định, và dữ liệu đó có công khai không.',
+  ],
+  missing_evidence: [
+    'Phát hiện đang được ghi là **thiếu bằng chứng**. Đừng chỉ xác nhận lại rằng bằng chứng còn thiếu: hãy **chủ động đi tìm** bằng chứng đó.',
+    '- Bắt đầu từ phần "Thiếu" bên dưới, nếu có. Thử nhiều loại nguồn: thống kê chính thức, hiệp hội ngành, báo cáo công khai, dữ liệu sàn thương mại điện tử, xu hướng tìm kiếm, website và catalogue của doanh nghiệp, báo chí chuyên ngành.',
+    '- Tìm thấy thì trình bày như bằng chứng bổ sung. Không tìm thấy thì liệt kê đã tìm ở đâu, bằng từ khóa nào, và vì sao dữ liệu không có.',
+  ],
+});
+
+function renderGsc(items) {
+  return items.map((e) => {
+    const g = e.gsc || {};
+    const period = g.first_date || g.last_date ? `dữ liệu ${g.first_date || '?'} → ${g.last_date || '?'}${g.days_with_data != null ? ` (${g.days_with_data} ngày có dữ liệu)` : ''}` : 'không rõ khoảng dữ liệu';
+    const lines = [`- ${e.ref} · ${e.domain || `site ${e.site_id}`} · ${g.available === false ? 'không có dữ liệu GSC' : period} · chụp lúc ${g.captured_at || '?'}`];
+    if (g.total_12m) lines.push(`  12 tháng: ${flat(g.total_12m, 300)}`);
+    if (g.last_28) lines.push(`  28 ngày cuối (kết thúc ${g.last_date || '?'}) so với 28 ngày liền trước: ${flat(g.last_28, 400)}`);
+    if (g.last_90) lines.push(`  90 ngày cuối (kết thúc ${g.last_date || '?'}) so với 90 ngày liền trước: ${flat(g.last_90, 400)}`);
+    if (g.top_queries && g.top_queries.length) lines.push(`  Truy vấn hàng đầu${g.query_window_days ? ` (${g.query_window_days} ngày)` : ''}: ${g.top_queries.map((x) => `${x.query} (${x.clicks ?? '?'} click, ${x.impressions ?? '?'} hiển thị, vị trí ${x.position ?? '?'})`).join('; ')}`);
+    if (g.limitations && g.limitations.length) lines.push(`  Giới hạn: ${g.limitations.map((x) => flat(x, 160)).join('; ')}`);
+    return lines.join('\n');
+  }).join('\n');
+}
+
+/**
+ * Self-contained assignment for an independent external research agent (one finding). The agent investigates
+ * with its own tools and returns a human-readable Vietnamese report; the Owner pastes that report into the
+ * objection box and the internal re-audit (AUDIT_CONTRACT, auditPrompt) turns it into a structured verdict.
+ */
+function externalPrompt({ ctx, fe, objection = null, contextItems = [], dependents = [], all = new Map(), gscSites = [] }) {
   const f = fe.finding;
-  parts.push(`## Phát hiện cần xem xét: ${fe.key}\n- Mục: ${fe.section_label}${fe.section_summary ? ` — ${clip(fe.section_summary, 400)}` : ''}\n- Loại khẳng định: ${f.claim_type} · độ tin cậy: ${f.confidence || '—'} · cơ sở: ${f.evidence_basis || '—'}\n- Website liên quan: ${f.site_ids.length ? f.site_ids.join(', ') : 'thị trường chung / toàn cụm'}\n- Nội dung: ${f.statement}${f.missing ? `\n- Thiếu: ${flat(f.missing, 500)}` : ''}${f.data ? `\n- Dữ liệu kèm: ${clip(JSON.stringify(f.data), 800)}` : ''}`);
-  parts.push(`## Bằng chứng gốc (snapshot lúc nghiên cứu)\n${fe.evidence.map(renderEvidence).join('\n') || '- (phát hiện không trích dẫn nguồn)'}`);
+  const parts = [];
+  const domains = new Map(ctx.sites.map((s) => [Number(s.site_id), s.domain || `site ${s.site_id}`]));
+  parts.push(`# Nhiệm vụ điều tra độc lập: kiểm chứng một phát hiện nghiên cứu thị trường (${fe.key})`);
+  parts.push([
+    'Bạn là nhà nghiên cứu thị trường và SEO độc lập. Phát hiện dưới đây do AI nội bộ của SEO-OPS viết, dựa trên một snapshot dữ liệu tại thời điểm nghiên cứu. Snapshot có thể thiếu, cũ hoặc sai.',
+    '**Nhiệm vụ của bạn:** tự điều tra phát hiện này bằng những khả năng nghiên cứu mà bạn thực sự có (ví dụ tìm kiếm web, mở và đọc trang, đọc tài liệu). Prompt này không giả định bạn có công cụ, gói trả phí hay quyền truy cập cụ thể nào. Không coi bằng chứng gốc là đúng sẵn.',
+    '**Trung thực về cách bạn đã nghiên cứu:** nếu bạn không duyệt web hay mở nguồn được, hãy nói rõ ngay từ đầu báo cáo. Khi đó chỉ đánh giá từ nội dung có trong prompt này. Không bao giờ nói đã tra cứu, mở trang hay kiểm chứng một điều mà bạn không thực sự làm.',
+    'Kết quả là **một báo cáo điều tra bằng tiếng Việt cho người đọc**, theo định dạng ở cuối. Không cần trả JSON hay theo một schema máy nào. Owner sẽ đọc báo cáo này; SEO-OPS sẽ tự làm bước audit có cấu trúc sau đó.',
+  ].join('\n\n'));
+
+  parts.push(`## Mục tiêu nghiên cứu\n- Nghiên cứu thị trường cho cụm website của Owner, để lập kế hoạch SEO và nội dung: ${ctx.cluster || '—'} (${ctx.industry_context_key || '—'}).\n- Thị trường: ${ctx.market || '—'} · ngôn ngữ ${ctx.language} · ngày nghiên cứu gốc ${ctx.research_date || '—'}.\n- Phát hiện thuộc mục **${fe.section_label}**${fe.section_summary ? `: ${clip(fe.section_summary, 400)}` : ''}.${ctx.summary ? `\n- Tóm tắt nghiên cứu gốc: ${clip(ctx.summary, 1200)}` : ''}`);
+  parts.push(`## Bối cảnh ngành (Industry Context)\n${ctx.industry_context ? clip(JSON.stringify(ctx.industry_context), 3500) : '- (không có trong snapshot)'}`);
+  const related = f.site_ids.map((id) => domains.get(Number(id)) || `site ${id}`);
+  parts.push(`## Website và phạm vi\n- Website của Owner trong cụm: ${[...domains.values()].join(', ') || '—'}\n- Phạm vi phát hiện: ${related.length ? `riêng ${related.join(', ')}` : 'thị trường chung / toàn cụm'}`);
+
+  parts.push(`## Phát hiện gốc\n- Nội dung: ${f.statement}\n- Loại khẳng định hiện tại: **${f.claim_type}** · độ tin cậy: ${f.confidence || '—'} · cơ sở: ${f.evidence_basis || '—'}${f.missing ? `\n- Thiếu: ${flat(f.missing, 500)}` : ''}${f.data ? `\n- Dữ liệu kèm: ${clip(JSON.stringify(f.data), 800)}` : ''}\n- Ref bằng chứng gốc: ${f.evidence_refs.length ? f.evidence_refs.join(', ') : '(không có)'}`);
+  const gsc = [...fe.evidence.filter((e) => e.kind === 'input_site'), ...gscSites.filter((g) => !fe.evidence.some((e) => e.kind === 'input_site' && e.site_id === g.site_id))];
+  const other = fe.evidence.filter((e) => e.kind !== 'input_site');
+  parts.push(`## Bằng chứng gốc trong snapshot\n${other.map(renderEvidence).join('\n') || '- (phát hiện không trích dẫn nguồn bên ngoài)'}`);
+  if (gsc.length) parts.push(`## Dữ liệu Google Search Console trong snapshot (kỳ đo)\nĐây là dữ liệu riêng của Owner: không cần, và không thể, kiểm chứng từ bên ngoài. Chỉ so sánh các số **cùng kỳ đo**.\n${renderGsc(gsc)}`);
   if (dependents.length) parts.push(`## Phát hiện khác đang dựa vào phát hiện này\n${dependents.map((k) => `- ${k}: ${clip((all.get(k) || {}).statement, 300)}`).join('\n')}`);
   if (contextItems.length) parts.push(`## Bối cảnh ngoài do Owner cung cấp (có nguồn gốc và ngày)\n${renderContext(contextItems)}`);
-  if (objection) parts.push(`## Phản biện của Owner\n${objection}`);
-  parts.push(`## Yêu cầu\n${auditRules()}\n\nTrả lời DUY NHẤT một JSON:\n${OUTPUT_SHAPE}\n(một phần tử trong audits, finding = "${fe.key}")`);
+  if (objection) parts.push(`## Câu hỏi hoặc nghi vấn của Owner\n${objection}`);
+
+  const byClaim = INVESTIGATE_BY_CLAIM[f.claim_type] || INVESTIGATE_BY_CLAIM.inference;
+  parts.push(`## Quy trình điều tra (lặp lại cho tới khi đủ bằng chứng)\n${[
+    '1. Xác định chính xác những gì cần kiểm chứng: từng khẳng định, con số, phép tính và nguồn trong phát hiện.',
+    '2. Tìm kiếm với nhiều biến thể truy vấn liên quan: tiếng Việt và tiếng Anh, từ đồng nghĩa, tên tổ chức, tên báo cáo, năm.',
+    '3. Mở và đọc nguồn gốc khi có thể, không dừng ở trang tổng hợp.',
+    '4. Đối chiếu các khẳng định quan trọng với ít nhất một nguồn độc lập khác.',
+    '5. Tìm kiếm tiếp khi bằng chứng còn thiếu hoặc mâu thuẫn.',
+    '6. Dừng khi đã đủ bằng chứng, hoặc khi đã dùng hết khả năng nghiên cứu đang có.',
+    '7. Báo cáo các câu hỏi còn bỏ ngỏ và những giới hạn truy cập bạn thực sự gặp.',
+    '',
+    '**Một kết quả tìm kiếm hay một đoạn trích (snippet) đơn lẻ không đủ để coi là đã xác minh.** Chỉ ghi "Đã xác minh" khi bạn đã đọc nội dung nguồn và nguồn chứa nguyên văn thông tin đó.',
+  ].join('\n')}`);
+
+  parts.push(`## Việc cần làm\n${byClaim.join('\n')}\n\nVới mọi loại phát hiện:\n${[
+    '- Kiểm chứng mọi khẳng định, con số, phép tính và nguồn trích dẫn trong phát hiện gốc và bằng chứng gốc.',
+    '- Phân loại rõ từng nhận định: **Đã xác minh** (có nguồn gốc chứa nguyên văn), **Ước tính** (tính hoặc ước lượng từ dữ liệu, nêu cách tính), **Giả định** (chưa có dữ liệu chứng minh), **Chưa giải quyết** (chưa trả lời được).',
+    '- Mỗi số liệu hoặc sự kiện bạn đưa ra phải kèm URL nguồn, ngày truy cập, ngày công bố (nếu có) và một đoạn trích ngắn nguyên văn. Phép tính phải ghi công thức và số đầu vào.',
+    '- Dữ liệu cần trả phí hoặc bị chặn (báo cáo thương mại, công cụ SEO trả phí): nêu tên nguồn và phần không truy cập được. **Không bịa số**, không đoán phần bị ẩn.',
+    '- Không lặng lẽ thay bằng chỉ số không cùng phạm vi (ví dụ thị trường bao bì nói chung thay cho gia công balo, toàn cầu thay cho Việt Nam). Nếu buộc phải dùng số đại diện, ghi rõ đó là "số đại diện", vì sao, và khác biệt phạm vi là gì.',
+    '- Khi bàn về bằng chứng gốc hoặc bối cảnh ngoài, gọi đúng ref của chúng (ví dụ WEB-3, IMP-1, CTX1-5) để đối chiếu được.',
+  ].join('\n')}`);
+
+  parts.push(`## Định dạng báo cáo (tiếng Việt, Markdown, không JSON)
+### Kết luận phản biện
+Dòng đầu tiên ghi cách bạn đã nghiên cứu: có duyệt web và mở nguồn không, hay chỉ dựa trên nội dung prompt. Sau đó kết luận 2–5 câu: phát hiện nên **giữ nguyên**, **sửa**, **rút lại** hay **chưa đủ bằng chứng**. Đề xuất loại khẳng định (dữ kiện đã kiểm chứng / suy luận / giả định / thiếu bằng chứng) và độ tin cậy (cao / trung bình / thấp).
+### Bằng chứng bổ sung
+Mỗi bằng chứng gồm: nhận định · phân loại (Đã xác minh / Ước tính / Giả định) · nguồn và URL · ngày truy cập · ngày công bố · trích dẫn nguyên văn ngắn · ý nghĩa với phát hiện (ủng hộ hay trái chiều). Phép tính ghi công thức.
+### Những điểm chưa xác minh được
+Điều gì chưa xác minh được, vì sao (trả phí, không công khai, nguồn mâu thuẫn, không duyệt web được…), và bạn đã tìm ở đâu, bằng những truy vấn nào. Ghi đúng những giới hạn truy cập bạn thực sự gặp.
+### Nội dung đề xuất sửa
+Câu phát hiện đề xuất (hoặc "giữ nguyên"), loại khẳng định và độ tin cậy. Mỗi số trong câu phải có nguồn ở mục Bằng chứng bổ sung.
+### Nguồn tham khảo
+Danh sách đánh số: tiêu đề · URL · ngày truy cập.`);
   return parts.join('\n\n');
 }
 
@@ -384,6 +500,7 @@ function validateAudit(output, items) {
     if (unknown.length) issues.push({ path: `${p}.evidence_refs`, code: 'unknown_ref', message: `Ref không có trong bằng chứng đã cho: ${unknown.slice(0, 5).join(', ')}.` });
     const claim = a.revised_claim_type || (a.verdict === 'upheld' ? it.original.claim_type : null);
     if (claim === 'verified_fact' && !refs.some((r) => !/^[a-z_]+\//.test(r))) issues.push({ path: `${p}.evidence_refs`, code: 'fact_without_source', message: 'verified_fact cần ít nhất một nguồn (không chỉ tham chiếu phát hiện khác).' });
+    else if (claim === 'verified_fact' && !refs.some((r) => !/^[a-z_]+\//.test(r) && !isReportRef(r))) issues.push({ path: `${p}.evidence_refs`, code: 'fact_from_unverified_report', message: 'Báo cáo RPT do Owner dán chưa được xác minh: verified_fact cần nguồn trong snapshot hoặc bối cảnh ngoài.' });
     const known = C.traceNumbers({ sections: { x: { findings: [{ key: 'k', claim_type: claim || 'inference', statement: String(a.revised_statement || '') }] } } }, [it.evidenceText]);
     out.push({
       finding: it.finding,
@@ -393,6 +510,8 @@ function validateAudit(output, items) {
       evidence_refs: refs.slice(0, 30),
       affects: (Array.isArray(a.affects) ? a.affects : []).map(String).filter((k) => it.findingKeys.has(k) && k !== it.finding).slice(0, 20),
       untraced_numbers: known.flagged.map((x) => x.number),
+      // Subset of the untraced numbers that appear only in the Owner-pasted report: still unverified.
+      report_numbers: it.reportText ? (() => { const miss = new Set(C.traceNumbers({ sections: { x: { findings: [{ key: 'k', claim_type: claim || 'inference', statement: String(a.revised_statement || '') }] } } }, [it.reportText]).flagged.map((x) => x.number)); return known.flagged.map((x) => x.number).filter((n) => !miss.has(n)); })() : [],
     });
   }
   return { ok: !issues.length, issues, audits: out };
@@ -571,7 +690,11 @@ class MarketResearchReview {
     const { session, idx, ctx, all } = await this.sessionData(ref);
     const fe = findingEvidence(session, idx, key);
     const deps = dependentsOf(session.result, [key]).get(key) || [];
-    const prompt = externalPrompt({ ctx, fe, objection, contextItems: this.contextItems(contextIds, { siteIds: fe.finding.site_ids.length ? fe.finding.site_ids : null, max: 40 }), dependents: deps, all });
+    // The investigation brief carries the GSC snapshot of the finding's websites (any claim type, up to 3 sites);
+    // the internal audit evidence (findingEvidence) is unchanged.
+    const siteIds = fe.finding.site_ids.map(Number);
+    const gscSites = siteIds.length && siteIds.length <= 3 ? siteIds.filter((id) => idx.sites.has(id)).map((id) => ({ ref: `input:site:${id}`, kind: 'input_site', site_id: id, domain: idx.sites.get(id).domain || null, gsc: compactGsc(idx.sites.get(id)) })) : [];
+    const prompt = externalPrompt({ ctx, fe, objection, contextItems: this.contextItems(contextIds, { siteIds: siteIds.length ? siteIds : null, max: 40 }), dependents: deps, all, gscSites });
     return { finding: key, prompt, chars: prompt.length, too_large: prompt.length > LIMITS.promptChars, evidence: fe.evidence.length };
   }
 
@@ -604,10 +727,32 @@ class MarketResearchReview {
   auditFile(ref) { return path.join(this.rootDir, 'audits', `${sessionRefArg(ref)}.json`); }
   auditState(ref) {
     const s = readJson(this.auditFile(ref), null) || { contract: AUDIT_CONTRACT, session_ref: ref, queue: [], audits: [], batches: [] };
+    if (!s.reports || typeof s.reports !== 'object') s.reports = {};
     const run = this.running.get(ref);
     return { ...s, running: run ? { batch_id: run.batch_id, items: run.items } : null };
   }
   saveAudit(ref, s) { const { running, ...rest } = s; writeJson(this.auditFile(ref), rest); }
+
+  /**
+   * Registers the confirmed counterargument text as finding-scoped external evidence (stable ref per session+finding).
+   * Every changed text is a new revision; earlier revisions stay. Status stays `unverified`: the host never verifies it.
+   */
+  registerReport(s, ref, key, text) {
+    const r = s.reports[key] || (s.reports[key] = { ref: reportRef(ref, key), finding: key, kind: 'external_report', origin: 'owner_pasted', status: 'unverified', created_at: this.iso(), updated_at: null, revisions: [] });
+    const h = sha(text).slice(0, 16);
+    const last = r.revisions[r.revisions.length - 1];
+    if (!last || last.sha !== h) r.revisions.push({ rev: r.revisions.length + 1, at: this.iso(), sha: h, chars: text.length, text, urls: urlsIn(text), dates: datesIn(text) });
+    r.updated_at = this.iso();
+    return r;
+  }
+
+  /** The report revision a queued item points at, as an evidence item for the audit prompt. */
+  reportItem(s, key, rev = null) {
+    const r = s.reports && s.reports[key];
+    if (!r || !r.revisions.length) return null;
+    const v = r.revisions.find((x) => x.rev === rev) || r.revisions[r.revisions.length - 1];
+    return { ref: r.ref, rev: v.rev, sha: v.sha, doc_id: r.ref, doc_name: REPORT_LABEL, type: 'external_report', label: `bản ${v.rev}`, date: v.at.slice(0, 10), at: v.at, collected_at: v.at.slice(0, 10), source_label: 'Owner dán · chưa xác minh', url: v.urls[0] || null, urls: v.urls, text: v.text, unverified: true };
+  }
 
   /** Confirms an Owner counterargument: adds it to the queue, or updates the queued item for that finding. */
   async queueObjection(ref, { finding, objection, contextIds = [] }) {
@@ -620,11 +765,12 @@ class MarketResearchReview {
     const s = this.auditState(ref);
     const ids = this.cleanContextIds(contextIds);
     const existing = s.queue.find((q) => q.finding === key);
-    if (existing) Object.assign(existing, { objection: clip(text, LIMITS.objection), context_ids: ids, updated_at: this.iso(), last_error: null });
-    else {
-      if (s.queue.length >= LIMITS.queue) throw tagged('invalid', `Hàng đợi tối đa ${LIMITS.queue} phát hiện.`);
-      s.queue.push({ id: `aq_${crypto.randomBytes(6).toString('hex')}`, finding: key, objection: clip(text, LIMITS.objection), context_ids: ids, attempt: session.session.attempt, created_at: this.iso(), updated_at: this.iso(), last_error: null });
-    }
+    if (!existing && s.queue.length >= LIMITS.queue) throw tagged('invalid', `Hàng đợi tối đa ${LIMITS.queue} phát hiện.`);
+    const body = clip(text, LIMITS.objection);
+    const rpt = this.registerReport(s, ref, key, body);
+    const link = { report_ref: rpt.ref, report_rev: rpt.revisions[rpt.revisions.length - 1].rev };
+    if (existing) Object.assign(existing, { objection: body, context_ids: ids, ...link, updated_at: this.iso(), last_error: null });
+    else s.queue.push({ id: `aq_${crypto.randomBytes(6).toString('hex')}`, finding: key, objection: body, context_ids: ids, ...link, attempt: session.session.attempt, created_at: this.iso(), updated_at: this.iso(), last_error: null });
     this.saveAudit(ref, s);
     return this.auditState(ref);
   }
@@ -634,7 +780,13 @@ class MarketResearchReview {
     const s = this.auditState(ref);
     const q = s.queue.find((x) => x.id === id);
     if (!q) throw tagged('not_found', 'Mục không còn trong hàng đợi.');
-    if (objection != null) { const t = String(objection).trim(); if (t.length < 10) throw tagged('invalid', 'Phản biện quá ngắn (ít nhất 10 ký tự).'); q.objection = clip(t, LIMITS.objection); }
+    if (objection != null) {
+      const t = String(objection).trim();
+      if (t.length < 10) throw tagged('invalid', 'Phản biện quá ngắn (ít nhất 10 ký tự).');
+      q.objection = clip(t, LIMITS.objection);
+      const rpt = this.registerReport(s, ref, q.finding, q.objection);
+      Object.assign(q, { report_ref: rpt.ref, report_rev: rpt.revisions[rpt.revisions.length - 1].rev });
+    }
     if (contextIds != null) q.context_ids = this.cleanContextIds(contextIds);
     q.updated_at = this.iso();
     this.saveAudit(ref, s);
@@ -697,11 +849,16 @@ class MarketResearchReview {
         if (!all.has(q.finding)) { stale.push(q); continue; }
         const fe = findingEvidence(session, idx, q.finding);
         const ctxItems = this.contextItems(q.context_ids || [], { siteIds: fe.finding.site_ids.length ? fe.finding.site_ids : null, max: 40 });
-        const allowed = new Set([...fe.evidence.map((e) => e.ref), ...ctxItems.map((c) => c.ref), ...all.keys()]);
+        // Queued before reports existed: register the objection now (same stable ref, revision 1).
+        if (!q.report_ref) { const r0 = this.registerReport(state, sessionRef, q.finding, q.objection); Object.assign(q, { report_ref: r0.ref, report_rev: r0.revisions[r0.revisions.length - 1].rev }); }
+        const report = this.reportItem(state, q.finding, q.report_rev);
+        const allowed = new Set([...fe.evidence.map((e) => e.ref), ...ctxItems.map((c) => c.ref), ...(report ? [report.ref] : []), ...all.keys()]);
         for (const e of fe.evidence) if (e.kind === 'source') allowed.add(e.ref.replace(/#\d+$/, ''));
-        work.push({ q, fe, ctxItems, allowed, deps: deps.get(q.finding) || [], finding: q.finding, original: fe.finding, findingKeys: new Set(all.keys()), evidenceText: [fe.evidence, ctxItems.map((c) => c.text), fe.finding.statement] });
+        // The report is citable but not a trace source: its numbers stay untraced (and are listed as report_numbers).
+        work.push({ q, fe, ctxItems, report, allowed, deps: deps.get(q.finding) || [], finding: q.finding, original: fe.finding, findingKeys: new Set(all.keys()), evidenceText: [fe.evidence, ctxItems.map((c) => c.text), fe.finding.statement], reportText: report ? report.text : null });
       }
       for (const q of stale) q.last_error = 'Phát hiện không còn trong kết quả hiện tại (phiên đã chạy lại).';
+      this.saveAudit(sessionRef, state);
       if (!work.length) throw tagged('stale', 'Các phát hiện trong hàng đợi không còn trong kết quả hiện tại.');
       const prompt = auditPrompt(ctx, work);
       batch.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) };
@@ -740,8 +897,13 @@ class MarketResearchReview {
           original: { statement: w.original.statement, claim_type: w.original.claim_type, confidence: w.original.confidence, evidence_refs: w.original.evidence_refs, site_ids: w.original.site_ids },
           objection: w.q.objection, context: w.ctxItems.map((c) => ({ ref: c.ref, doc_id: c.doc_id, doc_name: c.doc_name, date: c.date || c.collected_at })).slice(0, 40),
           verdict: a.verdict, revised: a.revised, reasoning: a.reasoning,
-          evidence: a.evidence_refs.map((ref) => { const e = w.fe.evidence.find((x) => x.ref === ref || x.ref.replace(/#\d+$/, '') === ref) || w.ctxItems.find((c) => c.ref === ref); return e ? { ref, title: e.title || e.doc_name || e.statement || null, url: e.url || null, date: e.retrieved_at || e.date || null, excerpt: clip(e.excerpt || e.text || e.statement || '', 400) } : { ref }; }),
-          untraced_numbers: a.untraced_numbers, dependents, previous_audit_id: prev ? prev.id : null,
+          report: w.report ? { ref: w.report.ref, rev: w.report.rev, sha: w.report.sha, at: w.report.at, status: 'unverified' } : null,
+          evidence: a.evidence_refs.map((ref) => {
+            if (w.report && ref === w.report.ref) return { ref, title: REPORT_LABEL, url: w.report.url, date: w.report.at, excerpt: clip(w.report.text, 400), unverified: true, rev: w.report.rev };
+            const e = w.fe.evidence.find((x) => x.ref === ref || x.ref.replace(/#\d+$/, '') === ref) || w.ctxItems.find((c) => c.ref === ref);
+            return e ? { ref, title: e.title || e.doc_name || e.statement || null, url: e.url || null, date: e.retrieved_at || e.date || null, excerpt: clip(e.excerpt || e.text || e.statement || '', 400) } : { ref };
+          }),
+          untraced_numbers: a.untraced_numbers, report_numbers: a.report_numbers, dependents, previous_audit_id: prev ? prev.id : null,
           provider: provider, model: mdl, advisory: true, applied: false,
         });
         done.add(a.finding);
@@ -768,10 +930,10 @@ class MarketResearchReview {
   exportExtras(ref) {
     let s;
     try { s = this.auditState(ref); } catch { return null; }
-    if (!s.audits.length && !s.queue.length) return null;
+    if (!s.audits.length && !s.queue.length && !Object.keys(s.reports || {}).length) return null;
     const ids = new Set([...s.audits.flatMap((a) => (a.context || []).map((c) => c.doc_id)), ...s.queue.flatMap((q) => q.context_ids || [])]);
     const docs = this.ctxIndex().docs.filter((d) => ids.has(d.id));
-    return { name: '90-desktop-review.json', content: JSON.stringify({ contract: AUDIT_CONTRACT, exported_at: this.iso(), advisory: true, session_ref: ref, queue: s.queue, audits: s.audits, batches: s.batches, context_documents: docs }, null, 2) };
+    return { name: '90-desktop-review.json', content: JSON.stringify({ contract: AUDIT_CONTRACT, exported_at: this.iso(), advisory: true, session_ref: ref, queue: s.queue, audits: s.audits, batches: s.batches, reports: s.reports || {}, context_documents: docs }, null, 2) };
   }
 }
 
@@ -786,8 +948,9 @@ function auditPrompt(ctx, work) {
       `## Mục ${i + 1}: ${w.finding}`,
       `- Mục nghiên cứu: ${w.fe.section_label} · ${f.claim_type} · tin cậy ${f.confidence || '—'} · website ${f.site_ids.join(', ') || 'chung'}`,
       `- Kết luận gốc: ${f.statement}`,
-      `- Phản biện của Owner: ${w.q.objection}`,
+      w.report ? `- Phản biện của Owner: xem báo cáo ${w.report.ref} bên dưới.` : `- Phản biện của Owner: ${w.q.objection}`,
       `### Bằng chứng gốc\n${w.fe.evidence.map(renderEvidence).join('\n') || '- (không có)'}`,
+      w.report ? `### ${w.report.ref} — ${REPORT_LABEL} · bản ${w.report.rev} · dán lúc ${w.report.at}${w.report.urls.length ? ` · ${w.report.urls.length} URL` : ''}\nCHƯA XÁC MINH: chỉ là căn cứ do Owner cung cấp; không đủ cho verified_fact.\n<<<RPT\n${clip(w.report.text, LIMITS.objection)}\nRPT>>>` : '',
       w.ctxItems.length ? `### Bối cảnh ngoài\n${renderContext(w.ctxItems)}` : '',
       w.deps.length ? `### Phát hiện phụ thuộc\n${w.deps.map((k) => `- ${k}`).join('\n')}` : '',
     ].filter(Boolean).join('\n'));

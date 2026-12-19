@@ -933,14 +933,14 @@ app.whenReady().then(() => {
   handle('mr:ctxGet', (id) => mrReview.context(ctxIdArg(id)));
   handle('mr:ctxRemove', (id) => mrReview.removeContext(ctxIdArg(id)));
   handle('mr:auditState', (ref) => mrReview.auditState(mrRef(ref)));
-  handle('mr:auditQueue', (ref, o) => { const v = obj(o || {}, 20000); return mrReview.queueObjection(mrRef(ref), { finding: findingArg(v.finding), objection: str(v.objection || '', 4000), contextIds: ctxIdsArg(v.contextIds) }); });
-  handle('mr:auditUpdate', (ref, id, o) => { const v = obj(o || {}, 20000); return mrReview.updateQueued(mrRef(ref), str(id, 20), { objection: v.objection == null ? null : str(v.objection, 4000), contextIds: v.contextIds == null ? null : ctxIdsArg(v.contextIds) }); });
+  handle('mr:auditQueue', (ref, o) => { const v = obj(o || {}, 40000); return mrReview.queueObjection(mrRef(ref), { finding: findingArg(v.finding), objection: str(v.objection || '', 12000), contextIds: ctxIdsArg(v.contextIds) }); });
+  handle('mr:auditUpdate', (ref, id, o) => { const v = obj(o || {}, 40000); return mrReview.updateQueued(mrRef(ref), str(id, 20), { objection: v.objection == null ? null : str(v.objection, 12000), contextIds: v.contextIds == null ? null : ctxIdsArg(v.contextIds) }); });
   handle('mr:auditRemove', (ref, id) => mrReview.removeQueued(mrRef(ref), str(id, 20)));
   handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && RESEARCH_PROVIDERS[o.providerId] ? o.providerId : null }));
   handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
   handle('mr:copyFindingPrompt', async (ref, finding, o) => {
     const v = o && typeof o === 'object' ? o : {};
-    const r = await mrReview.findingPrompt(mrRef(ref), findingArg(finding), { contextIds: ctxIdsArg(v.contextIds), objection: v.objection ? str(v.objection, 4000) : null });
+    const r = await mrReview.findingPrompt(mrRef(ref), findingArg(finding), { contextIds: ctxIdsArg(v.contextIds), objection: v.objection ? str(v.objection, 12000) : null });
     clipboard.writeText(r.prompt);
     return { finding: r.finding, chars: r.chars, too_large: r.too_large, evidence: r.evidence, ...(process.env.DESKTOP_AGENT_MR_EXPOSE_PROMPT === '1' ? { prompt: r.prompt } : {}) };
   });

@@ -153,7 +153,7 @@ const PILOT = process.env.MR_PILOT_DIR || 'D:/AI-Workspace/seo-ops/prepare-unifi
     await page.locator('[data-mr-packet-msg]').waitFor({ timeout: 10000 });
     const many = JSON.parse(fs.readFileSync(path.join(exportDir, `evidence-${ref}-${allF.length}-findings.json`), 'utf8'));
     fs.writeFileSync(path.join(outDir, 'R-copied-prompt.md'), clip);
-    pass('RV3_prompt_and_evidence_json', clip.includes(statement) && clip.includes('Bối cảnh ngành') && /IMP-\S+[^\n]*\n\s+#1 /.test(clip) && clip.includes('seo-ops.market-research-audit.v1')
+    pass('RV3_prompt_and_evidence_json', clip.includes(statement) && clip.includes('Bối cảnh ngành') && /IMP-\S+[^\n]*\n\s+#1 /.test(clip) && !clip.includes('seo-ops.market-research-audit.v1') && clip.includes('Nhiệm vụ điều tra độc lập') && clip.includes('### Nguồn tham khảo')
       && one.contract === 'seo-ops.market-research-evidence-packet.v1' && one.findings[0].evidence.some((e) => Array.isArray(e.rows) && e.rows.length) && one.findings[0].dependents.includes('opportunities/opportunity.top-keyword') && many.findings.length === allF.length,
     { prompt_chars: clip.length, packet_one_evidence: one.findings[0].evidence.map((e) => e.ref), dependents: one.findings[0].dependents, packet_all: many.findings.length });
 
