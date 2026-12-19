@@ -152,12 +152,15 @@ const OTHER_FK = 'business_implications/implication.priority';
     const serpRefs = await qa.locator('[data-mr-serp]').evaluateAll((els) => els.map((e) => e.getAttribute('data-mr-serp')));
     await qa.locator('[data-mr-serp]').first().evaluate((d) => { d.open = true; });
     const serpText = await qa.locator('[data-mr-serp]').first().innerText();
+    const qaCoverage = await qa.locator('[data-mr-qa-coverage]').getAttribute('data-mr-qa-coverage');
     await shot('T06-quick-audit-ok.png', qa);
     await page.locator(`[data-mr-blocked="${SERP_FK}"]`).waitFor({ state: 'detached', timeout: 10000 });
     const st = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
     const ev = st.serp[0];
-    pass('TL6_quick_audit_ok', serpRefs.length === 2 && serpRefs.every((r) => /^SERP-[a-f0-9]{8}$/.test(r)) && unlocked.includes(SERP_FK) && /không có nghĩa là không tồn tại/.test(serpText) && ev.provenance.search_id && ev.retrieved_at && fake.sessions.length === sessions0 && fake.tools.searches === 3 && fake.tools.credits === 248,
-      { refs: serpRefs, unlocked, provenance: ev.provenance, searches_total: fake.tools.searches, credits: fake.tools.credits, sessions_unchanged: fake.sessions.length === sessions0 });
+    await openSection('search_intent');
+    const suff = await page.locator(`[data-mr-ftools="${SERP_FK}"] [data-mr-sufficiency]`).getAttribute('data-mr-sufficiency');
+    pass('TL6_quick_audit_ok', qaCoverage === 'sample' && suff === 'sample' && serpRefs.length === 2 && serpRefs.every((r) => /^SERP-[a-f0-9]{8}$/.test(r)) && unlocked.includes(SERP_FK) && /không có nghĩa là không tồn tại/.test(serpText) && ev.provenance.search_id && ev.retrieved_at && fake.sessions.length === sessions0 && fake.tools.searches === 3 && fake.tools.credits === 248,
+      { coverage: qaCoverage, finding_sufficiency: suff, refs: serpRefs, unlocked, provenance: ev.provenance, searches_total: fake.tools.searches, credits: fake.tools.credits, sessions_unchanged: fake.sessions.length === sessions0 });
     await qa.locator('[data-mr-act="quick-audit-close"]').click();
 
     // ---- TL7 unlocked → queued → re-audited; compact advisory result ------------------------------------------

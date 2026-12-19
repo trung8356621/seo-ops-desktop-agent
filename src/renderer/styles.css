@@ -852,7 +852,8 @@ button.mini { padding: 1px 8px; font-size: 11px; min-height: 0; }
 .mr-tool.on { box-shadow: 0 0 0 2px #c9d5f0; }
 .mr-dot { width: 8px; height: 8px; border-radius: 50%; background: #b8bfcc; }
 .mr-tool-green .mr-dot { background: var(--ok); } .mr-tool-yellow .mr-dot { background: #e0a100; } .mr-tool-red .mr-dot { background: var(--err); }
-.mr-tool-gray { color: var(--muted); }
+.mr-tool-gray, .mr-tool-unknown { color: var(--muted); }
+.mr-tool-unknown .mr-dot { background: none; border: 1px dashed var(--muted); }
 .mr-tool-n { background: var(--err); color: #fff; border-radius: 8px; padding: 0 5px; font-size: 11px; }
 .mr-tool-detail { border: 1px solid var(--line); border-left-width: 3px; border-radius: 6px; padding: 6px 8px; display: grid; gap: 4px; background: #fff; }
 .mr-tool-detail.mr-tool-green { border-left-color: var(--ok); } .mr-tool-detail.mr-tool-yellow { border-left-color: #e0a100; } .mr-tool-detail.mr-tool-red { border-left-color: var(--err); }

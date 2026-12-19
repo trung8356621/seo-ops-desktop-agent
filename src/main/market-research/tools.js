@@ -10,6 +10,10 @@
  * new or last check failed, red = required by a finding and unavailable, gray = not required.
  * A finding that misses a capability is "blocked" for AI re-audit until suitable evidence exists: an API
  * connection alone never unlocks it.
+ *
+ * Tool readiness (the colour) and evidence sufficiency are separate: a verified tool says the connection returns
+ * real data; the evidence it produced is a SAMPLE (a few queries, one location/device/moment) and never market-wide
+ * coverage. Unlocking a finding means "there is something to audit with", not "the gap is closed".
  */
 
 const C = require('./contract');
@@ -20,6 +24,17 @@ const BAR = Object.freeze(['web_search', 'web_fetch', 'serp_snapshot', 'keyword_
 const IMPORT_TYPES = Object.freeze({ keyword_volume_tool: ['keywords', 'organic_positions'], competitor_traffic_tool: ['competitors'], serp_snapshot: ['serp'], imported_research: C.MARKET_DATASET_TYPES });
 const SHORT = Object.freeze({ web_search: 'Tìm kiếm web', web_fetch: 'Đọc trang web', serp_snapshot: 'SERP', keyword_volume_tool: 'Volume từ khóa', competitor_traffic_tool: 'Traffic đối thủ', trend_tool: 'Xu hướng', gsc: 'GSC', imported_research: 'Dữ liệu nhập' });
 const VERIFY_MAX_AGE_MS = 30 * 86400000;
+
+/** Evidence sufficiency for a capability: what the evidence on hand covers (never "complete" for SERP samples). */
+function coverage(cap, { serp = [], datasets = [] } = {}) {
+  const imports = datasets.filter((d) => d.eligible && (IMPORT_TYPES[cap] || []).includes(d.dataset_type));
+  const queries = cap === 'serp_snapshot' ? [...new Set(serp.map((e) => String(e.query || '').toLowerCase()).filter(Boolean))] : [];
+  if (!queries.length && !imports.length) return { level: 'none', queries: 0, imports: 0, note: 'Chưa có bằng chứng.' };
+  const parts = [];
+  if (queries.length) parts.push(`mẫu SERP ${queries.length} truy vấn (${queries.slice(0, 3).map((q) => `"${q}"`).join(', ')}${queries.length > 3 ? ', …' : ''}), một vị trí/thiết bị/thời điểm`);
+  if (imports.length) parts.push(`${imports.length} dataset nhập (snapshot tại ngày thu thập)`);
+  return { level: 'sample', queries: queries.length, imports: imports.length, note: `Bằng chứng mẫu: ${parts.join(' + ')}. Đủ để audit lại phát hiện, chưa đủ để kết luận cho toàn thị trường.` };
+}
 
 /** finding (section/key) → requirement, from the backend gaps; and capability → required. */
 function requirements(session) {
@@ -49,7 +64,7 @@ function connectionsFor(cap, tools) { return ((tools && tools.tools) || []).filt
  * Bar items. `discovery` = MarketResearchService.discover() capability states (web tools, GSC, imports);
  * `checks` = Desktop Quick Audit checks per provider; `seen` = connection ids seen before (new connection detection).
  */
-function readiness({ session = null, discovery = null, tools = null, checks = {}, serp = [], datasets = [], links = {}, seen = {}, now = Date.now() }) {
+function readiness({ session = null, discovery = null, tools = null, toolsError = null, requirementsUnknown = false, checks = {}, serp = [], datasets = [], links = {}, seen = {}, now = Date.now() }) {
   const req = requirements(session);
   const capState = new Map(((discovery && discovery.capabilities) || []).map((c) => [c.key, c]));
   const blocked = blockedFindings({ session, serp, datasets, links });
@@ -63,13 +78,15 @@ function readiness({ session = null, discovery = null, tools = null, checks = {}
     const active = conns.filter((t) => t.active);
     const ev = evidenceFor(key, { serp, datasets });
     const cs = capState.get(key);
+    const cov = coverage(key, { serp, datasets });
     const actions = [];
     const item = { key, label: def.label, short: SHORT[key] || key, required, affected, needing, connections: conns.map((t) => ({ provider: t.provider, label: t.label, active: !!t.active, status_label: t.status_label, usage_label: t.usage_label || null, quick_audit: !!t.quick_audit, is_new: !!(t.active && t.connection_id != null && seen[t.provider] !== t.connection_id) })) };
     const configure = (provider = null) => actions.push({ kind: 'configure', label: 'Cấu hình API Connection', path: provider ? ((connectionsFor(key, tools).find((t) => t.provider === provider) || {}).config_path || configPath) : (connectionsFor(key, tools)[0] || {}).config_path || configPath });
     if (IMPORT_TYPES[key]) actions.push({ kind: 'import', label: 'Nhập dữ liệu', dataset_types: IMPORT_TYPES[key] });
-    let state; let detail;
+    let state; let detail; let toolVerified = false;
     if (key === 'web_search' || key === 'web_fetch') {
       const st = cs ? cs.status : 'unavailable';
+      toolVerified = st === 'verified';
       state = st === 'verified' || st === 'available' ? 'green' : st === 'needs_probe' || st === 'untested' ? 'yellow' : required ? 'red' : 'gray';
       detail = cs ? cs.detail : 'Chưa có trạng thái công cụ web.';
     } else if (key === 'gsc') {
@@ -86,9 +103,10 @@ function readiness({ session = null, discovery = null, tools = null, checks = {}
       const verified = !!(check && check.last_ok_at && check.connection_id === qa.connection_id && now - Date.parse(check.last_ok_at) < VERIFY_MAX_AGE_MS);
       const failed = !!(check && check.last && !check.last.ok && check.connection_id === qa.connection_id);
       if (qa) actions.push({ kind: 'quick_audit', label: 'Quick Audit', provider: qa.provider });
+      toolVerified = verified;
       if (verified || ev.available) {
         state = 'green';
-        detail = verified ? `${qa.label}: Quick Audit thành công ${String(check.last_ok_at).slice(0, 16).replace('T', ' ')}${ev.refs.length ? ` · ${ev.refs.length} bằng chứng trong phiên` : ''}.` : `Có ${ev.refs.length} bằng chứng nhập/đã lấy (${ev.refs.slice(0, 3).join(', ')}).`;
+        detail = `${verified ? `Công cụ: ${qa.label} đã kiểm chứng bằng Quick Audit ${String(check.last_ok_at).slice(0, 16).replace('T', ' ')}.` : toolsError ? `Công cụ: không đọc được API Connections từ SEO-OPS lúc này (${toolsError.message}); xanh nhờ bằng chứng đã có.` : 'Công cụ: chưa kiểm chứng trực tiếp; trạng thái xanh nhờ bằng chứng đã có.'} ${cov.note}`;
       } else if (active.length) {
         state = 'yellow';
         detail = failed ? `${qa.label}: Quick Audit gần nhất lỗi (${check.last.error || 'không rõ'}). Thử lại sau hoặc kiểm tra cấu hình.`
@@ -98,6 +116,9 @@ function readiness({ session = null, discovery = null, tools = null, checks = {}
         state = 'yellow';
         detail = `${conns.map((t) => `${t.label} (${t.status_label})`).join(', ')}: đã cấu hình nhưng chưa hoạt động.`;
         configure(conns[0].provider);
+      } else if (toolsError) {
+        state = required ? 'yellow' : 'gray';
+        detail = `Không đọc được API Connections từ SEO-OPS lúc này (${toolsError.message}). Trạng thái chưa xác định; bấm Làm mới.`;
       } else {
         state = required ? 'red' : 'gray';
         detail = key === 'trend_tool' ? 'SEO-OPS chưa có kết nối xu hướng (Google Trends). Gắn bối cảnh ngoài có dữ liệu xu hướng cho phát hiện cần nó.' : 'Chưa có API Connection nào cung cấp chức năng này.';
@@ -105,7 +126,9 @@ function readiness({ session = null, discovery = null, tools = null, checks = {}
       }
     }
     if (!required && state === 'red') state = 'gray';
-    return { ...item, state, detail, evidence: ev.refs.slice(0, 20), actions };
+    // Requirements unreadable (session not loaded): "not required" would be a guess → unknown.
+    if (requirementsUnknown && state === 'gray') { state = 'unknown'; detail = `Chưa đọc được phiên nghiên cứu nên chưa biết phát hiện nào cần chức năng này. ${detail}`; }
+    return { ...item, state, detail, tool_verified: toolVerified, coverage: cov, evidence: ev.refs.slice(0, 20), actions };
   });
 }
 
@@ -135,4 +158,4 @@ function suggestQueries(input, n = 3) {
   return [...sum.entries()].sort((a, b) => b[1] - a[1]).slice(0, n).map(([q]) => q);
 }
 
-module.exports = { BAR, IMPORT_TYPES, requirements, evidenceFor, readiness, blockedFindings, suggestQueries };
+module.exports = { BAR, IMPORT_TYPES, coverage, requirements, evidenceFor, readiness, blockedFindings, suggestQueries };

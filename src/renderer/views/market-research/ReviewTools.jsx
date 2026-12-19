@@ -96,6 +96,7 @@ export function FindingTools({ fkey, review, contexts }) {
   const aff = review.affected.get(fkey) || [];
   const ref = review.sessionRef;
   const block = (review.blocked || {})[fkey] || null;
+  const suff = block ? null : (review.sufficiency || {})[fkey] || null;
   const [linkOpen, setLinkOpen] = useState(false);
   const linked = ((review.state && review.state.evidence_links) || {})[fkey] || [];
   const [linkIds, setLinkIds] = useState(linked);
@@ -154,6 +155,7 @@ export function FindingTools({ fkey, review, contexts }) {
           <div className="row"><button type="button" className="primary" disabled={review.busy === 'link'} onClick={saveLink} data-mr-act="link-save">Lưu bằng chứng gắn</button><span className="muted small">Bằng chứng do Owner cung cấp, chưa xác minh; chỉ mở audit cho phát hiện này.</span></div>
         </div>
       )}
+      {suff && <div className="small mr-audit-open" data-mr-sufficiency={suff.level}>{suff.note}</div>}
       {!block && linked.length > 0 && <div className="muted small" data-mr-linked={fkey}>Bằng chứng gắn (chưa xác minh): {linked.length} tài liệu bối cảnh. <button type="button" className="linklike" onClick={() => { setLinkIds(linked); setLinkOpen((o) => !o); }}>Sửa</button></div>}
       {open && !q && !block && (
         <div className="stack mr-gap8 mr-counter" data-mr-counter={fkey}>

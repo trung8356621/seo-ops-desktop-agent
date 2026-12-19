@@ -8,7 +8,7 @@ import { api, unwrap } from '../../api';
  * usage shown first; it never starts research or an AI audit.
  */
 
-const DOT = { green: 'Sẵn sàng', yellow: 'Cần kiểm chứng', red: 'Thiếu', gray: 'Không cần' };
+const DOT = { green: 'Sẵn sàng', yellow: 'Cần kiểm chứng', red: 'Thiếu', gray: 'Không cần', unknown: 'Chưa xác định' };
 const REFRESH_GAP_MS = 20000;
 const when = (v) => (v ? String(v).slice(0, 16).replace('T', ' ') : '—');
 
@@ -22,7 +22,8 @@ export function useTools(siteId, sessionRef, provider) {
     if (!siteId) return;
     last.current = Date.now();
     setLoading(true);
-    try { setData(await unwrap(api.marketResearch.tools(siteId, sessionRef || null, { providerId: provider || null }))); setError(null); } catch (e) { setError(e.message); } finally { setLoading(false); }
+    // Session unreadable: requirements unknown → keep the last known blocked/sufficiency (fail closed), show a warning.
+    try { const next = await unwrap(api.marketResearch.tools(siteId, sessionRef || null, { providerId: provider || null })); setData((prev) => (next.requirements_unknown && prev && prev.session_ref === next.session_ref ? { ...next, blocked: prev.blocked, sufficiency: prev.sufficiency } : next)); setError(null); } catch (e) { setError(e.message); } finally { setLoading(false); }
   }, [siteId, sessionRef, provider]);
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => {
@@ -36,7 +37,7 @@ export function useTools(siteId, sessionRef, provider) {
   useEffect(() => api.onEvent((ev) => {
     if (ev.type === 'marketResearch.tools' || (ev.type === 'marketResearch.context') || (ev.type === 'marketResearch.progress' && ev.step === null)) reload();
   }), [reload]);
-  return { data, error, loading, reload, blocked: (data && data.blocked) || {} };
+  return { data, error, loading, reload, blocked: (data && data.blocked) || {}, sufficiency: (data && data.sufficiency) || {} };
 }
 
 /** Actions shared by the bar, blocked findings and Quick Audit. */
@@ -70,6 +71,7 @@ export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa }) {
         </span>
       </div>
       {tools.error && <div className="banner err small" data-mr-tools-error="1">Không đọc được trạng thái công cụ: {tools.error}</div>}
+      {d && d.requirements_unknown && <div className="banner warn small" data-mr-tools-error="session">Không đọc được phiên nghiên cứu ({d.session_error ? d.session_error.message : 'lỗi'}). Giữ trạng thái chặn audit gần nhất; bấm Làm mới để thử lại.</div>}
       {d && d.tools_error && <div className="banner warn small" data-mr-tools-error="api">Không đọc được API Connections từ SEO-OPS: {d.tools_error.message}. Trạng thái API hiển thị là chưa xác định.</div>}
       {fresh.length > 0 && !qaOpen && (
         <div className="banner ok small row wrap" data-mr-new-connection={fresh.map((c) => c.provider).join(',')}>
@@ -78,8 +80,8 @@ export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa }) {
         </div>
       )}
       {item && (
-        <div className={`mr-tool-detail mr-tool-${item.state}`} data-mr-tool-detail={item.key}>
-          <div className="row wrap small"><b>{item.label}</b><span className="muted">{DOT[item.state]}{item.required ? ` · ${item.needing} phát hiện cần` : ' · phiên hiện tại không cần'}{item.affected ? ` · ${item.affected} đang bị chặn audit` : ''}</span></div>
+        <div className={`mr-tool-detail mr-tool-${item.state}`} data-mr-tool-detail={item.key} data-mr-tool-verified={item.tool_verified ? '1' : '0'} data-mr-tool-coverage={item.coverage ? item.coverage.level : 'none'}>
+          <div className="row wrap small"><b>{item.label}</b><span className="muted">{DOT[item.state]}{item.state === 'unknown' ? '' : item.required ? ` · ${item.needing} phát hiện cần` : ' · phiên hiện tại không cần'}{item.affected ? ` · ${item.affected} đang bị chặn audit` : ''}</span></div>
           <div className="small">{item.detail}</div>
           {item.connections.length > 0 && <div className="muted small">Kết nối: {item.connections.map((c) => `${c.label} (${c.status_label}${c.usage_label ? ` · ${c.usage_label}` : ''})`).join(', ')}</div>}
           {item.evidence.length > 0 && <div className="muted small">Bằng chứng: {item.evidence.slice(0, 6).join(', ')}</div>}
@@ -153,18 +155,21 @@ function QuickAuditResult({ rec, evidence }) {
     <div className="stack mr-gap8" data-mr-qa-result={rec.status}>
       <div className={`banner small ${rec.status === 'completed' ? 'ok' : rec.status === 'partial' ? 'warn' : 'err'}`}>
         {rec.status === 'failed' ? 'Quick Audit lỗi' : 'Quick Audit xong'} · đã dùng {rec.requests_used ?? '?'} lượt{rec.credits_after != null ? ` · còn ${rec.credits_after}` : ''} · {when(rec.ran_at)}.
-        {rec.unlocked.length > 0 ? <> Đã mở audit cho: <b data-mr-qa-unlocked={rec.unlocked.length}>{rec.unlocked.join(', ')}</b>.</> : rec.status !== 'failed' && rec.affected_findings.length ? ` Phát hiện liên quan: ${rec.affected_findings.join(', ')}.` : ''}
+        {rec.status !== 'failed' && <> Công cụ hoạt động với dữ liệu thật.</>}
+        {rec.unlocked.length > 0 ? <> Có bằng chứng mẫu để audit lại: <b data-mr-qa-unlocked={rec.unlocked.length}>{rec.unlocked.join(', ')}</b>.</> : rec.status !== 'failed' && rec.affected_findings.length ? ` Phát hiện liên quan: ${rec.affected_findings.join(', ')}.` : ''}
       </div>
+      {rec.status !== 'failed' && rec.coverage && <div className="banner warn small" data-mr-qa-coverage={rec.coverage.level}>{rec.coverage.note} Các phát hiện vẫn cần thêm truy vấn hoặc dữ liệu khác nếu muốn kết luận chung.</div>}
       {rec.results.filter((r) => !r.ok).map((r) => <div key={r.query} className="small se-err-text">“{r.query}”: {r.error || r.status}</div>)}
       {evidence.map((e) => {
         const feats = Object.entries(e.features || {});
         return (
           <details key={e.ref} className="mr-serp small" data-mr-serp={e.ref}>
-            <summary><b>{e.ref}</b> · “{e.query}” · {(e.organic || []).length} kết quả organic · có: {feats.filter(([, f]) => f.status === 'present').map(([, f]) => f.label).join(', ') || 'không thấy tính năng nào'}</summary>
+            <summary><b>{e.ref}</b> · “{e.query}” · {(e.organic || []).length} kết quả organic · có: {feats.filter(([, f]) => f.status === 'present').map(([, f]) => `${f.label}${f.sample && f.sample.length ? '' : ' (chưa lấy nội dung)'}`).join(', ') || 'không thấy tính năng nào'}</summary>
             <div className="muted">Nguồn: SerpApi · search_id {e.provenance && e.provenance.search_id} · {when(e.retrieved_at)} · {[e.config && e.config.gl, e.config && e.config.hl, e.config && e.config.device].filter(Boolean).join('/')}{e.provenance && e.provenance.google_url ? <> · {e.provenance.google_url}</> : null}</div>
             <ol className="mr-serp-list">{(e.organic || []).slice(0, 10).map((o) => <li key={`${o.position}-${o.link}`}>{o.domain} — {o.title}</li>)}</ol>
             <div>Không thấy trong lần lấy này (không có nghĩa là không tồn tại): {feats.filter(([, f]) => f.status === 'not_observed').map(([, f]) => f.label).join(', ') || '—'}</div>
             {(e.present_unparsed || []).length > 0 && <div className="muted">Khối khác chưa phân tích: {e.present_unparsed.join(', ')}</div>}
+            {e.limits && <div className="muted" data-mr-serp-limits="1">{e.limits}</div>}
           </details>
         );
       })}

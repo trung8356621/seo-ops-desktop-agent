@@ -476,19 +476,19 @@ function isSearchPage(e) {
 /** Stable ref of one SERP Quick Audit result. */
 function serpRef(e) { return `SERP-${sha(`${(e.provenance && e.provenance.search_id) || ''}|${e.query}|${e.retrieved_at}`).slice(0, 8)}`; }
 /** SERP evidence as a citable source for the AI re-audit (unobserved features are stated as such, never as absent). */
-function serpSource(e) {
+function serpSource(e, sampleQueries = 1) {
   const feats = Object.values(e.features || {});
-  const present = feats.filter((f) => f.status === 'present').map((f) => `${f.label} (${f.count})${f.sample && f.sample.length ? `: ${f.sample.slice(0, 2).join(' | ')}` : ''}`);
+  const present = feats.filter((f) => f.status === 'present').map((f) => `${f.label} (${f.count})${f.sample && f.sample.length ? `: ${f.sample.slice(0, 2).join(' | ')}` : ' — có khối này nhưng chưa lấy nội dung'}`);
   const unseen = feats.filter((f) => f.status === 'not_observed').map((f) => f.label);
   const top = (e.organic || []).slice(0, 10).map((o) => `#${o.position} ${o.domain || ''} — ${o.title || ''}`).join('; ');
   const cfg = e.config || {};
   return {
     ref: e.ref, kind: 'source', source_type: 'serp_api', origin: 'SerpApi Quick Audit', title: `SERP Google "${e.query}" · ${[cfg.gl, cfg.hl, cfg.device, cfg.location].filter(Boolean).join('/')}`,
     url: (e.provenance && e.provenance.google_url) || null, retrieved_at: e.retrieved_at,
-    excerpt: clip(`Top kết quả: ${top || '—'}. Tính năng có trong lần lấy này: ${present.join('; ') || 'không thấy tính năng nào'}. Không thấy trong lần lấy này (không có nghĩa là thị trường không có): ${unseen.join(', ') || '—'}.${(e.present_unparsed || []).length ? ` Khối khác chưa phân tích: ${e.present_unparsed.join(', ')}.` : ''}`, 1600),
+    excerpt: clip(`Mẫu SERP: 1 trong ${sampleQueries} truy vấn đã lấy, một vị trí/thiết bị/thời điểm; không đại diện cho toàn thị trường. Top kết quả: ${top || '—'}. Tính năng có trong lần lấy này: ${present.join('; ') || 'không thấy tính năng nào'}. Không thấy trong lần lấy này (không có nghĩa là thị trường không có): ${unseen.join(', ') || '—'}.${(e.present_unparsed || []).length ? ` Khối khác chưa phân tích: ${e.present_unparsed.join(', ')}.` : ''}`, 1600),
   };
 }
-function serpSummary(e) { return { ref: e.ref, query: e.query, config: e.config, retrieved_at: e.retrieved_at, provenance: e.provenance, organic: (e.organic || []).slice(0, 10), features: e.features, present_unparsed: e.present_unparsed || [], search_information: e.search_information || {}, quick_audit_id: e.quick_audit_id }; }
+function serpSummary(e) { return { ref: e.ref, query: e.query, config: e.config, retrieved_at: e.retrieved_at, provenance: e.provenance, organic: (e.organic || []).slice(0, 10), features: e.features, present_unparsed: e.present_unparsed || [], search_information: e.search_information || {}, limits: e.limits || null, quick_audit_id: e.quick_audit_id }; }
 /** Imports attached to the backend session: the only datasets a re-audit can cite (IMP refs). */
 function importsOf(session) { return ((session && session.imports) || []).map((i) => ({ id: i.import_ref || i.source_ref, source_ref: i.source_ref, dataset_type: i.dataset_type, eligible: true, label: i.label })); }
 
@@ -1176,7 +1176,8 @@ class MarketResearchReview {
       const waiting = [];
       const blocked = this.blockedOf(session, state);
       const reqs = T.requirements(session).byFinding;
-      const serpSources = (state.serp || []).slice(0, 6).map(serpSource);
+      const serpN = new Set((state.serp || []).map((e) => String(e.query || '').toLowerCase())).size;
+      const serpSources = (state.serp || []).slice(0, 6).map((e) => serpSource(e, serpN));
       for (const q of state.queue) {
         if (!all.has(q.finding)) { stale.push(q); continue; }
         // Evidence-gated: a finding missing a tool's data is not re-audited until that data exists.
@@ -1281,9 +1282,11 @@ class MarketResearchReview {
    */
   async toolReadiness(siteId, ref = null, { providerId = null } = {}) {
     let session = null;
+    // Fail closed: when the session cannot be read, requirements are UNKNOWN (never "nothing is blocked").
+    let sessionError = null;
     let input = null;
     if (ref) {
-      try { const d = await this.sessionData(ref); session = d.session; input = d.idx.input; } catch { session = await this.research.session(sessionRefArg(ref)).catch(() => null); }
+      try { const d = await this.sessionData(ref); session = d.session; input = d.idx.input; } catch { session = await this.research.session(sessionRefArg(ref)).catch((e) => { sessionError = { kind: e.kind || 'error', message: clip(e.message, 300) }; return null; }); }
     }
     const [discovery, tools] = await Promise.all([
       siteId != null ? Promise.resolve(this.research.discover(siteId, { providerId, selected: true })).catch(() => null) : null,
@@ -1292,13 +1295,22 @@ class MarketResearchReview {
     const { checks, seen } = this.toolChecks();
     const s = ref ? this.auditState(sessionRefArg(ref)) : { serp: [], evidence_links: {}, quick_audits: [] };
     const datasets = importsOf(session);
-    const items = T.readiness({ session, discovery, tools, checks, serp: s.serp, datasets, links: s.evidence_links, seen, now: this.now() });
+    const items = T.readiness({ session, discovery, tools, toolsError: tools.error || null, requirementsUnknown: !!sessionError, checks, serp: s.serp, datasets, links: s.evidence_links, seen, now: this.now() });
     const blocked = T.blockedFindings({ session, serp: s.serp, datasets, links: s.evidence_links });
+    // Evidence sufficiency of findings that are no longer blocked: what the evidence covers, separate from the tool colour.
+    const sufficiency = {};
+    for (const r of T.requirements(session).byFinding.values()) {
+      if (blocked.has(r.finding)) continue;
+      const cov = T.coverage(r.capability, { serp: s.serp, datasets });
+      const linked = (s.evidence_links[r.finding] || []).length;
+      sufficiency[r.finding] = { capability: r.capability, level: cov.level === 'none' && linked ? 'owner_context' : cov.level, queries: cov.queries, imports: cov.imports, linked_context: linked,
+        note: cov.level !== 'none' ? cov.note : `Bằng chứng do Owner gắn (${linked} tài liệu bối cảnh, chưa xác minh). Đủ để audit lại, chưa phải dữ liệu đo trực tiếp.` };
+    }
     const fresh = (tools.tools || []).filter((t) => t.active && t.connection_id != null && seen[t.provider] !== t.connection_id);
     if (fresh.length) { const c = readJson(this.checksFile(), null) || {}; c.seen = { ...(c.seen || {}), ...Object.fromEntries(fresh.map((t) => [t.provider, t.connection_id])) }; writeJson(this.checksFile(), c); }
     const market = String((input && input.research_market) || 'VN').toLowerCase();
     return {
-      checked_at: this.iso(), session_ref: ref || null, items, blocked: Object.fromEntries(blocked),
+      checked_at: this.iso(), session_ref: ref || null, items, blocked: Object.fromEntries(blocked), sufficiency, requirements_unknown: !!sessionError, session_error: sessionError,
       new_connections: fresh.map((t) => ({ provider: t.provider, label: t.label, quick_audit: !!t.quick_audit, capabilities: t.capabilities })),
       tools_error: tools.error || null, config_path: tools.config_path || '/seo/settings/api',
       quick_audit: { max_queries: tools.quick_audit_max_queries || 3, suggested: T.suggestQueries(input), defaults: { gl: /^[a-z]{2}$/.test(market) ? market : 'vn', hl: String((input && input.research_language) || 'vi').slice(0, 5), device: 'desktop' }, last: s.quick_audits[0] || null, checks },
@@ -1362,6 +1374,8 @@ class MarketResearchReview {
       requests_used: res.requests_used != null ? res.requests_used : results.length, credits_before: res.plan ? res.plan.credits_remaining : null, credits_after: res.credits_after != null ? res.credits_after : null,
       status, results: results.map((r) => ({ query: r.query, ok: !!r.ok, status: r.status || null, error: r.error ? clip(r.error, 300) : null, ref: (evidence.find((e) => e.query === r.query) || {}).ref || null })),
       refs: evidence.map((e) => e.ref), features_observed: features, affected_findings: affected, unlocked: [...before].filter((f) => !after.has(f)),
+      // A successful query proves the tool works and gives sample evidence; it is not market-wide coverage.
+      coverage: T.coverage('serp_snapshot', { serp: s.serp }),
     };
     s.quick_audits = [rec, ...s.quick_audits].slice(0, 20);
     this.saveAudit(sessionRef, s);

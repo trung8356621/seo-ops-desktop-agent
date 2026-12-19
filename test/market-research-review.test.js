@@ -673,6 +673,9 @@ test('Quick Audit success: SERP evidence with provenance unlocks SERP findings o
   assert.equal(r.quick_audit.credits_after, 248);
   assert.deepEqual(r.quick_audit.unlocked.sort(), ['search_intent/intent.serp-features', 'search_intent/intent.unknown']);
   assert.ok(r.quick_audit.features_observed.includes('related_questions'));
+  assert.equal(r.quick_audit.coverage.level, 'sample', 'a successful Quick Audit is sample evidence, not coverage');
+  assert.equal(r.quick_audit.coverage.queries, 2);
+  assert.match(r.quick_audit.coverage.note, /chưa đủ để kết luận cho toàn thị trường/);
   const e = r.evidence[0];
   assert.match(e.ref, /^SERP-[a-f0-9]{8}$/);
   assert.equal(e.provenance.provider, 'serpapi');
@@ -680,7 +683,13 @@ test('Quick Audit success: SERP evidence with provenance unlocks SERP findings o
   assert.equal(e.features.ads.status, 'not_observed', 'unobserved stays unobserved, not "absent"');
   assert.equal(fake.state.sessions.length, sessionsBefore, 'Quick Audit never starts research');
   const rd = await review.toolReadiness(7, ref);
-  assert.equal(rd.items.find((i) => i.key === 'serp_snapshot').state, 'green');
+  const serpItem = rd.items.find((i) => i.key === 'serp_snapshot');
+  assert.equal(serpItem.state, 'green');
+  assert.equal(serpItem.tool_verified, true, 'tool readiness');
+  assert.equal(serpItem.coverage.level, 'sample', 'evidence sufficiency stays separate');
+  assert.match(serpItem.detail, /Công cụ: SerpApi đã kiểm chứng[\s\S]*Bằng chứng mẫu/);
+  assert.equal(rd.sufficiency['search_intent/intent.serp-features'].level, 'sample');
+  assert.ok(!rd.sufficiency['market_demand/demand.volume'], 'blocked findings have no sufficiency entry');
   assert.ok(!rd.blocked['search_intent/intent.serp-features']);
   assert.ok(rd.blocked['market_demand/demand.volume'], 'other capabilities stay blocked');
   // The unlocked finding can now be queued and re-audited; the prompt carries the SERP evidence.
@@ -690,6 +699,7 @@ test('Quick Audit success: SERP evidence with provenance unlocks SERP findings o
   const b = st.batches[0];
   assert.equal(b.status, 'completed', JSON.stringify(b.error));
   const turn = JSON.parse(fs.readFileSync(path.join(review.rootDir, 'audits', 'turns', `${b.id}.turn-1.json`), 'utf8'));
+  assert.ok(/không đại diện cho toàn thị trường/.test(turn.prompt), 'audit prompt marks SERP as a sample');
   assert.ok(turn.prompt.includes(st.serp[0].ref) && /SerpApi Quick Audit/.test(turn.prompt) && /không có nghĩa là thị trường không có/.test(turn.prompt), 'SERP evidence in the audit prompt');
   const a = st.audits.find((x) => x.finding === 'search_intent/intent.serp-features');
   assert.ok(a && a.advisory === true && a.applied === false);
@@ -708,6 +718,7 @@ test('evidence-based unlock via linked External Context; Audit again refuses a q
   review.linkEvidence(ref, 'seasonality/season.peaks', [id]);
   const rd = await review.toolReadiness(7, ref);
   assert.ok(!rd.blocked['seasonality/season.peaks'], 'linked context unlocks that finding');
+  assert.equal(rd.sufficiency['seasonality/season.peaks'].level, 'owner_context');
   assert.ok(rd.blocked['market_trends/trend.direction'], 'not other trend findings');
   const st = await review.queueObjection(ref, { finding: 'seasonality/season.peaks', objection: 'Có dữ liệu Trends: đỉnh tháng 7–8.' });
   assert.equal(st.queue.length, 1);
@@ -725,4 +736,30 @@ test('tools.suggestQueries / evidenceFor / readiness are pure', () => {
   assert.equal(T.evidenceFor('keyword_volume_tool', { datasets: [{ eligible: true, dataset_type: 'competitors', source_ref: 'IMP1' }] }).available, false);
   const items = T.readiness({ session: { gaps: [] }, tools: { tools: [] } });
   assert.ok(items.every((i) => i.state === 'gray' || ['web_search', 'web_fetch'].includes(i.key)));
+});
+
+test('readiness fails closed: unreadable session → requirements unknown; unreadable API Connections → not "missing"', async () => {
+  const { review, ref, mr } = await serpSetup();
+  const ok = await review.toolReadiness(7, ref);
+  assert.ok(Object.keys(ok.blocked).length > 0 && ok.requirements_unknown === false);
+  const session = mr.session.bind(mr);
+  const tools = mr.tools.bind(mr);
+  mr.session = async () => { throw Object.assign(new Error('HTTP 504 gateway timeout'), { kind: 'network' }); };
+  mr.tools = async () => { throw Object.assign(new Error('HTTP 504 gateway timeout'), { kind: 'network' }); };
+  review._preview.clear();
+  const bad = await review.toolReadiness(7, ref);
+  assert.equal(bad.requirements_unknown, true, 'never reported as "nothing blocked"');
+  assert.match(bad.session_error.message, /504/);
+  const serp = bad.items.find((i) => i.key === 'serp_snapshot');
+  assert.equal(serp.state, 'unknown', 'unknown is neither "missing" nor "not required"');
+  assert.ok(bad.tools_error);
+  // Enforcement does not depend on the bar: queueing still needs a readable session.
+  await assert.rejects(review.queueObjection(ref, { finding: 'search_intent/intent.serp-features', objection: 'Cần xem lại với SERP mới.' }));
+  mr.session = session; mr.tools = tools;
+});
+
+test('unknown requirements never show "not required"', () => {
+  const items = T.readiness({ session: null, tools: { tools: [] }, toolsError: { message: 'HTTP 429' }, requirementsUnknown: true });
+  for (const k of ['serp_snapshot', 'keyword_volume_tool', 'trend_tool']) assert.equal(items.find((i) => i.key === k).state, 'unknown', k);
+  assert.match(items.find((i) => i.key === 'serp_snapshot').detail, /429/);
 });

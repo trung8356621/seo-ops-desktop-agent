@@ -252,7 +252,7 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
   const reviewable = s.status === 'review';
   const audit = useAudit(s.session_ref);
   // Blocked findings (missing a tool's data) and the actions to configure / import / Quick Audit travel with the review.
-  const review = { ...audit, blocked: (tools && tools.blocked) || {}, toolActions: toolActs || {} };
+  const review = { ...audit, blocked: (tools && tools.blocked) || {}, sufficiency: (tools && tools.sufficiency) || {}, toolActions: toolActs || {} };
   return (
     <div className="stack" data-mr-review={s.status}>
       <div className="row between wrap">
