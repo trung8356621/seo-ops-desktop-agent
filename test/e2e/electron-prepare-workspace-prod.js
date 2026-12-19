@@ -27,7 +27,16 @@ const COPY = ['settings.json', 'seo-ops-key.bin', 'Local State', 'native-manager
   const log = (k, v) => { R.steps[k] = v; console.log(k, JSON.stringify(v).slice(0, 700)); };
   let page;
   const errors = [];
-  const shot = async (name, loc, full = false) => { if (loc) { await loc.scrollIntoViewIfNeeded().catch(() => {}); await loc.screenshot({ path: path.join(outDir, name) }); } else await page.screenshot({ path: path.join(outDir, name), fullPage: full }); };
+  // Tall elements: the app scrolls inside .workspace, so grow the window to the element before capturing it.
+  const shot = async (name, loc, full = false) => {
+    if (!loc) return page.screenshot({ path: path.join(outDir, name), fullPage: full });
+    const box = await loc.boundingBox().catch(() => null);
+    const tall = box && box.height > 950 - 120;
+    if (tall) { await page.setViewportSize({ width: 1500, height: Math.min(Math.ceil(box.height) + 260, 7000) }); await page.waitForTimeout(250); }
+    await loc.scrollIntoViewIfNeeded().catch(() => {});
+    await loc.screenshot({ path: path.join(outDir, name) });
+    if (tall) await page.setViewportSize({ width: 1500, height: 950 });
+  };
   try {
     page = await app.firstWindow();
     page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -58,7 +67,7 @@ const COPY = ['settings.json', 'seo-ops-key.bin', 'Local State', 'native-manager
     await page.locator('[data-prepare-tab="overview"]').click();
     await page.locator('[data-pw-matrix], [data-pw-unassigned]').first().waitFor({ timeout: 240000 });
     await page.waitForTimeout(1000);
-    await shot('P01-owner-overview.png', null, true);
+    await shot('P01-owner-overview.png', page.locator('[data-prepare-owner]'));
     const ws = await page.evaluate(() => {
       const t = (el) => (el ? el.innerText.trim() : null);
       return {
@@ -106,7 +115,7 @@ const COPY = ['settings.json', 'seo-ops-key.bin', 'Local State', 'native-manager
       await page.locator('[data-mr-site-compare], [data-mr-views] .muted').first().waitFor({ timeout: 120000 }).catch(() => {});
       await page.locator('[data-mr-site-compare]').waitFor({ timeout: 120000 }).catch(() => {});
       await page.waitForTimeout(800);
-      await shot('P04-mr-cluster-view.png', null, true);
+      await shot('P04-mr-cluster-view.png', page.locator('[data-mr-views]'));
       const cluster = await page.evaluate(() => ({
         status: document.querySelector('[data-mr-review]').getAttribute('data-mr-review'),
         bars: [...document.querySelectorAll('[data-mr-site-bar]')].map((e) => e.getAttribute('data-mr-site-bar')),
@@ -129,7 +138,7 @@ const COPY = ['settings.json', 'seo-ops-key.bin', 'Local State', 'native-manager
           queries: document.querySelector('[data-mr-site-queries]') && document.querySelector('[data-mr-site-queries]').getAttribute('data-mr-site-queries'),
           sources: (document.querySelector('[data-mr-site-view] [data-mr-sources] summary') || { innerText: '' }).innerText,
         }));
-        await shot(`P05-mr-site-${d}.png`, null, true);
+        await shot(`P05-mr-site-${d}.png`, page.locator('[data-mr-views]'));
       }
       log('mr_site_views', perSite);
       R.decision_buttons_clicked = 0;

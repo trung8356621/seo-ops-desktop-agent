@@ -30,7 +30,16 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
   const R = { started_at: new Date().toISOString(), agent: 'mock-acp (NOT a model)', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 500)); };
   let page;
-  const shot = async (name, loc, full = false) => { if (loc) await loc.screenshot({ path: path.join(outDir, name) }); else await page.screenshot({ path: path.join(outDir, name), fullPage: full }); };
+  // Tall elements: the app scrolls inside .workspace, so grow the window to the element before capturing it.
+  const shot = async (name, loc, full = false) => {
+    if (!loc) return page.screenshot({ path: path.join(outDir, name), fullPage: full });
+    const box = await loc.boundingBox().catch(() => null);
+    const tall = box && box.height > 900 - 120;
+    if (tall) { await page.setViewportSize({ width: 1440, height: Math.min(Math.ceil(box.height) + 260, 7000) }); await page.waitForTimeout(250); }
+    await loc.scrollIntoViewIfNeeded().catch(() => {});
+    await loc.screenshot({ path: path.join(outDir, name) });
+    if (tall) await page.setViewportSize({ width: 1440, height: 900 });
+  };
   const errors = [];
   try {
     page = await app.firstWindow();
@@ -48,7 +57,7 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     await page.locator('[data-prepare-tab="overview"]').click();
     await page.locator('[data-prepare-owner]').waitFor({ timeout: 30000 });
     await page.locator('[data-pw-matrix]').first().waitFor({ timeout: 30000 });
-    await shot('W01-owner-overview.png', null, true);
+    await shot('W01-owner-overview.png', page.locator('[data-prepare-owner]'));
     const matrixSites = () => page.locator('[data-pw-matrix] [data-pw-site]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-site')));
     const before = { clusters: await page.locator('[data-pw-cluster]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-cluster'))), matrix: await matrixSites(), unassigned: await page.locator('[data-pw-unassigned-site]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-unassigned-site'))) };
     const shared = { industry: await page.locator('[data-pw-industry]').count(), research: await page.locator('[data-pw-research]').count(), scopeTags: await page.locator('[data-pw-matrix] th .pw-scope').allInnerTexts() };
@@ -88,7 +97,7 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     await page.locator('[data-pw-refresh]').click();
     await page.locator('[data-pw-cluster="qua-tang"]').waitFor({ timeout: 30000 });
     await page.waitForTimeout(400);
-    await shot('W05-two-clusters.png', null, true);
+    await shot('W05-two-clusters.png', page.locator('[data-prepare-owner]'));
     const two = { clusters: await page.locator('[data-pw-cluster]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-cluster'))), unassigned: await page.locator('[data-pw-unassigned]').count(), quaTangMatrix: await page.locator('[data-pw-matrix="qua-tang"] [data-pw-site]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-site'))), quaTangResearch: await page.locator('[data-pw-research="qua-tang"] .pw-cell').innerText() };
     pass('PW6_multiple_clusters', two.clusters.join() === 'balo,qua-tang' && two.unassigned === 0 && two.quaTangMatrix.join() === 'site7.test', two);
     server.industry.state.layout = null;
@@ -143,7 +152,7 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     await page.locator('[data-pw-research="balo"]').waitFor({ timeout: 30000 });
     await page.waitForTimeout(800);
     const card = await page.locator('[data-pw-research="balo"]').innerText();
-    await shot('W10-owner-overview-research-review.png', null, true);
+    await shot('W10-owner-overview-research-review.png', page.locator('[data-prepare-owner]'));
     const next = await page.locator('[data-pw-next]').getAttribute('data-pw-next').catch(() => null);
     pass('PW11_research_state_in_workspace', /Duyệt kết quả/.test(card) && next === 'market-research', { next, card: card.slice(0, 200) });
 
