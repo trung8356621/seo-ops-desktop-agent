@@ -1074,6 +1074,7 @@ class MarketResearchReview {
    * provider of the original research and never a fallback: a missing or unsupported choice is refused.
    */
   auditProvider(providerId) {
+    if (typeof this.research.selectProvider === 'function') { const d = this.research.selectProvider(providerId); return { id: d.id, label: d.label, mock: d.mock }; }
     const id = providerId == null ? '' : String(providerId).trim();
     if (!id) throw tagged('provider_required', 'Chưa chọn Agent Provider. Chọn provider ở thanh trên cùng rồi bấm Audit lại.');
     const p = Object.prototype.hasOwnProperty.call(RESEARCH_PROVIDERS, id) ? RESEARCH_PROVIDERS[id] : null;

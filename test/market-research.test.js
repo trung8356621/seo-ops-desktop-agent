@@ -30,7 +30,7 @@ function importFixture(seoData, name, siteId = 7) {
 const REAL_SKILL = { id: 'seo-plan', name: 'SEO Plan', description: 'Strategic SEO planning: market, competitors, content strategy', category: 'strategy', version: '1', source: { repository: 'AgriciDaniel/claude-seo', license: 'MIT' }, origin: { kind: 'repository', label: 'Kỹ năng thật' }, lifecycle: 'approved', active: true };
 const FIXTURE_SKILL = { id: 'demo-market', name: 'Demo market', description: 'market research demo', version: '1', source: { repository: null }, origin: { kind: 'fixture', label: 'Mẫu tổng hợp (mock)' }, lifecycle: 'approved', active: true };
 
-function setup({ gsc = true, datasets = ['semrush_keyword-magic_balo_2026-12-05.csv', 'generic_competitors.csv', 'ahrefs_site7.test-organic-keywords_2026-12-10.csv'] } = {}) {
+function setup({ service = {}, gsc = true, datasets = ['semrush_keyword-magic_balo_2026-12-05.csv', 'generic_competitors.csv', 'ahrefs_site7.test-organic-keywords_2026-12-10.csv'] } = {}) {
   const seoData = new SeoDataService({ rootDir: tmp('mr-sd-'), accountKey: () => 'p_x' });
   for (const f of datasets) importFixture(seoData, f);
   const fake = createMarketResearchFake({ gsc });
@@ -54,6 +54,7 @@ function setup({ gsc = true, datasets = ['semrush_keyword-magic_balo_2026-12-05.
     createAgent: researchAgentFactory({ baseDir: tmp('mr-agent-'), mockAgentPath: MOCK_AGENT }),
     model: async () => 'mock-research',
     webResearch: new WebResearch({ fetcher: fakeFetch }),
+    ...service,
   });
   return { mr, fake, seoData, calls, events, knowledgeCalls };
 }
@@ -77,7 +78,7 @@ test('discovery: real skill only, honest capability states, eligible datasets (d
 
 test('one click: import → probe → claim → research with skill → pre-check → submit (mock provider)', async () => {
   const { mr, fake, calls, events, knowledgeCalls } = setup();
-  const started = await mr.start(7, {});
+  const started = await mr.start(7, { providerId: 'mock-acp' });
   const ref = started.session.session_ref;
   assert.match(started.run_id, /^mrr_[a-f0-9]{16}$/);
   const state = await mr.wait(ref);
@@ -142,7 +143,7 @@ test('one click: import → probe → claim → research with skill → pre-chec
 
 test('repair: an invalid answer is caught by the host pre-check and fixed in the same session', async () => {
   const { mr } = setup();
-  const { session } = await mr.start(7, { notes: 'MOCK_INVALID_FIRST' });
+  const { session } = await mr.start(7, { providerId: 'mock-acp', notes: 'MOCK_INVALID_FIRST' });
   const state = await mr.wait(session.session_ref);
   assert.equal(state.status, 'submitted');
   const rec = mr.runs(session.session_ref)[0];
@@ -152,7 +153,7 @@ test('repair: an invalid answer is caught by the host pre-check and fixed in the
 
 test('no web: skill-porting profile, no tool calls, external sections reported as missing evidence', async () => {
   const { mr, fake } = setup();
-  const { session } = await mr.start(7, { web: false });
+  const { session } = await mr.start(7, { providerId: 'mock-acp', web: false });
   const state = await mr.wait(session.session_ref);
   assert.equal(state.status, 'submitted', JSON.stringify(state.error));
   const rec = mr.runs(session.session_ref)[0];
@@ -170,7 +171,7 @@ test('requireWeb: no working web tool stops before claim; the session stays open
   process.env.FAKE_WEB_BLOCKED = '1';
   let session;
   try {
-    ({ session } = await mr.start(7, { requireWeb: true }));
+    ({ session } = await mr.start(7, { providerId: 'mock-acp', requireWeb: true }));
     const state = await mr.wait(session.session_ref);
     assert.equal(state.status, 'failed');
     assert.equal(state.error.kind, 'web_unavailable');
@@ -182,13 +183,13 @@ test('requireWeb: no working web tool stops before claim; the session stays open
   assert.equal(rec.steps.find((x) => x.id === 'claim').status, 'pending');
   assert.equal(fake.state.sessions[0].status, 'awaiting_agent');
   // Another run on the same session works (resume).
-  await mr.resume(session.session_ref, 7, {});
+  await mr.resume(session.session_ref, 7, { providerId: 'mock-acp' });
   assert.equal((await mr.wait(session.session_ref)).status, 'submitted');
 });
 
 test('review: gaps acknowledged with hash → approve → snapshot, history, refresh, compare, export', async () => {
   const { mr } = setup();
-  const first = await mr.start(7, {});
+  const first = await mr.start(7, { providerId: 'mock-acp' });
   await mr.wait(first.session.session_ref);
   let s = await mr.session(first.session.session_ref);
   await assert.rejects(() => mr.approve(first.session.session_ref, {}), /xác nhận/);
@@ -200,7 +201,7 @@ test('review: gaps acknowledged with hash → approve → snapshot, history, ref
   assert.equal(ov.cluster.next_action, 'refresh_optional');
   assert.equal(ov.gate_mode, 'advisory');
   // refresh → second version, compare v1 → v2
-  const second = await mr.start(7, { refresh: true, web: false });
+  const second = await mr.start(7, { providerId: 'mock-acp', refresh: true, web: false });
   await mr.wait(second.session.session_ref);
   const s2 = await mr.session(second.session.session_ref);
   const diff = s2.comparison && s2.comparison.summary;
@@ -220,12 +221,12 @@ test('review: gaps acknowledged with hash → approve → snapshot, history, ref
 
 test('request changes → resume runs the agent again on the next attempt; cancel stops it', async () => {
   const { mr } = setup();
-  const r = await mr.start(7, { web: false });
+  const r = await mr.start(7, { providerId: 'mock-acp', web: false });
   await mr.wait(r.session.session_ref);
   await assert.rejects(() => mr.requestChanges(r.session.session_ref, ''), /chỉnh sửa/);
   const rc = await mr.requestChanges(r.session.session_ref, 'Bổ sung đối thủ');
   assert.equal(rc.session.attempt, 2);
-  await mr.resume(r.session.session_ref, 7, { web: false });
+  await mr.resume(r.session.session_ref, 7, { providerId: 'mock-acp', web: false });
   const st = await mr.wait(r.session.session_ref);
   assert.equal(st.status, 'submitted');
   assert.equal(mr.runs(r.session.session_ref).length, 2);
@@ -235,7 +236,7 @@ test('request changes → resume runs the agent again on the next attempt; cance
 
 test('unbound website: start is refused honestly', async () => {
   const { mr } = setup();
-  await assert.rejects(() => mr.start(9, {}), /Industry Context/);
+  await assert.rejects(() => mr.start(9, { providerId: 'mock-acp' }), /Industry Context/);
   const ov = await mr.overview(9);
   assert.equal(ov.unbound, true);
 });
@@ -329,7 +330,7 @@ test('fallback: live web blocked → imported external evidence (EXT-n) cited as
   try {
     const cap = Object.fromEntries((await mr.discover(7, { siteIds: [5, 7] })).capabilities.map((c) => [c.key, c]));
     assert.equal(cap.web_search.fallback, 'imported_evidence');
-    ({ session } = await mr.start(7, {}));
+    ({ session } = await mr.start(7, { providerId: 'mock-acp' }));
     assert.equal((await mr.wait(session.session_ref)).status, 'submitted');
   } finally { delete process.env.FAKE_WEB_BLOCKED; }
   const rec = mr.runs(session.session_ref)[0];
@@ -344,4 +345,87 @@ test('fallback: live web blocked → imported external evidence (EXT-n) cited as
   assert.ok(ext.retrieved_at.startsWith('2026-12-15'));
   assert.ok(!out.capabilities_used.includes('web_search'));
   assert.ok(out.capabilities_missing.includes('web_fetch') || out.capabilities_missing.includes('web_search'));
+});
+
+// ---- Start / Resume run on the global Agent Provider (2026-12-19) -------------------------------------------------
+// The production default provider (google-antigravity) must never be used unless it is the selected one. OpenCode and
+// Antigravity run on the mock agent (simulateProviders); no real AI.
+function providerSetup({ failProviders = [] } = {}) {
+  const used = [];
+  const inner = researchAgentFactory({ baseDir: tmp('mr-agent-'), mockAgentPath: MOCK_AGENT, simulateProviders: true, failProviders });
+  const models = [];
+  const ctx = setup({ service: {
+    providerId: 'google-antigravity',
+    createAgent: (o) => { used.push(o.providerId); return inner(o); },
+    model: async (p) => { models.push(p); return 'mock-research'; },
+  } });
+  return { ...ctx, used, models };
+}
+const backendStarts = (calls) => calls.filter((c) => c.action === 'start' || c.action === 'refresh').length;
+
+test('start: no selected provider is refused before the backend; never the default provider', async () => {
+  const { mr, calls, used } = providerSetup();
+  for (const providerId of [undefined, null, '', '  ']) {
+    await assert.rejects(() => mr.start(7, { providerId, web: false }), (e) => e.kind === 'provider_required' && /Chưa chọn Agent Provider/.test(e.message));
+  }
+  await assert.rejects(() => mr.start(7, { providerId: 'claude-code', web: false }), (e) => e.kind === 'provider_unsupported' && /không tự chuyển sang provider khác/.test(e.message));
+  // mock-acp is not selectable where Desktop does not run the mock research agent.
+  await assert.rejects(() => mr.start(7, { providerId: 'mock-acp', web: false }), (e) => e.kind === 'provider_unsupported');
+  await assert.rejects(() => mr.start(7, { providerId: '__proto__', web: false }), (e) => e.kind === 'provider_unsupported');
+  assert.equal(backendStarts(calls), 0, 'no research session is opened for a refused provider');
+  assert.deepEqual(used, [], 'no agent created');
+});
+
+test('start on OpenCode runs OpenCode; resume on Antigravity runs Antigravity (switching, no reuse of the first provider)', async () => {
+  const { mr, used, models } = providerSetup();
+  const r = await mr.start(7, { providerId: 'opencode', web: false });
+  const st = await mr.wait(r.session.session_ref);
+  assert.equal(st.status, 'submitted');
+  const rec1 = mr.runs(r.session.session_ref)[0];
+  assert.equal(rec1.provider.id, 'opencode');
+  assert.equal(rec1.provider.label, 'OpenCode');
+  assert.equal(rec1.provider.selected_by, 'agent_provider');
+  assert.equal(rec1.provider.model, 'mock-research');
+  assert.ok(used.length && used.every((p) => p === 'opencode'), JSON.stringify(used));
+  assert.ok(models.includes('opencode') && !models.includes('google-antigravity'), 'model read for the selected provider only');
+  await mr.requestChanges(r.session.session_ref, 'Bổ sung đối thủ');
+  used.length = 0;
+  await mr.resume(r.session.session_ref, 7, { providerId: 'google-antigravity', web: false });
+  assert.equal((await mr.wait(r.session.session_ref)).status, 'submitted');
+  assert.equal(mr.runs(r.session.session_ref)[0].provider.id, 'google-antigravity');
+  assert.ok(used.length && used.every((p) => p === 'google-antigravity'), JSON.stringify(used));
+  // Resume without a provider is refused too (it never reuses the provider of the earlier run).
+  await mr.requestChanges(r.session.session_ref, 'Thêm giá');
+  await assert.rejects(() => mr.resume(r.session.session_ref, 7, { web: false }), (e) => e.kind === 'provider_required');
+});
+
+test('a refused provider fails the run honestly: no fallback, the session stays open for the next try', async () => {
+  const { mr, used, fake } = providerSetup({ failProviders: ['google-antigravity'] });
+  const r = await mr.start(7, { providerId: 'google-antigravity', web: false });
+  const st = await mr.wait(r.session.session_ref);
+  assert.equal(st.status, 'failed');
+  assert.match(JSON.stringify(st.error), /Provider security could not be verified/);
+  assert.equal(mr.runs(r.session.session_ref)[0].provider.id, 'google-antigravity');
+  assert.deepEqual([...new Set(used)], ['google-antigravity'], 'no other provider tried');
+  assert.equal(mr.runState(r.session.session_ref).running, false);
+  assert.ok(['awaiting_agent', 'researching'].includes(fake.state.sessions[0].status), fake.state.sessions[0].status);
+  // The Owner switches to OpenCode and runs the same session again.
+  await mr.resume(r.session.session_ref, 7, { providerId: 'opencode', web: false });
+  assert.equal((await mr.wait(r.session.session_ref)).status, 'submitted');
+  assert.equal(mr.runs(r.session.session_ref)[0].provider.id, 'opencode');
+});
+
+test('overview with the selected provider describes exactly that provider (or why it cannot run)', async () => {
+  const { mr } = providerSetup();
+  const none = (await mr.overview(7, { selected: true, providerId: null })).discovery.provider;
+  assert.equal(none.supported, false);
+  assert.equal(none.reason, 'provider_required');
+  assert.equal(none.model, null);
+  const oc = (await mr.overview(7, { selected: true, providerId: 'opencode' })).discovery.provider;
+  assert.deepEqual([oc.id, oc.label, oc.supported, oc.selected_by, oc.model], ['opencode', 'OpenCode', true, 'agent_provider', 'mock-research']);
+  const bad = (await mr.overview(7, { selected: true, providerId: 'claude-code' })).discovery.provider;
+  assert.equal(bad.supported, false);
+  assert.equal(bad.reason, 'provider_unsupported');
+  // Legacy read-only callers (no selection passed) still see the configured default.
+  assert.equal((await mr.overview(7)).discovery.provider.id, 'google-antigravity');
 });

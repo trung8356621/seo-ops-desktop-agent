@@ -97,12 +97,12 @@ class MarketResearchService {
   // -----------------------------------------------------------------------------------------------
 
   /** Step 1.5 state for a website: backend overview of its cluster, readiness, local discovery and run state. */
-  async overview(siteId) {
+  async overview(siteId, { providerId = null, selected = false } = {}) {
     const ov = await this.call('overview', 'GET', {});
     const cluster = (ov.clusters || []).find((c) => (c.sites || []).some((s) => Number(s.site_id) === Number(siteId))) || null;
     const unbound = (ov.unbound_sites || []).some((s) => Number(s.site_id) === Number(siteId));
     const siteIds = cluster ? cluster.sites.map((s) => Number(s.site_id)) : (siteId != null ? [Number(siteId)] : []);
-    const discovery = await this.discover(siteId, { siteIds }).catch((e) => ({ error: errInfo(e) }));
+    const discovery = await this.discover(siteId, { siteIds, providerId, selected }).catch((e) => ({ error: errInfo(e) }));
     const ref = cluster && cluster.open_session ? cluster.open_session.session_ref : null;
     let notices = [];
     try { notices = ((await this.call('notices', 'GET', {})).notices || []).filter((n) => !cluster || !n.context || !n.context.industry_context_key || n.context.industry_context_key === cluster.industry_context_key); } catch { /* optional */ }
@@ -148,9 +148,36 @@ class MarketResearchService {
    * Dynamic discovery for one cluster: research skill candidates, every backend capability with its real Desktop
    * state (live tools, provider web tools, imported datasets, server-verified ones), and eligible datasets.
    */
-  async discover(siteId, { siteIds = null, skillId = null, providerId = null } = {}) {
+  /**
+   * The global Agent Provider as a Market Research provider: supported only with a verified Core security profile
+   * (RESEARCH_PROVIDERS); the mock provider only where Desktop runs the mock research agent. Never a fallback.
+   */
+  describeProvider(providerId) {
+    const id = providerId == null ? '' : String(providerId).trim();
+    if (!id) return { id: null, label: 'Chưa chọn Agent Provider', supported: false, web: false, mock: false, reason: 'provider_required', message: 'Chưa chọn Agent Provider. Chọn provider ở thanh trên cùng.' };
+    const p = Object.prototype.hasOwnProperty.call(RESEARCH_PROVIDERS, id) ? RESEARCH_PROVIDERS[id] : null;
+    if (!p || (p.mock && this.providerId !== id)) {
+      const ok = Object.values(RESEARCH_PROVIDERS).filter((x) => !x.mock).map((x) => x.label).join(', ');
+      return { id, label: p ? p.label : id, supported: false, web: false, mock: !!(p && p.mock), reason: 'provider_unsupported', message: `Agent Provider "${id}" chưa hỗ trợ Market Research (hỗ trợ: ${ok}). Desktop không tự chuyển sang provider khác.` };
+    }
+    return { id, label: p.label, supported: true, web: !!p.web, mock: !!p.mock };
+  }
+
+  /** The selected provider for a run (start, resume, selective audit); refuses a missing or unsupported one. */
+  selectProvider(providerId) {
+    const d = this.describeProvider(providerId);
+    if (!d.supported) throw tagged(d.reason, d.message);
+    return d;
+  }
+
+  /**
+   * `selected: true` = the caller passes the global Agent Provider (possibly none): discovery describes exactly that
+   * provider. Without it (older read-only callers), the configured default is described.
+   */
+  async discover(siteId, { siteIds = null, skillId = null, providerId = null, selected = false } = {}) {
     const sites = (siteIds && siteIds.length ? siteIds : [siteId]).filter((x) => x != null).map(Number);
-    const provider = providerId && RESEARCH_PROVIDERS[providerId] ? providerId : this.providerId;
+    const sel = selected ? this.describeProvider(providerId) : null;
+    const provider = sel ? sel.id : (providerId && RESEARCH_PROVIDERS[providerId] ? providerId : this.providerId);
     const [ov, tools] = await Promise.all([
       this.skillEco ? this.skillEco.overview(siteId).catch(() => ({ skills: [] })) : { skills: [] },
       this.skillEco ? this.skillEco.toolsView(siteId).catch(() => []) : [],
@@ -169,7 +196,7 @@ class MarketResearchService {
         datasets.push({ id: d.id, site_id: d.site_id, domain: d.domain, vendor: d.vendor, vendor_name: d.vendor_name, dataset_type: d.dataset_type, dataset_label: d.dataset_label, subject: d.subject, collected_at: d.collected_at, rows: d.rows, freshness: d.freshness || null, eligible: e.ok, market: !!e.market, reason: e.ok ? null : e.reason, selected: e.ok && !!e.market });
       }
     }
-    const model = await this.model(provider).catch(() => null);
+    const model = provider && (!sel || sel.supported) ? await Promise.resolve(this.model(provider)).catch(() => null) : null;
     const capabilities = C.CAPABILITY_KEYS.map((key) => this.capabilityState(key, { tools, datasets, provider, evidence }));
     return {
       site_ids: sites,
@@ -178,7 +205,7 @@ class MarketResearchService {
       datasets,
       evidence,
       web_tools: this.webResearch ? { backends: this.webResearch.backends(), last_test: this.webResearch.lastTest ? { ok: this.webResearch.lastTest.ok, checked_at: this.webResearch.lastTest.checked_at, search: this.webResearch.lastTest.search.status, fetch: this.webResearch.lastTest.fetch.status } : null } : null,
-      provider: { id: provider, label: (RESEARCH_PROVIDERS[provider] || {}).label || provider, model, mock: !!(RESEARCH_PROVIDERS[provider] || {}).mock, web: !!(RESEARCH_PROVIDERS[provider] || {}).web },
+      provider: sel ? { id: sel.id, label: sel.label, model, mock: sel.mock, web: sel.web, supported: sel.supported, selected_by: 'agent_provider', ...(sel.supported ? {} : { reason: sel.reason, message: sel.message }) } : { id: provider, label: (RESEARCH_PROVIDERS[provider] || {}).label || provider, model, mock: !!(RESEARCH_PROVIDERS[provider] || {}).mock, web: !!(RESEARCH_PROVIDERS[provider] || {}).web, supported: true },
       providers: Object.entries(RESEARCH_PROVIDERS).filter(([id, p]) => !p.mock || id === this.providerId).map(([id, p]) => ({ id, label: p.label, web: p.web })),
       budget: BUDGET,
     };
@@ -217,7 +244,7 @@ class MarketResearchService {
       const toolId = key === 'web_search' ? 'desktop.web-search' : 'desktop.web-fetch';
       const ev = evidence.filter((e) => e.selected);
       const fallback = ev.length ? { fallback: 'imported_evidence', fallback_detail: `${ev.reduce((n, e) => n + e.rows, 0)} nguồn ngoài đã nhập (EXT-n) vẫn được trích dẫn.` } : {};
-      if (!this.webResearch || !p.web) return { ...base, status: 'unavailable', detail: !this.webResearch ? 'Desktop chưa bật công cụ web.' : `${p.label} không nhận được MCP server của Desktop.`, tools: [toolId], ...fallback };
+      if (!this.webResearch || !p.web) return { ...base, status: 'unavailable', detail: !this.webResearch ? 'Desktop chưa bật công cụ web.' : !provider ? 'Chưa chọn Agent Provider.' : `${p.label || provider} không nhận được MCP server của Desktop.`, tools: [toolId], ...fallback };
       const t = this.webResearch.lastTest;
       const part = t ? (key === 'web_search' ? t.search : t.fetch) : null;
       if (part && part.status !== 'verified' && part.status !== 'untested') {
@@ -297,7 +324,9 @@ class MarketResearchService {
    * Returns at once with the backend session and the local run id; progress arrives as `marketResearch.progress`.
    */
   async start(siteId, opts = {}) {
-    const discovery = await this.discover(siteId, { skillId: opts.skillId, providerId: opts.providerId });
+    // The selected provider is checked before anything reaches the backend: no session is opened for a refused one.
+    const sel = this.selectProvider(opts.providerId);
+    const discovery = await this.discover(siteId, { skillId: opts.skillId, providerId: sel.id, selected: true });
     const web = opts.web !== false && discovery.provider.web;
     const declared = [];
     if (web) declared.push('web_search', 'web_fetch');
@@ -319,7 +348,8 @@ class MarketResearchService {
   /** Runs the agent for an existing open session (after "request changes" or an interrupted run). */
   async resume(ref, siteId, opts = {}) {
     const sessionRef = refArg(ref);
-    const discovery = await this.discover(siteId, { skillId: opts.skillId, providerId: opts.providerId });
+    const sel = this.selectProvider(opts.providerId);
+    const discovery = await this.discover(siteId, { skillId: opts.skillId, providerId: sel.id, selected: true });
     const web = opts.web !== false && discovery.provider.web;
     return { session_ref: sessionRef, run_id: this.launch(sessionRef, { ...opts, discovery, web }) };
   }
@@ -374,7 +404,7 @@ class MarketResearchService {
       session_ref: sessionRef,
       started_at: new Date(this.now()).toISOString(),
       status: 'running',
-      provider: { id: providerId, model, mock: discovery.provider.mock, profile: opts.web && this.webResearch ? 'restricted' : 'skill-porting', web: !!opts.web && !!this.webResearch },
+      provider: { id: providerId, label: discovery.provider.label, selected_by: discovery.provider.selected_by || null, model, mock: discovery.provider.mock, profile: opts.web && this.webResearch ? 'restricted' : 'skill-porting', web: !!opts.web && !!this.webResearch },
       skill: skill ? { id: skill.id, version: skill.version, repository: skill.repository, origin: skill.origin } : null,
       external_run_ids: [],
       steps: STEPS.map((id) => ({ id, label: STEP_LABELS[id], status: 'pending', detail: null, at: null })),

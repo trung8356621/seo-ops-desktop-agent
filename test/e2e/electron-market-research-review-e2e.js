@@ -72,6 +72,10 @@ const PILOT = process.env.MR_PILOT_DIR || 'D:/AI-Workspace/seo-ops/prepare-unifi
       await page.locator('[data-mr-discovery]').waitFor({ timeout: 30000 });
     };
     await openMr();
+    // Start runs on the global Agent Provider (OpenCode on the mock agent; the isolated profile is not signed in).
+    await page.locator('[data-scope="provider"] option[value="opencode"]').waitFor({ state: 'attached', timeout: 30000 });
+    await page.evaluate((v) => { const el = document.querySelector('[data-scope="provider"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); }, 'opencode');
+    await page.locator('[data-mr-run-provider="opencode"]').waitFor({ timeout: 10000 });
     await page.locator('[data-mr-act="start"]').click();
     await page.locator('[data-mr-progress]:not([data-mr-progress="running"])').waitFor({ timeout: 120000 });
     const ov = await agent(() => window.agent.marketResearch.overview(7));

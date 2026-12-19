@@ -37,7 +37,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
   const base = `http://127.0.0.1:${server.address().port}`;
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
-    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, ...(REAL ? {} : { DESKTOP_AGENT_MR_MOCK_AGENT: MOCK }), DESKTOP_AGENT_MR_EXPORT_DIR: exportDir, ...(REAL ? {} : { DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js') }) },
+    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, ...(REAL ? {} : { DESKTOP_AGENT_MR_MOCK_AGENT: MOCK }), DESKTOP_AGENT_MR_EXPORT_DIR: exportDir, ...(REAL ? {} : { DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1', DESKTOP_AGENT_MR_MOCK_FAIL_PROVIDERS: 'google-antigravity' }), ...(REAL ? {} : { DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js') }) },
   });
   const R = { started_at: new Date().toISOString(), reused_profile: reused, agent: REAL ? 'google-antigravity (REAL inference)' : 'mock-acp (NOT a model)', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 400)); };
@@ -95,6 +95,40 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     await mr().waitFor({ timeout: 30000 });
     await page.locator('[data-mr-discovery]').waitFor({ timeout: 30000 });
     await shot('M01-step-1-5-discovery.png');
+    // The Owner note goes into the backend session when it opens, so it is typed before the first Start.
+    await page.locator('[data-mr-notes]').fill(REAL ? 'Tập trung balo laptop văn phòng.' : 'Tập trung balo laptop văn phòng. MOCK_INVALID_FIRST');
+
+    // ---- Start runs only on the global Agent Provider (mock: OpenCode/Antigravity run on the mock agent) ---------
+    // The isolated profile is not signed in, so the selector lists the providers disabled: set the value the way the
+    // Owner's signed-in Desktop has it. Antigravity is refused like Core refuses an unverified CLI.
+    const RUN_PROVIDER = REAL ? (process.env.MR_E2E_PROVIDER || 'google-antigravity') : 'opencode';
+    const pickProvider = (id) => page.evaluate((v) => { const el = document.querySelector('[data-scope="provider"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); }, id);
+    await page.locator('[data-scope="provider"] option[value="opencode"]').waitFor({ state: 'attached', timeout: 30000 });
+    await pickProvider('');
+    await page.locator('[data-mr-run-blocked]').waitFor({ timeout: 10000 });
+    const noneBlocked = { disabled: await page.locator('[data-mr-act="start"]').isDisabled(), banner: await page.locator('[data-mr-run-blocked]').innerText() };
+    await shot('M02b-start-blocked-no-provider.png', page.locator('[data-mr-discovery]'));
+    let agyFail = null;
+    if (!REAL) {
+      await pickProvider('google-antigravity');
+      await page.locator('[data-mr-run-provider="google-antigravity"]').waitFor({ timeout: 10000 });
+      await page.locator('[data-mr-act="start"]').click();
+      await page.locator('[data-mr-act="resume"]').waitFor({ timeout: 60000 });
+      const ovF = await agent(() => window.agent.marketResearch.overview(7));
+      const refF = ovF.data.cluster.open_session && ovF.data.cluster.open_session.session_ref;
+      const runsF = refF ? (await agent((r) => window.agent.marketResearch.runs(r), refF)).data : [];
+      const errF = runsF[0] && runsF[0].error;
+      agyFail = { status: await page.locator('[data-mr-progress]').getAttribute('data-mr-progress'), run_provider: runsF[0] && runsF[0].provider && runsF[0].provider.id, error: errF ? String(errF.message || JSON.stringify(errF)).slice(0, 200) : null, open_session: !!refF, resume_offered: await page.locator('[data-mr-act="resume"]').count() };
+      await shot('M02c-start-failed-antigravity.png', page.locator('[data-mr-progress]'));
+    }
+    await pickProvider(RUN_PROVIDER);
+    await page.locator(`[data-mr-run-provider="${RUN_PROVIDER}"]`).waitFor({ timeout: 10000 });
+    const ready = { banner: await page.locator('[data-mr-run-blocked]').count(), shown: await page.locator('[data-mr-run-provider]').innerText() };
+    pass('MR2b_start_uses_selected_provider_only', noneBlocked.disabled && /Chưa chọn Agent Provider/.test(noneBlocked.banner) && ready.banner === 0 && (RUN_PROVIDER === 'opencode' ? /OpenCode/ : /Antigravity/).test(ready.shown)
+      && (REAL || (agyFail && agyFail.status === 'failed' && agyFail.run_provider === 'google-antigravity' && /Provider security could not be verified/.test(agyFail.error || '') && agyFail.open_session && agyFail.resume_offered === 1)),
+    { no_provider: noneBlocked, antigravity_refused: agyFail, selected: RUN_PROVIDER, discovery_line: ready.shown });
+
+    // Discovery describes the selected provider (web tools need a provider that can use them).
     const skillOptions = await page.locator('[data-mr-skill] option').evaluateAll((els) => els.map((e) => ({ v: e.value, t: e.textContent })));
     const selectedSkill = await page.locator('[data-mr-skill]').inputValue();
     const excluded = await page.locator('[data-mr-excluded]').innerText().catch(() => '');
@@ -106,8 +140,8 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     pass('MR2_gate_advisory', /advisory/i.test(gateBadge), { gate: gateBadge });
 
     // ---- One click: start (with a forced invalid first answer to show the host pre-check + repair) --------
-    await page.locator('[data-mr-notes]').fill(REAL ? 'Tập trung balo laptop văn phòng.' : 'Tập trung balo laptop văn phòng. MOCK_INVALID_FIRST');
-    await page.locator('[data-mr-act="start"]').click();
+    // Mock: the refused Antigravity attempt left the session open, so "Chạy agent cho phiên này" runs it on OpenCode.
+    await page.locator(REAL ? '[data-mr-act="start"]' : '[data-mr-act="resume"]').click();
     await page.locator('[data-mr-progress="running"]').waitFor({ timeout: 30000 });
     await page.waitForTimeout(400);
     await shot('M03-progress-running.png', page.locator('[data-mr-progress]'));
@@ -233,7 +267,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     // ---- Unbound website: honest refusal ----------------------------------------------------------------
     // Site 9 is outside the cluster (and outside this connection's scope): no cluster, start refused honestly.
     const unbound = await agent(() => window.agent.marketResearch.overview(9));
-    const refused = await agent(() => window.agent.marketResearch.start(9, { web: false }));
+    const refused = await agent((p) => window.agent.marketResearch.start(9, { web: false, providerId: p }), RUN_PROVIDER);
     pass('MR14_site_without_cluster_refused', unbound.ok && !unbound.data.cluster && !refused.ok, { unbound: unbound.data && unbound.data.unbound, start_error: refused.error && (refused.error.code || refused.error.message) });
 
     // planning.legacy_nav.* is pre-existing App.jsx logging: the fake server has no planning.bootstrap action.

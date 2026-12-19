@@ -840,7 +840,8 @@ app.whenReady().then(() => {
     const v = o && typeof o === 'object' ? o : {};
     const out = { refresh: v.refresh === true, web: v.web !== false, skill: v.skill !== false, requireWeb: v.requireWeb === true };
     if (v.skillId != null) out.skillId = skillId(v.skillId);
-    if (v.providerId != null) { if (!Object.prototype.hasOwnProperty.call(RESEARCH_PROVIDERS, v.providerId)) throw new Error('invalid provider'); out.providerId = v.providerId; }
+    // Validated by the service (selectProvider): a missing or unsupported provider is refused with a clear message.
+    out.providerId = v.providerId != null && v.providerId !== '' ? str(v.providerId, 60) : null;
     if (v.model != null && v.model !== '') { if (!/^[A-Za-z0-9._:/-]{1,80}$/.test(String(v.model))) throw new Error('invalid model'); out.model = String(v.model); }
     if (v.market) out.market = str(v.market, 64);
     if (v.industryName) out.industryName = str(v.industryName, 200);
@@ -850,7 +851,8 @@ app.whenReady().then(() => {
   };
   const noteArg = (v) => (v == null || v === '' ? null : str(v, 2000));
   const exportArg = (o) => (o && o.snapshotRef ? { snapshotRef: mrRef(o.snapshotRef) } : { sessionRef: mrRef(o && o.sessionRef) });
-  handle('mr:overview', (siteId) => marketResearch.overview(int(siteId)));
+  // `providerId` present (even empty) = the renderer passes the global Agent Provider; discovery then describes exactly it.
+  handle('mr:overview', (siteId, o) => marketResearch.overview(int(siteId), o && Object.prototype.hasOwnProperty.call(o, 'providerId') ? { selected: true, providerId: o.providerId ? str(o.providerId, 60) : null } : {}));
   handle('mr:discover', (siteId, o) => marketResearch.discover(int(siteId), { skillId: o && o.skillId ? skillId(o.skillId) : null, providerId: o && RESEARCH_PROVIDERS[o.providerId] ? o.providerId : null }));
   handle('mr:start', (siteId, o) => marketResearch.start(int(siteId), mrOpts(o)));
   handle('mr:resume', (ref, siteId, o) => marketResearch.resume(mrRef(ref), int(siteId), mrOpts(o)));

@@ -308,7 +308,7 @@ contextBridge.exposeInMainWorld('agent', {
     workspace: (sites, options) => call('prep:workspace', { sites, ...(options || {}) }),
   },
   marketResearch: {
-    overview: (siteId) => call('mr:overview', siteId),
+    overview: (siteId, options) => call('mr:overview', siteId, options || {}),
     siteMetrics: (target) => call('mr:siteMetrics', target),
     discover: (siteId, options) => call('mr:discover', siteId, options || {}),
     start: (siteId, options) => call('mr:start', siteId, options || {}),

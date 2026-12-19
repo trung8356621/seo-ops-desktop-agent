@@ -47,7 +47,8 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
     if (!siteId) return;
     setError(null);
     try {
-      const o = await unwrap(api.marketResearch.overview(siteId));
+      // Discovery describes the global Agent Provider: the one Start / Resume / Audit lại will run on.
+      const o = await unwrap(api.marketResearch.overview(siteId, { providerId: provider || null }));
       setOv(o);
       if (onChanged) onChanged(o);
       if (o.run) setRun(o.run);
@@ -59,7 +60,7 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
       } else setSession((cur) => (cur && cur.session && ['approved', 'rejected', 'cancelled'].includes(cur.session.status) ? cur : null));
       setOpts((cur) => cur.datasetIds ? cur : { ...cur, datasetIds: (o.discovery?.datasets || []).filter((d) => d.selected).map((d) => d.id), skillId: o.discovery?.skills?.selected?.id || null });
     } catch (e) { setError(e.message); }
-  }, [siteId, onChanged]);
+  }, [siteId, onChanged, provider]);
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => api.onEvent((ev) => {
@@ -78,11 +79,11 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
   };
 
   const start = (refresh) => act('start', async () => {
-    const r = await unwrap(api.marketResearch.start(siteId, { ...opts, refresh, providerId: ov?.discovery?.provider?.id, industryName: ov?.cluster?.name || undefined }));
+    const r = await unwrap(api.marketResearch.start(siteId, { ...opts, refresh, providerId: provider || null, industryName: ov?.cluster?.name || undefined }));
     setSession(r);
     setRun({ id: r.run_id, status: 'running', running: true, steps: ov.steps.map((s) => ({ ...s, status: 'pending' })) });
   });
-  const resume = () => act('resume', async () => { await unwrap(api.marketResearch.resume(ref, siteId, { ...opts, industryName: ov?.cluster?.name || undefined })); setRun((cur) => ({ ...(cur || {}), status: 'running', running: true })); });
+  const resume = () => act('resume', async () => { await unwrap(api.marketResearch.resume(ref, siteId, { ...opts, providerId: provider || null, industryName: ov?.cluster?.name || undefined })); setRun((cur) => ({ ...(cur || {}), status: 'running', running: true })); });
   const stop = () => act('stop', () => unwrap(api.marketResearch.stop(ref)), 'Đã gửi lệnh dừng.');
 
   if (!siteId) return <div className="card muted">Chọn website để mở Market Research.</div>;
@@ -94,6 +95,10 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
   const current = cluster?.current_snapshot || null;
   const canStart = cluster && !cluster.open_session && !running;
   const canResume = ref && ['awaiting_agent', 'researching'].includes(status) && !running;
+  // Start / Resume run only on the selected Agent Provider; Desktop never switches to another one.
+  const dp = ov?.discovery?.provider;
+  const runBlocked = !provider ? 'Chưa chọn Agent Provider. Chọn provider ở thanh trên cùng để bắt đầu nghiên cứu.'
+    : dp && dp.id === provider && dp.supported === false ? dp.message : dp && dp.id !== provider ? 'Đang đọc Agent Provider đã chọn…' : null;
 
   return (
     <div className="stack mr" data-mr-view="1">
@@ -120,9 +125,10 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
         {tab === 'research' && (
           <div className="stack">
             <Discovery ov={ov} opts={opts} setOpts={setOpts} disabled={running} />
+            {(canStart || canResume) && runBlocked && <div className="banner warn small" data-mr-run-blocked="1">{runBlocked}</div>}
             <div className="row">
-              {canStart && <button className="primary" disabled={busy === 'start'} onClick={() => start(!!current)} data-mr-act={current ? 'refresh' : 'start'}>{busy === 'start' ? 'Đang bắt đầu…' : current ? 'Làm mới nghiên cứu' : 'Bắt đầu nghiên cứu'}</button>}
-              {canResume && <button className="primary" disabled={busy === 'resume'} onClick={resume} data-mr-act="resume">Chạy agent cho phiên này</button>}
+              {canStart && <button className="primary" disabled={busy === 'start' || !!runBlocked} onClick={() => start(!!current)} data-mr-act={current ? 'refresh' : 'start'}>{busy === 'start' ? 'Đang bắt đầu…' : current ? 'Làm mới nghiên cứu' : 'Bắt đầu nghiên cứu'}</button>}
+              {canResume && <button className="primary" disabled={busy === 'resume' || !!runBlocked} onClick={resume} data-mr-act="resume">Chạy agent cho phiên này</button>}
               {running && <button onClick={stop} disabled={busy === 'stop'} data-mr-act="stop">Dừng</button>}
               {status === 'review' && <button onClick={() => setTab('review')} data-mr-act="open-review">Mở phần duyệt →</button>}
               <span className="muted small">Dữ liệu nhập là snapshot, không thay cho API trực tiếp. Không có công cụ nào thì agent ghi "thiếu bằng chứng", không bịa số.</span>
@@ -160,7 +166,7 @@ function Discovery({ ov, opts, setOpts, disabled }) {
         </label>
         {!d.skills.candidates.length && <div className="muted small">Chưa có kỹ năng thật nào đang hoạt động. Cài kỹ năng ở Skills & Knowledge.</div>}
         {d.skills.excluded.length > 0 && <div className="muted small" data-mr-excluded="1">Không dùng: {d.skills.excluded.map((s) => `${s.name} (${s.reason})`).join('; ')}</div>}
-        <div className="row small"><Badge tone={d.provider.mock ? 'se-warn' : ''}>{d.provider.label}</Badge><span className="muted">Model: {d.provider.model || 'mặc định của provider'} · Ngân sách: {d.budget.maxTurns} lượt, {d.budget.maxToolCalls} lệnh công cụ, {Math.round(d.budget.maxDurationMs / 60000)} phút</span></div>
+        <div className="row small" data-mr-run-provider={d.provider.id || ''} data-mr-run-model={d.provider.model || ''}><Badge tone={d.provider.supported === false ? 'se-err' : d.provider.mock ? 'se-warn' : ''}>{d.provider.label}</Badge>{d.provider.selected_by === 'agent_provider' && <span className="muted">theo Agent Provider ·</span>}<span className="muted">Model: {d.provider.model || 'mặc định của provider'} · Ngân sách: {d.budget.maxTurns} lượt, {d.budget.maxToolCalls} lệnh công cụ, {Math.round(d.budget.maxDurationMs / 60000)} phút</span></div>
         <label className="row small mr-check"><input type="checkbox" checked={opts.web} disabled={disabled || !d.provider.web} onChange={(e) => setOpts((o) => ({ ...o, web: e.target.checked }))} data-mr-web="1" /> Cho agent dùng công cụ web chỉ đọc của Desktop (tìm kiếm, đọc trang; không đọc/ghi file, không chạy lệnh)</label>
         <div className="row"><label className="field mr-narrow">Thị trường<input value={opts.market} disabled={disabled} onChange={(e) => setOpts((o) => ({ ...o, market: e.target.value.slice(0, 64) }))} /></label>
           <label className="field mr-grow">Ghi chú cho agent<input value={opts.notes} disabled={disabled} placeholder="Ví dụ: tập trung balo laptop văn phòng" onChange={(e) => setOpts((o) => ({ ...o, notes: e.target.value.slice(0, 2000) }))} data-mr-notes="1" /></label></div>

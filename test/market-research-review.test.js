@@ -61,7 +61,7 @@ async function setup() {
     createAgent: researchAgentFactory({ baseDir: tmp('mrr-agent-'), mockAgentPath: MOCK_AGENT }),
     model: async () => 'mock-research', webResearch: new WebResearch({ fetcher: fakeFetch }),
   });
-  const started = await mr.start(7, {});
+  const started = await mr.start(7, { providerId: 'mock-acp' });
   const ref = started.session.session_ref;
   const st = await mr.wait(ref);
   assert.equal(st.status, 'submitted', JSON.stringify(st.error));

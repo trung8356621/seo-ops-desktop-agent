@@ -25,7 +25,7 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
   const base = `http://127.0.0.1:${server.address().port}`;
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
-    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, DESKTOP_AGENT_MR_MOCK_AGENT: MOCK, DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js') },
+    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, DESKTOP_AGENT_MR_MOCK_AGENT: MOCK, DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1', DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js') },
   });
   const R = { started_at: new Date().toISOString(), agent: 'mock-acp (NOT a model)', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 500)); };
@@ -115,6 +115,10 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     // ---- Market Research review: cluster and website views ---------------------------------------------
     await page.locator('[data-prepare-step="market-research"]').click();
     await page.locator('[data-mr-discovery]').waitFor({ timeout: 30000 });
+    // Start runs on the global Agent Provider (OpenCode on the mock agent; the isolated profile is not signed in).
+    await page.locator('[data-scope="provider"] option[value="opencode"]').waitFor({ state: 'attached', timeout: 30000 });
+    await page.evaluate((v) => { const el = document.querySelector('[data-scope="provider"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); }, 'opencode');
+    await page.locator('[data-mr-run-provider="opencode"]').waitFor({ timeout: 10000 });
     await page.locator('[data-mr-act="start"]').click();
     await page.locator('[data-mr-progress="running"]').waitFor({ timeout: 30000 });
     await page.locator('[data-mr-progress]:not([data-mr-progress="running"])').waitFor({ timeout: 180000 });
