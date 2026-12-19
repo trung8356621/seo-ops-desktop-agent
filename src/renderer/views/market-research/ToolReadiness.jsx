@@ -6,11 +6,15 @@ import { api, unwrap } from '../../api';
  * Status comes from SEO-OPS API Connections (no credentials on Desktop), Desktop web tools, connection checks and
  * the evidence the session already has. Quick Audit (agent) lets the selected Agent Provider spend at most 3 SerpApi
  * searches through one permitted tool; it never starts research, rewrites findings or approves anything.
+ * Shared SEO-OPS API Capability & Evidence layer: capability tags, evidence stored by any Desktop of the Owner, the
+ * server's daily quota and agent-assisted capability discovery. "Chưa xác định" never means "không có".
  */
 
 const DOT = { green: 'Sẵn sàng', yellow: 'Cần kiểm chứng', red: 'Thiếu', gray: 'Không cần', unknown: 'Chưa xác định' };
 const REFRESH_GAP_MS = 20000;
 const when = (v) => (v ? String(v).slice(0, 16).replace('T', ' ') : '—');
+const TAG = { verified: 'đã xác minh', declared: 'theo tài liệu, chưa xác minh', discovered: 'agent phát hiện, chưa xác minh', failed: 'lỗi', stale: 'xác minh đã cũ', unknown: 'chưa xác định' };
+const CALL = { searched: (c) => `lượt mới → ${c.ref}`, reused: (c) => `dùng lại ${c.ref}${c.where === 'server' ? ' (kho SEO-OPS)' : ''}`, refused_budget: () => 'bị từ chối: hết ngân sách', refused_quota: (c) => `chưa xác định / vượt giới hạn: ${c.error || ''}` };
 
 /** Readiness for the website (and open session), refreshed on focus (throttled), on tool events and on demand. */
 export function useTools(siteId, sessionRef, provider) {
@@ -18,12 +22,13 @@ export function useTools(siteId, sessionRef, provider) {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const last = useRef(0);
-  const reload = useCallback(async () => {
+  // refresh (Owner "Làm mới"): Desktop drops its caches and the failure backoff of the shared evidence layer.
+  const reload = useCallback(async (opts) => {
     if (!siteId) return;
     last.current = Date.now();
     setLoading(true);
     // Session unreadable: requirements unknown → keep the last known blocked/sufficiency (fail closed), show a warning.
-    try { const next = await unwrap(api.marketResearch.tools(siteId, sessionRef || null, { providerId: provider || null })); setData((prev) => (next.requirements_unknown && prev && prev.session_ref === next.session_ref ? { ...next, blocked: prev.blocked, sufficiency: prev.sufficiency } : next)); setError(null); } catch (e) { setError(e.message); } finally { setLoading(false); }
+    try { const next = await unwrap(api.marketResearch.tools(siteId, sessionRef || null, { providerId: provider || null, refresh: !!(opts && opts.refresh === true) })); setData((prev) => (next.requirements_unknown && prev && prev.session_ref === next.session_ref ? { ...next, blocked: prev.blocked, sufficiency: prev.sufficiency } : next)); setError(null); } catch (e) { setError(e.message); } finally { setLoading(false); }
   }, [siteId, sessionRef, provider]);
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => {
@@ -49,13 +54,21 @@ export function toolActions({ tools, onGo, setQa }) {
   };
 }
 
-export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa }) {
+export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa, provider = '', providers = [] }) {
   const [sel, setSel] = useState(null);
+  const [disc, setDisc] = useState(null);
   const d = tools.data;
   if (!d && !tools.error) return <div className="mr-toolbar muted small" data-mr-toolbar="loading">Đang đọc trạng thái công cụ…</div>;
   const items = (d && d.items) || [];
   const item = items.find((i) => i.key === sel);
   const fresh = (d && d.new_connections) || [];
+  const se = (d && d.server_evidence) || null;
+  const due = se && se.state === 'available' ? (se.discovery || []).filter((x) => x.due) : [];
+  const pSel = provider ? (providers.find((p) => p.id === provider) || { id: provider, label: provider }) : null;
+  const discover = async (cref) => {
+    setDisc({ busy: cref });
+    try { const r = await unwrap(api.marketResearch.capabilityDiscovery(cref, { providerId: provider || null })); setDisc({ result: r }); tools.reload({ refresh: true }); } catch (e) { setDisc({ error: e.message }); }
+  };
   return (
     <div className="mr-toolbar-wrap" data-mr-toolbar="1">
       <div className="mr-toolbar row wrap">
@@ -67,11 +80,27 @@ export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa }) {
         ))}
         <span className="mr-toolbar-end row">
           <span className="muted small" data-mr-tools-checked={d ? d.checked_at : ''}>{d ? `kiểm tra ${when(d.checked_at)}` : ''}</span>
-          <button type="button" className="mini" disabled={tools.loading} onClick={tools.reload} data-mr-act="tools-refresh" title="Đọc lại trạng thái API Connections và bằng chứng">{tools.loading ? '…' : '↻ Làm mới'}</button>
+          <button type="button" className="mini" disabled={tools.loading} onClick={() => tools.reload({ refresh: true })} data-mr-act="tools-refresh" title="Đọc lại trạng thái API Connections, chức năng và bằng chứng dùng chung">{tools.loading ? '…' : '↻ Làm mới'}</button>
         </span>
       </div>
       {tools.error && <div className="banner err small" data-mr-tools-error="1">Không đọc được trạng thái công cụ: {tools.error}</div>}
       {d && d.requirements_unknown && <div className="banner warn small" data-mr-tools-error="session">Không đọc được phiên nghiên cứu ({d.session_error ? d.session_error.message : 'lỗi'}). Giữ trạng thái chặn audit gần nhất; bấm Làm mới để thử lại.</div>}
+      {se && se.state !== 'none' && (
+        <div className={`small ${se.state === 'available' ? 'muted' : 'banner warn'}`} data-mr-server-evidence={se.state}>
+          {se.state === 'available'
+            ? <>Kho bằng chứng SEO-OPS: dùng chung cho mọi máy Desktop{se.sync && se.sync.added ? ` · vừa nhận ${se.sync.added} bằng chứng từ máy khác` : ''}{se.sync && se.sync.uploaded ? ` · đã gửi ${se.sync.uploaded} bằng chứng của máy này` : ''}{se.quota && se.quota.daily_cap != null ? <> · SerpApi hôm nay <b data-mr-server-quota={se.quota.used_today}>{se.quota.used_today}/{se.quota.daily_cap}</b> lượt</> : ''}.</>
+            : se.state === 'unavailable' ? <>Máy chủ SEO-OPS chưa có kho bằng chứng dùng chung: Desktop dùng bằng chứng đã lưu trên máy này; Google Trends chưa dùng được.</>
+              : <>Chưa xác định trạng thái kho bằng chứng dùng chung ({se.error || 'không đọc được'}). Đây không có nghĩa là không có bằng chứng; bấm Làm mới để thử lại.</>}
+        </div>
+      )}
+      {due.length > 0 && (
+        <div className="banner small row wrap" data-mr-discovery-due={due.map((x) => x.connection_ref).join(',')}>
+          <span>Chưa khám phá chức năng của {due.map((x) => x.provider).join(', ')} ({due[0].reason === 'connection_changed' ? 'kết nối đã đổi' : due[0].reason === 'expired' ? 'quá 30 ngày' : 'chưa chạy lần nào'}). Agent chỉ đọc tài liệu công khai, không gọi API, không tốn lượt; kết quả là "chưa xác minh".</span>
+          <button type="button" className="mini" disabled={!pSel || !!(disc && disc.busy)} title={pSel ? `Chạy trên ${pSel.label}` : 'Chọn Agent Provider ở thanh trên cùng'} onClick={() => discover(due[0].connection_ref)} data-mr-act="capability-discovery">{disc && disc.busy ? 'Đang đọc tài liệu…' : 'Khám phá chức năng (agent)'}</button>
+        </div>
+      )}
+      {disc && disc.result && <div className="banner ok small" data-mr-discovery-result={disc.result.ran ? 'ran' : 'skipped'}>{disc.result.ran ? <>{disc.result.provider.label}: đọc {disc.result.docs_read.length} trang tài liệu · {disc.result.accepted.length} chức năng đề xuất (chưa xác minh) · {disc.result.rejected.length + disc.result.local_rejected.length} bị loại · 0 lượt API.</> : 'Không cần khám phá lại lúc này.'}</div>}
+      {disc && disc.error && <div className="banner err small" data-mr-discovery-error="1">{disc.error}</div>}
       {d && d.tools_error && <div className="banner warn small" data-mr-tools-error="api">Không đọc được API Connections từ SEO-OPS: {d.tools_error.message}. Trạng thái API hiển thị là chưa xác định.</div>}
       {fresh.length > 0 && !qaOpen && (
         <div className="banner ok small row wrap" data-mr-new-connection={fresh.map((c) => c.provider).join(',')}>
@@ -83,6 +112,7 @@ export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa }) {
         <div className={`mr-tool-detail mr-tool-${item.state}`} data-mr-tool-detail={item.key} data-mr-tool-verified={item.tool_verified ? '1' : '0'} data-mr-tool-coverage={item.coverage ? item.coverage.level : 'none'}>
           <div className="row wrap small"><b>{item.label}</b><span className="muted">{DOT[item.state]}{item.state === 'unknown' ? '' : item.required ? ` · ${item.needing} phát hiện cần` : ' · phiên hiện tại không cần'}{item.affected ? ` · ${item.affected} đang bị chặn audit` : ''}</span></div>
           <div className="small">{item.detail}</div>
+          {item.server_tag && <div className="muted small" data-mr-tool-tag={item.server_tag.state}>SEO-OPS: {TAG[item.server_tag.state] || item.server_tag.state}{item.server_tag.operations && item.server_tag.operations.length ? ` (${item.server_tag.operations.map((o) => `${o.operation}: ${TAG[o.state] || o.state}`).join(', ')})` : ''}</div>}
           {item.connections.length > 0 && <div className="muted small">Kết nối: {item.connections.map((c) => `${c.label} (${c.status_label}${c.usage_label ? ` · ${c.usage_label}` : ''})`).join(', ')}</div>}
           {item.evidence.length > 0 && <div className="muted small">Bằng chứng: {item.evidence.slice(0, 6).join(', ')}</div>}
           <div className="row wrap">
@@ -106,33 +136,37 @@ export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa }) {
  */
 export function QuickAudit({ tools, sessionRef, onClose, provider = '', providers = [], auditProviders = [] }) {
   const qa = (tools.data && tools.data.quick_audit) || { max_queries: 3, agent: null };
-  const ag = qa.agent || { max_requests: 3, findings: [], stored_evidence: 0, last: null, running: null };
+  const ag = qa.agent || { max_requests: 3, findings: [], trend_findings: [], tools: ['serp_search'], stored_evidence: 0, last: null, running: null };
+  const trendN = (ag.trend_findings || []).length;
+  const sb = ag.server_budget || null;
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
   const [conn, setConn] = useState(null);
   const sel = provider ? (providers.find((p) => p.id === provider) || { id: provider, label: provider }) : null;
   const supported = !sel || !auditProviders.length || auditProviders.some((p) => p.id === sel.id);
-  const why = !sel ? 'Chưa chọn Agent Provider: chọn ở thanh trên cùng.' : !supported ? `${sel.label} chưa hỗ trợ Market Research (hỗ trợ: ${auditProviders.map((p) => p.label).join(', ')}).` : !ag.findings.length ? 'Phiên này không có phát hiện nào cần dữ liệu SERP.' : null;
+  const why = !sel ? 'Chưa chọn Agent Provider: chọn ở thanh trên cùng.' : !supported ? `${sel.label} chưa hỗ trợ Market Research (hỗ trợ: ${auditProviders.map((p) => p.label).join(', ')}).` : !ag.findings.length && !trendN ? 'Phiên này không có phát hiện nào cần dữ liệu SERP hoặc xu hướng.' : sb && sb.remaining_today === 0 && !ag.stored_evidence ? `Đã dùng hết giới hạn ${sb.daily_cap} lượt/ngày của SEO-OPS cho SerpApi.` : null;
   const running = ag.running;
   const run = async (name, fn) => { setBusy(name); setError(null); try { return await fn(); } catch (e) { setError(e.message); return null; } finally { setBusy(null); } };
   const check = () => run('check', async () => { setConn(await unwrap(api.marketResearch.serpConnectionCheck(sessionRef))); tools.reload(); });
   const startAgent = () => run('agent', async () => { await unwrap(api.marketResearch.serpAgentAudit(sessionRef, { providerId: sel ? sel.id : null })); setConn(null); tools.reload(); });
+  const expected = Math.min(ag.max_requests, sb && sb.remaining_today != null ? sb.remaining_today : ag.max_requests);
   const stop = () => run('stop', async () => { await unwrap(api.marketResearch.stopAudit(sessionRef)); });
   const last = running ? null : ag.last;
   return (
     <div className="card mr-qa" data-mr-quick-audit="agent">
       <div className="row between wrap"><b>Quick Audit SERP (agent)</b><button type="button" className="mini" onClick={onClose} data-mr-act="quick-audit-close">Đóng</button></div>
-      <div className="muted small">Agent tự chọn truy vấn từ các phát hiện cần SERP, Industry Context và GSC của cụm, rồi lấy SERP qua SerpApi (công cụ duy nhất được cho phép). Tối đa <b>{ag.max_requests} lượt tìm kiếm thật</b>; truy vấn đã có bằng chứng được dùng lại miễn phí. Không chạy lại nghiên cứu, không sửa hay duyệt phát hiện.</div>
+      <div className="muted small">Agent tự chọn truy vấn từ các phát hiện cần SERP, Industry Context và GSC của cụm, rồi lấy SERP qua SerpApi (công cụ duy nhất được cho phép). Tối đa <b data-mr-qa-expected={expected}>{expected} lượt thật</b>{trendN ? ' (dùng chung cho SERP và Google Trends)' : ''}; bằng chứng đã lưu trên SEO-OPS hoặc máy này, còn hạn, được dùng lại miễn phí.{sb && sb.daily_cap != null ? <> Giới hạn ngày của SEO-OPS: đã dùng <b data-mr-qa-daily={sb.used_today}>{sb.used_today}/{sb.daily_cap}</b>.</> : ''} Không chạy lại nghiên cứu, không sửa hay duyệt phát hiện.</div>
       <div className="row wrap small" data-mr-qa-agent-provider={sel ? sel.id : ''}>
         <span>Agent: <b>{sel ? sel.label : '—'}</b> <span className="muted">(theo Agent Provider)</span></span>
-        <span className="muted">· {ag.findings.length} phát hiện cần SERP · {ag.stored_evidence} bằng chứng SERP đã có</span>
+        <span className="muted">· {ag.findings.length} phát hiện cần SERP{trendN ? ` · ${trendN} phát hiện cần xu hướng` : ''} · {ag.stored_evidence} bằng chứng đã có · công cụ: <span data-mr-qa-tools={(ag.tools || ['serp_search']).join(',')}>{(ag.tools || ['serp_search']).join(', ')}</span></span>
       </div>
       <div className="row wrap">
         {running
           ? <><span className="small" data-mr-qa-agent-running="1">Đang chạy{running.provider ? ` trên ${running.provider.label}${running.provider.model ? ` / ${running.provider.model}` : ''}` : ''}…</span><button type="button" className="mini" disabled={!!busy} onClick={stop} data-mr-act="qa-agent-stop">Dừng</button></>
-          : <button type="button" className="primary" disabled={!!why || !!busy} title={why || undefined} onClick={startAgent} data-mr-act="qa-agent-run">{busy === 'agent' ? 'Đang khởi động…' : `Chạy Quick Audit (tối đa ${ag.max_requests} lượt)`}</button>}
+          : <button type="button" className="primary" disabled={!!why || !!busy} title={why || undefined} onClick={startAgent} data-mr-act="qa-agent-run">{busy === 'agent' ? 'Đang khởi động…' : `Chạy Quick Audit (tối đa ${expected} lượt)`}</button>}
         <button type="button" disabled={!!busy || !!running} onClick={check} data-mr-act="qa-connection-check" title="Đọc tài khoản SerpApi qua SEO-OPS: khóa, gói, lượt còn lại. Không tốn lượt tìm kiếm.">{busy === 'check' ? 'Đang kiểm tra…' : 'Kiểm tra kết nối'}</button>
       </div>
+      {trendN > 0 && <div className="muted small" data-mr-qa-trends="1">Google Trends (SerpApi qua SEO-OPS) trả chỉ số quan tâm tương đối 0–100 theo khu vực và giai đoạn: không phải volume. Chức năng có thể chưa được xác minh trên gói của Owner; lỗi sẽ được ghi là khoảng trống.</div>}
       {why && !running && <div className="muted small" data-mr-qa-agent-why="1">{why}</div>}
       {conn && <div className={`banner small ${conn.ok ? 'ok' : 'err'}`} data-mr-qa-connection={conn.ok ? 'ok' : 'failed'}>{conn.ok ? <>Kết nối hoạt động · {conn.plan.label} (kết nối #{conn.plan.connection_id}) · còn <b data-mr-qa-credits={conn.plan.credits_remaining}>{conn.plan.credits_remaining ?? '?'}</b> lượt{conn.plan.plan_label ? ` (gói ${conn.plan.plan_label})` : ''} · không dùng lượt nào. Kết nối hoạt động chưa có nghĩa là phiên đã có bằng chứng.</> : <>Kiểm tra kết nối lỗi: {conn.error && conn.error.message}</>}</div>}
       {error && <div className="banner err small" data-mr-qa-error="1">{error}</div>}
@@ -148,19 +182,20 @@ function AgentAuditResult({ rec }) {
   return (
     <div className="stack mr-gap8" data-mr-qa-agent-result={rec.status}>
       <div className={`banner small ${rec.status === 'completed' ? 'ok' : rec.status === 'cancelled' ? 'warn' : 'err'}`}>
-        {rec.status === 'completed' ? 'Quick Audit xong' : rec.status === 'cancelled' ? 'Đã dừng Quick Audit' : 'Quick Audit lỗi'} · {rec.provider.label}{rec.provider.model ? ` / ${rec.provider.model}` : ''} · <span data-mr-qa-used={b.used || 0}>{b.used || 0}/{b.max_requests} lượt thật</span> · {b.reused || 0} lần dùng lại{b.refused ? ` · ${b.refused} lần bị từ chối (hết ngân sách)` : ''}{b.credits_after != null ? ` · còn ${b.credits_after}` : ''} · {when(rec.ended_at || rec.started_at)}.
+        {rec.status === 'completed' ? 'Quick Audit xong' : rec.status === 'cancelled' ? 'Đã dừng Quick Audit' : 'Quick Audit lỗi'} · {rec.provider.label}{rec.provider.model ? ` / ${rec.provider.model}` : ''} · <span data-mr-qa-used={b.used || 0}>{b.used || 0}/{b.max_requests} lượt thật</span> · {b.reused || 0} lần dùng lại{b.refused ? ` · ${b.refused} lần bị từ chối (ngân sách hoặc giới hạn)` : ''}{b.credits_after != null ? ` · còn ${b.credits_after}` : ''} · {when(rec.ended_at || rec.started_at)}.
         {rec.unlocked && rec.unlocked.length > 0 && <> Có bằng chứng mẫu để audit lại: <b data-mr-qa-unlocked={rec.unlocked.length}>{rec.unlocked.join(', ')}</b>.</>}
+        {rec.quota_stop && <div data-mr-qa-quota-stop="1">Chưa xác định / vượt giới hạn: {rec.quota_stop}. Không thử lại tự động.</div>}
         {rec.error && <div>{rec.error.message}</div>}
         {rec.refs && rec.refs.length > 0 && rec.status !== 'completed' && <div>Bằng chứng đã lưu: {rec.refs.join(', ')}</div>}
       </div>
       {(rec.calls || []).length > 0 && (
         <div className="small" data-mr-qa-calls={rec.calls.length}>Truy vấn agent chọn:
-          <ul className="mr-serp-list">{rec.calls.map((c, i) => <li key={i} data-mr-qa-call={c.result}>“{c.query}” · {c.result === 'searched' ? `lượt mới → ${c.ref}` : c.result === 'reused' ? `dùng lại ${c.ref}` : c.result === 'refused_budget' ? 'bị từ chối: hết ngân sách' : `lỗi: ${c.error || ''}`}{c.reason ? <span className="muted"> — {c.reason}</span> : null}</li>)}</ul>
+          <ul className="mr-serp-list">{rec.calls.map((c, i) => <li key={i} data-mr-qa-call={c.result} data-mr-qa-call-tool={c.tool || 'serp_search'}>{c.tool === 'trend_search' ? 'Trends ' : ''}“{c.query}” · {CALL[c.result] ? CALL[c.result](c) : `lỗi: ${c.error || ''}`}{c.reason ? <span className="muted"> — {c.reason}</span> : null}</li>)}</ul>
         </div>
       )}
       {res && (
         <div className="stack mr-gap8" data-mr-qa-findings={res.findings.length}>
-          <div className="banner warn small" data-mr-qa-advisory="1">Tư vấn, chưa áp dụng: phát hiện không bị sửa, nghiên cứu không bị duyệt. {rec.coverage ? rec.coverage.note : 'Vài truy vấn chỉ là mẫu, không đại diện toàn thị trường.'}</div>
+          <div className="banner warn small" data-mr-qa-advisory="1">Tư vấn, chưa áp dụng: phát hiện không bị sửa, nghiên cứu không bị duyệt. {rec.coverage ? rec.coverage.note : 'Vài truy vấn chỉ là mẫu, không đại diện toàn thị trường.'}{rec.trend_coverage && rec.trend_coverage.level !== 'none' ? ` ${rec.trend_coverage.note}` : ''}</div>
           {res.findings.map((f) => (
             <div key={f.finding} className="mr-qa-finding small" data-mr-qa-finding={f.finding} data-mr-qa-sufficiency={f.sufficiency}>
               <div><b>{f.finding}</b> <span className="muted">· {f.sufficiency === 'sample' ? 'có bằng chứng mẫu' : 'chưa có bằng chứng'}</span></div>

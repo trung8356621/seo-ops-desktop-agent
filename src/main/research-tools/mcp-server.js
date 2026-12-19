@@ -12,6 +12,10 @@
  * snapshot through the Owner's SerpApi connection on SEO-OPS (capability `serp.search`). The handler owns the
  * budget and the reuse of stored evidence; this server only routes the call. A server exposes only the tools it is
  * given (web tools need a ledger, serp_search a serp handler).
+ *
+ * Optional fourth tool: trend_search {query, reason, data_type?, geo?, date?} → Google Trends evidence (relative
+ * interest 0–100, never volume) through the shared SEO-OPS API Evidence layer (capability `trends.search`).
+ * `webTools` narrows the web tools (capability discovery reads documentation: web_fetch only).
  */
 
 const http = require('node:http');
@@ -42,9 +46,19 @@ const SERP_TOOL = {
   annotations: { readOnlyHint: true, openWorldHint: true },
 };
 
+const TREND_TOOL = {
+  name: 'trend_search',
+  description: 'Google Trends evidence through the Owner\'s SerpApi connection on SEO-OPS (shared evidence store). data_type TIMESERIES = interest over time, RELATED_QUERIES = top/rising related queries. Values are RELATIVE interest 0–100 within the chosen region and period: never search volume, never market size. A NEW request spends 1 real search from the same small budget as serp_search; evidence already stored (any Desktop of the Owner) is returned for free (reused: true). Cite the returned source_ref (TRD-xxxxxxxx).',
+  inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'One search term as users in the market type it.' }, reason: { type: 'string', description: 'Which finding(s) this helps verify and why.' }, data_type: { type: 'string', enum: ['TIMESERIES', 'RELATED_QUERIES'] }, geo: { type: 'string', description: 'Region code, default = research market (e.g. VN).' }, date: { type: 'string', description: 'Period, default "today 12-m".' } }, required: ['query', 'reason'] },
+  annotations: { readOnlyHint: true, openWorldHint: true },
+};
+
 /** appTools for Native Agent Core: `server/tool` → application capability id (only the tools the server exposes). */
-function appToolsFor(serverName = SERVER_NAME, { web = true, serp = false } = {}) {
-  return { ...(web ? { [`${serverName}/web_search`]: 'web.search', [`${serverName}/web_fetch`]: 'web.fetch' } : {}), ...(serp ? { [`${serverName}/serp_search`]: 'serp.search' } : {}) };
+function appToolsFor(serverName = SERVER_NAME, { web = true, serp = false, trends = false, fetchOnly = false } = {}) {
+  return {
+    ...(web && !fetchOnly ? { [`${serverName}/web_search`]: 'web.search' } : {}), ...(web ? { [`${serverName}/web_fetch`]: 'web.fetch' } : {}),
+    ...(serp ? { [`${serverName}/serp_search`]: 'serp.search' } : {}), ...(trends ? { [`${serverName}/trend_search`]: 'trends.search' } : {}),
+  };
 }
 
 /**
@@ -54,8 +68,10 @@ function appToolsFor(serverName = SERVER_NAME, { web = true, serp = false } = {}
  * @param {AbortSignal} [o.signal] run signal (aborts in-flight requests)
  * @returns {Promise<{url: string, name: string, entry: object, close: () => Promise<void>, calls: object[]}>}
  */
-async function startResearchMcp({ ledger = null, serp = null, trace = () => {}, signal = null, name = SERVER_NAME }) {
-  const tools = [...(ledger ? TOOLS : []), ...(serp ? [SERP_TOOL] : [])];
+async function startResearchMcp({ ledger = null, serp = null, trends = null, webTools = null, trace = () => {}, signal = null, name = SERVER_NAME }) {
+  const web = ledger ? TOOLS.filter((t) => !webTools || webTools.includes(t.name)) : [];
+  const tools = [...web, ...(serp ? [SERP_TOOL] : []), ...(trends ? [TREND_TOOL] : [])];
+  const listed = new Set(tools.map((t) => t.name));
   const token = crypto.randomBytes(18).toString('hex');
   const route = `/mcp/${token}`;
   const calls = [];
@@ -71,13 +87,15 @@ async function startResearchMcp({ ledger = null, serp = null, trace = () => {}, 
       const p = msg.params || {};
       const args = p.arguments || {};
       const started = Date.now();
-      const call = { tool: p.name, at: new Date().toISOString(), args: p.name === 'web_search' ? { query: String(args.query || '').slice(0, 200), limit: args.limit || null } : p.name === 'serp_search' ? { query: String(args.query || '').slice(0, 200), reason: String(args.reason || '').slice(0, 200), gl: args.gl || null, device: args.device || null } : { url: String(args.url || '').slice(0, 500), focus: args.focus ? String(args.focus).slice(0, 120) : null } };
+      const call = { tool: p.name, at: new Date().toISOString(), args: p.name === 'web_search' ? { query: String(args.query || '').slice(0, 200), limit: args.limit || null } : p.name === 'serp_search' ? { query: String(args.query || '').slice(0, 200), reason: String(args.reason || '').slice(0, 200), gl: args.gl || null, device: args.device || null } : p.name === 'trend_search' ? { query: String(args.query || '').slice(0, 200), reason: String(args.reason || '').slice(0, 200), data_type: args.data_type || null, geo: args.geo || null, date: args.date || null } : { url: String(args.url || '').slice(0, 500), focus: args.focus ? String(args.focus).slice(0, 120) : null } };
       calls.push(call);
       try {
         let out;
+        if (!listed.has(p.name)) throw Object.assign(new Error(`Unknown tool ${p.name}`), { kind: 'unknown_tool' });
         if (p.name === 'web_search' && ledger) out = await ledger.search({ query: args.query, limit: args.limit }, { signal });
         else if (p.name === 'web_fetch' && ledger) out = await ledger.fetch({ url: args.url, focus: args.focus }, { signal });
         else if (p.name === 'serp_search' && serp) out = await serp.search({ query: args.query, reason: args.reason, gl: args.gl, device: args.device }, { signal });
+        else if (p.name === 'trend_search' && trends) out = await trends.search({ query: args.query, reason: args.reason, data_type: args.data_type, geo: args.geo, date: args.date }, { signal });
         else throw Object.assign(new Error(`Unknown tool ${p.name}`), { kind: 'unknown_tool' });
         Object.assign(call, { ok: true, ms: Date.now() - started, source_ref: out.source_ref, results: out.results ? out.results.length : undefined, url: out.url || undefined, chars: out.chars, reused: out.reused, searches_left: out.searches_left });
         trace({ dir: 'call', ...call });
@@ -133,4 +151,4 @@ async function startResearchMcp({ ledger = null, serp = null, trace = () => {}, 
   };
 }
 
-module.exports = { startResearchMcp, appToolsFor, TOOLS, SERP_TOOL, SERVER_NAME };
+module.exports = { startResearchMcp, appToolsFor, TOOLS, SERP_TOOL, TREND_TOOL, SERVER_NAME };

@@ -230,3 +230,31 @@ The default Quick Audit is now an agent run. The manual query form moved under "
 - **Record.** `audit-state.serp_audits[]`: provider/model, budget counters, every call (query, reason, searched / reused / refused / failed), refs, result (`advisory: true`, `applied: false`), coverage and findings unlocked. Evidence is saved as each search returns, so a failed or stopped run keeps it. Findings are never rewritten, nothing is approved, no research run starts. One agent job per session: re-audit and Quick Audit refuse each other (`conflict`).
 - **Kiểm tra kết nối.** `serpConnectionCheck` is deterministic: the dry run reads the SerpApi account through SEO-OPS (0 searches, no AI). A pass makes the tool ready (green, `tool_verified`), but unlocks no finding: only stored evidence does.
 - IPC: `mr:serpAgentAudit`, `mr:serpConnectionCheck`; events `marketResearch.serpAudit`.
+
+## 12. Shared API Capability & Evidence layer (2026-12-19)
+
+Desktop Quick Audit uses the SEO-OPS `api-evidence` workflow (`api-evidence.api.v1`, addons `1aa55c2a`,
+`docs/modules/API_CAPABILITY_EVIDENCE.md`) through `src/main/market-research/api-evidence.js`. Not deployed yet:
+production answers `workflow_unavailable`, and Desktop then behaves exactly as in §11.
+
+- **Client.** GETs are cached for 60 s and identical in-flight requests share one call. After an unreadable answer
+  Desktop waits 60 s before asking again (10 min when the workflow is missing); "Làm mới" clears both. No timer polls.
+  States: `available`, `unavailable` (older backend), `unknown` (unreadable), `untested`.
+- **Readiness.** `tools` rows carry `capability_tags`. A server `verified` tag makes the tool green, `failed` wins over
+  an older local success, `declared`/`discovered`/`stale` stay yellow, and a `*` unknown tag gives "Chưa xác định".
+  A verified tool is not evidence: findings unlock only on stored, citable evidence.
+- **Evidence across Desktops.** Evidence the server stores for a session (`consumer_ref` = session ref) is mirrored
+  locally with its server ref. Local-only SERP evidence from an older backend is uploaded once through `recover`
+  (dry run first); rejected items are marked and not retried.
+- **Freshness.** SERP and Trends evidence is reused only before `fresh_until` (else `retrieved_at` + 7 days). Stale
+  evidence stays citable as a dated sample and is counted as `stale`; a new request replaces it.
+- **Quota.** The agent budget is min(3, plan credits, server daily cap remaining). `api_quota_exceeded` stops the run's
+  real requests at once ("Chưa xác định / vượt giới hạn"), is logged as `refused_quota` and never retried; a reuse at 0
+  requests is still allowed. The manual form records it as `refused`, not as a connection failure.
+- **Trends.** When the SerpApi row has a usable `trend_tool` tag, the agent also gets `trend_search`
+  (`trends.search`, TIMESERIES or RELATED_QUERIES) inside the same 3-request budget. TRD evidence is relative interest
+  0–100 for a region and period, never volume.
+- **Capability discovery.** When `discovery-task` is due, "Khám phá chức năng (agent)" runs the selected Agent Provider
+  with only `web_fetch`, limited to the task's documentation hosts (no search, no API call). Proposals are checked
+  locally (taxonomy, no `derived:`, https docs) and posted once; the server keeps them `discovered`, never verified.
+- **Kept local.** Counterargument queue, audit batches, revision history and the advisory status stay on Desktop.

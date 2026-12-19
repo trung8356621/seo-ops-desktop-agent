@@ -899,7 +899,10 @@ app.whenReady().then(() => {
   // Market Research review: external context, counterargument queue, "Audit again", prompts and evidence packets.
   // Desktop-only advisory records (userData/market-research); the backend research and its approval are untouched.
   const { MarketResearchReview } = require('./market-research/review');
-  const mrReview = new MarketResearchReview({ research: marketResearch, seoData, rootDir: path.join(userData, 'market-research'), emit: sendEvent });
+  // Shared SEO-OPS API Capability & Evidence layer (workflow api-evidence): server evidence, quota, capability tags.
+  const { ApiEvidenceClient } = require('./market-research/api-evidence');
+  const apiEvidence = new ApiEvidenceClient({ call: (action, method, data) => P().call('api-evidence', action, method, data) });
+  const mrReview = new MarketResearchReview({ research: marketResearch, seoData, rootDir: path.join(userData, 'market-research'), emit: sendEvent, apiEvidence });
   const findingArg = (v) => { const x = str(v, 130); if (!/^[a-z_]{2,40}\/[A-Za-z0-9_.-]{1,80}$/.test(x)) throw new Error('invalid finding'); return x; };
   const ctxIdsArg = (v) => (Array.isArray(v) ? v.slice(0, 10).map((x) => { const s = str(x, 40); if (!/^(ctx|ds)_[a-f0-9]{20}$/.test(s)) throw new Error('invalid context id'); return s; }) : []);
   const ctxIdArg = (v) => { const x = str(v, 40); if (!/^ctx_[a-f0-9]{20}$/.test(x)) throw new Error('invalid context id'); return x; };
@@ -942,7 +945,7 @@ app.whenReady().then(() => {
   // (no fallback to the research provider). The model is the one selected for that provider in Provider settings.
   // Tool readiness bar, SERP Quick Audit (1–3 SerpApi searches on SEO-OPS; never starts research) and evidence links.
   const qaOpts = (o) => { const v = o && typeof o === 'object' ? o : {}; return { queries: (Array.isArray(v.queries) ? v.queries : []).slice(0, 5).map((q) => str(q, 120)), gl: v.gl ? str(v.gl, 2) : null, hl: v.hl ? str(v.hl, 5) : null, device: v.device ? str(v.device, 10) : null, location: v.location ? str(v.location, 120) : null }; };
-  handle('mr:tools', (siteId, ref, o) => mrReview.toolReadiness(siteId == null ? null : int(siteId), ref ? mrRef(ref) : null, { providerId: o && o.providerId ? str(o.providerId, 60) : null }));
+  handle('mr:tools', (siteId, ref, o) => mrReview.toolReadiness(siteId == null ? null : int(siteId), ref ? mrRef(ref) : null, { providerId: o && o.providerId ? str(o.providerId, 60) : null, refresh: !!(o && o.refresh === true) }));
   handle('mr:quickAuditPlan', (ref, o) => mrReview.quickAuditPlan(mrRef(ref), qaOpts(o)));
   handle('mr:quickAudit', (ref, o) => mrReview.quickAudit(mrRef(ref), qaOpts(o)));
   handle('mr:linkEvidence', (ref, finding, ids) => mrReview.linkEvidence(mrRef(ref), str(finding, 130), (Array.isArray(ids) ? ids : []).slice(0, 10).map((x) => str(x, 40))));
@@ -950,6 +953,7 @@ app.whenReady().then(() => {
   handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
   handle('mr:serpConnectionCheck', (ref) => mrReview.serpConnectionCheck(mrRef(ref)));
   handle('mr:serpAgentAudit', (ref, o) => mrReview.serpAgentAudit(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
+  handle('mr:capabilityDiscovery', (cref, o) => mrReview.capabilityDiscovery(str(cref, 40), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:copyFindingPrompt', async (ref, finding, o) => {
     const v = o && typeof o === 'object' ? o : {};
     const r = await mrReview.findingPrompt(mrRef(ref), findingArg(finding), { contextIds: ctxIdsArg(v.contextIds), objection: v.objection ? str(v.objection, 12000) : null });

@@ -30,14 +30,17 @@ function researchAgentFactory({ baseDir, mockAgentPath = null, logger = null, cr
 
 function researchAgent({ baseDir, mockAgentPath, logger, createAgent, quiet }) {
   // serp: the agent Quick Audit exposes ONLY serp_search (capability serp.search), allowed by its own rule.
-  return ({ providerId, web, serp = false, mcp = null }) => {
+  // trends: Google Trends through the shared evidence layer (capability trends.search), same rule as serp.
+  // fetchOnly: capability discovery reads documentation pages only (web.fetch, no web search).
+  return ({ providerId, web, serp = false, trends = false, fetchOnly = false, mcp = null }) => {
     const core = createAgent || require('@trung8356621/native-agent-core').createAgent;
     const mock = providerId === 'mock-acp';
-    const resources = [...(web ? ['web.search', 'web.fetch'] : []), ...(serp ? ['serp.search'] : [])];
+    const resources = [...(web ? (fetchOnly ? ['web.fetch'] : ['web.search', 'web.fetch']) : []), ...(serp ? ['serp.search'] : []), ...(trends ? ['trends.search'] : [])];
+    const ruleId = web && fetchOnly && !serp && !trends ? 'api-capability-discovery-docs' : (serp || trends) && !web ? 'market-research-serp-quick-audit' : 'market-research-desktop-web';
     const tools = mcp && resources.length ? {
       mcpServers: [mcp.entry],
-      appTools: appToolsFor(mcp.name, { web: !!web, serp: !!serp }),
-      permissions: { rules: [{ id: serp && !web ? 'market-research-serp-quick-audit' : 'market-research-desktop-web', effect: 'allow', operations: ['app'], resources }], interactive: false },
+      appTools: appToolsFor(mcp.name, { web: !!web, serp: !!serp, trends: !!trends, fetchOnly: !!fetchOnly }),
+      permissions: { rules: [{ id: ruleId, effect: 'allow', operations: ['app'], resources }], interactive: false },
     } : {};
     return core({
       appId: 'seo-ops-desktop-market-research',

@@ -341,6 +341,7 @@ contextBridge.exposeInMainWorld('agent', {
     stopAudit: (ref) => call('mr:auditStop', ref),
     serpConnectionCheck: (ref) => call('mr:serpConnectionCheck', ref),
     serpAgentAudit: (ref, options) => call('mr:serpAgentAudit', ref, options || {}),
+    capabilityDiscovery: (connectionRef, options) => call('mr:capabilityDiscovery', connectionRef, options || {}),
     tools: (siteId, ref, options) => call('mr:tools', siteId, ref || null, options || {}),
     quickAuditPlan: (ref, options) => call('mr:quickAuditPlan', ref, options || {}),
     quickAudit: (ref, options) => call('mr:quickAudit', ref, options || {}),

@@ -18,6 +18,9 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
   const state = { sessions: [], snapshots: [], imports: [], calls: [], seq: 0, snapSeq: 0 };
   // SEO-OPS API Connections as seen by the `tools` action; tests switch SerpApi on/off and make searches fail.
   state.tools = { serpapi: { configured: false, active: false, connection_id: null }, credits: 250, failSerp: false, searches: 0 };
+  // Shared API Capability & Evidence fake (test/fake-api-evidence.js) when attached: `tools` carries capability tags and
+  // `serp-quick-audit` delegates to it (reuse, quota guard, server refs), as the backend does since 1aa55c2.
+  state.shared = null;
   const now = () => new Date().toISOString();
   const today = () => now().slice(0, 10);
   const ref = (p) => `${p}_${crypto.randomBytes(6).toString('hex')}`;
@@ -332,7 +335,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
         const t = state.tools;
         const row = (provider, label, capabilities, st, extra = {}) => ({ provider, label, capabilities, quick_audit: provider === 'serpapi', config_path: provider === 'serpapi' ? '/seo/settings/api/serp/serpapi/edit' : '/seo/settings/api', configured: !!st.configured, active: !!st.active, status: st.active ? 'active' : st.configured ? 'disabled' : 'not_configured', status_label: st.active ? 'Đang hoạt động' : st.configured ? 'Đã tắt' : 'Chưa cấu hình', connection_id: st.connection_id || null, last_checked_at: null, usage_label: st.active ? `Còn ${t.credits} lượt` : null, ...extra });
         return ok({ tools: [
-          row('serpapi', 'SerpApi', ['serp_snapshot'], t.serpapi),
+          row('serpapi', 'SerpApi', ['serp_snapshot'], t.serpapi, state.shared ? { capability_tags: state.shared.toolTags('serpapi') } : {}),
           row('serper', 'Serper', ['serp_snapshot'], {}), row('searchapi', 'SearchApi', ['serp_snapshot'], {}),
           row('dataforseo', 'DataForSEO', ['keyword_volume_tool', 'serp_snapshot', 'competitor_traffic_tool'], {}),
           row('keywords_everywhere', 'Keywords Everywhere', ['keyword_volume_tool'], {}), row('seranking', 'SE Ranking', ['keyword_volume_tool', 'competitor_traffic_tool'], {}),
@@ -344,6 +347,12 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
         const t = state.tools;
         const qs = [...new Set((body.queries || []).map((q) => String(q).trim()).filter(Boolean))];
         if (!qs.length || qs.length > 3) return err(422, 'quick_audit_queries_invalid', 'Quick Audit cần 1–3 truy vấn.');
+        if (state.shared) {
+          const r = state.shared.serpSearch({ ...body, session_ref: s.ref });
+          if (r.status !== 200) { const e = r.body.error || {}; return err(r.status, e.code === 'queries_invalid' ? 'quick_audit_queries_invalid' : e.code, e.code === 'queries_invalid' ? 'Quick Audit cần 1–3 truy vấn.' : e.message, e.details || null); }
+          const { api, ...rest } = r.body;
+          return ok({ session_ref: s.ref, ...rest });
+        }
         if (!t.serpapi.active) return err(409, 'tool_not_connected', 'SerpApi chưa được kết nối hoặc đang tắt trong API Connections của SEO-OPS.', { provider: 'serpapi', config_path: '/seo/settings/api/serp/serpapi/edit' });
         const config = { engine: 'google', gl: body.gl || 'vn', hl: body.hl || 'vi', device: body.device || 'desktop', num: 10 };
         const plan = { provider: 'serpapi', label: 'SerpApi', connection_id: t.serpapi.connection_id, queries: qs, requests: qs.length, config, credits_remaining: t.credits, plan_label: 'Free', usage_checked: true };

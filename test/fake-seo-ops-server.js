@@ -80,10 +80,14 @@ function effectiveSites(p) {
   return ACCOUNT_SITES.filter((s) => s.site_id !== 9); // legacy fake keeps its original two sites
 }
 
-function start(port = 0, { log = [], workflows = true, industry = {}, marketResearch = {} } = {}) {
+function start(port = 0, { log = [], workflows = true, industry = {}, marketResearch = {}, apiEvidence = true } = {}) {
   const cp = createContentPlanningFake();
   const ind = createIndustryFake(industry);
   const mr = createMarketResearchFake(marketResearch);
+  // Shared API Capability & Evidence layer (api-evidence workflow). apiEvidence:false = an older backend without it.
+  const ae = require('./fake-api-evidence').createApiEvidenceFake({ mr: mr.state });
+  ae.state.enabled = apiEvidence !== false;
+  if (ae.state.enabled) mr.state.shared = ae;
   const skill = '# SEO-OPS skill (fake)';
   const sha = crypto.createHash('sha256').update(skill).digest('hex');
   const server = http.createServer((req, res) => {
@@ -176,6 +180,7 @@ function start(port = 0, { log = [], workflows = true, industry = {}, marketRese
           const input = req.method === 'GET' ? Object.fromEntries(url.searchParams) : (JSON.parse(body || '{}') || {});
           let out;
           if (wf[1] === 'market-research') out = mr.handle(wf[2], req.method, input, sites.map((s) => s.site_id));
+          else if (wf[1] === 'api-evidence') out = ae.handle(wf[2], req.method, input);
           else if (wf[1] === 'industry') {
             out = ind.handle(wf[2], req.method, input);
             // Like IndustryContextNativeService::directionContext: the approved snapshot (compact) + consumer rules.
@@ -214,6 +219,7 @@ function start(port = 0, { log = [], workflows = true, industry = {}, marketRese
   server.contentPlanning = cp;
   server.industry = ind;
   server.marketResearch = mr;
+  server.apiEvidence = ae;
   return new Promise((resolve) => server.listen(port, '127.0.0.1', () => resolve(server)));
 }
 

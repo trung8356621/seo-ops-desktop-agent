@@ -20,6 +20,8 @@ const PAGES = {
     body: '<article><h1>May túi canvas</h1><p>Túi canvas in logo giá từ 28.000 đ, đơn tối thiểu 300 túi.</p><p>Mùa cao điểm đặt hàng quà tặng là tháng 10 đến tháng 1.</p></article>',
   },
   'https://site7.test/': { title: 'Website của Owner (MẪU)', published: null, body: '<main><p>Trang chủ website Owner.</p></main>' },
+  // Capability discovery tests: a stand-in for the provider documentation page (no network, not the real page).
+  'https://serpapi.com/google-trends-api': { title: 'Google Trends API (MẪU KIỂM THỬ)', published: null, body: '<main><h1>Google Trends API</h1><p>data_type: TIMESERIES, GEO_MAP, RELATED_QUERIES, RELATED_TOPICS.</p></main>' },
 };
 
 const RESULTS = [

@@ -105,6 +105,18 @@ async function onRequest(msg) {
     const fetched = searched ? await tool(params.sessionId, 'read_url_content', { url: MOCK_URL }) : false;
     s.probe = { searched, fetched };
     out = JSON.stringify({ results: searched ? 3 : 0, first_url: searched ? MOCK_URL : null, fetched });
+  } else if (prompt.includes('<<<API_DISCOVERY_TASK')) {
+    // Capability discovery (documentation only). Reads the first documentation page when web_fetch is exposed,
+    // proposes one new operation and one invalid one (Desktop must drop it before the single post).
+    const task = JSON.parse(/<<<API_DISCOVERY_TASK\n([\s\S]*?)\nAPI_DISCOVERY_TASK>>>/.exec(prompt)[1]);
+    let read = null;
+    if (s.mcp && (task.documentation || []).length) read = await mcpTool(params.sessionId, s.mcp, 'web_fetch', { url: task.documentation[1] || task.documentation[0] });
+    let searched = null;
+    if (s.mcp && process.env.MOCK_DISCOVERY_TRY_SEARCH === '1') searched = await mcpTool(params.sessionId, s.mcp, 'web_search', { query: 'serpapi trends' });
+    out = JSON.stringify({ contract: 'seo-ops.api-capability-discovery.v1', proposals: [
+      { capability: 'trend_tool', operation: 'google_trends:GEO_MAP', reason: `MOCK: tài liệu Google Trends có data_type GEO_MAP${read ? ' (đã đọc trang)' : ''}.`, doc_url: task.documentation[1] || task.documentation[0] },
+      { capability: 'competitor_discovery', operation: 'derived:serp_domains', reason: 'MOCK: không được đề xuất derived.' },
+    ], summary: `MOCK discovery; web_search ${searched ? 'được phép (SAI)' : 'không có'}.` });
   } else if (prompt.includes('MR_SERP_AUDIT_REPAIR')) {
     out = JSON.stringify(s.serpGood || {});
   } else if (prompt.includes('<<<MR_SERP_AUDIT_ITEMS')) {
@@ -121,12 +133,22 @@ async function onRequest(msg) {
       queries.push({ query: q, findings: items.findings.map((f) => f.finding), reason: 'mock', source_ref: r ? r.source_ref : null, result: r });
     }
     const got = queries.filter((q) => q.result);
-    const good = { contract: 'seo-ops.market-research-serp-audit.v1', queries: queries.map(({ result, ...q }) => q), findings: items.findings.map((f) => ({
-      finding: f.finding,
-      observations: got.length ? [{ text: `MOCK: top organic cho "${got[0].query}" gồm ${(got[0].result.organic || []).slice(0, 2).map((o) => o.domain).join(', ') || '—'}.`, evidence_refs: [got[0].source_ref] }] : [],
-      sufficiency: got.length ? 'sample' : 'none',
-      remaining_gaps: ['Chỉ là mẫu vài truy vấn; chưa có volume và xu hướng.'],
-    })), notes: 'MOCK — không phải AI thật.' };
+    // trend_search (shared layer, when Desktop exposes it): one TIMESERIES request for the trend findings.
+    const trendFindings = items.findings.filter((f) => f.capability === 'trend_tool');
+    let trend = null;
+    if ((items.tools || []).includes('trend_search') && trendFindings.length && s.mcp && process.env.MOCK_TREND_AGENT !== '0') {
+      const tq = (items.existing_trends || []).map((e) => e.query)[0] || (items.gsc_queries || [])[0] || 'balo';
+      const r = await mcpTool(params.sessionId, s.mcp, 'trend_search', { query: tq, reason: `xu hướng cho ${trendFindings.map((f) => f.finding).join(', ')}`, data_type: 'TIMESERIES' });
+      queries.push({ query: tq, findings: trendFindings.map((f) => f.finding), reason: 'mock trends', source_ref: r ? r.source_ref : null });
+      trend = r;
+    }
+    const good = { contract: 'seo-ops.market-research-serp-audit.v1', queries: queries.map(({ result, ...q }) => q), findings: items.findings.map((f) => {
+      const isTrend = f.capability === 'trend_tool';
+      const obs = isTrend
+        ? (trend ? [{ text: `MOCK: chỉ số quan tâm tương đối của "${trend.query}" cao nhất ${trend.series && trend.series.peak ? trend.series.peak.date : '?'} (tương đối, không phải volume).`, evidence_refs: [trend.source_ref] }] : [])
+        : (got.length ? [{ text: `MOCK: top organic cho "${got[0].query}" gồm ${(got[0].result.organic || []).slice(0, 2).map((o) => o.domain).join(', ') || '—'}.`, evidence_refs: [got[0].source_ref] }] : []);
+      return { finding: f.finding, observations: obs, sufficiency: obs.length ? 'sample' : 'none', remaining_gaps: [isTrend ? 'Trends là chỉ số tương đối của một truy vấn; chưa có volume.' : 'Chỉ là mẫu vài truy vấn; chưa có volume và xu hướng.'] };
+    }), notes: 'MOCK — không phải AI thật.' };
     s.serpGood = good;
     if (process.env.MOCK_SERP_AGENT_BAD === '1' && got.length) { const bad = JSON.parse(JSON.stringify(good)); bad.findings[0].observations[0].evidence_refs = ['SERP-deadbeef']; out = JSON.stringify(bad); } else out = JSON.stringify(good);
   } else if (prompt.includes('MR_AUDIT_REPAIR')) {

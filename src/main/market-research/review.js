@@ -16,6 +16,11 @@
  *    the evidence is kept with its provenance as SERP-<id>. A missing-evidence finding stays blocked for AI
  *    re-audit until suitable evidence exists (SERP evidence, an import attached to the session, or External
  *    Context the Owner links to it); a connection alone never unlocks it.
+ * 5. Shared API Capability & Evidence layer (SEO-OPS `api-evidence`): SERP and Google Trends evidence is stored on the
+ *    server with its ref, provenance and freshness, reused by every Desktop of the Owner, under the server's quota
+ *    guard. Desktop mirrors the session's server evidence, uploads evidence only it holds (once), keeps the server
+ *    ref, and falls back to its own store when the backend has no shared layer (unavailable) or cannot be read
+ *    (unknown — never read as "no evidence"). Capability discovery is agent-assisted, documentation only.
  *
  * Nothing here writes to the backend research, approves, or reruns research: audits are advisory records next to
  * the backend result. State lives in userData/market-research/{context,audits}.
@@ -27,6 +32,7 @@ const path = require('node:path');
 const C = require('./contract');
 const T = require('./tools');
 const { startResearchMcp } = require('../research-tools/mcp-server');
+const { tagState } = require('./api-evidence');
 const { RESEARCH_PROVIDERS } = require('./service');
 
 const AUDIT_CONTRACT = 'seo-ops.market-research-audit.v1';
@@ -511,17 +517,19 @@ function gscQueriesFor(idx, findings, max = 25) {
   return [...rows.values()].sort((a, b) => score(b) - score(a) || b.impressions - a.impressions).slice(0, max).map((r) => ({ ...r, sites: [...new Set(r.sites)].slice(0, 6) }));
 }
 
-function serpAuditPrompt({ ctx, findings, existing, gsc, budget, credits, defaults }) {
+function serpAuditPrompt({ ctx, findings, existing, trends = [], gsc, budget, credits, defaults, tools = { serp: true, trends: false }, serverBudget = null }) {
+  const trendOn = !!(tools && tools.trends);
   const parts = [];
-  parts.push(`MR_SERP_AUDIT — Quick Audit SERP cho Market Research của SEO-OPS. Bạn tự chọn truy vấn và gọi công cụ serp_search để lấy bằng chứng SERP cho các phát hiện dưới đây. Không nghiên cứu lại toàn bộ, không viết lại kết luận, không duyệt gì.`);
+  parts.push(`MR_SERP_AUDIT — Quick Audit cho Market Research của SEO-OPS. Bạn tự chọn truy vấn và gọi công cụ ${trendOn ? 'serp_search / trend_search' : 'serp_search'} để lấy bằng chứng cho các phát hiện dưới đây. Không nghiên cứu lại toàn bộ, không viết lại kết luận, không duyệt gì.`);
   parts.push(`## Bối cảnh\n- Cụm: ${ctx.cluster || '—'} · website: ${ctx.sites.map((s) => s.domain || s.site_id).join(', ') || '—'} · thị trường ${ctx.market || '—'} · ngôn ngữ ${defaults.hl} · mặc định gl=${defaults.gl}, ${defaults.device} · ngày nghiên cứu ${ctx.research_date || '—'}${ctx.industry_context ? `\n- Industry Context (phần liên quan):\n${industryText(ctx, termsOf(...findings.map((f) => f.statement)), 2000).text}` : ''}`);
-  parts.push(`## Công cụ và ngân sách\n- Công cụ duy nhất: serp_search (SerpApi qua SEO-OPS). Không có công cụ khác.\n- Tối đa ${budget} lượt tìm kiếm THẬT trong lượt này${credits != null ? ` (gói còn ${credits} lượt)` : ''}. Vượt ngân sách, công cụ sẽ từ chối.\n- Truy vấn đã có bằng chứng (cùng gl/ngôn ngữ/thiết bị) được trả lại MIỄN PHÍ: dùng lại trước khi tốn lượt mới.\n- Các chức năng khác (volume từ khóa, traffic đối thủ, xu hướng) KHÔNG có trong lượt này: ghi là khoảng trống, không suy đoán.`);
+  parts.push(`## Công cụ và ngân sách\n- serp_search: ảnh chụp SERP Google (SerpApi qua SEO-OPS).${trendOn ? `\n- trend_search: Google Trends (SerpApi qua SEO-OPS). TIMESERIES = mức quan tâm theo thời gian, RELATED_QUERIES = truy vấn liên quan. Giá trị là chỉ số TƯƠNG ĐỐI 0–100 trong một khu vực và giai đoạn: KHÔNG phải volume, KHÔNG phải quy mô thị trường. Chức năng này có thể chưa được xác minh trên gói của Owner: lỗi thì ghi khoảng trống, không thử lại.` : ''}\n- Không có công cụ khác.\n- Tối đa ${budget} lượt THẬT cho cả lượt này${trendOn ? ' (dùng chung cho hai công cụ)' : ''}${credits != null ? ` · gói còn ${credits} lượt` : ''}${serverBudget && serverBudget.daily_cap != null ? ` · giới hạn ngày của SEO-OPS: đã dùng ${serverBudget.used_today || 0}/${serverBudget.daily_cap}` : ''}. Hết ngân sách hoặc vượt giới hạn, công cụ từ chối: không gọi lại.\n- Bằng chứng đã lưu (trên SEO-OPS từ mọi máy Desktop của Owner, hoặc trên máy này) cùng cấu hình và còn hạn được trả lại MIỄN PHÍ (reused: true): dùng lại trước khi tốn lượt mới.\n- Các chức năng khác (volume từ khóa, traffic đối thủ${trendOn ? '' : ', xu hướng'}) KHÔNG có trong lượt này: ghi là khoảng trống, không suy đoán.`);
   parts.push(`## Bằng chứng SERP đã có (dùng lại miễn phí)\n${existing.length ? existing.slice(0, 20).map((e) => `- ${e.ref}: "${e.query}" · ${[e.config && e.config.gl, e.config && e.config.hl, e.config && e.config.device].filter(Boolean).join('/')} · ${String(e.retrieved_at || '').slice(0, 16)}`).join('\n') : '- (chưa có)'}`);
+  if (trendOn) parts.push(`## Bằng chứng Google Trends đã có\n${trends.length ? trends.slice(0, 10).map((e) => `- ${e.ref}: "${e.query}" · ${e.data_type || 'TIMESERIES'} · ${[e.config && e.config.geo, e.config && e.config.date].filter(Boolean).join(' / ')} · ${String(e.retrieved_at || '').slice(0, 16)}`).join('\n') : '- (chưa có)'}`);
   parts.push(`## Truy vấn GSC liên quan của cụm (lượt hiển thị/click/vị trí tốt nhất, 28 ngày)\n${gsc.length ? gsc.map((g) => `- "${g.query}" · ${g.impressions} hiển thị · ${g.clicks} click${g.position != null ? ` · vị trí ${Math.round(g.position * 10) / 10}` : ''} · ${g.sites.join(', ')}`).join('\n') : '- (không có dữ liệu GSC)'}`);
-  findings.forEach((f, i) => parts.push(`## Phát hiện ${i + 1}: ${f.finding}\n- Mục: ${f.section}\n- Nội dung: ${f.statement}\n- Thiếu: ${f.what || '—'}`));
-  parts.push(`## Cách làm\n1. Với mỗi phát hiện, chọn 1 truy vấn đại diện nhất (ưu tiên truy vấn GSC nhiều hiển thị và đúng chủ đề; có thể dùng chung một truy vấn cho nhiều phát hiện).\n2. Dùng lại bằng chứng đã có trước. Chỉ tốn lượt mới khi truy vấn thật sự bổ sung thông tin; không lấy các biến thể gần giống nhau.\n3. Đọc kết quả: domain organic, loại trang, tính năng SERP có mặt.\n4. Dừng khi đủ hoặc hết ngân sách.\n\n## Quy tắc\n- Chỉ nêu điều có trong kết quả serp_search; mỗi nhận xét trích source_ref.\n- "not_observed" không có nghĩa là không có. Tính năng có mặt nhưng content_fetched=false: chỉ nói là có khối đó.\n- Một vài truy vấn là MẪU, không đại diện toàn thị trường: không suy ra quy mô, thị phần, xu hướng hay nguyên nhân.\n- Luôn ghi khoảng trống còn lại cho mỗi phát hiện.\n- Không viết lại kết luận, không đổi claim type.`);
-  parts.push(`<<<MR_SERP_AUDIT_ITEMS\n${JSON.stringify({ findings: findings.map((f) => ({ finding: f.finding, statement: f.statement, what: f.what || null })), existing: existing.slice(0, 20).map((e) => ({ ref: e.ref, query: e.query, config: e.config })), gsc_queries: gsc.slice(0, 10).map((g) => g.query), budget })}\nMR_SERP_AUDIT_ITEMS>>>`);
-  parts.push(`## Đầu ra\nSau khi dùng công cụ, trả lời DUY NHẤT một JSON:\n{"contract":"${SERP_AUDIT_CONTRACT}","queries":[{"query":"…","findings":["section/key"],"reason":"…","source_ref":"SERP-… hoặc null nếu bị từ chối"}],"findings":[{"finding":"section/key","observations":[{"text":"nhận xét ngắn, có thể kiểm chứng","evidence_refs":["SERP-…"]}],"sufficiency":"sample|none","remaining_gaps":["điều chưa biết hoặc cần công cụ/dữ liệu khác"]}],"notes":"…"}\n- Mỗi phát hiện ở trên đúng một phần tử. sufficiency = "sample" khi có ít nhất một nhận xét có bằng chứng, "none" khi không.`);
+  findings.forEach((f, i) => parts.push(`## Phát hiện ${i + 1}: ${f.finding}\n- Mục: ${f.section}\n- Nội dung: ${f.statement}\n- Thiếu: ${f.what || '—'}\n- Cần: ${f.capability === 'trend_tool' ? 'xu hướng (trend_search)' : 'SERP (serp_search)'}`));
+  parts.push(`## Cách làm\n1. Với mỗi phát hiện, chọn 1 truy vấn đại diện nhất (ưu tiên truy vấn GSC nhiều hiển thị và đúng chủ đề; có thể dùng chung một truy vấn cho nhiều phát hiện).\n2. Dùng lại bằng chứng đã có trước. Chỉ tốn lượt mới khi truy vấn thật sự bổ sung thông tin; không lấy các biến thể gần giống nhau.\n3. Đọc kết quả: domain organic, loại trang, tính năng SERP có mặt${trendOn ? '; với Trends: hướng thay đổi tương đối và đỉnh/đáy theo thời gian' : ''}.\n4. Dừng khi đủ hoặc hết ngân sách.\n\n## Quy tắc\n- Chỉ nêu điều có trong kết quả công cụ; mỗi nhận xét trích source_ref.\n- "not_observed" không có nghĩa là không có. Tính năng có mặt nhưng content_fetched=false: chỉ nói là có khối đó.\n- Một vài truy vấn là MẪU, không đại diện toàn thị trường: không suy ra quy mô, thị phần hay nguyên nhân.${trendOn ? '\n- Trends là chỉ số tương đối 0–100: không đổi thành volume, không so sánh số giữa hai yêu cầu Trends khác nhau, không suy ra nhu cầu mua B2B.' : ''}\n- Luôn ghi khoảng trống còn lại cho mỗi phát hiện.\n- Không viết lại kết luận, không đổi claim type.`);
+  parts.push(`<<<MR_SERP_AUDIT_ITEMS\n${JSON.stringify({ findings: findings.map((f) => ({ finding: f.finding, statement: f.statement, what: f.what || null, capability: f.capability || 'serp_snapshot' })), existing: existing.slice(0, 20).map((e) => ({ ref: e.ref, query: e.query, config: e.config })), existing_trends: trendOn ? trends.slice(0, 10).map((e) => ({ ref: e.ref, query: e.query, data_type: e.data_type })) : [], gsc_queries: gsc.slice(0, 10).map((g) => g.query), budget, tools: ['serp_search', ...(trendOn ? ['trend_search'] : [])] })}\nMR_SERP_AUDIT_ITEMS>>>`);
+  parts.push(`## Đầu ra\nSau khi dùng công cụ, trả lời DUY NHẤT một JSON:\n{"contract":"${SERP_AUDIT_CONTRACT}","queries":[{"query":"…","findings":["section/key"],"reason":"…","source_ref":"${trendOn ? 'SERP-… hoặc TRD-…' : 'SERP-…'} hoặc null nếu bị từ chối"}],"findings":[{"finding":"section/key","observations":[{"text":"nhận xét ngắn, có thể kiểm chứng","evidence_refs":["${trendOn ? 'SERP-… / TRD-…' : 'SERP-…'}"]}],"sufficiency":"sample|none","remaining_gaps":["điều chưa biết hoặc cần công cụ/dữ liệu khác"]}],"notes":"…"}\n- Mỗi phát hiện ở trên đúng một phần tử. sufficiency = "sample" khi có ít nhất một nhận xét có bằng chứng, "none" khi không.`);
   return parts.join('\n\n');
 }
 
@@ -573,7 +581,105 @@ function serpSource(e, sampleQueries = 1) {
     excerpt: clip(`Mẫu SERP: 1 trong ${sampleQueries} truy vấn đã lấy, một vị trí/thiết bị/thời điểm; không đại diện cho toàn thị trường. Top kết quả: ${top || '—'}. Tính năng có trong lần lấy này: ${present.join('; ') || 'không thấy tính năng nào'}. Không thấy trong lần lấy này (không có nghĩa là thị trường không có): ${unseen.join(', ') || '—'}.${(e.present_unparsed || []).length ? ` Khối khác chưa phân tích: ${e.present_unparsed.join(', ')}.` : ''}`, 1600),
   };
 }
-function serpSummary(e) { return { ref: e.ref, query: e.query, config: e.config, retrieved_at: e.retrieved_at, provenance: e.provenance, organic: (e.organic || []).slice(0, 10), features: e.features, present_unparsed: e.present_unparsed || [], search_information: e.search_information || {}, limits: e.limits || null, quick_audit_id: e.quick_audit_id }; }
+function serpSummary(e) { return { ref: e.ref, query: e.query, config: e.config, retrieved_at: e.retrieved_at, fresh_until: e.fresh_until || null, origin: e.origin || null, server_synced: !!e.server_synced, provenance: e.provenance, organic: (e.organic || []).slice(0, 10), features: e.features, present_unparsed: e.present_unparsed || [], search_information: e.search_information || {}, limits: e.limits || null, quick_audit_id: e.quick_audit_id }; }
+
+/** Fallback ref of Trends evidence (the server's ref is stored when it gives one; same formula, prefix TRD). */
+function trendRef(e) { return `TRD-${sha(`${(e.provenance && e.provenance.search_id) || ''}|${e.query}|${e.retrieved_at}`).slice(0, 8)}`; }
+const TREND_DATE = /^(now [0-9]+-[dH]|today [0-9]+-[my]|today 5-y|all|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{4}-[0-9]{2}-[0-9]{2})$/;
+const TREND_NOTE = 'Google Trends: chỉ số quan tâm TƯƠNG ĐỐI 0–100, chuẩn hóa theo từng yêu cầu, khu vực và giai đoạn. Không phải volume, không phải quy mô thị trường; không so sánh giữa các yêu cầu khác nhau.';
+
+/** Compact Trends series: first/last points, peak and low (values are relative 0–100). */
+function trendPoints(e) {
+  const tl = Array.isArray(e.timeline) ? e.timeline : [];
+  const q = e.query;
+  const val = (p) => { const v = p && p.values ? (p.values[q] != null ? p.values[q] : Object.values(p.values)[0]) : null; return v == null ? null : Number(v); };
+  const pts = tl.map((p) => ({ date: p.date, value: val(p), partial: !!p.partial })).filter((p) => p.value != null);
+  if (!pts.length) return { points: 0 };
+  const peak = pts.reduce((a, b) => (b.value > a.value ? b : a));
+  const low = pts.reduce((a, b) => (b.value < a.value ? b : a));
+  return { points: pts.length, first: pts[0], last: pts[pts.length - 1], peak, low, partial_last: pts[pts.length - 1].partial, sample: pts.length > 12 ? pts.filter((_, i) => i % Math.ceil(pts.length / 12) === 0).slice(0, 12) : pts };
+}
+
+/** What the agent sees of one Trends evidence item. */
+function trendForAgent(e, { reused, left }) {
+  const rq = e.related_queries || {};
+  return {
+    source_ref: e.ref, query: e.query, data_type: e.data_type, config: e.config, retrieved_at: e.retrieved_at, reused: !!reused, searches_left: Math.max(0, left), unit: e.unit || 'relative_interest_0_100',
+    ...(e.data_type === 'RELATED_QUERIES' ? { related_top: (rq.top || []).slice(0, 10), related_rising: (rq.rising || []).slice(0, 10) } : { series: trendPoints(e), averages: e.averages || [] }),
+    note: TREND_NOTE,
+  };
+}
+
+/** Trends evidence as a citable source for the AI re-audit (relative interest, never volume). */
+function trendSource(e) {
+  const cfg = e.config || {};
+  let body;
+  if (e.data_type === 'RELATED_QUERIES') {
+    const rq = e.related_queries || {};
+    body = `Truy vấn liên quan (top): ${(rq.top || []).slice(0, 8).map((r) => `${r.query}${r.value != null ? ` (${r.value})` : ''}`).join('; ') || '—'}. Đang tăng (rising): ${(rq.rising || []).slice(0, 8).map((r) => `${r.query}${r.value != null ? ` (${r.value})` : ''}`).join('; ') || '—'}.`;
+  } else {
+    const s = trendPoints(e);
+    body = s.points ? `Chuỗi ${s.points} điểm; đầu ${s.first.date}: ${s.first.value}; cuối ${s.last.date}: ${s.last.value}${s.partial_last ? ' (chưa đủ kỳ)' : ''}; cao nhất ${s.peak.date}: ${s.peak.value}; thấp nhất ${s.low.date}: ${s.low.value}.` : 'Không có điểm dữ liệu.';
+  }
+  return {
+    ref: e.ref, kind: 'source', source_type: 'trends_api', origin: 'SerpApi Google Trends (SEO-OPS)', title: `Google Trends "${e.query}" · ${e.data_type || 'TIMESERIES'} · ${[cfg.geo, cfg.date].filter(Boolean).join(' / ')}`,
+    url: null, retrieved_at: e.retrieved_at,
+    excerpt: clip(`${TREND_NOTE} ${body}`, 1600),
+  };
+}
+function trendSummary(e) { return { ref: e.ref, query: e.query, data_type: e.data_type, config: e.config, retrieved_at: e.retrieved_at, fresh_until: e.fresh_until || null, unit: e.unit || 'relative_interest_0_100', series: e.data_type === 'RELATED_QUERIES' ? null : trendPoints(e), related_queries: e.data_type === 'RELATED_QUERIES' ? { top: ((e.related_queries || {}).top || []).slice(0, 10), rising: ((e.related_queries || {}).rising || []).slice(0, 10) } : null, limits: e.limits || TREND_NOTE, provenance: e.provenance || null, origin: e.origin || null, quick_audit_id: e.quick_audit_id || null }; }
+
+/** Server evidence row (api-evidence `evidence`, with payload) → Desktop evidence item. The server ref is kept. */
+function fromServerEvidence(row) {
+  const p = (row && row.payload) || {};
+  return {
+    ...p, ref: row.ref, retrieved_at: row.retrieved_at || p.retrieved_at, fresh_until: row.fresh_until || null, provider: row.provider || 'serpapi', capability: row.capability,
+    origin: 'server', server_synced: true, server: { origin: row.origin || null, created_via: row.created_via || null, consumer_ref: row.consumer_ref || null, connection_ref: row.connection_ref || null },
+  };
+}
+function byNewest(a, b) { return String(b.retrieved_at || '').localeCompare(String(a.retrieved_at || '')); }
+
+// ---- agent-assisted capability discovery (documentation only, no API call, no quota) ------------------------
+const DISCOVERY_CONTRACT = 'seo-ops.api-capability-discovery.v1';
+const DISCOVERY_BUDGET = Object.freeze({ maxTurns: 2, maxToolCalls: 4, maxDurationMs: 5 * 60 * 1000, maxConsecutiveErrors: 2 });
+
+function discoveryPrompt(task) {
+  const tax = Object.entries(task.taxonomy || {}).map(([k, d]) => `- ${k}: ${(d && d.label) || k}`).join('\n');
+  const decl = (task.declared || []).map((d) => `- ${d.capability} · ${d.operation || '(chưa rõ)'} · ${d.requests} lượt · ${d.note || ''}`).join('\n');
+  const cur = (task.current || []).map((c) => `- ${c.capability} · ${c.operation} · ${c.effective_state || c.state}`).join('\n');
+  return [
+    `MR_CAPABILITY_DISCOVERY — Khám phá chức năng của kết nối API ${task.provider} (${task.connection_ref}) cho SEO-OPS. Chỉ đọc tài liệu công khai; KHÔNG gọi API của nhà cung cấp, không tốn lượt.`,
+    `## Tài liệu được phép đọc (web_fetch)\n${(task.documentation || []).map((u) => `- ${u}`).join('\n') || '- (không có)'}`,
+    `## Đã khai báo trong adapter\n${decl || '- (không có)'}\n\n## Trạng thái hiện tại\n${cur || '- (chưa có)'}`,
+    `## Danh mục chức năng (capability phải là một khóa dưới đây)\n${tax}`,
+    `## Quy tắc\n${(task.rules || []).map((r) => `- ${r}`).join('\n')}\n- operation là mã engine của nhà cung cấp (ví dụ google_trends:RELATED_QUERIES), không phải URL, không bắt đầu bằng "derived:".\n- Mỗi đề xuất cần reason (điều trong tài liệu cho thấy chức năng đó) và nên có doc_url https.\n- Đề xuất chỉ là "discovered", không bao giờ là "verified". Không khẳng định gói hiện tại của Owner hỗ trợ.`,
+    `<<<API_DISCOVERY_TASK\n${JSON.stringify({ connection_ref: task.connection_ref, provider: task.provider, documentation: task.documentation || [], taxonomy: Object.keys(task.taxonomy || {}), declared: (task.declared || []).map((d) => ({ capability: d.capability, operation: d.operation })) })}\nAPI_DISCOVERY_TASK>>>`,
+    `## Đầu ra\nTrả lời DUY NHẤT một JSON:\n{"contract":"${DISCOVERY_CONTRACT}","proposals":[{"capability":"<khóa danh mục>","operation":"<engine[:data_type]>","reason":"…","doc_url":"https://…"}],"summary":"…"}\nKhông có gì mới thì proposals = [].`,
+  ].join('\n\n');
+}
+
+/** Local check of the agent's proposals before the single post (the server validates again). */
+function validateDiscovery(obj, task) {
+  if (!obj || typeof obj !== 'object' || !Array.isArray(obj.proposals)) return { ok: false, issues: [{ code: 'not_json', message: 'Không có JSON proposals.' }] };
+  const keys = new Set(Object.keys(task.taxonomy || {}));
+  const proposals = [];
+  const rejected = [];
+  obj.proposals.slice(0, 20).forEach((p, i) => {
+    const capability = String((p && p.capability) || '');
+    const operation = String((p && p.operation) || '').trim();
+    const reason = clip(String((p && p.reason) || '').trim(), 1000);
+    const docUrl = p && p.doc_url ? String(p.doc_url) : null;
+    let code = null;
+    if (!keys.has(capability)) code = 'unknown_capability';
+    else if (!operation || operation.startsWith('derived:') || /[/\s?&=]/.test(operation) || !/^[a-z][a-z0-9_]{0,40}(:[A-Z_]{1,40})?$/.test(operation)) code = 'invalid_operation';
+    else if (!reason) code = 'reason_required';
+    else if (docUrl && !/^https:\/\//.test(docUrl)) code = 'doc_url_not_https';
+    if (code) rejected.push({ index: i, capability, operation, code });
+    else proposals.push({ capability, operation, reason, ...(docUrl ? { doc_url: docUrl.slice(0, 500) } : {}) });
+  });
+  return { ok: true, proposals, rejected, summary: clip(String(obj.summary || ''), 1000) };
+}
+
 /** Imports attached to the backend session: the only datasets a re-audit can cite (IMP refs). */
 function importsOf(session) { return ((session && session.imports) || []).map((i) => ({ id: i.import_ref || i.source_ref, source_ref: i.source_ref, dataset_type: i.dataset_type, eligible: true, label: i.label })); }
 
@@ -893,8 +999,12 @@ class MarketResearchReview {
    * @param {string} o.rootDir userData/market-research
    * @param {(ownerId?: any) => Promise<object>} [o.driveStatus] direct Drive access for context files (null = none)
    */
-  constructor({ research, seoData = null, rootDir, emit = () => {}, now = () => Date.now(), driveStatus = null }) {
+  constructor({ research, seoData = null, rootDir, emit = () => {}, now = () => Date.now(), driveStatus = null, apiEvidence = null }) {
     this.research = research;
+    /** Shared API Capability & Evidence client (api-evidence.js); null = local evidence only. */
+    this.apiEvidence = apiEvidence;
+    this._sync = new Map();
+    this._discovery = new Set();
     this.seoData = seoData;
     this.rootDir = rootDir;
     this.emit = emit;
@@ -1106,6 +1216,7 @@ class MarketResearchReview {
     if (!Array.isArray(s.quick_audits)) s.quick_audits = [];
     if (!s.evidence_links || typeof s.evidence_links !== 'object') s.evidence_links = {};
     if (!Array.isArray(s.serp_audits)) s.serp_audits = [];
+    if (!Array.isArray(s.trends)) s.trends = [];
     const run = this.running.get(ref);
     const view = run ? { batch_id: run.batch_id, items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null } : null;
     // One agent job per session: an AI re-audit (`running`) or an agent Quick Audit (`serp_running`).
@@ -1266,6 +1377,7 @@ class MarketResearchReview {
       const reqs = T.requirements(session).byFinding;
       const serpN = new Set((state.serp || []).map((e) => String(e.query || '').toLowerCase())).size;
       const serpSources = (state.serp || []).slice(0, 6).map((e) => serpSource(e, serpN));
+      const trendSources = (state.trends || []).slice(0, 4).map(trendSource);
       for (const q of state.queue) {
         if (!all.has(q.finding)) { stale.push(q); continue; }
         // Evidence-gated: a finding missing a tool's data is not re-audited until that data exists.
@@ -1273,7 +1385,8 @@ class MarketResearchReview {
         const fe0 = findingEvidence(session, idx, q.finding);
         const req = reqs.get(q.finding);
         const withSerp = serpSources.length && ((req && req.capability === 'serp_snapshot') || ['search_intent', 'competitors'].includes(fe0.section));
-        const fe = withSerp ? { ...fe0, evidence: [...fe0.evidence, ...serpSources] } : fe0;
+        const withTrend = trendSources.length && req && req.capability === 'trend_tool';
+        const fe = withSerp || withTrend ? { ...fe0, evidence: [...fe0.evidence, ...(withSerp ? serpSources : []), ...(withTrend ? trendSources : [])] } : fe0;
         const linked = (state.evidence_links || {})[q.finding] || [];
         const ctxItems = this.contextItems([...new Set([...(q.context_ids || []), ...linked])], { siteIds: fe.finding.site_ids.length ? fe.finding.site_ids : null, max: 40 });
         // Queued before reports existed: register the objection now (same stable ref, revision 1).
@@ -1359,16 +1472,100 @@ class MarketResearchReview {
 
   // ---- tool readiness, SERP Quick Audit, evidence links ------------------------------------------
 
-  blockedOf(session, s) { return T.blockedFindings({ session, serp: (s && s.serp) || [], datasets: importsOf(session), links: (s && s.evidence_links) || {} }); }
+  blockedOf(session, s) { return T.blockedFindings({ session, serp: (s && s.serp) || [], trends: (s && s.trends) || [], datasets: importsOf(session), links: (s && s.evidence_links) || {} }); }
   checksFile() { return path.join(this.rootDir, 'tool-checks.json'); }
   toolChecks() { const c = readJson(this.checksFile(), null) || {}; return { checks: c.checks || {}, seen: c.seen || {} }; }
 
   /**
-   * Readiness bar for a website's cluster and (optionally) a session: API Connections from SEO-OPS, Desktop web
-   * tools, Quick Audit checks, SERP evidence, attached imports and linked context. Read-only except that newly seen
-   * connections are remembered (they are reported as new once).
+   * Shared evidence for one session (API Capability & Evidence layer). Loads what any Desktop of the Owner stored
+   * for this session (consumer_ref = session) and uploads, once per ref, SERP evidence only this Desktop holds
+   * (dry run first; duplicates are harmless). Local queue, audits and reports are never touched. Errors only set the
+   * returned state: `unavailable` (older backend → local evidence only) or `unknown` (try again later).
+   * One sync per session at a time; the client's cache and backoff keep it from polling.
    */
-  async toolReadiness(siteId, ref = null, { providerId = null } = {}) {
+  async syncServerEvidence(sessionRef, { force = false } = {}) {
+    const ev = this.apiEvidence;
+    if (!ev) return { state: 'none', added: 0, uploaded: 0, error: null };
+    if (this._sync.has(sessionRef)) return this._sync.get(sessionRef);
+    const p = (async () => {
+      const out = { state: 'available', added: 0, uploaded: 0, rejected: 0, error: null };
+      try {
+        const [serpList, trendList] = await Promise.all([ev.evidenceList({ capability: 'serp_snapshot', limit: 200 }, { force }), ev.evidenceList({ capability: 'trend_tool', limit: 200 }, { force })]);
+        const rows = [...((serpList && serpList.evidence) || []), ...((trendList && trendList.evidence) || [])];
+        const onServer = new Set(rows.map((r) => r.ref));
+        const s0 = this.auditState(sessionRef);
+        const have = new Set([...s0.serp, ...s0.trends].map((e) => e.ref));
+        const missing = rows.filter((r) => r && r.consumer_ref === sessionRef && !have.has(r.ref)).map((r) => r.ref).slice(0, 100);
+        const full = missing.length ? await ev.evidenceList({ refs: missing, withPayload: true, limit: 100 }, { force }) : { evidence: [] };
+        const s = this.auditState(sessionRef); // re-read: writes made meanwhile (queue, audits) are kept
+        const known = new Set([...s.serp, ...s.trends].map((e) => e.ref));
+        for (const row of (full && full.evidence) || []) {
+          if (!row || !row.payload || known.has(row.ref)) continue;
+          (row.capability === 'trend_tool' ? s.trends : s.serp).push(fromServerEvidence(row));
+          known.add(row.ref);
+          out.added++;
+        }
+        for (const e of s.serp) if (onServer.has(e.ref) && !e.server_synced) e.server_synced = true;
+        // One-time upload of evidence captured before the shared store existed (or on a backend without it).
+        const local = s.serp.filter((e) => !e.server_synced && !e.server_sync && e.origin !== 'server' && e.provenance && e.provenance.search_id).slice(0, 50);
+        if (local.length) {
+          const conn = local.find((e) => e.connection_id != null);
+          const opts = { connectionRef: conn ? `serp:${conn.connection_id}` : null, sourceLabel: 'seo-ops-desktop' };
+          const dry = await ev.recover(local, { ...opts, dryRun: true });
+          const res = new Map(((dry && dry.results) || []).map((r) => [r.ref, r]));
+          const toStore = local.filter((e) => { const r = res.get(e.ref); return r && r.ok && r.would_store; });
+          const stored = toStore.length ? await ev.recover(toStore, opts) : { results: [] };
+          const done = new Map(((stored && stored.results) || []).map((r) => [r.ref, r]));
+          for (const e of local) {
+            const r = done.get(e.ref) || res.get(e.ref);
+            if (r && r.ok) { e.server_synced = true; if (done.has(e.ref) && !done.get(e.ref).duplicate) out.uploaded++; }
+            else if (r) { e.server_sync = { status: 'rejected', at: this.iso(), issues: (r.issues || []).slice(0, 5) }; out.rejected++; }
+          }
+        }
+        s.serp.sort(byNewest); s.trends.sort(byNewest);
+        s.serp = s.serp.slice(0, 100); s.trends = s.trends.slice(0, 40);
+        s.server_sync = { at: this.iso(), state: 'available', added: out.added, uploaded: out.uploaded };
+        this.saveAudit(sessionRef, s);
+      } catch (e) {
+        out.state = e.evidenceClass === 'unavailable' || e.code === 'server_evidence_unavailable' ? 'unavailable' : 'unknown';
+        out.error = clip(e.message, 300);
+      }
+      return out;
+    })().finally(() => this._sync.delete(sessionRef));
+    this._sync.set(sessionRef, p);
+    return p;
+  }
+
+  /** Shared-store status for the bar: state, SerpApi quota on SEO-OPS and capability discovery (cached reads). */
+  async serverEvidenceStatus({ force = false } = {}) {
+    const ev = this.apiEvidence;
+    if (!ev) return { state: 'none', error: null, quota: null, discovery: [] };
+    const [quota, caps] = await Promise.all([
+      ev.quota('serpapi', { force }).catch(() => null),
+      ev.capabilities({ force }).catch(() => null),
+    ]);
+    const q = quota && Array.isArray(quota.providers) ? quota.providers.find((p) => p.provider === 'serpapi') || null : null;
+    const discovery = ((caps && caps.connections) || []).filter((c) => c.configured && c.discovery && /^serp:/.test(c.connection_ref || '')).map((c) => ({ connection_ref: c.connection_ref, provider: c.provider, due: !!c.discovery.due, reason: c.discovery.reason || null, last_run_at: c.discovery.last_run_at || null }));
+    const st = ev.status();
+    return { state: st.state, error: st.error, checked_at: st.checked_at, quota: q ? { used: q.used, failed: q.failed, refused_runs: q.refused_runs, daily_cap: q.daily_cap, used_today: q.used_today, remaining_today: q.daily_cap != null ? Math.max(0, q.daily_cap - (q.used_today || 0)) : null } : null, discovery };
+  }
+
+  /** Trends through the shared layer: needs the api-evidence workflow and a SerpApi trend_tool tag that is not failed/unknown. */
+  trendsOn(tools) {
+    if (!this.apiEvidence || this.apiEvidence.status().state === 'unavailable') return false;
+    const row = ((tools && tools.tools) || []).find((t) => t.provider === 'serpapi' && t.active);
+    const tag = row ? tagState(row, 'trend_tool') : null;
+    return !!tag && !['failed', 'unknown'].includes(tag.state);
+  }
+
+  /**
+   * Readiness bar for a website's cluster and (optionally) a session: API Connections from SEO-OPS (with the shared
+   * capability tags), Desktop web tools, Quick Audit checks, SERP / Trends evidence (shared store + this Desktop),
+   * attached imports and linked context. `refresh` (Owner "Làm mới") drops the caches and the failure backoff.
+   * Writes only bookkeeping: newly seen connections, evidence mirrored from / uploaded to the shared store.
+   */
+  async toolReadiness(siteId, ref = null, { providerId = null, refresh = false } = {}) {
+    if (refresh && this.apiEvidence) this.apiEvidence.refresh();
     let session = null;
     // Fail closed: when the session cannot be read, requirements are UNKNOWN (never "nothing is blocked").
     let sessionError = null;
@@ -1376,35 +1573,48 @@ class MarketResearchReview {
     if (ref) {
       try { const d = await this.sessionData(ref); session = d.session; input = d.idx.input; } catch { session = await this.research.session(sessionRefArg(ref)).catch((e) => { sessionError = { kind: e.kind || 'error', message: clip(e.message, 300) }; return null; }); }
     }
-    const [discovery, tools] = await Promise.all([
+    const [discovery, tools, sync] = await Promise.all([
       siteId != null ? Promise.resolve(this.research.discover(siteId, { providerId, selected: true })).catch(() => null) : null,
       Promise.resolve(this.research.tools()).catch((e) => ({ error: { kind: e.kind || 'error', message: clip(e.message, 300) }, tools: [] })),
+      ref ? this.syncServerEvidence(sessionRefArg(ref), { force: refresh }) : Promise.resolve(null),
     ]);
+    const server = await this.serverEvidenceStatus({ force: false });
     const { checks, seen } = this.toolChecks();
-    const s = ref ? this.auditState(sessionRefArg(ref)) : { serp: [], evidence_links: {}, quick_audits: [], serp_audits: [] };
+    const s = ref ? this.auditState(sessionRefArg(ref)) : { serp: [], trends: [], evidence_links: {}, quick_audits: [], serp_audits: [] };
     const datasets = importsOf(session);
-    const items = T.readiness({ session, discovery, tools, toolsError: tools.error || null, requirementsUnknown: !!sessionError, checks, serp: s.serp, datasets, links: s.evidence_links, seen, now: this.now() });
-    const blocked = T.blockedFindings({ session, serp: s.serp, datasets, links: s.evidence_links });
+    const items = T.readiness({ session, discovery, tools, toolsError: tools.error || null, requirementsUnknown: !!sessionError, checks, serp: s.serp, trends: s.trends, datasets, links: s.evidence_links, seen, now: this.now() });
+    const blocked = T.blockedFindings({ session, serp: s.serp, trends: s.trends, datasets, links: s.evidence_links });
     // Evidence sufficiency of findings that are no longer blocked: what the evidence covers, separate from the tool colour.
     const sufficiency = {};
     for (const r of T.requirements(session).byFinding.values()) {
       if (blocked.has(r.finding)) continue;
-      const cov = T.coverage(r.capability, { serp: s.serp, datasets });
+      const cov = T.coverage(r.capability, { serp: s.serp, trends: s.trends, datasets, now: this.now() });
       const linked = (s.evidence_links[r.finding] || []).length;
-      sufficiency[r.finding] = { capability: r.capability, level: cov.level === 'none' && linked ? 'owner_context' : cov.level, queries: cov.queries, imports: cov.imports, linked_context: linked,
+      sufficiency[r.finding] = { capability: r.capability, level: cov.level === 'none' && linked ? 'owner_context' : cov.level, queries: cov.queries, imports: cov.imports, stale: cov.stale || 0, linked_context: linked,
         note: cov.level !== 'none' ? cov.note : `Bằng chứng do Owner gắn (${linked} tài liệu bối cảnh, chưa xác minh). Đủ để audit lại, chưa phải dữ liệu đo trực tiếp.` };
     }
     const fresh = (tools.tools || []).filter((t) => t.active && t.connection_id != null && seen[t.provider] !== t.connection_id);
     if (fresh.length) { const c = readJson(this.checksFile(), null) || {}; c.seen = { ...(c.seen || {}), ...Object.fromEntries(fresh.map((t) => [t.provider, t.connection_id])) }; writeJson(this.checksFile(), c); }
     const market = String((input && input.research_market) || 'VN').toLowerCase();
+    const trends = this.trendsOn(tools);
+    const reqs = session ? [...T.requirements(session).byFinding.values()] : [];
     return {
       checked_at: this.iso(), session_ref: ref || null, items, blocked: Object.fromEntries(blocked), sufficiency, requirements_unknown: !!sessionError, session_error: sessionError,
       new_connections: fresh.map((t) => ({ provider: t.provider, label: t.label, quick_audit: !!t.quick_audit, capabilities: t.capabilities })),
       tools_error: tools.error || null, config_path: tools.config_path || '/seo/settings/api',
+      // Shared API Capability & Evidence layer: unknown/unavailable never mean "no evidence" or "no capability".
+      server_evidence: { ...server, sync: sync || null },
       quick_audit: { max_queries: tools.quick_audit_max_queries || 3, suggested: T.suggestQueries(input), defaults: { gl: /^[a-z]{2}$/.test(market) ? market : 'vn', hl: String((input && input.research_language) || 'vi').slice(0, 5), device: 'desktop' }, last: s.quick_audits[0] || null, checks,
-        // Agent-driven Quick Audit (default): the selected provider picks the queries; Desktop enforces the budget.
-        agent: { max_requests: SERP_AGENT_MAX, findings: session ? [...T.requirements(session).byFinding.values()].filter((r) => r.capability === 'serp_snapshot').map((r) => r.finding) : [], stored_evidence: s.serp.length, last: (s.serp_audits || [])[0] || null, running: s.serp_running || null } },
+        // Agent-driven Quick Audit (default): the selected provider picks the queries; Desktop enforces the budget,
+        // the server its daily cap and the provider's credits.
+        agent: {
+          max_requests: SERP_AGENT_MAX, findings: reqs.filter((r) => r.capability === 'serp_snapshot').map((r) => r.finding), trend_findings: trends ? reqs.filter((r) => r.capability === 'trend_tool').map((r) => r.finding) : [],
+          tools: ['serp_search', ...(trends ? ['trend_search'] : [])], stored_evidence: s.serp.length + s.trends.length,
+          server_budget: server.quota ? { daily_cap: server.quota.daily_cap, used_today: server.quota.used_today, remaining_today: server.quota.remaining_today } : null,
+          last: (s.serp_audits || [])[0] || null, running: s.serp_running || null,
+        } },
       serp: s.serp.map(serpSummary),
+      trends: s.trends.map(trendSummary),
       links: s.evidence_links,
     };
   }
@@ -1441,31 +1651,38 @@ class MarketResearchReview {
     } catch (e) {
       const s = this.auditState(sessionRef);
       const msg = clip(e.message, 400);
-      s.quick_audits = [{ id, at, provider: 'serpapi', queries: body.queries, status: 'failed', requests_used: null, error: { kind: e.kind || e.code || 'error', message: msg }, refs: [], affected_findings: [], unlocked: [] }, ...s.quick_audits].slice(0, 20);
+      const quota = e.code === 'api_quota_exceeded';
+      s.quick_audits = [{ id, at, provider: 'serpapi', queries: body.queries, status: quota ? 'refused' : 'failed', requests_used: quota ? 0 : null, error: { kind: quota ? 'quota_exceeded' : e.kind || e.code || 'error', message: msg, ...(quota && e.body && e.body.error && e.body.error.details ? { reason: e.body.error.details.reason || null } : {}) }, refs: [], affected_findings: [], unlocked: [] }, ...s.quick_audits].slice(0, 20);
       this.saveAudit(sessionRef, s);
-      const c = readJson(this.checksFile(), null) || {};
-      c.checks = c.checks || {};
-      c.checks.serpapi = { ...(c.checks.serpapi || {}), last: { ok: false, at, error: msg, requests_used: null } };
-      writeJson(this.checksFile(), c);
-      this.emit({ type: 'marketResearch.tools', sessionRef, status: 'failed' });
-      throw tagged(e.kind || 'error', `Quick Audit lỗi: ${msg}`);
+      // A quota refusal is not a connection failure: the tool's state is left as it was.
+      if (!quota) {
+        const c = readJson(this.checksFile(), null) || {};
+        c.checks = c.checks || {};
+        c.checks.serpapi = { ...(c.checks.serpapi || {}), last: { ok: false, at, error: msg, requests_used: null } };
+        writeJson(this.checksFile(), c);
+      }
+      this.emit({ type: 'marketResearch.tools', sessionRef, status: quota ? 'refused' : 'failed' });
+      // Server quota guard: refused before any request; shown as such and never retried automatically.
+      throw tagged(quota ? 'quota_exceeded' : e.kind || 'error', quota ? `Chưa xác định / vượt giới hạn: ${msg}` : `Quick Audit lỗi: ${msg}`, { code: e.code || null });
     } finally { this.qaRunning = false; }
     const results = Array.isArray(res && res.results) ? res.results : [];
     const connectionId = res && res.plan ? res.plan.connection_id : null;
-    const evidence = results.filter((r) => r.ok && r.evidence).map((r) => { const e = { ...r.evidence, provider: 'serpapi', connection_id: connectionId, retrieved_at: res.ran_at || at, quick_audit_id: id }; return { ...e, ref: serpRef(e) }; });
+    // Server ref when the shared layer stored it (reused results included); the local formula is the fallback.
+    const evidence = results.filter((r) => r.ok && r.evidence).map((r) => { const sref = r.ref || r.evidence.ref || null; const e = { ...r.evidence, provider: 'serpapi', connection_id: connectionId, retrieved_at: r.evidence.retrieved_at || res.ran_at || at, quick_audit_id: id, ...(sref ? { server_synced: true } : {}), ...(r.reused ? { reused_from_server: true } : {}) }; return { ...e, ref: sref || serpRef(e) }; });
     const s = this.auditState(sessionRef);
-    s.serp = [...evidence, ...s.serp].slice(0, 60);
+    const have = new Set(s.serp.map((e) => e.ref));
+    s.serp = [...evidence.filter((e) => !have.has(e.ref)), ...s.serp].slice(0, 100);
     const after = this.blockedOf(session, s);
     const affected = [...T.requirements(session).byFinding.values()].filter((r) => r.capability === 'serp_snapshot').map((r) => r.finding);
     const status = evidence.length === results.length && results.length ? 'completed' : evidence.length ? 'partial' : 'failed';
     const features = [...new Set(evidence.flatMap((e) => Object.entries(e.features || {}).filter(([, f]) => f.status === 'present').map(([k]) => k)))];
     const rec = {
       id, at, ran_at: res.ran_at || at, provider: 'serpapi', connection_id: connectionId, queries: body.queries, config: res.plan ? res.plan.config : null,
-      requests_used: res.requests_used != null ? res.requests_used : results.length, credits_before: res.plan ? res.plan.credits_remaining : null, credits_after: res.credits_after != null ? res.credits_after : null,
+      requests_used: res.requests_used != null ? res.requests_used : results.length, reused: res.reused != null ? res.reused : 0, credits_before: res.plan ? res.plan.credits_remaining : null, credits_after: res.credits_after != null ? res.credits_after : null,
       status, results: results.map((r) => ({ query: r.query, ok: !!r.ok, status: r.status || null, error: r.error ? clip(r.error, 300) : null, ref: (evidence.find((e) => e.query === r.query) || {}).ref || null })),
       refs: evidence.map((e) => e.ref), features_observed: features, affected_findings: affected, unlocked: [...before].filter((f) => !after.has(f)),
       // A successful query proves the tool works and gives sample evidence; it is not market-wide coverage.
-      coverage: T.coverage('serp_snapshot', { serp: s.serp }),
+      coverage: T.coverage('serp_snapshot', { serp: s.serp, now: this.now() }),
     };
     s.quick_audits = [rec, ...s.quick_audits].slice(0, 20);
     this.saveAudit(sessionRef, s);
@@ -1521,21 +1738,29 @@ class MarketResearchReview {
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent (audit lại hoặc Quick Audit) cho phiên này.');
     if (this.research.active && this.research.active.has(sessionRef)) throw tagged('conflict', 'Agent nghiên cứu đang chạy cho phiên này.');
     const data = await this.sessionData(sessionRef);
-    const targets = [...T.requirements(data.session).byFinding.values()].filter((r) => r.capability === 'serp_snapshot' && data.all.has(r.finding));
-    if (!targets.length) throw tagged('invalid', 'Phiên này không có phát hiện nào cần dữ liệu SERP.');
     const tools = await this.research.tools();
     const serp = ((tools && tools.tools) || []).find((t) => t.provider === 'serpapi');
     if (!serp || !serp.active) throw tagged('tool_not_connected', 'SerpApi chưa kết nối hoặc đang tắt trong API Connections của SEO-OPS.', { config_path: (serp && serp.config_path) || (tools && tools.config_path) || null });
+    // Pull what other Desktops stored for this session first: it is reused for free.
+    await this.syncServerEvidence(sessionRef);
+    const trends = this.trendsOn(tools);
+    const caps = new Set(['serp_snapshot', ...(trends ? ['trend_tool'] : [])]);
+    const targets = [...T.requirements(data.session).byFinding.values()].filter((r) => caps.has(r.capability) && data.all.has(r.finding));
+    if (!targets.length) throw tagged('invalid', trends ? 'Phiên này không có phát hiện nào cần dữ liệu SERP hoặc xu hướng.' : 'Phiên này không có phát hiện nào cần dữ liệu SERP.');
     const plan = (await this.research.serpQuickAudit({ session_ref: sessionRef, queries: ['kiểm tra kết nối'], dry_run: true })).plan;
-    const budget = Math.max(0, Math.min(SERP_AGENT_MAX, Number(maxRequests) || 0, plan && plan.credits_remaining != null ? plan.credits_remaining : SERP_AGENT_MAX));
-    const stored = this.auditState(sessionRef).serp.length;
-    if (!budget && !stored) throw tagged('quota_exhausted', 'Gói SerpApi đã hết lượt tìm kiếm và phiên chưa có bằng chứng SERP để dùng lại.');
+    // Server quota guard (shared layer): what is left of the daily cap today. Older backend: no budget block.
+    const serverBudget = plan && plan.budget && plan.budget.daily_cap != null ? { daily_cap: plan.budget.daily_cap, used_today: plan.budget.used_today || 0 } : null;
+    const daily = serverBudget ? Math.max(0, serverBudget.daily_cap - serverBudget.used_today) : null;
+    const budget = Math.max(0, Math.min(SERP_AGENT_MAX, Number(maxRequests) || 0, plan && plan.credits_remaining != null ? plan.credits_remaining : SERP_AGENT_MAX, daily != null ? daily : SERP_AGENT_MAX));
+    const st = this.auditState(sessionRef);
+    const stored = st.serp.length + st.trends.length;
+    if (!budget && !stored) throw tagged('quota_exhausted', daily === 0 ? `Đã dùng hết giới hạn ${serverBudget.daily_cap} lượt/ngày của SEO-OPS cho SerpApi và phiên chưa có bằng chứng để dùng lại.` : 'Gói SerpApi đã hết lượt tìm kiếm và phiên chưa có bằng chứng SERP để dùng lại.');
     provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
     const runId = `sqa_${crypto.randomBytes(6).toString('hex')}`;
     const entry = { batch_id: runId, kind: 'serp_audit', items: targets.length, provider, controller: new AbortController() };
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này.');
     this.running.set(sessionRef, entry);
-    const p = this.runSerpAudit(sessionRef, runId, data, targets, provider, entry, { budget, credits: plan ? plan.credits_remaining : null, connectionId: plan ? plan.connection_id : null })
+    const p = this.runSerpAudit(sessionRef, runId, data, targets, provider, entry, { budget, credits: plan ? plan.credits_remaining : null, connectionId: plan ? plan.connection_id : null, trends, serverBudget })
       .catch((e) => { if (!entry.result) entry.result = { status: 'failed', detail: clip(e && e.message, 300) }; })
       .finally(() => {
         this.running.delete(sessionRef);
@@ -1543,18 +1768,19 @@ class MarketResearchReview {
         this.emit({ type: 'marketResearch.tools', sessionRef, status: (entry.result || {}).status || 'failed' });
       });
     entry.promise = p;
-    return { run_id: runId, provider: { id: provider.id, label: provider.label, model: provider.model }, findings: targets.map((t) => t.finding), budget: { max_requests: budget, credits_remaining: plan ? plan.credits_remaining : null, stored_evidence: stored } };
+    return { run_id: runId, provider: { id: provider.id, label: provider.label, model: provider.model }, findings: targets.map((t) => t.finding), tools: ['serp_search', ...(trends ? ['trend_search'] : [])], budget: { max_requests: budget, credits_remaining: plan ? plan.credits_remaining : null, stored_evidence: stored, ...(serverBudget || {}) } };
   }
 
   async waitSerpAudit(ref) { return this.waitAudit(ref); }
 
-  async runSerpAudit(sessionRef, runId, { session, idx, ctx, all }, targets, selected, entry, { budget, credits, connectionId }) {
+  async runSerpAudit(sessionRef, runId, { session, idx, ctx, all }, targets, selected, entry, { budget, credits, connectionId, trends: trendsOn = false, serverBudget = null }) {
     const mdl = selected.model || null;
     const findings = targets.map((t) => ({ ...t, statement: (all.get(t.finding) || {}).statement || '', section: t.finding.split('/')[0] }));
     const rec = {
       id: runId, kind: 'agent', started_at: this.iso(), status: 'running',
-      provider: { id: selected.id, label: selected.label, model: mdl, profile: 'restricted', tools: ['serp.search'], selected_by: 'agent_provider' },
-      findings: findings.map((f) => f.finding), budget: { max_requests: budget, used: 0, reused: 0, refused: 0, failed: 0, credits_before: credits, credits_after: null },
+      provider: { id: selected.id, label: selected.label, model: mdl, profile: 'restricted', tools: ['serp.search', ...(trendsOn ? ['trends.search'] : [])], selected_by: 'agent_provider' },
+      findings: findings.map((f) => f.finding), budget: { max_requests: budget, used: 0, reused: 0, refused: 0, failed: 0, credits_before: credits, credits_after: null, ...(serverBudget ? { daily_cap: serverBudget.daily_cap, used_today_before: serverBudget.used_today } : {}) },
+      server: { shared: !!(this.apiEvidence && this.apiEvidence.status().state === 'available') },
       calls: [], refs: [], result: null, outcomes: [], issues: [], error: null, unlocked: [],
     };
     const update = (fn) => { const s = this.auditState(sessionRef); if (!Array.isArray(s.serp_audits)) s.serp_audits = []; let r = s.serp_audits.find((x) => x.id === runId); if (!r) { r = rec; s.serp_audits.unshift(r); s.serp_audits = s.serp_audits.slice(0, 20); } fn(r, s); this.saveAudit(sessionRef, s); return r; };
@@ -1564,67 +1790,135 @@ class MarketResearchReview {
     const market = String((idx.input && idx.input.research_market) || 'VN').toLowerCase();
     const defaults = { gl: /^[a-z]{2}$/.test(market) ? market : 'vn', hl: String((idx.input && idx.input.research_language) || 'vi').slice(0, 5), device: 'desktop' };
     const key = (q, c) => `${String(q || '').trim().toLowerCase()}|${(c && c.gl) || ''}|${(c && c.hl) || ''}|${(c && c.device) || 'desktop'}`;
+    const tkey = (q, c) => `${String(q || '').trim().toLowerCase()}|${(c && c.data_type) || 'TIMESERIES'}|${String((c && c.geo) || '').toUpperCase()}|${(c && c.date) || 'today 12-m'}`;
     const counters = rec.budget;
     const signal = entry.controller.signal;
     const log = (call) => { rec.calls.push(call); update((r) => { r.calls = rec.calls.slice(-20); r.budget = { ...counters }; }); };
+    const cancelled = () => tagged('cancelled', 'Đã dừng Quick Audit.');
+    // Same request twice at once (agents may call tools in parallel): one backend call, one result.
+    const inflight = new Map();
+    const once = (k, fn) => { if (inflight.has(k)) return inflight.get(k); const p = fn().finally(() => inflight.delete(k)); inflight.set(k, p); return p; };
+    // Server quota guard (api_quota_exceeded, HTTP 429): stop spending for the rest of the run, never retry.
+    let quotaStop = null;
+    const isQuota = (e) => !!e && (e.code === 'api_quota_exceeded' || e.evidenceClass === 'quota');
+    const refuseQuota = (call, e) => {
+      quotaStop = quotaStop || clip((e && e.message) || 'vượt giới hạn', 200);
+      counters.refused++; log({ ...call, result: 'refused_quota', error: quotaStop });
+      return tagged('quota_exceeded', `Chưa xác định / vượt giới hạn: ${quotaStop}. Không thử lại; dùng bằng chứng đã có hoặc ghi khoảng trống.`);
+    };
+    // Budget gate. Within the local budget the call goes straight to the server (which reuses stored evidence for
+    // free and enforces its own cap). With the budget used up, only a free server reuse may go through: a dry run
+    // must say 0 requests (an older backend always says 1 → refused).
+    const gate = async (call, probe) => {
+      if (quotaStop) throw refuseQuota(call, null);
+      if (counters.used < budget) return true;
+      let free = false;
+      try { const p = await probe(); free = !!(p && p.plan && p.plan.requests === 0); } catch (e) { if (isQuota(e)) throw refuseQuota(call, e); }
+      if (free) return false;
+      counters.refused++; log({ ...call, result: 'refused_budget' });
+      throw tagged('budget_exhausted', `Đã dùng hết ${budget} lượt tìm kiếm thật của lượt Quick Audit này. Dùng bằng chứng đã có (truy vấn đã lấy là miễn phí) hoặc kết luận với khoảng trống.`);
+    };
+    const addEvidence = (list, e) => { const s = this.auditState(sessionRef); if (!s[list].some((x) => x.ref === e.ref)) { s[list] = [e, ...s[list]].slice(0, list === 'trends' ? 40 : 100); this.saveAudit(sessionRef, s); } if (!rec.refs.includes(e.ref)) rec.refs.push(e.ref); };
     const handler = {
       search: async ({ query, reason, gl, device }) => {
-        if (signal.aborted) throw tagged('cancelled', 'Đã dừng Quick Audit.');
+        if (signal.aborted) throw cancelled();
         const q = String(query || '').trim().slice(0, 120);
         if (!q) throw tagged('invalid', 'query trống.');
         const cfg = { gl: /^[a-z]{2}$/i.test(String(gl || '')) ? String(gl).toLowerCase() : defaults.gl, hl: defaults.hl, device: device === 'mobile' ? 'mobile' : 'desktop' };
-        const call = { at: this.iso(), query: q, reason: clip(reason, 300), config: cfg };
-        const hit = this.auditState(sessionRef).serp.find((e) => key(e.query, e.config) === key(q, cfg));
-        if (hit) { counters.reused++; log({ ...call, result: 'reused', ref: hit.ref }); return serpForAgent(hit, { reused: true, left: budget - counters.used }); }
-        if (counters.used >= budget) {
-          counters.refused++; log({ ...call, result: 'refused_budget' });
-          throw tagged('budget_exhausted', `Đã dùng hết ${budget} lượt tìm kiếm thật của lượt Quick Audit này. Dùng bằng chứng đã có (truy vấn đã lấy là miễn phí) hoặc kết luận với khoảng trống.`);
-        }
-        counters.used++;
-        let res;
-        try { res = await this.research.serpQuickAudit({ session_ref: sessionRef, queries: [q], ...cfg }); } catch (e) { counters.failed++; log({ ...call, result: 'failed', error: clip(e.message, 200) }); this.recordSerpCheck({ last: { ok: false, at: this.iso(), error: clip(e.message, 300), requests_used: 1 } }); throw tagged('serp_failed', `SerpApi lỗi: ${clip(e.message, 200)}`); }
-        const r0 = (res && res.results && res.results[0]) || null;
-        if (res && res.credits_after != null) counters.credits_after = res.credits_after;
-        if (!r0 || !r0.ok || !r0.evidence) {
-          counters.failed++; log({ ...call, result: 'failed', error: clip(r0 && r0.error, 200) });
-          this.recordSerpCheck({ last: { ok: false, at: this.iso(), error: clip((r0 && r0.error) || 'Không có kết quả.', 300), requests_used: 1 } });
-          throw tagged('serp_failed', `SerpApi không trả kết quả: ${clip((r0 && r0.error) || r0 && r0.status, 200)}`);
-        }
-        const e = { ...r0.evidence, provider: 'serpapi', connection_id: (res.plan && res.plan.connection_id) || connectionId, retrieved_at: res.ran_at || this.iso(), quick_audit_id: runId, chosen_by: 'agent', reason: clip(reason, 300) };
-        e.ref = serpRef(e);
-        const s = this.auditState(sessionRef);
-        s.serp = [e, ...s.serp].slice(0, 60);
-        this.saveAudit(sessionRef, s);
-        rec.refs.push(e.ref);
-        log({ ...call, result: 'searched', ref: e.ref });
-        const feats = Object.entries(e.features || {}).filter(([, f]) => f.status === 'present').map(([k]) => k);
-        this.recordSerpCheck({ connection_id: e.connection_id, last_ok_at: e.retrieved_at, last: { ok: true, at: e.retrieved_at, error: null, requests_used: 1, features_observed: feats } });
-        this.emit({ type: 'marketResearch.tools', sessionRef, status: 'evidence' });
-        return serpForAgent(e, { reused: false, left: budget - counters.used });
+        const call = { at: this.iso(), tool: 'serp_search', query: q, reason: clip(reason, 300), config: cfg };
+        return once(`serp|${key(q, cfg)}`, async () => {
+          // Fresh evidence on this Desktop (or mirrored from the shared store): free, no backend call.
+          const hit = this.auditState(sessionRef).serp.find((e) => key(e.query, e.config) === key(q, cfg) && T.isFresh(e, 'serp_snapshot', this.now()));
+          if (hit) { counters.reused++; log({ ...call, result: 'reused', ref: hit.ref, where: hit.origin === 'server' ? 'server' : 'desktop' }); return serpForAgent(hit, { reused: true, left: budget - counters.used }); }
+          const paid = await gate(call, () => this.research.serpQuickAudit({ session_ref: sessionRef, queries: [q], ...cfg, dry_run: true }));
+          let res;
+          try { res = await this.research.serpQuickAudit({ session_ref: sessionRef, queries: [q], ...cfg }); } catch (e) {
+            if (isQuota(e)) throw refuseQuota(call, e);
+            if (paid) counters.used++; // unknown outcome: counted, to protect the quota
+            counters.failed++; log({ ...call, result: 'failed', error: clip(e.message, 200) });
+            this.recordSerpCheck({ last: { ok: false, at: this.iso(), error: clip(e.message, 300), requests_used: paid ? 1 : 0 } });
+            throw tagged('serp_failed', `SerpApi lỗi: ${clip(e.message, 200)}`);
+          }
+          const r0 = (res && res.results && res.results[0]) || null;
+          counters.used += res && res.requests_used != null ? Math.max(0, Number(res.requests_used) || 0) : 1;
+          if (res && res.credits_after != null) counters.credits_after = res.credits_after;
+          if (!r0 || !r0.ok || !r0.evidence) {
+            counters.failed++; log({ ...call, result: 'failed', error: clip(r0 && r0.error, 200) });
+            this.recordSerpCheck({ last: { ok: false, at: this.iso(), error: clip((r0 && r0.error) || 'Không có kết quả.', 300), requests_used: res && res.requests_used != null ? res.requests_used : 1 } });
+            throw tagged('serp_failed', `SerpApi không trả kết quả: ${clip((r0 && r0.error) || r0 && r0.status, 200)}`);
+          }
+          // The server's ref (shared store) is kept; the local formula is only the fallback for an older backend.
+          const serverRef = r0.ref || r0.evidence.ref || null;
+          const e = { ...r0.evidence, provider: 'serpapi', connection_id: (res.plan && res.plan.connection_id) || connectionId, retrieved_at: r0.evidence.retrieved_at || res.ran_at || this.iso(), quick_audit_id: runId, chosen_by: 'agent', reason: clip(reason, 300), ...(serverRef ? { server_synced: true } : {}), ...(r0.reused ? { reused_from_server: true } : {}) };
+          e.ref = serverRef || serpRef(e);
+          addEvidence('serp', e);
+          if (r0.reused) { counters.reused++; log({ ...call, result: 'reused', ref: e.ref, where: 'server' }); return serpForAgent(e, { reused: true, left: budget - counters.used }); }
+          log({ ...call, result: 'searched', ref: e.ref });
+          const feats = Object.entries(e.features || {}).filter(([, f]) => f.status === 'present').map(([k]) => k);
+          this.recordSerpCheck({ connection_id: e.connection_id, last_ok_at: e.retrieved_at, last: { ok: true, at: e.retrieved_at, error: null, requests_used: 1, features_observed: feats } });
+          this.emit({ type: 'marketResearch.tools', sessionRef, status: 'evidence' });
+          return serpForAgent(e, { reused: false, left: budget - counters.used });
+        });
       },
     };
+    const trendHandler = trendsOn && this.apiEvidence ? {
+      search: async ({ query, reason, data_type: dataType, geo, date }) => {
+        if (signal.aborted) throw cancelled();
+        const q = String(query || '').trim().slice(0, 120);
+        if (!q) throw tagged('invalid', 'query trống.');
+        const cfg = { data_type: dataType === 'RELATED_QUERIES' ? 'RELATED_QUERIES' : 'TIMESERIES', geo: /^[A-Za-z]{2}(-[A-Za-z0-9]{1,3})?$/.test(String(geo || '')) ? String(geo).toUpperCase() : defaults.gl.toUpperCase(), date: TREND_DATE.test(String(date || '')) ? String(date) : 'today 12-m' };
+        const call = { at: this.iso(), tool: 'trend_search', query: q, reason: clip(reason, 300), config: cfg };
+        return once(`trend|${tkey(q, cfg)}`, async () => {
+          const hit = this.auditState(sessionRef).trends.find((e) => tkey(e.query, { data_type: e.data_type, geo: e.config && e.config.geo, date: e.config && e.config.date }) === tkey(q, cfg) && T.isFresh(e, 'trend_tool', this.now()));
+          if (hit) { counters.reused++; log({ ...call, result: 'reused', ref: hit.ref, where: hit.origin === 'server' ? 'server' : 'desktop' }); return trendForAgent(hit, { reused: true, left: budget - counters.used }); }
+          const body = { operation: `google_trends:${cfg.data_type}`, queries: [q], geo: cfg.geo, date: cfg.date, hl: defaults.hl, consumer_ref: sessionRef };
+          const paid = await gate(call, () => this.apiEvidence.engine({ ...body, dry_run: true }));
+          let res;
+          try { res = await this.apiEvidence.engine(body); } catch (e) {
+            if (isQuota(e)) throw refuseQuota(call, e);
+            if (paid) counters.used++;
+            counters.failed++; log({ ...call, result: 'failed', error: clip(e.message, 200) });
+            throw tagged('trend_failed', `Google Trends lỗi: ${clip(e.message, 200)}. Ghi khoảng trống, không thử lại.`);
+          }
+          const r0 = (res && res.results && res.results[0]) || null;
+          counters.used += res && res.requests_used != null ? Math.max(0, Number(res.requests_used) || 0) : 1;
+          if (res && res.credits_after != null) counters.credits_after = res.credits_after;
+          if (!r0 || !r0.ok || !r0.evidence) {
+            counters.failed++; log({ ...call, result: 'failed', error: clip(r0 && r0.error, 200) });
+            throw tagged('trend_failed', `Google Trends không trả kết quả (${clip((r0 && (r0.error || r0.status)) || 'không rõ', 200)}). Ghi khoảng trống, không thử lại.`);
+          }
+          const e = { ...r0.evidence, capability: 'trend_tool', provider: 'serpapi', retrieved_at: r0.evidence.retrieved_at || res.ran_at || this.iso(), fresh_until: r0.evidence.fresh_until || null, quick_audit_id: runId, chosen_by: 'agent', reason: clip(reason, 300), server_synced: true, ...(r0.reused ? { reused_from_server: true } : {}) };
+          e.ref = r0.ref || r0.evidence.ref || trendRef(e);
+          addEvidence('trends', e);
+          log({ ...call, result: r0.reused ? 'reused' : 'searched', ref: e.ref, ...(r0.reused ? { where: 'server' } : {}) });
+          if (r0.reused) counters.reused++;
+          else this.emit({ type: 'marketResearch.tools', sessionRef, status: 'evidence' });
+          return trendForAgent(e, { reused: !!r0.reused, left: budget - counters.used });
+        });
+      },
+    } : null;
     let mcp = null;
     let agent = null;
     let agentSession = null;
     try {
-      const existing = this.auditState(sessionRef).serp;
+      const st0 = this.auditState(sessionRef);
       const gsc = gscQueriesFor(idx, findings);
-      const prompt = serpAuditPrompt({ ctx, findings, existing, gsc, budget, credits, defaults, tools: { serp: true } });
+      const prompt = serpAuditPrompt({ ctx, findings, existing: st0.serp, trends: st0.trends, gsc, budget, credits, defaults, tools: { serp: true, trends: !!trendHandler }, serverBudget });
       update((r) => { r.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) }; });
-      mcp = await startResearchMcp({ serp: handler, signal, trace: () => {} });
-      agent = this.research.createAgent({ providerId: selected.id, web: false, serp: true, mcp });
+      mcp = await startResearchMcp({ serp: handler, trends: trendHandler, signal, trace: () => {} });
+      agent = this.research.createAgent({ providerId: selected.id, web: false, serp: true, trends: !!trendHandler, mcp });
       const externalRunId = `mrq:${sessionRef}:${runId}`;
       agentSession = await agent.createSession({ providerId: selected.id, profile: 'restricted', background: true, externalRunId, budget: SERP_AGENT_BUDGET });
       entry.session = agentSession;
       const turn = async (p) => {
-        if (signal.aborted) throw tagged('cancelled', 'Đã dừng Quick Audit.');
+        if (signal.aborted) throw cancelled();
         const r = await agentSession.run({ prompt: p, model: mdl, signal });
         rec.outcomes.push((r && r.outcome && r.outcome.status) || 'completed');
         writeJson(path.join(this.rootDir, 'audits', 'turns', `${runId}.turn-${rec.outcomes.length}.json`), { prompt: p, answer: r && r.text != null ? String(r.text) : null });
         if (r && r.outcome && r.outcome.status && r.outcome.status !== 'completed') throw tagged(r.outcome.status, `Lượt Quick Audit kết thúc: ${r.outcome.status}.`);
         return r;
       };
-      const allowed = () => new Set(this.auditState(sessionRef).serp.map((e) => e.ref));
+      const allowed = () => { const s = this.auditState(sessionRef); return new Set([...s.serp, ...s.trends].map((e) => e.ref)); };
       let r = await turn(prompt);
       let v = validateSerpAudit(parseJson(r.text), findings, allowed());
       if (!v.ok) {
@@ -1633,16 +1927,85 @@ class MarketResearchReview {
         v = validateSerpAudit(parseJson(r.text), findings, allowed());
         if (!v.ok) throw tagged('invalid_output', `Kết quả Quick Audit vẫn sai: ${v.issues.slice(0, 3).map((x) => x.message).join('; ')}`, { issues: v.issues });
       }
-      const after = this.blockedOf(session, this.auditState(sessionRef));
-      update((x) => Object.assign(x, { status: 'completed', ended_at: this.iso(), result: v.result, refs: rec.refs, budget: { ...counters }, outcomes: rec.outcomes, issues: rec.issues, unlocked: [...before].filter((f) => !after.has(f)), coverage: T.coverage('serp_snapshot', { serp: this.auditState(sessionRef).serp }) }));
-      entry.result = { status: 'completed', detail: `${counters.used} lượt tìm kiếm thật, ${counters.reused} lần dùng lại bằng chứng` };
+      const st = this.auditState(sessionRef);
+      const after = this.blockedOf(session, st);
+      update((x) => Object.assign(x, { status: 'completed', ended_at: this.iso(), result: v.result, refs: rec.refs, budget: { ...counters }, outcomes: rec.outcomes, issues: rec.issues, unlocked: [...before].filter((f) => !after.has(f)), coverage: T.coverage('serp_snapshot', { serp: st.serp, now: this.now() }), ...(trendHandler ? { trend_coverage: T.coverage('trend_tool', { trends: st.trends, now: this.now() }) } : {}), ...(quotaStop ? { quota_stop: quotaStop } : {}) }));
+      entry.result = { status: 'completed', detail: `${counters.used} lượt tìm kiếm thật, ${counters.reused} lần dùng lại bằng chứng${quotaStop ? ' · dừng vì giới hạn' : ''}` };
     } catch (e) {
       const status = signal.aborted ? 'cancelled' : 'failed';
       const msg = `${selected.label}${mdl ? ` / ${mdl}` : ''}: ${e.message}`;
-      update((x) => Object.assign(x, { status, ended_at: this.iso(), refs: rec.refs, budget: { ...counters }, outcomes: rec.outcomes, issues: rec.issues, error: { kind: e.kind || 'error', message: clip(msg, 400) } }));
-      entry.result = { status, detail: clip(`${msg}${rec.refs.length ? ` · đã lưu ${rec.refs.length} bằng chứng SERP` : ''}`, 300) };
+      update((x) => Object.assign(x, { status, ended_at: this.iso(), refs: rec.refs, budget: { ...counters }, outcomes: rec.outcomes, issues: rec.issues, error: { kind: e.kind || 'error', message: clip(msg, 400) }, ...(quotaStop ? { quota_stop: quotaStop } : {}) }));
+      entry.result = { status, detail: clip(`${msg}${rec.refs.length ? ` · đã lưu ${rec.refs.length} bằng chứng` : ''}`, 300) };
     } finally {
       if (agentSession) await agentSession.close().catch(() => {});
+      if (agent && typeof agent.shutdown === 'function') await agent.shutdown().catch(() => {});
+      if (mcp) await mcp.close().catch(() => {});
+    }
+  }
+
+  /**
+   * Agent-assisted capability discovery for one API Connection (shared layer `discovery-task`). Runs only when the
+   * server says it is due (never run, older than 30 days, or the connection changed). The selected Agent Provider
+   * reads public documentation only (web_fetch limited to the task's documentation hosts; no web search, no API
+   * call, no quota), Desktop checks the proposals and posts ONCE (even with zero proposals) so the pass is recorded.
+   * Proposals become "discovered", never "verified": only a contract-checked request verifies.
+   */
+  async capabilityDiscovery(connectionRef, { providerId = null, model = null, force = false } = {}) {
+    const ev = this.apiEvidence;
+    if (!ev) throw tagged('unavailable', 'Desktop chưa được nối với kho chức năng dùng chung của SEO-OPS.');
+    const cref = String(connectionRef || '');
+    if (!/^(serp|dfs|ext|gsc):\d{1,12}$/.test(cref)) throw tagged('invalid', 'connection_ref không hợp lệ.');
+    const provider = this.auditProvider(providerId);
+    if (this._discovery.has(cref)) throw tagged('conflict', 'Đang khám phá chức năng cho kết nối này.');
+    const task = await ev.discoveryTask(cref, { force: true });
+    if (!task || !task.status) throw tagged('contract', 'SEO-OPS trả discovery-task không đúng hợp đồng.');
+    if (!task.status.due && !force) return { ran: false, connection_ref: cref, status: task.status };
+    this._discovery.add(cref);
+    provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
+    const runId = `cdi_${crypto.randomBytes(6).toString('hex')}`;
+    const hosts = new Set((task.documentation || []).map((u) => { try { return new URL(u).hostname.toLowerCase(); } catch { return null; } }).filter(Boolean));
+    const web = this.research.webResearch || null;
+    const fetched = [];
+    let mcp = null;
+    let agent = null;
+    let session = null;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), DISCOVERY_BUDGET.maxDurationMs);
+    try {
+      if (web && hosts.size) {
+        const ledger = web.newLedger({ runId, market: null, limits: { searches: 0, fetches: 4 } });
+        const docsOnly = {
+          search: async () => { throw tagged('not_allowed', 'Khám phá chức năng chỉ đọc tài liệu, không tìm kiếm web.'); },
+          fetch: async (a, o) => {
+            let host = null;
+            try { const u = new URL(String(a.url || '')); host = u.protocol === 'https:' ? u.hostname.toLowerCase() : null; } catch { host = null; }
+            if (!host || ![...hosts].some((h) => host === h || host.endsWith(`.${h}`))) throw tagged('not_allowed', `Chỉ đọc tài liệu của nhà cung cấp (${[...hosts].join(', ')}).`);
+            const out = await ledger.fetch(a, o);
+            fetched.push(String(a.url).slice(0, 300));
+            return out;
+          },
+        };
+        mcp = await startResearchMcp({ ledger: docsOnly, webTools: ['web_fetch'], signal: controller.signal, trace: () => {} });
+      }
+      agent = this.research.createAgent({ providerId: provider.id, web: !!mcp, fetchOnly: true, mcp });
+      session = await agent.createSession({ providerId: provider.id, profile: mcp ? 'restricted' : 'skill-porting', background: true, externalRunId: `cdi:${cref}:${runId}`, budget: DISCOVERY_BUDGET });
+      const r = await session.run({ prompt: discoveryPrompt(task), model: provider.model, signal: controller.signal });
+      if (r && r.outcome && r.outcome.status && r.outcome.status !== 'completed') throw tagged(r.outcome.status, `Lượt khám phá kết thúc: ${r.outcome.status}.`);
+      const v = validateDiscovery(parseJson(r && r.text), task);
+      if (!v.ok) throw tagged('invalid_output', `Agent không trả JSON khám phá hợp lệ: ${v.issues.map((x) => x.message).join('; ')}`);
+      const posted = await ev.propose({ connection_ref: cref, agent: `seo-ops-desktop/${provider.id}${provider.model ? `/${provider.model}` : ''}`, proposals: v.proposals, ...(v.summary ? { summary: v.summary } : {}) });
+      const out = { ran: true, run_id: runId, connection_ref: cref, provider: { id: provider.id, label: provider.label, model: provider.model }, docs_read: fetched, accepted: posted.accepted || [], rejected: posted.rejected || [], local_rejected: v.rejected, discovery: posted.discovery || null, requests_used: 0 };
+      const c = readJson(this.checksFile(), null) || {};
+      c.discovery = { ...(c.discovery || {}), [cref]: { at: this.iso(), run_id: runId, provider: out.provider, accepted: out.accepted.length, rejected: out.rejected.length + out.local_rejected.length, docs_read: fetched.length } };
+      writeJson(this.checksFile(), c);
+      this.emit({ type: 'marketResearch.tools', status: 'discovery' });
+      return out;
+    } catch (e) {
+      throw tagged(e.kind || 'error', `${provider.label}${provider.model ? ` / ${provider.model}` : ''}: ${clip(e.message, 300)}`, { code: e.code || null });
+    } finally {
+      clearTimeout(timer);
+      this._discovery.delete(cref);
+      if (session) await session.close().catch(() => {});
       if (agent && typeof agent.shutdown === 'function') await agent.shutdown().catch(() => {});
       if (mcp) await mcp.close().catch(() => {});
     }
@@ -1664,10 +2027,10 @@ class MarketResearchReview {
   exportExtras(ref) {
     let s;
     try { s = this.auditState(ref); } catch { return null; }
-    if (!s.audits.length && !s.queue.length && !Object.keys(s.reports || {}).length && !s.serp.length && !s.quick_audits.length && !s.serp_audits.length) return null;
+    if (!s.audits.length && !s.queue.length && !Object.keys(s.reports || {}).length && !s.serp.length && !s.trends.length && !s.quick_audits.length && !s.serp_audits.length) return null;
     const ids = new Set([...s.audits.flatMap((a) => (a.context || []).map((c) => c.doc_id)), ...s.queue.flatMap((q) => q.context_ids || [])]);
     const docs = this.ctxIndex().docs.filter((d) => ids.has(d.id));
-    return { name: '90-desktop-review.json', content: JSON.stringify({ contract: AUDIT_CONTRACT, exported_at: this.iso(), advisory: true, session_ref: ref, queue: s.queue, audits: s.audits, batches: s.batches, reports: s.reports || {}, serp_evidence: s.serp.map(serpSummary), quick_audits: s.quick_audits, serp_audits: s.serp_audits, evidence_links: s.evidence_links, context_documents: docs }, null, 2) };
+    return { name: '90-desktop-review.json', content: JSON.stringify({ contract: AUDIT_CONTRACT, exported_at: this.iso(), advisory: true, session_ref: ref, queue: s.queue, audits: s.audits, batches: s.batches, reports: s.reports || {}, serp_evidence: s.serp.map(serpSummary), trend_evidence: s.trends.map(trendSummary), quick_audits: s.quick_audits, serp_audits: s.serp_audits, evidence_links: s.evidence_links, context_documents: docs }, null, 2) };
   }
 }
 
@@ -1694,4 +2057,4 @@ function auditPrompt(ctx, work) {
   return parts.join('\n\n');
 }
 
-module.exports = { MarketResearchReview, validateSerpAudit, serpAuditPrompt, serpForAgent, SERP_AUDIT_CONTRACT, SERP_AGENT_MAX, serpSource, serpRef, importsOf, normalizeContext, dependentsOf, findingsOf, evidenceIndex, findingEvidence, externalPrompt, industryContext, industryText, marketOf, gscScope, gscPeriods, EXTERNAL_EVIDENCE_RULES, validateAudit, auditPrompt, AUDIT_CONTRACT, PACKET_CONTRACT, CONTEXT_CONTRACT, VERDICTS, AUDIT_BUDGET };
+module.exports = { MarketResearchReview, validateSerpAudit, serpAuditPrompt, serpForAgent, SERP_AUDIT_CONTRACT, SERP_AGENT_MAX, serpSource, serpRef, trendRef, trendSource, trendForAgent, trendSummary, fromServerEvidence, validateDiscovery, discoveryPrompt, DISCOVERY_CONTRACT, importsOf, normalizeContext, dependentsOf, findingsOf, evidenceIndex, findingEvidence, externalPrompt, industryContext, industryText, marketOf, gscScope, gscPeriods, EXTERNAL_EVIDENCE_RULES, validateAudit, auditPrompt, AUDIT_CONTRACT, PACKET_CONTRACT, CONTEXT_CONTRACT, VERDICTS, AUDIT_BUDGET };

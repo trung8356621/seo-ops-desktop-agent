@@ -9,6 +9,10 @@
  *   TL4 newly connected SerpApi: yellow + Quick Audit offer; still blocked (connection is not evidence)
  *   TL5 Kiểm tra kết nối (0 searches) + agent Quick Audit on the selected provider with SerpApi failing: still blocked
  *   TL6 agent Quick Audit: agent-chosen queries (≤3 real), evidence with provenance, gaps, findings unlocked, no research run
+ *   TL11 shared API Capability & Evidence layer: server status + SerpApi daily quota shown; Trends (relative) evidence
+ *   TL12 evidence another Desktop stored for this session appears after Làm mới, without a search here
+ *   TL13 agent-assisted capability discovery: documentation only, one post, 0 API requests, result "chưa xác minh"
+ *   TL14 server quota used up → Quick Audit plans 0 real requests; backend unreadable → "chưa xác định", never "missing"
  *   TL7 unlocked finding queued and re-audited; compact advisory result
  *   TL8 "Import data" opens Skills & Knowledge → imported data
  * Usage: node test/e2e/electron-market-research-tools-e2e.js [outDir]
@@ -30,6 +34,7 @@ const OTHER_FK = 'business_implications/implication.priority';
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-mrt-'));
   const server = await start(0, { log: [] });
   const fake = server.marketResearch.state;
+  const ae = server.apiEvidence.state;
   const base = `http://127.0.0.1:${server.address().port}`;
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
@@ -138,8 +143,8 @@ const OTHER_FK = 'business_implications/implication.priority';
     const fail5 = await agent((r) => window.agent.marketResearch.tools(7, r), ref);
     await shot('T05-agent-quick-audit-serp-failed.png', qa);
     pass('TL5_connection_check_and_failed_search', qaProvider === 'opencode' && !manualForm && conn.credits === '250' && conn.searches === 0 && connBlocked
-      && r5.provider.id === 'opencode' && r5.calls.length > 0 && r5.calls.every((c) => c.result === 'failed') && st5.serp.length === 0 && !!fail5.data.blocked[SERP_FK],
-      { provider: qaProvider, manual_form_visible: manualForm, connection: conn, run: { status: r5.status, budget: r5.budget, calls: r5.calls.map((c) => c.result) }, still_blocked: !!fail5.data.blocked[SERP_FK] });
+      && r5.provider.id === 'opencode' && r5.calls.some((c) => (c.tool || 'serp_search') === 'serp_search') && r5.calls.filter((c) => (c.tool || 'serp_search') === 'serp_search').every((c) => c.result === 'failed') && st5.serp.length === 0 && !!fail5.data.blocked[SERP_FK],
+      { provider: qaProvider, manual_form_visible: manualForm, connection: conn, run: { status: r5.status, budget: r5.budget, calls: r5.calls.map((c) => `${c.tool || 'serp_search'}:${c.result}`) }, still_blocked: !!fail5.data.blocked[SERP_FK] });
 
     // ---- TL6 agent Quick Audit succeeds: agent-chosen queries, evidence persisted, gaps, findings unlocked ---------
     fake.tools.failSerp = false;
@@ -189,6 +194,68 @@ const OTHER_FK = 'business_implications/implication.priority';
     await vol.locator('[data-mr-blocked-act="import"]').click();
     await page.locator('[data-se-tab="data"].on').waitFor({ timeout: 10000 });
     pass('TL8_import_action', true, { opened: 'skills/data' });
+
+    // ---- TL11 shared layer status, quota and Trends evidence -------------------------------------------------------
+    await openMr(); // TL8 left Market Research for Skills & Knowledge
+    await page.locator('[data-mr-toolbar="1"]').waitFor({ timeout: 20000 });
+    await page.locator('[data-mr-act="tools-refresh"]').click();
+    const srv = page.locator('[data-mr-server-evidence]');
+    await page.locator('[data-mr-server-evidence="available"]').waitFor({ timeout: 15000 });
+    const quotaShown = await srv.locator('[data-mr-server-quota]').getAttribute('data-mr-server-quota');
+    const st11 = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
+    const rd11 = (await agent((r) => window.agent.marketResearch.tools(7, r), ref)).data;
+    const trendItem = rd11.items.find((i) => i.key === 'trend_tool');
+    await chip('trend_tool').click();
+    await shot('T11-shared-layer-trends.png', page.locator('[data-mr-toolbar="1"]'));
+    await chip('trend_tool').click();
+    const usedToday = ae.ledger.filter((l) => l.outcome !== 'refused').reduce((a, l) => a + l.requests, 0);
+    pass('TL11_shared_status_quota_trends', Number(quotaShown) === usedToday && st11.trends.length >= 1 && /^TRD-[a-f0-9]{8}$/.test(st11.trends[0].ref) && st11.trends[0].unit === 'relative_interest_0_100'
+      && trendItem.state === 'green' && /tương đối 0–100/.test(trendItem.coverage.note) && st11.serp.every((e) => e.server_synced) && ae.evidence.length === st11.serp.length + st11.trends.length,
+      { quota_shown: quotaShown, used_today: usedToday, trends: st11.trends.map((e) => e.ref), trend_state: trendItem.state, trend_tag: trendItem.server_tag && trendItem.server_tag.state, server_evidence: ae.evidence.length });
+
+    // ---- TL12 evidence stored by another Desktop for this session ---------------------------------------------------
+    const other = server.apiEvidence.handle('serp', 'POST', { queries: ['balo du lịch'], consumer: 'market-research', consumer_ref: ref });
+    const otherRef = other.body.refs[0];
+    const searches12 = fake.tools.searches;
+    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await page.waitForFunction(() => { const el = document.querySelector('[data-mr-server-evidence="available"]'); return el && /vừa nhận 1 bằng chứng/.test(el.textContent); }, null, { timeout: 15000 });
+    const st12 = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
+    const mirrored = st12.serp.find((e) => e.ref === otherRef);
+    await shot('T12-cross-client-evidence.png', page.locator('[data-mr-toolbar="1"]'));
+    pass('TL12_cross_client_evidence', !!mirrored && mirrored.origin === 'server' && fake.tools.searches === searches12, { ref: otherRef, origin: mirrored && mirrored.origin, searches_here: fake.tools.searches - searches12 });
+
+    // ---- TL13 agent-assisted capability discovery -------------------------------------------------------------------
+    const due = page.locator('[data-mr-discovery-due]');
+    await due.waitFor({ timeout: 15000 });
+    const searches13 = fake.tools.searches;
+    await due.locator('[data-mr-act="capability-discovery"]').click();
+    await page.locator('[data-mr-discovery-result="ran"]').waitFor({ timeout: 120000 });
+    const discText = await page.locator('[data-mr-discovery-result]').innerText();
+    await shot('T13-capability-discovery.png', page.locator('[data-mr-toolbar="1"]'));
+    const geo = server.apiEvidence.toolTags('serpapi').find((t) => t.operation === 'google_trends:GEO_MAP');
+    await page.locator('[data-mr-discovery-due]').waitFor({ state: 'detached', timeout: 15000 });
+    pass('TL13_capability_discovery', ae.proposals.length === 1 && geo && geo.state === 'discovered' && fake.tools.searches === searches13 && /0 lượt API/.test(discText) && ae.proposals[0].body.proposals.every((p) => !p.operation.startsWith('derived:')),
+      { proposals_posted: ae.proposals.length, geo_map: geo && geo.state, agent: ae.proposals[0] && ae.proposals[0].body.agent, text: discText.slice(0, 200) });
+
+    // ---- TL14 server quota used up; backend unreadable ----------------------------------------------------------------
+    const capBefore = ae.dailyCap;
+    ae.dailyCap = ae.ledger.filter((l) => l.outcome !== 'refused').reduce((a, l) => a + l.requests, 0);
+    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await page.waitForFunction((cap) => { const el = document.querySelector('[data-mr-server-quota]'); return el && el.parentElement && el.parentElement.textContent.includes(`/${cap} lượt`); }, ae.dailyCap, { timeout: 15000 });
+    await chip('serp_snapshot').click();
+    await page.locator('[data-mr-tool-act="quick-audit"]').click();
+    const qa14 = page.locator('[data-mr-quick-audit="agent"]');
+    await qa14.waitFor({ timeout: 10000 });
+    const expected = await qa14.locator('[data-mr-qa-expected]').getAttribute('data-mr-qa-expected');
+    await shot('T14-quota-used-up.png', qa14);
+    await qa14.locator('[data-mr-act="quick-audit-close"]').click();
+    ae.down = true;
+    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await page.locator('[data-mr-server-evidence="unknown"]').waitFor({ timeout: 15000 });
+    const serpWhenDown = await state('serp_snapshot');
+    await shot('T14b-backend-unknown.png', page.locator('[data-mr-toolbar="1"]'));
+    ae.down = false; ae.dailyCap = capBefore;
+    pass('TL14_quota_and_unknown', expected === '0' && serpWhenDown !== 'red' && serpWhenDown !== 'gray', { expected_requests: expected, serp_when_backend_down: serpWhenDown });
 
     const after = (await agent((r) => window.agent.marketResearch.session(r), ref)).data;
     pass('TL9_research_untouched', after.session.status === 'review' && after.session.attempt === before.session.attempt && JSON.stringify(after.result) === JSON.stringify(before.result), { status: after.session.status });
