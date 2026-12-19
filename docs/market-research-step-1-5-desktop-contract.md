@@ -216,3 +216,17 @@ A connection alone never unlocks a finding. A blocked finding cannot be queued. 
 **Fail closed.** When the session cannot be read (for example HTTP 429 from the 60/min external-agent limit, or saturated php-fpm workers), readiness returns `requirements_unknown` with `session_error`. The bar shows "Chưa xác định", never "Không cần" and never "nothing blocked", and the renderer keeps the last known blocked state. When API Connections cannot be read, the tool detail says so. Queueing and "Audit lại" read the session themselves, so they refuse rather than unlock.
 
 **Real smoke test.** `test/e2e/electron-market-research-serp-smoke-prod.js` runs on a copy of a Desktop profile. Without `MR_SMOKE_RUN=1` it only shows the free plan. With it, it makes exactly one search after checking the plan is 1 request.
+
+## 11. Agent-driven SERP Quick Audit (2026-12-19)
+
+The default Quick Audit is now an agent run. The manual query form moved under "Nâng cao: tự nhập truy vấn".
+
+- **Provider.** The global Agent Provider and its selected model, through `MarketResearchService.selectProvider` (no fallback; `provider_required` / `provider_unsupported` refuse before any call). Runs on the existing `researchAgentFactory` / Native Agent Core session; no new runtime.
+- **Tool.** Desktop's research MCP server (`research-tools/mcp-server.js`) started with only `serp_search` (`startResearchMcp({ serp })`). `appToolsFor(name, { web: false, serp: true })` maps it to capability `serp.search`; the one permission rule is `market-research-serp-quick-audit` = allow `app` on `serp.search`, `interactive: false`, profile `restricted`. Web search/fetch, files, shell and other tools are not available.
+- **Budget.** At most `SERP_AGENT_MAX` = 3 real searches per run (also capped by the credits SEO-OPS reports). A real call counts before it is sent, including failed ones. Further calls are refused with `budget_exhausted`. Core budget: 3 turns, 10 tool calls, 10 minutes.
+- **Reuse.** A query already stored for the session with the same gl/hl/device is returned from `serp[]` for free (`reused: true`). Each real search uses the existing backend action `serp-quick-audit` with one query; no backend change.
+- **Input.** Findings whose requirement is `serp_snapshot`, the relevant Industry Context, the cluster's GSC queries (impressions, clicks, best position, sites), stored SERP evidence and the budget.
+- **Output.** Contract `seo-ops.market-research-serp-audit.v1`: chosen queries, per finding observations that cite only stored `SERP-` refs, `sufficiency` (`sample` | `none`) and `remaining_gaps` (required). One repair turn; unknown refs are never accepted.
+- **Record.** `audit-state.serp_audits[]`: provider/model, budget counters, every call (query, reason, searched / reused / refused / failed), refs, result (`advisory: true`, `applied: false`), coverage and findings unlocked. Evidence is saved as each search returns, so a failed or stopped run keeps it. Findings are never rewritten, nothing is approved, no research run starts. One agent job per session: re-audit and Quick Audit refuse each other (`conflict`).
+- **Kiểm tra kết nối.** `serpConnectionCheck` is deterministic: the dry run reads the SerpApi account through SEO-OPS (0 searches, no AI). A pass makes the tool ready (green, `tool_verified`), but unlocks no finding: only stored evidence does.
+- IPC: `mr:serpAgentAudit`, `mr:serpConnectionCheck`; events `marketResearch.serpAudit`.

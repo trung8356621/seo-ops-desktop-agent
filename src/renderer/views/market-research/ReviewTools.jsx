@@ -143,7 +143,7 @@ export function FindingTools({ fkey, review, contexts }) {
           <div><b>Đang chờ bằng chứng · {block.label}.</b> {block.message}{q ? ' Phản biện đã xác nhận vẫn giữ trong hàng đợi.' : ''}</div>
           <div className="row wrap">
             {block.capability !== 'trend_tool' && block.capability !== 'imported_research' && <button type="button" className="mini" onClick={() => ta.configure && ta.configure()} data-mr-blocked-act="configure">Cấu hình API Connection ↗</button>}
-            {block.capability === 'serp_snapshot' && <button type="button" className="mini" onClick={() => ta.quickAudit && ta.quickAudit()} data-mr-blocked-act="quick-audit">Quick Audit SERP</button>}
+            {block.capability === 'serp_snapshot' && <button type="button" className="mini" onClick={() => ta.quickAudit && ta.quickAudit()} data-mr-blocked-act="quick-audit">Quick Audit SERP (agent)</button>}
             {block.import_types.length > 0 && <button type="button" className="mini" onClick={() => ta.importData && ta.importData()} title={`Loại dữ liệu: ${block.import_types.join(', ')}; gắn vào phiên khi chạy lại`} data-mr-blocked-act="import">Nhập dữ liệu</button>}
             {contexts.options.length > 0 && <button type="button" className="mini" onClick={() => { setLinkIds(linked); setLinkOpen((o) => !o); }} data-mr-blocked-act="link">Gắn bối cảnh ngoài làm bằng chứng</button>}
           </div>

@@ -948,6 +948,8 @@ app.whenReady().then(() => {
   handle('mr:linkEvidence', (ref, finding, ids) => mrReview.linkEvidence(mrRef(ref), str(finding, 130), (Array.isArray(ids) ? ids : []).slice(0, 10).map((x) => str(x, 40))));
   handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
+  handle('mr:serpConnectionCheck', (ref) => mrReview.serpConnectionCheck(mrRef(ref)));
+  handle('mr:serpAgentAudit', (ref, o) => mrReview.serpAgentAudit(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:copyFindingPrompt', async (ref, finding, o) => {
     const v = o && typeof o === 'object' ? o : {};
     const r = await mrReview.findingPrompt(mrRef(ref), findingArg(finding), { contextIds: ctxIdsArg(v.contextIds), objection: v.objection ? str(v.objection, 12000) : null });

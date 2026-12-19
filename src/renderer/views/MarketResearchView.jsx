@@ -122,7 +122,7 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provide
         {ov?.unbound && <div className="banner warn small" data-mr-unbound="1">Website chưa gắn Industry Context (Bước 1) nên chưa có cụm để nghiên cứu.</div>}
         {(ov?.notices || []).map((n) => <div key={n.id || n.kind} className="banner warn small">{n.message}</div>)}
         <ToolBar tools={tools} actions={tActs} sessionRef={ref} qaOpen={qaOpen} setQa={setQa} />
-        {qaOpen && ref && <QuickAudit tools={tools} sessionRef={ref} onClose={() => setQa(false)} />}
+        {qaOpen && ref && <QuickAudit tools={tools} sessionRef={ref} onClose={() => setQa(false)} provider={provider} providers={providers} auditProviders={ov?.discovery?.providers || []} />}
         <div className="tabs">
           {[['research', 'Nghiên cứu'], ['review', 'Duyệt kết quả'], ['history', 'Lịch sử & xuất']].map(([id, label]) => <button key={id} type="button" className={tab === id ? 'on' : ''} onClick={() => setTab(id)} data-mr-tab={id}>{label}</button>)}
         </div>

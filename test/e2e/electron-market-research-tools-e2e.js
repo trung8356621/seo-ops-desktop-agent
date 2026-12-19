@@ -7,8 +7,8 @@
  *   TL2 blocked finding: counterargument disabled + specific requirement; unrelated finding not blocked
  *   TL3 "Configure" opens the SEO-OPS API Connection page (captured, not opened)
  *   TL4 newly connected SerpApi: yellow + Quick Audit offer; still blocked (connection is not evidence)
- *   TL5 Quick Audit plan (usage before running, no search) → failed run recorded, still blocked
- *   TL6 successful Quick Audit: SERP evidence with provenance, findings unlocked, no research run
+ *   TL5 Kiểm tra kết nối (0 searches) + agent Quick Audit on the selected provider with SerpApi failing: still blocked
+ *   TL6 agent Quick Audit: agent-chosen queries (≤3 real), evidence with provenance, gaps, findings unlocked, no research run
  *   TL7 unlocked finding queued and re-audited; compact advisory result
  *   TL8 "Import data" opens Skills & Knowledge → imported data
  * Usage: node test/e2e/electron-market-research-tools-e2e.js [outDir]
@@ -33,7 +33,7 @@ const OTHER_FK = 'business_implications/implication.priority';
   const base = `http://127.0.0.1:${server.address().port}`;
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
-    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, DESKTOP_AGENT_MR_MOCK_AGENT: MOCK, DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js'), DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1' },
+    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, DESKTOP_AGENT_MR_MOCK_AGENT: MOCK, DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js'), DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1', MOCK_SERP_AGENT_QUERIES: '2' },
   });
   const R = { started_at: new Date().toISOString(), agent: 'mock-acp (NOT a model)', serp: 'fake SEO-OPS (no real SerpApi search)', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 500)); };
@@ -119,48 +119,51 @@ const OTHER_FK = 'business_implications/implication.priority';
     await shot('T03-new-connection.png', page.locator('[data-mr-toolbar="1"]'));
     pass('TL4_new_connection', stillBlocked === 1, { serp: await state('serp_snapshot'), still_blocked: stillBlocked, banner: (await offer.innerText()).slice(0, 160) });
 
-    // ---- TL5 plan + failed Quick Audit ---------------------------------------------------------------------------
-    fake.tools.failSerp = true;
+    // ---- TL5 Kiểm tra kết nối (free) + agent Quick Audit with SerpApi failing ------------------------------------
     await offer.locator('[data-mr-act="quick-audit-offer"]').click();
-    const qa = page.locator('[data-mr-quick-audit]');
+    const qa = page.locator('[data-mr-quick-audit="agent"]');
     await qa.waitFor({ timeout: 10000 });
-    await qa.locator('[data-mr-qa-query="0"]').fill('may balo theo yêu cầu');
-    await qa.locator('[data-mr-act="qa-plan"]').click();
-    await qa.locator('[data-mr-qa-plan]').waitFor({ timeout: 10000 });
-    const plan = { requests: await qa.locator('[data-mr-qa-plan]').getAttribute('data-mr-qa-plan'), credits: await qa.locator('[data-mr-qa-credits]').getAttribute('data-mr-qa-credits'), searches_before_confirm: fake.tools.searches };
-    await shot('T04-quick-audit-plan.png', qa);
-    await qa.locator('[data-mr-act="qa-run"]').click();
-    await qa.locator('[data-mr-qa-result]').waitFor({ timeout: 15000 });
-    const failRes = await qa.locator('[data-mr-qa-result]').getAttribute('data-mr-qa-result');
-    await waitState('serp_snapshot', 'yellow');
-    const failDetail = await agent((r) => window.agent.marketResearch.tools(7, r), ref);
-    await shot('T05-quick-audit-failed.png', qa);
-    pass('TL5_quick_audit_failed', plan.requests === '1' && plan.credits === '250' && plan.searches_before_confirm === 0 && failRes === 'failed' && !!failDetail.data.blocked[SERP_FK] && /lỗi/.test(failDetail.data.items.find((i) => i.key === 'serp_snapshot').detail),
-      { plan, quick_audit_status: failRes, serp_detail: failDetail.data.items.find((i) => i.key === 'serp_snapshot').detail });
+    const qaProvider = await qa.locator('[data-mr-qa-agent-provider]').getAttribute('data-mr-qa-agent-provider');
+    const manualForm = await qa.locator('[data-mr-qa-query]').isVisible().catch(() => false);
+    await qa.locator('[data-mr-act="qa-connection-check"]').click();
+    await qa.locator('[data-mr-qa-connection="ok"]').waitFor({ timeout: 10000 });
+    const conn = { credits: await qa.locator('[data-mr-qa-credits]').getAttribute('data-mr-qa-credits'), searches: fake.tools.searches };
+    const connBlocked = !!(await agent((r) => window.agent.marketResearch.tools(7, r), ref)).data.blocked[SERP_FK];
+    await shot('T04-connection-check.png', qa);
+    fake.tools.failSerp = true;
+    await qa.locator('[data-mr-act="qa-agent-run"]').click();
+    await qa.locator('[data-mr-qa-agent-result]').waitFor({ timeout: 120000 });
+    const st5 = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
+    const r5 = st5.serp_audits[0];
+    const fail5 = await agent((r) => window.agent.marketResearch.tools(7, r), ref);
+    await shot('T05-agent-quick-audit-serp-failed.png', qa);
+    pass('TL5_connection_check_and_failed_search', qaProvider === 'opencode' && !manualForm && conn.credits === '250' && conn.searches === 0 && connBlocked
+      && r5.provider.id === 'opencode' && r5.calls.length > 0 && r5.calls.every((c) => c.result === 'failed') && st5.serp.length === 0 && !!fail5.data.blocked[SERP_FK],
+      { provider: qaProvider, manual_form_visible: manualForm, connection: conn, run: { status: r5.status, budget: r5.budget, calls: r5.calls.map((c) => c.result) }, still_blocked: !!fail5.data.blocked[SERP_FK] });
 
-    // ---- TL6 successful Quick Audit ----------------------------------------------------------------------------
+    // ---- TL6 agent Quick Audit succeeds: agent-chosen queries, evidence persisted, gaps, findings unlocked ---------
     fake.tools.failSerp = false;
-    await qa.locator('[data-mr-qa-query="0"]').fill('xưởng may balo');
-    await qa.locator('[data-mr-act="qa-add"]').click();
-    await qa.locator('[data-mr-qa-query="1"]').fill('may balo theo yêu cầu');
-    await qa.locator('[data-mr-act="qa-plan"]').click();
-    await qa.locator('[data-mr-qa-plan="2"]').waitFor({ timeout: 10000 });
-    await qa.locator('[data-mr-act="qa-run"]').click();
-    await qa.locator('[data-mr-qa-result="completed"]').waitFor({ timeout: 15000 });
+    const searches5 = fake.tools.searches;
+    await qa.locator('[data-mr-act="qa-agent-run"]').click();
+    await qa.locator('[data-mr-qa-agent-result="completed"][data-mr-qa-agent-result]').waitFor({ timeout: 120000 });
+    await page.waitForFunction(() => { const r = document.querySelector('[data-mr-qa-agent-result]'); return r && r.querySelector('[data-mr-qa-unlocked]'); }, null, { timeout: 15000 });
     await waitState('serp_snapshot', 'green');
     const unlocked = await qa.locator('[data-mr-qa-unlocked]').innerText();
-    const serpRefs = await qa.locator('[data-mr-serp]').evaluateAll((els) => els.map((e) => e.getAttribute('data-mr-serp')));
-    await qa.locator('[data-mr-serp]').first().evaluate((d) => { d.open = true; });
-    const serpText = await qa.locator('[data-mr-serp]').first().innerText();
-    const qaCoverage = await qa.locator('[data-mr-qa-coverage]').getAttribute('data-mr-qa-coverage');
-    await shot('T06-quick-audit-ok.png', qa);
+    const used = await qa.locator('[data-mr-qa-used]').getAttribute('data-mr-qa-used');
+    const gaps = await qa.locator('[data-mr-qa-gaps]').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-mr-qa-gaps'))));
+    const advisory = await qa.locator('[data-mr-qa-advisory]').count();
+    await shot('T06-agent-quick-audit-ok.png', qa);
     await page.locator(`[data-mr-blocked="${SERP_FK}"]`).waitFor({ state: 'detached', timeout: 10000 });
     const st = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
+    const rec = st.serp_audits[0];
     const ev = st.serp[0];
     await openSection('search_intent');
     const suff = await page.locator(`[data-mr-ftools="${SERP_FK}"] [data-mr-sufficiency]`).getAttribute('data-mr-sufficiency');
-    pass('TL6_quick_audit_ok', qaCoverage === 'sample' && suff === 'sample' && serpRefs.length === 2 && serpRefs.every((r) => /^SERP-[a-f0-9]{8}$/.test(r)) && unlocked.includes(SERP_FK) && /không có nghĩa là không tồn tại/.test(serpText) && ev.provenance.search_id && ev.retrieved_at && fake.sessions.length === sessions0 && fake.tools.searches === 3 && fake.tools.credits === 248,
-      { coverage: qaCoverage, finding_sufficiency: suff, refs: serpRefs, unlocked, provenance: ev.provenance, searches_total: fake.tools.searches, credits: fake.tools.credits, sessions_unchanged: fake.sessions.length === sessions0 });
+    pass('TL6_agent_quick_audit_ok', rec.status === 'completed' && rec.provider.id === 'opencode' && rec.budget.used === 2 && used === '2' && rec.budget.max_requests === 3
+      && st.serp.length === 2 && /^SERP-[a-f0-9]{8}$/.test(ev.ref) && ev.chosen_by === 'agent' && ev.provenance.search_id && ev.retrieved_at
+      && gaps.length > 0 && gaps.every((n) => n > 0) && advisory === 1 && rec.result.applied === false && unlocked.includes(SERP_FK) && suff === 'sample'
+      && fake.sessions.length === sessions0 && fake.tools.searches === searches5 + 2,
+      { provider: rec.provider, budget: rec.budget, queries: rec.calls.map((c) => [c.query, c.result, c.ref]), refs: st.serp.map((e) => e.ref), unlocked, finding_sufficiency: suff, gaps, searches_total: fake.tools.searches, credits: fake.tools.credits, sessions_unchanged: fake.sessions.length === sessions0 });
     await qa.locator('[data-mr-act="quick-audit-close"]').click();
 
     // ---- TL7 unlocked → queued → re-audited; compact advisory result ------------------------------------------

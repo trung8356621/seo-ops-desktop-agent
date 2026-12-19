@@ -7,6 +7,11 @@
  *   web_fetch  {url, focus?}     → page text with a source_ref (WEB-n)
  * Native Agent Core maps them to application capabilities (appTools → operation `app`); the run's permission
  * rule allows only those. Every JSON-RPC exchange is traced (no page text in the trace).
+ *
+ * Optional third tool (Market Research agent Quick Audit): serp_search {query, reason, gl?, device?} → a Google SERP
+ * snapshot through the Owner's SerpApi connection on SEO-OPS (capability `serp.search`). The handler owns the
+ * budget and the reuse of stored evidence; this server only routes the call. A server exposes only the tools it is
+ * given (web tools need a ledger, serp_search a serp handler).
  */
 
 const http = require('node:http');
@@ -30,9 +35,16 @@ const TOOLS = [
   },
 ];
 
-/** appTools for Native Agent Core: `server/tool` → application capability id. */
-function appToolsFor(serverName = SERVER_NAME) {
-  return { [`${serverName}/web_search`]: 'web.search', [`${serverName}/web_fetch`]: 'web.fetch' };
+const SERP_TOOL = {
+  name: 'serp_search',
+  description: 'Google SERP snapshot (organic results, SERP features, provenance) through the Owner\'s SerpApi connection on SEO-OPS. A NEW query spends 1 real search from a small paid quota; a query already fetched for this research session is returned from stored evidence for free (reused: true). The run has a hard budget of real searches; when it is used up the tool refuses. Features are "present" or "not_observed" — not_observed means not seen in this one fetch, never "absent". Cite the returned source_ref (SERP-xxxxxxxx).',
+  inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'Search query exactly as a user in the research market would type it.' }, reason: { type: 'string', description: 'Which finding(s) this query helps verify and why.' }, gl: { type: 'string', description: 'Country code, default = research market.' }, device: { type: 'string', enum: ['desktop', 'mobile'] } }, required: ['query', 'reason'] },
+  annotations: { readOnlyHint: true, openWorldHint: true },
+};
+
+/** appTools for Native Agent Core: `server/tool` → application capability id (only the tools the server exposes). */
+function appToolsFor(serverName = SERVER_NAME, { web = true, serp = false } = {}) {
+  return { ...(web ? { [`${serverName}/web_search`]: 'web.search', [`${serverName}/web_fetch`]: 'web.fetch' } : {}), ...(serp ? { [`${serverName}/serp_search`]: 'serp.search' } : {}) };
 }
 
 /**
@@ -42,7 +54,8 @@ function appToolsFor(serverName = SERVER_NAME) {
  * @param {AbortSignal} [o.signal] run signal (aborts in-flight requests)
  * @returns {Promise<{url: string, name: string, entry: object, close: () => Promise<void>, calls: object[]}>}
  */
-async function startResearchMcp({ ledger, trace = () => {}, signal = null, name = SERVER_NAME }) {
+async function startResearchMcp({ ledger = null, serp = null, trace = () => {}, signal = null, name = SERVER_NAME }) {
+  const tools = [...(ledger ? TOOLS : []), ...(serp ? [SERP_TOOL] : [])];
   const token = crypto.randomBytes(18).toString('hex');
   const route = `/mcp/${token}`;
   const calls = [];
@@ -53,19 +66,20 @@ async function startResearchMcp({ ledger, trace = () => {}, signal = null, name 
       return { protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL, capabilities: { tools: { listChanged: false } }, serverInfo: { name, version: '1.0.0' } };
     }
     if (msg.method === 'ping') return {};
-    if (msg.method === 'tools/list') return { tools: TOOLS };
+    if (msg.method === 'tools/list') return { tools };
     if (msg.method === 'tools/call') {
       const p = msg.params || {};
       const args = p.arguments || {};
       const started = Date.now();
-      const call = { tool: p.name, at: new Date().toISOString(), args: p.name === 'web_search' ? { query: String(args.query || '').slice(0, 200), limit: args.limit || null } : { url: String(args.url || '').slice(0, 500), focus: args.focus ? String(args.focus).slice(0, 120) : null } };
+      const call = { tool: p.name, at: new Date().toISOString(), args: p.name === 'web_search' ? { query: String(args.query || '').slice(0, 200), limit: args.limit || null } : p.name === 'serp_search' ? { query: String(args.query || '').slice(0, 200), reason: String(args.reason || '').slice(0, 200), gl: args.gl || null, device: args.device || null } : { url: String(args.url || '').slice(0, 500), focus: args.focus ? String(args.focus).slice(0, 120) : null } };
       calls.push(call);
       try {
         let out;
-        if (p.name === 'web_search') out = await ledger.search({ query: args.query, limit: args.limit }, { signal });
-        else if (p.name === 'web_fetch') out = await ledger.fetch({ url: args.url, focus: args.focus }, { signal });
+        if (p.name === 'web_search' && ledger) out = await ledger.search({ query: args.query, limit: args.limit }, { signal });
+        else if (p.name === 'web_fetch' && ledger) out = await ledger.fetch({ url: args.url, focus: args.focus }, { signal });
+        else if (p.name === 'serp_search' && serp) out = await serp.search({ query: args.query, reason: args.reason, gl: args.gl, device: args.device }, { signal });
         else throw Object.assign(new Error(`Unknown tool ${p.name}`), { kind: 'unknown_tool' });
-        Object.assign(call, { ok: true, ms: Date.now() - started, source_ref: out.source_ref, results: out.results ? out.results.length : undefined, url: out.url || undefined, chars: out.chars });
+        Object.assign(call, { ok: true, ms: Date.now() - started, source_ref: out.source_ref, results: out.results ? out.results.length : undefined, url: out.url || undefined, chars: out.chars, reused: out.reused, searches_left: out.searches_left });
         trace({ dir: 'call', ...call });
         return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
       } catch (e) {
@@ -119,4 +133,4 @@ async function startResearchMcp({ ledger, trace = () => {}, signal = null, name 
   };
 }
 
-module.exports = { startResearchMcp, appToolsFor, TOOLS, SERVER_NAME };
+module.exports = { startResearchMcp, appToolsFor, TOOLS, SERP_TOOL, SERVER_NAME };

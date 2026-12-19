@@ -687,7 +687,7 @@ test('Quick Audit success: SERP evidence with provenance unlocks SERP findings o
   assert.equal(serpItem.state, 'green');
   assert.equal(serpItem.tool_verified, true, 'tool readiness');
   assert.equal(serpItem.coverage.level, 'sample', 'evidence sufficiency stays separate');
-  assert.match(serpItem.detail, /Công cụ: SerpApi đã kiểm chứng[\s\S]*Bằng chứng mẫu/);
+  assert.match(serpItem.detail, /Công cụ: SerpApi đã trả dữ liệu SERP thật[\s\S]*Bằng chứng mẫu/);
   assert.equal(rd.sufficiency['search_intent/intent.serp-features'].level, 'sample');
   assert.ok(!rd.sufficiency['market_demand/demand.volume'], 'blocked findings have no sufficiency entry');
   assert.ok(!rd.blocked['search_intent/intent.serp-features']);
@@ -762,4 +762,147 @@ test('unknown requirements never show "not required"', () => {
   const items = T.readiness({ session: null, tools: { tools: [] }, toolsError: { message: 'HTTP 429' }, requirementsUnknown: true });
   for (const k of ['serp_snapshot', 'keyword_volume_tool', 'trend_tool']) assert.equal(items.find((i) => i.key === k).state, 'unknown', k);
   assert.match(items.find((i) => i.key === 'serp_snapshot').detail, /429/);
+});
+
+// ---- agent-driven Quick Audit (serp_search MCP tool, global provider, budget, reuse) ----------------------------
+
+const withEnv = async (vars, fn) => { const old = {}; for (const [k, v] of Object.entries(vars)) { old[k] = process.env[k]; process.env[k] = v; } try { return await fn(); } finally { for (const k of Object.keys(vars)) { if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]; } } };
+
+test('MCP: serp_search is exposed only when given, mapped to serp.search; web tools stay separate', async () => {
+  const { startResearchMcp, appToolsFor } = require('../src/main/research-tools/mcp-server');
+  assert.deepEqual(appToolsFor('s', { web: false, serp: true }), { 's/serp_search': 'serp.search' });
+  assert.deepEqual(Object.values(appToolsFor('s')), ['web.search', 'web.fetch'], 'default unchanged for research runs');
+  let got = null;
+  const mcp = await startResearchMcp({ serp: { search: async (a) => { got = a; return { source_ref: 'SERP-00000000', reused: false, searches_left: 2 }; } } });
+  try {
+    const rpc = async (method, params) => (await (await fetch(mcp.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json()).result;
+    assert.deepEqual((await rpc('tools/list')).tools.map((t) => t.name), ['serp_search']);
+    const r = await rpc('tools/call', { name: 'serp_search', arguments: { query: 'may balo', reason: 'x' } });
+    assert.equal(r.structuredContent.source_ref, 'SERP-00000000');
+    assert.equal(got.query, 'may balo');
+    const w = await rpc('tools/call', { name: 'web_search', arguments: { query: 'x' } });
+    assert.equal(w.isError, true, 'web tools are not available on a SERP-only server');
+  } finally { await mcp.close(); }
+});
+
+test('agent factory: SERP Quick Audit allows exactly serp.search (one rule, unattended)', () => {
+  let opts = null;
+  const f = researchAgentFactory({ baseDir: tmp('mrt-f-'), createAgent: (o) => { opts = o; return {}; } });
+  f({ providerId: 'opencode', web: false, serp: true, mcp: { name: 'seo-ops-research', entry: { type: 'http', name: 'seo-ops-research', url: 'http://127.0.0.1:1/mcp/x' } } });
+  assert.deepEqual(opts.permissions.rules, [{ id: 'market-research-serp-quick-audit', effect: 'allow', operations: ['app'], resources: ['serp.search'] }]);
+  assert.equal(opts.permissions.interactive, false);
+  assert.deepEqual(opts.appTools, { 'seo-ops-research/serp_search': 'serp.search' });
+  f({ providerId: 'opencode', web: false, serp: false, mcp: null });
+  assert.equal(opts.permissions, undefined, 'no tools without serp/web');
+});
+
+test('agent Quick Audit: selected provider chooses queries, evidence persisted with provenance, gaps reported, findings untouched', async () => {
+  const { review, ref, fake, events } = await serpSetup();
+  await assert.rejects(review.serpAgentAudit(ref, {}), (e) => e.kind === 'provider_required');
+  await assert.rejects(review.serpAgentAudit(ref, { providerId: 'mock-acp' }), (e) => e.code === 'tool_not_connected' || e.kind === 'tool_not_connected');
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  const before = JSON.stringify((await review.sessionData(ref)).session.result);
+  const sessionsBefore = fake.state.sessions.length;
+  const started = await withEnv({ MOCK_SERP_AGENT_QUERIES: '2' }, async () => { const s = await review.serpAgentAudit(ref, { providerId: 'mock-acp' }); await review.waitSerpAudit(ref); return s; });
+  assert.equal(started.provider.id, 'mock-acp');
+  assert.equal(started.budget.max_requests, 3);
+  assert.deepEqual(started.findings.sort(), ['search_intent/intent.serp-features', 'search_intent/intent.unknown']);
+  const st = review.auditState(ref);
+  const rec = st.serp_audits[0];
+  assert.equal(rec.status, 'completed', JSON.stringify(rec.error));
+  assert.equal(rec.provider.id, 'mock-acp');
+  assert.deepEqual(rec.provider.tools, ['serp.search']);
+  assert.equal(rec.budget.used, 2);
+  assert.equal(fake.state.tools.searches, 2);
+  assert.equal(rec.calls.length, 2);
+  assert.ok(rec.calls.every((c) => c.result === 'searched' && /^SERP-/.test(c.ref) && c.reason));
+  assert.equal(st.serp.length, 2, 'evidence persisted');
+  assert.equal(st.serp[0].chosen_by, 'agent');
+  assert.equal(st.serp[0].provenance.provider, 'serpapi');
+  assert.equal(rec.result.advisory, true);
+  assert.equal(rec.result.applied, false);
+  assert.ok(rec.result.findings.every((f) => f.remaining_gaps.length > 0), 'gaps reported');
+  assert.equal(rec.result.findings[0].sufficiency, 'sample');
+  assert.equal(rec.coverage.level, 'sample');
+  assert.deepEqual(rec.unlocked.sort(), ['search_intent/intent.serp-features', 'search_intent/intent.unknown']);
+  assert.equal(JSON.stringify((await review.sessionData(ref)).session.result), before, 'findings not rewritten');
+  assert.equal(fake.state.sessions.length, sessionsBefore, 'no research run');
+  assert.ok(events.some((e) => e.type === 'marketResearch.serpAudit' && e.status === 'completed'));
+  const rd = await review.toolReadiness(7, ref);
+  assert.equal(rd.quick_audit.agent.last.id, rec.id);
+  assert.equal(rd.items.find((i) => i.key === 'serp_snapshot').state, 'green');
+});
+
+test('agent Quick Audit: hard limit of 3 real searches; reused evidence costs nothing', async () => {
+  const { review, ref, fake } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await withEnv({ MOCK_SERP_AGENT_QUERIES: '5' }, async () => { await review.serpAgentAudit(ref, { providerId: 'mock-acp' }); await review.waitSerpAudit(ref); });
+  const r1 = review.auditState(ref).serp_audits[0];
+  assert.equal(r1.status, 'completed', JSON.stringify(r1.error));
+  assert.equal(r1.budget.used, 3);
+  assert.equal(r1.budget.refused, 2);
+  assert.equal(fake.state.tools.searches, 3, 'never more than 3 real searches');
+  assert.equal(r1.calls.filter((c) => c.result === 'refused_budget').length, 2);
+  // Second run: the mock asks the stored query first → reused for free.
+  await withEnv({ MOCK_SERP_AGENT_QUERIES: '1' }, async () => { await review.serpAgentAudit(ref, { providerId: 'mock-acp' }); await review.waitSerpAudit(ref); });
+  const r2 = review.auditState(ref).serp_audits[0];
+  assert.equal(r2.status, 'completed', JSON.stringify(r2.error));
+  assert.equal(r2.budget.used, 0);
+  assert.equal(r2.budget.reused, 1);
+  assert.equal(fake.state.tools.searches, 3, 'reuse spends no quota');
+  assert.equal(review.auditState(ref).serp.length, 3);
+});
+
+test('agent Quick Audit: the selected provider is used, a refused provider fails without fallback, evidence and queue kept', async () => {
+  const { review, ref, fake, mr } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await review.queueObjection(ref, { finding: 'business_implications/implication.priority', objection: 'Ưu tiên này chưa tính kênh B2B.' });
+  const seen = [];
+  const orig = mr.createAgent;
+  mr.createAgent = (o) => { seen.push(o); if (o.providerId === 'opencode') return { async createSession() { throw new Error('Provider security could not be verified: simulated'); }, async shutdown() {} }; return orig(o); };
+  mr.providerId = 'mock-acp';
+  await review.serpAgentAudit(ref, { providerId: 'opencode' });
+  await review.waitSerpAudit(ref);
+  const st = review.auditState(ref);
+  assert.equal(st.serp_audits[0].status, 'failed');
+  assert.match(st.serp_audits[0].error.message, /^OpenCode( \/ [^:]+)?: Provider security/);
+  assert.deepEqual(seen.map((o) => [o.providerId, o.serp, o.web]), [['opencode', true, false]], 'no fallback provider');
+  assert.equal(fake.state.tools.searches, 0);
+  assert.equal(st.queue.length, 1, 'counterargument queue untouched');
+  assert.equal(st.running, null);
+  assert.equal(st.serp_running, null);
+});
+
+test('agent Quick Audit: invalid answer gets one repair turn; unknown refs never accepted', async () => {
+  const { review, ref, fake } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await withEnv({ MOCK_SERP_AGENT_BAD: '1' }, async () => { await review.serpAgentAudit(ref, { providerId: 'mock-acp' }); await review.waitSerpAudit(ref); });
+  const rec = review.auditState(ref).serp_audits[0];
+  assert.equal(rec.status, 'completed', JSON.stringify(rec.error));
+  assert.ok(rec.issues.some((i) => i.code === 'unknown_ref'));
+  assert.equal(rec.outcomes.length, 2);
+  const v = R.validateSerpAudit({ contract: R.SERP_AUDIT_CONTRACT, findings: [{ finding: 'a/b', observations: [{ text: 'x', evidence_refs: [] }], remaining_gaps: [] }] }, [{ finding: 'a/b' }], new Set());
+  assert.ok(v.issues.some((i) => i.code === 'no_evidence') && v.issues.some((i) => i.code === 'required'));
+});
+
+test('Kiểm tra kết nối: free account check (0 searches) marks the tool ready but unlocks nothing', async () => {
+  const { review, ref, fake } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  const c = await review.serpConnectionCheck(ref);
+  assert.equal(c.ok, true);
+  assert.equal(c.searches_used, 0);
+  assert.equal(c.plan.credits_remaining, 250);
+  assert.equal(fake.state.tools.searches, 0);
+  const rd = await review.toolReadiness(7, ref);
+  const s = rd.items.find((i) => i.key === 'serp_snapshot');
+  assert.equal(s.tool_verified, true);
+  assert.equal(s.state, 'green', 'tool readiness: connection verified');
+  assert.equal(s.coverage.level, 'none', 'evidence sufficiency: none yet');
+  assert.match(s.detail, /chưa có bằng chứng SERP/);
+  assert.ok(s.actions.some((a) => a.kind === 'connection_check') && s.actions.some((a) => a.kind === 'quick_audit'));
+  assert.ok(rd.blocked['search_intent/intent.serp-features'], 'a working connection is not evidence');
+  fake.state.tools.serpapi = { configured: true, active: false, connection_id: 41 };
+  const bad = await review.serpConnectionCheck(ref);
+  assert.equal(bad.ok, false);
+  assert.ok(bad.error.message);
 });

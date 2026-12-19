@@ -100,17 +100,23 @@ function readiness({ session = null, discovery = null, tools = null, toolsError 
     } else {
       const qa = active.find((t) => t.quick_audit);
       const check = qa ? checks[qa.provider] : null;
-      const verified = !!(check && check.last_ok_at && check.connection_id === qa.connection_id && now - Date.parse(check.last_ok_at) < VERIFY_MAX_AGE_MS);
-      const failed = !!(check && check.last && !check.last.ok && check.connection_id === qa.connection_id);
-      if (qa) actions.push({ kind: 'quick_audit', label: 'Quick Audit', provider: qa.provider });
+      const same = !!(check && qa && check.connection_id === qa.connection_id);
+      const fresh = (t) => !!t && now - Date.parse(t) < VERIFY_MAX_AGE_MS;
+      // Tool readiness: a real search that returned data (last_ok_at) or a passed "Kiểm tra kết nối" (free account read).
+      // Neither is evidence: findings unlock only on stored SERP evidence (ev.available).
+      const searched = same && fresh(check.last_ok_at);
+      const connOk = same && check.connection && check.connection.ok && fresh(check.connection.at);
+      const verified = searched || connOk;
+      const failed = same && ((check.last && !check.last.ok && !(check.last_ok_at && check.last.at && check.last_ok_at >= check.last.at)) || (check.connection && !check.connection.ok));
+      if (qa) actions.push({ kind: 'connection_check', label: 'Kiểm tra kết nối', provider: qa.provider }, { kind: 'quick_audit', label: 'Quick Audit (agent)', provider: qa.provider });
       toolVerified = verified;
       if (verified || ev.available) {
         state = 'green';
-        detail = `${verified ? `Công cụ: ${qa.label} đã kiểm chứng bằng Quick Audit ${String(check.last_ok_at).slice(0, 16).replace('T', ' ')}.` : toolsError ? `Công cụ: không đọc được API Connections từ SEO-OPS lúc này (${toolsError.message}); xanh nhờ bằng chứng đã có.` : 'Công cụ: chưa kiểm chứng trực tiếp; trạng thái xanh nhờ bằng chứng đã có.'} ${cov.note}`;
+        detail = `${verified ? (searched ? `Công cụ: ${qa.label} đã trả dữ liệu SERP thật ${String(check.last_ok_at).slice(0, 16).replace('T', ' ')}.` : `Công cụ: ${qa.label} qua Kiểm tra kết nối ${String(check.connection.at).slice(0, 16).replace('T', ' ')}.`) : toolsError ? `Công cụ: không đọc được API Connections từ SEO-OPS lúc này (${toolsError.message}); xanh nhờ bằng chứng đã có.` : 'Công cụ: chưa kiểm chứng trực tiếp; trạng thái xanh nhờ bằng chứng đã có.'} ${ev.available ? cov.note : 'Phiên này chưa có bằng chứng SERP: kết nối hoạt động không mở khóa phát hiện; chạy Quick Audit (agent) để lấy bằng chứng.'}`;
       } else if (active.length) {
         state = 'yellow';
-        detail = failed ? `${qa.label}: Quick Audit gần nhất lỗi (${check.last.error || 'không rõ'}). Thử lại sau hoặc kiểm tra cấu hình.`
-          : qa ? `${qa.label} đã kết nối nhưng chưa kiểm chứng: chạy Quick Audit (1–3 truy vấn) để xác nhận dữ liệu thật.`
+        detail = failed ? `${qa.label}: lần kiểm tra gần nhất lỗi (${(check.connection && !check.connection.ok ? check.connection.error : check.last && check.last.error) || 'không rõ'}). Thử lại sau hoặc kiểm tra cấu hình.`
+          : qa ? `${qa.label} đã kết nối nhưng chưa kiểm chứng: bấm Kiểm tra kết nối (miễn phí) hoặc chạy Quick Audit (agent, tối đa 3 lượt).`
             : `${active.map((t) => t.label).join(', ')} đã kết nối; Desktop chưa có lệnh kiểm chứng cho provider này nên chưa coi là đã xác minh.`;
       } else if (conns.length) {
         state = 'yellow';

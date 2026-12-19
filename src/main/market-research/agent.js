@@ -29,13 +29,15 @@ function researchAgentFactory({ baseDir, mockAgentPath = null, logger = null, cr
 }
 
 function researchAgent({ baseDir, mockAgentPath, logger, createAgent, quiet }) {
-  return ({ providerId, web, mcp = null }) => {
+  // serp: the agent Quick Audit exposes ONLY serp_search (capability serp.search), allowed by its own rule.
+  return ({ providerId, web, serp = false, mcp = null }) => {
     const core = createAgent || require('@trung8356621/native-agent-core').createAgent;
     const mock = providerId === 'mock-acp';
-    const tools = web && mcp ? {
+    const resources = [...(web ? ['web.search', 'web.fetch'] : []), ...(serp ? ['serp.search'] : [])];
+    const tools = mcp && resources.length ? {
       mcpServers: [mcp.entry],
-      appTools: appToolsFor(mcp.name),
-      permissions: { rules: [{ id: 'market-research-desktop-web', effect: 'allow', operations: ['app'], resources: ['web.search', 'web.fetch'] }], interactive: false },
+      appTools: appToolsFor(mcp.name, { web: !!web, serp: !!serp }),
+      permissions: { rules: [{ id: serp && !web ? 'market-research-serp-quick-audit' : 'market-research-desktop-web', effect: 'allow', operations: ['app'], resources }], interactive: false },
     } : {};
     return core({
       appId: 'seo-ops-desktop-market-research',

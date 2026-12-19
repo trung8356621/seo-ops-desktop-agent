@@ -105,6 +105,30 @@ async function onRequest(msg) {
     const fetched = searched ? await tool(params.sessionId, 'read_url_content', { url: MOCK_URL }) : false;
     s.probe = { searched, fetched };
     out = JSON.stringify({ results: searched ? 3 : 0, first_url: searched ? MOCK_URL : null, fetched });
+  } else if (prompt.includes('MR_SERP_AUDIT_REPAIR')) {
+    out = JSON.stringify(s.serpGood || {});
+  } else if (prompt.includes('<<<MR_SERP_AUDIT_ITEMS')) {
+    // Agent Quick Audit (serp_search only). Deterministic: reuse a stored query first, then GSC queries, then
+    // synthetic ones; MOCK_SERP_AGENT_QUERIES = how many queries to try (default 1). MOCK_SERP_AGENT_BAD=1 → the
+    // first answer cites an unknown ref (tests the repair turn).
+    const items = JSON.parse(/<<<MR_SERP_AUDIT_ITEMS\n([\s\S]*?)\nMR_SERP_AUDIT_ITEMS>>>/.exec(prompt)[1]);
+    const n = Number(process.env.MOCK_SERP_AGENT_QUERIES || 1);
+    const pool = [...(items.existing || []).map((e) => e.query), ...(items.gsc_queries || []), ...Array.from({ length: 6 }, (_, i) => `mock serp query ${i + 1}`)];
+    const chosen = [...new Set(pool)].slice(0, n);
+    const queries = [];
+    for (const q of chosen) {
+      const r = s.mcp ? await mcpTool(params.sessionId, s.mcp, 'serp_search', { query: q, reason: `kiểm chứng ${items.findings.map((f) => f.finding).join(', ')}` }) : null;
+      queries.push({ query: q, findings: items.findings.map((f) => f.finding), reason: 'mock', source_ref: r ? r.source_ref : null, result: r });
+    }
+    const got = queries.filter((q) => q.result);
+    const good = { contract: 'seo-ops.market-research-serp-audit.v1', queries: queries.map(({ result, ...q }) => q), findings: items.findings.map((f) => ({
+      finding: f.finding,
+      observations: got.length ? [{ text: `MOCK: top organic cho "${got[0].query}" gồm ${(got[0].result.organic || []).slice(0, 2).map((o) => o.domain).join(', ') || '—'}.`, evidence_refs: [got[0].source_ref] }] : [],
+      sufficiency: got.length ? 'sample' : 'none',
+      remaining_gaps: ['Chỉ là mẫu vài truy vấn; chưa có volume và xu hướng.'],
+    })), notes: 'MOCK — không phải AI thật.' };
+    s.serpGood = good;
+    if (process.env.MOCK_SERP_AGENT_BAD === '1' && got.length) { const bad = JSON.parse(JSON.stringify(good)); bad.findings[0].observations[0].evidence_refs = ['SERP-deadbeef']; out = JSON.stringify(bad); } else out = JSON.stringify(good);
   } else if (prompt.includes('MR_AUDIT_REPAIR')) {
     out = JSON.stringify(s.auditGood || s.last || {});
   } else if (prompt.includes('<<<MR_AUDIT_ITEMS')) {
