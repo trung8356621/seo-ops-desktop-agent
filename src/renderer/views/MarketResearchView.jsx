@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
 import { ReviewViews } from './market-research/ReviewViews';
+import { AuditQueue, ExternalContext, useAudit, useContexts } from './market-research/ReviewTools';
 
 /**
  * Prepare Step 1.5 — Market Research.
@@ -38,6 +39,7 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged }) {
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
   const [notice, setNotice] = useState(null);
+  const contexts = useContexts(siteId);
 
   const ref = session?.session?.session_ref || ov?.cluster?.open_session?.session_ref || null;
 
@@ -126,11 +128,12 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged }) {
               <span className="muted small">Dữ liệu nhập là snapshot, không thay cho API trực tiếp. Không có công cụ nào thì agent ghi "thiếu bằng chứng", không bịa số.</span>
             </div>
             {run && <Progress run={run} runs={runs} />}
+            {cluster && <ExternalContext siteId={siteId} clusterSites={cluster.sites || []} contexts={contexts} />}
           </div>
         )}
 
         {tab === 'review' && (session?.result
-          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} clusterSites={ov?.cluster?.sites || []} />
+          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} clusterSites={ov?.cluster?.sites || []} contexts={contexts} />
           : <div className="muted small" data-mr-review-empty="1">Chưa có kết quả để duyệt{status ? ` (phiên: ${SESSION_STATUS[status] || status})` : ''}.</div>)}
 
         {tab === 'history' && <History siteId={siteId} act={act} busy={busy} onOpen={async (r) => { const s = await act('open', () => unwrap(api.marketResearch.session(r))); if (s) { setSession(s); setRuns(await unwrap(api.marketResearch.runs(r)).catch(() => [])); setTab('review'); } }} />}
@@ -215,7 +218,7 @@ function Progress({ run, runs }) {
   );
 }
 
-function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSites }) {
+function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSites, contexts }) {
   const s = session.session;
   const r = session.result;
   const a = session.actions || {};
@@ -234,6 +237,7 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
   const reject = () => act('reject', async () => { const res = await unwrap(api.marketResearch.reject(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã từ chối kết quả.');
   const cancel = () => act('cancel', async () => { const res = await unwrap(api.marketResearch.cancel(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã hủy phiên.');
   const reviewable = s.status === 'review';
+  const review = useAudit(s.session_ref);
   return (
     <div className="stack" data-mr-review={s.status}>
       <div className="row between wrap">
@@ -243,9 +247,10 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
       <div className="mr-summary">{r.summary}</div>
       {lastRun && lastRun.precheck && <div className={`banner small ${lastRun.precheck.trace && lastRun.precheck.trace.untraced ? 'warn' : 'ok'}`} data-mr-trace={lastRun.precheck.trace ? lastRun.precheck.trace.untraced : 0}>Kiểm tra độc lập của Desktop: {lastRun.precheck.trace ? `${lastRun.precheck.trace.checked} số trong phát hiện, ${lastRun.precheck.trace.untraced} số không tìm thấy trong dữ liệu đầu vào hoặc trích dẫn nguồn` : '—'}.{lastRun.provider && lastRun.provider.mock ? ' Kết quả từ agent MOCK (không phải AI thật).' : ''}</div>}
       {session.comparison && <Comparison cmp={session.comparison} />}
+      <AuditQueue review={review} contexts={contexts} />
 
       <ReviewViews session={session} clusterSites={clusterSites} CLAIM={CLAIM} BASIS={BASIS} SECTION_LABEL={SECTION_LABEL} flagged={flagged} sourceBy={sourceBy} open={open}
-        toggle={(key) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })} />
+        toggle={(key) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })} review={review} contexts={contexts} />
       {(session.imports || []).length > 0 && <div className="small muted" data-mr-imports="1">Dữ liệu nhập đã gắn: {session.imports.map((i) => `${i.source_ref} ${i.label} (${i.rows_stored}/${i.row_count} dòng, thu thập ${i.collected_at})`).join(' · ')}</div>}
       <div className="small muted">Chức năng đã dùng: {(r.capabilities_used || []).join(', ') || '—'} · Còn thiếu: {(r.capabilities_missing || []).join(', ') || '—'}</div>
 

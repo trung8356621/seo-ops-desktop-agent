@@ -1,0 +1,268 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { api, unwrap } from '../../api';
+
+/**
+ * Market Research review tools (Desktop-only, advisory):
+ *   - per finding: Copy Prompt, evidence JSON, counterargument + confirm (→ persistent audit queue), audit history;
+ *   - the audit queue with edit/remove and one "Audit again (N)" button;
+ *   - External Context (JSON / Markdown / pasted text / Drive file) for the Research tab.
+ * Audits never change the backend research and never approve anything.
+ */
+
+export const VERDICT = { upheld: ['Giữ nguyên', 'se-ok'], revised: ['Sửa kết luận', 'se-warn'], withdrawn: ['Rút phát hiện', 'se-err'], needs_evidence: ['Cần thêm bằng chứng', 'se-warn'] };
+const CLAIM_SHORT = { verified_fact: 'Dữ kiện', inference: 'Nhận định', assumption: 'Giả định', missing_evidence: 'Thiếu bằng chứng' };
+const when = (v) => (v ? String(v).slice(0, 16).replace('T', ' ') : '—');
+
+/** Audit state of one session, refreshed on `marketResearch.audit` events. */
+export function useAudit(sessionRef) {
+  const [state, setState] = useState(null);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [busy, setBusy] = useState(null);
+  const reload = useCallback(async () => {
+    if (!sessionRef) return;
+    try { setState(await unwrap(api.marketResearch.auditState(sessionRef))); } catch (e) { setError(e.message); }
+  }, [sessionRef]);
+  useEffect(() => { setState(null); reload(); }, [reload]);
+  useEffect(() => api.onEvent((ev) => {
+    if (ev.type !== 'marketResearch.audit' || ev.sessionRef !== sessionRef) return;
+    reload();
+    if (ev.status === 'completed') setNotice(`Audit lại xong: ${ev.detail}. Kết quả là tư vấn, chưa thay đổi nghiên cứu.`);
+    if (ev.status === 'failed') setError(`Audit lại lỗi: ${ev.detail}`);
+  }), [sessionRef, reload]);
+  const act = async (name, fn, ok = null) => {
+    setBusy(name); setError(null); setNotice(null);
+    try { const r = await fn(); if (ok) setNotice(typeof ok === 'function' ? ok(r) : ok); return r; } catch (e) { setError(e.message); return null; } finally { setBusy(null); }
+  };
+  const latest = useMemo(() => {
+    const m = new Map();
+    for (const a of (state && state.audits) || []) if (!a.superseded_by) m.set(a.finding, a);
+    return m;
+  }, [state]);
+  const history = useMemo(() => {
+    const m = new Map();
+    for (const a of (state && state.audits) || []) { if (!m.has(a.finding)) m.set(a.finding, []); m.get(a.finding).push(a); }
+    for (const list of m.values()) list.sort((x, y) => (x.at < y.at ? 1 : -1));
+    return m;
+  }, [state]);
+  /** finding → audits (latest) that flagged it as a dependent */
+  const affected = useMemo(() => {
+    const m = new Map();
+    for (const a of latest.values()) for (const d of a.dependents || []) { if (!m.has(d.finding)) m.set(d.finding, []); m.get(d.finding).push({ by: a.finding, verdict: a.verdict, via: d.via }); }
+    return m;
+  }, [latest]);
+  const queued = useMemo(() => new Map(((state && state.queue) || []).map((q) => [q.finding, q])), [state]);
+  return { sessionRef, state, setState, reload, error, notice, busy, act, latest, history, affected, queued, running: !!(state && state.running) };
+}
+
+/** Context documents of the cluster (for selection in counterarguments and the queue). */
+export function useContexts(siteId) {
+  const [ctx, setCtx] = useState(null);
+  const reload = useCallback(async () => {
+    if (!siteId) return;
+    try { setCtx(await unwrap(api.marketResearch.contextOverview(siteId))); } catch (e) { setCtx({ error: e.message, contexts: [], reused: [] }); }
+  }, [siteId]);
+  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => api.onEvent((ev) => { if (ev.type === 'marketResearch.context') reload(); }), [reload]);
+  const options = useMemo(() => [
+    ...((ctx && ctx.contexts) || []).filter((d) => d.active).map((d) => ({ id: d.id, label: `${d.prefix} · ${d.title}`, date: d.dates.collected_at, valid: d.valid })),
+    ...((ctx && ctx.reused) || []).filter((d) => d.status === 'active').map((d) => ({ id: d.id, label: `EXT · ${d.label}`, date: d.collected_at, valid: true })),
+  ], [ctx]);
+  return { ctx, reload, options };
+}
+
+function ContextPicker({ options, value, onChange, disabled }) {
+  if (!options.length) return null;
+  return (
+    <div className="row wrap small" data-mr-ctx-picker="1">
+      <span className="muted">Kèm bối cảnh ngoài:</span>
+      {options.map((o) => <label key={o.id} className="row mr-check"><input type="checkbox" disabled={disabled} checked={value.includes(o.id)} onChange={() => onChange(value.includes(o.id) ? value.filter((x) => x !== o.id) : [...value, o.id])} data-mr-ctx-pick={o.id} />{o.label} <span className="muted">({o.date})</span></label>)}
+    </div>
+  );
+}
+
+/** Actions and audit history under one finding. */
+export function FindingTools({ fkey, review, contexts }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState('');
+  const [ctxIds, setCtxIds] = useState([]);
+  const [msg, setMsg] = useState(null);
+  const q = review.queued.get(fkey);
+  const hist = review.history.get(fkey) || [];
+  const aff = review.affected.get(fkey) || [];
+  const ref = review.sessionRef;
+  const copy = async () => {
+    setMsg(null);
+    try { const r = await unwrap(api.marketResearch.copyFindingPrompt(ref, fkey, { contextIds: q ? q.context_ids : ctxIds, objection: (q && q.objection) || text || null })); setMsg(`Đã chép prompt (${r.chars.toLocaleString('vi-VN')} ký tự, ${r.evidence} bằng chứng)${r.too_large ? ' — prompt lớn, nên dùng gói JSON' : ''}.`); } catch (e) { setMsg(e.message); }
+  };
+  const packet = async () => {
+    setMsg(null);
+    try { const r = await unwrap(api.marketResearch.saveEvidencePacket(ref, [fkey], { contextIds: q ? q.context_ids : ctxIds })); if (!r.canceled) setMsg(`Đã lưu ${r.file}`); } catch (e) { setMsg(e.message); }
+  };
+  const confirm = async () => {
+    const r = await review.act('queue', () => unwrap(api.marketResearch.queueObjection(ref, { finding: fkey, objection: text, contextIds: ctxIds })), 'Đã đưa phản biện vào hàng đợi audit.');
+    if (r) { review.setState(r); setText(''); setOpen(false); }
+  };
+  return (
+    <div className="mr-ftools" data-mr-ftools={fkey}>
+      <div className="row wrap small">
+        <button type="button" className="mini" onClick={copy} data-mr-act="copy-prompt">Sao chép prompt</button>
+        <button type="button" className="mini" onClick={packet} data-mr-act="evidence-json">JSON bằng chứng</button>
+        {!q && <button type="button" className="mini" disabled={review.running} onClick={() => setOpen((o) => !o)} data-mr-act="counter-open">{open ? 'Đóng phản biện' : 'Phản biện'}</button>}
+        {q && <span className="se-badge se-warn" data-mr-queued={fkey}>Trong hàng đợi audit{q.status === 'processing' ? ' · đang xử lý' : ''}</span>}
+        {aff.length > 0 && <span className="se-badge se-err" data-mr-affected={fkey} title={aff.map((a) => `${a.by}: ${VERDICT[a.verdict]?.[0] || a.verdict}`).join('\n')}>Bị ảnh hưởng bởi phản biện {aff.map((a) => a.by).join(', ')}</span>}
+        {msg && <span className="muted" data-mr-ftools-msg="1">{msg}</span>}
+      </div>
+      {open && !q && (
+        <div className="stack mr-gap8 mr-counter" data-mr-counter={fkey}>
+          <textarea rows={3} value={text} maxLength={4000} placeholder="Phản biện của Owner: điều gì sai/thiếu, bằng chứng nào mâu thuẫn, kết luận nên là gì…" onChange={(e) => setText(e.target.value)} data-mr-counter-text="1" />
+          <ContextPicker options={contexts.options} value={ctxIds} onChange={setCtxIds} />
+          <div className="row"><button type="button" className="primary" disabled={text.trim().length < 10 || review.busy === 'queue'} onClick={confirm} data-mr-act="counter-confirm">Xác nhận phản biện</button><span className="muted small">Chưa chạy AI: phản biện vào hàng đợi, bấm "Audit lại" khi sẵn sàng.</span></div>
+        </div>
+      )}
+      {hist.length > 0 && <AuditHistory list={hist} />}
+    </div>
+  );
+}
+
+function AuditHistory({ list }) {
+  const [a, ...older] = list;
+  return (
+    <div className="mr-audit" data-mr-audit={a.finding} data-mr-verdict={a.verdict}>
+      <div className="row wrap small"><b>Kết quả audit lại</b><span className={`se-badge ${VERDICT[a.verdict]?.[1] || ''}`}>{VERDICT[a.verdict]?.[0] || a.verdict}</span><span className="muted">{when(a.at)} · {a.provider}{a.model ? ` / ${a.model}` : ''} · tư vấn, chưa áp dụng vào nghiên cứu</span></div>
+      <div className="mr-audit-grid small">
+        <span className="muted">Kết luận gốc</span><span data-mr-audit-original="1">{a.original.statement} <span className="muted">({CLAIM_SHORT[a.original.claim_type] || a.original.claim_type})</span></span>
+        <span className="muted">Phản biện</span><span data-mr-audit-objection="1">{a.objection}</span>
+        <span className="muted">Kết luận sau audit</span><span data-mr-audit-revised="1">{a.revised ? <>{a.revised.statement || '—'} <span className="muted">({CLAIM_SHORT[a.revised.claim_type] || a.revised.claim_type}{a.revised.confidence ? ` · tin cậy ${a.revised.confidence}` : ''})</span></> : <span className="muted">Giữ nguyên kết luận gốc.</span>}</span>
+        <span className="muted">Lý do</span><span>{a.reasoning || '—'}</span>
+        <span className="muted">Bằng chứng</span><span data-mr-audit-evidence={a.evidence.length}>{a.evidence.length ? a.evidence.map((e) => <span key={e.ref} className="mr-ref" title={[e.title, e.url, e.date, e.excerpt].filter(Boolean).join('\n')}>{e.ref}</span>) : '—'}{a.context && a.context.length > 0 && <span className="muted"> · bối cảnh đã kèm: {[...new Set(a.context.map((c) => c.doc_name))].join(', ')}</span>}</span>
+        {a.untraced_numbers && a.untraced_numbers.length > 0 && <><span className="muted">Cảnh báo</span><span className="se-err-text">Số chưa truy được nguồn: {a.untraced_numbers.join(', ')}</span></>}
+        {a.dependents && a.dependents.length > 0 && <><span className="muted">Phát hiện phụ thuộc</span><span data-mr-audit-dependents={a.dependents.length}>{a.dependents.map((d) => `${d.finding}${d.via === 'agent' ? ' (agent đề xuất)' : ''}`).join(', ')}</span></>}
+      </div>
+      {older.length > 0 && <details className="small" data-mr-audit-older={older.length}><summary>Lịch sử ({older.length} lần trước)</summary>{older.map((o) => <div key={o.id} className="muted">{when(o.at)} · {VERDICT[o.verdict]?.[0] || o.verdict} · phản biện: “{o.objection}” → {o.revised ? o.revised.statement : 'giữ nguyên'}</div>)}</details>}
+    </div>
+  );
+}
+
+/** Persistent counterargument queue with one "Audit again (N)" button. */
+export function AuditQueue({ review, contexts }) {
+  const s = review.state;
+  const [edit, setEdit] = useState(null); // {id, text, ctx}
+  if (!s) return null;
+  const n = s.queue.length;
+  const ref = review.sessionRef;
+  const last = s.batches && s.batches[0];
+  if (!n && !s.audits.length && !review.error && !review.notice) return null;
+  const save = async () => { const r = await review.act('edit', () => unwrap(api.marketResearch.updateQueued(ref, edit.id, { objection: edit.text, contextIds: edit.ctx })), 'Đã sửa phản biện.'); if (r) { review.setState(r); setEdit(null); } };
+  const remove = async (id) => { const r = await review.act('remove', () => unwrap(api.marketResearch.removeQueued(ref, id)), 'Đã bỏ khỏi hàng đợi.'); if (r) review.setState(r); };
+  const run = async () => { const r = await review.act('run', () => unwrap(api.marketResearch.auditAgain(ref)), (x) => `Đang audit lại ${x.items} phát hiện (không chạy lại toàn bộ nghiên cứu).`); if (r) review.reload(); };
+  return (
+    <div className="card mr-queue" data-mr-queue={n}>
+      <div className="row between wrap">
+        <b>Hàng đợi phản biện ({n})</b>
+        <span className="row">
+          {review.running ? <><span className="se-badge se-warn" data-mr-audit-running="1">Đang audit lại {s.running.items} phát hiện…</span><button type="button" onClick={() => review.act('stop', () => unwrap(api.marketResearch.stopAudit(ref)))} data-mr-act="audit-stop">Dừng</button></>
+            : <button type="button" className="primary" disabled={!n || review.busy === 'run'} onClick={run} data-mr-act="audit-again">Audit lại ({n})</button>}
+        </span>
+      </div>
+      <div className="muted small">Chỉ các phát hiện trong hàng đợi được xem lại, bằng bằng chứng gốc của phiên và bối cảnh đã chọn. Kết quả lưu thành lịch sử trên Desktop; không sửa nghiên cứu trên SEO-OPS, không tự duyệt.</div>
+      {review.error && <div className="banner err small" data-mr-audit-error="1">{review.error}</div>}
+      {review.notice && <div className="banner ok small" data-mr-audit-notice="1">{review.notice}</div>}
+      {s.queue.map((q) => (
+        <div key={q.id} className="mr-qitem" data-mr-qitem={q.finding}>
+          <div className="row between wrap small"><b>{q.finding}</b><span className="muted">{when(q.updated_at)}{q.context_ids && q.context_ids.length ? ` · ${q.context_ids.length} bối cảnh` : ''}</span></div>
+          {edit && edit.id === q.id ? (
+            <div className="stack mr-gap8">
+              <textarea rows={3} value={edit.text} maxLength={4000} onChange={(e) => setEdit({ ...edit, text: e.target.value })} data-mr-qedit-text="1" />
+              <ContextPicker options={contexts.options} value={edit.ctx} onChange={(ctx) => setEdit({ ...edit, ctx })} />
+              <div className="row"><button type="button" className="primary" disabled={edit.text.trim().length < 10 || review.busy === 'edit'} onClick={save} data-mr-act="queue-save">Lưu</button><button type="button" onClick={() => setEdit(null)}>Hủy</button></div>
+            </div>
+          ) : (
+            <div className="row between wrap small"><span>{q.objection}</span>
+              <span className="row">{!review.running && <><button type="button" className="mini" onClick={() => setEdit({ id: q.id, text: q.objection, ctx: q.context_ids || [] })} data-mr-act="queue-edit">Sửa</button><button type="button" className="mini" onClick={() => remove(q.id)} data-mr-act="queue-remove">Bỏ</button></>}</span></div>
+          )}
+          {q.last_error && <div className="muted small se-err-text">Lần trước: {q.last_error}</div>}
+        </div>
+      ))}
+      {last && <div className="muted small" data-mr-batch={last.status}>Lần audit gần nhất: {when(last.started_at)} · {last.status === 'completed' ? `xong ${(last.audited || []).length} phát hiện` : last.status === 'running' ? 'đang chạy' : `lỗi: ${(last.error && last.error.message) || last.status}`} · {last.provider.id}{last.provider.model ? ` / ${last.provider.model}` : ''} · không dùng công cụ{last.budget ? ` · ${last.budget.turns} lượt` : ''}</div>}
+      {s.audits.length > 0 && <div className="small" data-mr-audits={s.audits.length}>Đã audit {new Set(s.audits.map((a) => a.finding)).size} phát hiện ({s.audits.length} bản ghi): {[...review.latest.values()].map((a) => <span key={a.id} className={`se-badge ${VERDICT[a.verdict]?.[1] || ''}`}>{a.finding}: {VERDICT[a.verdict]?.[0]}</span>)}</div>}
+    </div>
+  );
+}
+
+/** Research tab: external context documents for the cluster (JSON, Markdown, pasted text, Drive file). */
+export function ExternalContext({ siteId, clusterSites, contexts }) {
+  const { ctx, reload } = contexts;
+  const [mode, setMode] = useState(null); // 'paste' | 'file' | 'drive'
+  const [form, setForm] = useState({ kind: 'markdown', title: '', content: '', collectedAt: '', note: '', scope: [], driveUrl: '' });
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const [err, setErr] = useState(null);
+  const [open, setOpen] = useState(null);
+  if (!ctx) return <div className="muted small">Đang đọc bối cảnh ngoài…</div>;
+  const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+  const driveId = (u) => ((/\/d\/([A-Za-z0-9_-]{10,})/.exec(u) || /[?&]id=([A-Za-z0-9_-]{10,})/.exec(u) || [])[1] || null);
+  const body = (extra = {}) => ({ title: form.title || null, collectedAt: form.collectedAt || null, note: form.note || null, scopeSiteIds: form.scope, ...extra });
+  const done = (r) => {
+    if (!r) return;
+    if (r.canceled) { setMsg(null); return; }
+    const d = r.context;
+    setMsg(r.duplicate ? `Đã có sẵn: ${d.prefix} ${d.title} (cùng nội dung).` : `Đã nhập ${d.prefix} ${d.title}: ${d.report.items} mục, thu thập ${d.dates.collected_at}${d.valid ? '' : ` · ${d.report.errors.length} lỗi kiểm tra`}${d.report.warnings.length ? ` · ${d.report.warnings.length} lưu ý` : ''}.`);
+    setMode(null); setForm((f) => ({ ...f, content: '', title: '', note: '', driveUrl: '' })); reload();
+  };
+  const run = async (fn) => { setBusy(true); setErr(null); setMsg(null); try { done(await fn()); } catch (e) { setErr(e.message); } finally { setBusy(false); } };
+  const importText = () => run(() => unwrap(api.marketResearch.importContextText(siteId, body({ kind: form.kind, content: form.content, source: { type: 'paste', name: form.title || null } }))));
+  const importFile = (drive) => run(() => unwrap(api.marketResearch.importContextFile(siteId, body({ source: drive ? { type: 'drive', drive_url: form.driveUrl || null, drive_file_id: driveId(form.driveUrl) } : { type: 'file' } }))));
+  const remove = (id) => run(async () => { await unwrap(api.marketResearch.removeContext(id)); reload(); return { canceled: true }; });
+  const docs = ctx.contexts || [];
+  return (
+    <div className="card stack mr-ctx" data-mr-external-context={docs.filter((d) => d.active).length}>
+      <div className="row between wrap"><b>Bối cảnh ngoài (External Context)</b>
+        <span className="row">{[['file', 'Nhập file'], ['paste', 'Dán văn bản'], ['drive', 'File Google Drive']].map(([k, l]) => <button key={k} type="button" className={mode === k ? 'chip' : ''} onClick={() => setMode(mode === k ? null : k)} data-mr-ctx-mode={k}>{l}</button>)}</span>
+      </div>
+      <div className="muted small">JSON, Markdown hoặc văn bản từ nghiên cứu khác (ví dụ Pilot 01/02). Giữ nguồn gốc, ngày và phạm vi; mỗi mục trích dẫn được dạng CTXk-n. Dùng cho phản biện và audit lại có chọn lọc; không gửi lên SEO-OPS, không thay nghiên cứu đã có.</div>
+      {ctx.error && <div className="banner warn small">{ctx.error}</div>}
+      {mode && (
+        <div className="stack mr-gap8" data-mr-ctx-form={mode}>
+          {mode === 'drive' && <div className={`banner small ${ctx.drive && ctx.drive.direct ? 'ok' : 'warn'}`} data-mr-drive-access={ctx.drive && ctx.drive.direct ? 'direct' : 'local_fallback'}>{ctx.drive && ctx.drive.direct ? 'Đọc trực tiếp từ thư mục Drive đã ủy quyền.' : `Không đọc trực tiếp được: ${(ctx.drive && ctx.drive.message) || 'Drive chưa kết nối.'} Tải file về máy rồi chọn file bên dưới; link Drive được lưu làm nguồn gốc.`}</div>}
+          {mode === 'drive' && <label className="field">Link hoặc ID file Drive (nguồn gốc)<input value={form.driveUrl} placeholder="https://drive.google.com/file/d/…/view" onChange={(e) => set('driveUrl', e.target.value.slice(0, 500))} data-mr-ctx-drive-url="1" /></label>}
+          {mode === 'paste' && <div className="row"><label className="field mr-narrow">Định dạng<select value={form.kind} onChange={(e) => set('kind', e.target.value)} data-mr-ctx-kind="1"><option value="markdown">Markdown</option><option value="text">Văn bản</option><option value="json">JSON</option></select></label><label className="field mr-grow">Tiêu đề<input value={form.title} onChange={(e) => set('title', e.target.value.slice(0, 200))} data-mr-ctx-title="1" /></label></div>}
+          {mode === 'paste' && <textarea rows={6} value={form.content} placeholder="Dán nội dung bối cảnh…" onChange={(e) => set('content', e.target.value)} data-mr-ctx-content="1" />}
+          <div className="row wrap">
+            <label className="field mr-narrow">Ngày thu thập<input type="date" value={form.collectedAt} onChange={(e) => set('collectedAt', e.target.value)} data-mr-ctx-date="1" /></label>
+            <div className="small"><span className="muted">Phạm vi:</span> <label className="row mr-check"><input type="checkbox" checked={!form.scope.length} onChange={() => set('scope', [])} />Toàn cụm</label>{(clusterSites || []).map((s) => <label key={s.site_id} className="row mr-check"><input type="checkbox" checked={form.scope.includes(Number(s.site_id))} onChange={() => set('scope', form.scope.includes(Number(s.site_id)) ? form.scope.filter((x) => x !== Number(s.site_id)) : [...form.scope, Number(s.site_id)])} />{s.domain}</label>)}</div>
+          </div>
+          <label className="field">Ghi chú<input value={form.note} onChange={(e) => set('note', e.target.value.slice(0, 1000))} /></label>
+          <div className="row">{mode === 'paste' ? <button type="button" className="primary" disabled={busy || !form.content.trim()} onClick={importText} data-mr-act="ctx-import-text">Nhập bối cảnh</button> : <button type="button" className="primary" disabled={busy} onClick={() => importFile(mode === 'drive')} data-mr-act="ctx-import-file">Chọn file và nhập</button>}<span className="muted small">Ngày để trống: lấy từ nội dung (generated_at, ngày thu thập…).</span></div>
+        </div>
+      )}
+      {err && <div className="banner err small" data-mr-ctx-error="1">{err}</div>}
+      {msg && <div className="banner ok small" data-mr-ctx-notice="1">{msg}</div>}
+      {docs.length > 0 && <table className="dt small" data-mr-ctx-table="1"><thead><tr><th>Ref</th><th>Bối cảnh</th><th>Nguồn gốc</th><th>Ngày</th><th>Phạm vi</th><th>Kiểm tra</th><th /></tr></thead><tbody>
+        {docs.map((d) => <React.Fragment key={d.id}><tr data-mr-ctx={d.prefix} data-mr-ctx-status={d.status} data-mr-ctx-valid={d.valid ? '1' : '0'} className={d.active ? '' : 'muted'}>
+          <td>{d.prefix}</td>
+          <td>{d.title}<div className="muted">{d.schema} · {d.report.items} mục</div></td>
+          <td>{d.source.type === 'drive' ? <>Drive{d.source.access === 'local_fallback' ? ' (bản tải về)' : ''}<div className="muted">{d.source.drive_file_id || d.source.drive_url || '—'}</div></> : d.source.type === 'paste' ? 'Dán' : d.source.file || d.source.name}<div className="muted">{(d.source.size_bytes / 1024).toFixed(1)} KB · sha {d.content_hash.slice(0, 10)}</div></td>
+          <td>thu thập {d.dates.collected_at}{d.dates.generated_at ? <div className="muted">tạo {when(d.dates.generated_at)}</div> : null}<div className="muted">nhập {when(d.dates.imported_at)}</div></td>
+          <td>{d.scope.level === 'cluster' ? 'Toàn cụm' : d.scope.site_ids.map((id) => ((clusterSites || []).find((s) => Number(s.site_id) === id) || {}).domain || id).join(', ')}</td>
+          <td>{d.valid ? <span className="se-badge se-ok">hợp lệ</span> : <span className="se-badge se-err">{d.report.errors.length} lỗi</span>}{d.report.warnings.length > 0 && <span className="se-badge se-warn" title={d.report.warnings.join('\n')}>{d.report.warnings.length} lưu ý</span>}</td>
+          <td>{d.active ? <span className="row"><button type="button" className="mini" onClick={() => setOpen(open === d.id ? null : d.id)} data-mr-act="ctx-details">Chi tiết</button><button type="button" className="mini" disabled={busy} onClick={() => remove(d.id)} data-mr-act="ctx-remove">Gỡ</button></span> : `đã gỡ ${when(d.removed_at)}`}</td>
+        </tr>{open === d.id && <tr><td colSpan={7}><ContextDetail id={d.id} doc={d} /></td></tr>}</React.Fragment>)}
+      </tbody></table>}
+      {(ctx.reused || []).length > 0 && <div className="small muted" data-mr-ctx-reused={ctx.reused.length}>Dùng lại từ Skills &amp; Knowledge → Dữ liệu: {ctx.reused.map((r) => `${r.label} (${r.rows} nguồn, thu thập ${r.collected_at})`).join(' · ')}</div>}
+    </div>
+  );
+}
+
+function ContextDetail({ id, doc }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { unwrap(api.marketResearch.context(id)).then(setD).catch(() => setD({ items: [] })); }, [id]);
+  return (
+    <div className="stack small" data-mr-ctx-detail={doc.prefix}>
+      {doc.report.errors.length > 0 && <div className="banner err small">{doc.report.errors.slice(0, 8).join(' · ')}</div>}
+      {doc.report.warnings.length > 0 && <div className="banner warn small">{doc.report.warnings.join(' · ')}</div>}
+      {doc.report.baseline && <div className="muted">Nền trước đó: {doc.report.baseline}</div>}
+      {!d ? <span className="muted">Đang đọc…</span> : <div className="mr-ctx-items">{d.items.slice(0, 60).map((it) => <div key={it.ref}><span className="mr-ref">{it.ref}</span> <b>{it.type}</b> {it.label} <span className="muted">{it.date || ''}</span> — {it.text.slice(0, 240)}{it.url ? <span className="muted"> · {it.url}</span> : null}</div>)}{d.items.length > 60 && <div className="muted">… {d.items.length - 60} mục nữa</div>}</div>}
+    </div>
+  );
+}

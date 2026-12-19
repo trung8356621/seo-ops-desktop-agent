@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../../api';
 import { classifyFindings, scopeCounts, findingsForSite, sourcesForSite, compareSites, SCOPE_LABELS } from '../prepare/workspaceModel.mjs';
 import '../prepare/workspace.css';
+import { FindingTools } from './ReviewTools';
 
 /**
  * Market Research review in two views over the same result:
@@ -16,16 +17,19 @@ const pctf = (v, d = 1) => (v == null ? '—' : `${(v * 100).toFixed(d).replace(
 const chg = (v) => (v == null ? <span className="muted">—</span> : <span className={v >= 0 ? 'mrv-chg-up' : 'mrv-chg-down'}>{v > 0 ? '+' : ''}{String(v).replace('.', ',')}%</span>);
 const SCOPE_ORDER = ['shared', 'cluster', 'multi', 'site'];
 
-function ScopeChip({ scope }) { return <span className={`pw-scope pw-scope-${scope}`}>{SCOPE_LABELS[scope]}</span>; }
+function ScopeChip({ scope, onPick }) {
+  if (!onPick) return <span className={`pw-scope pw-scope-${scope}`}>{SCOPE_LABELS[scope]}</span>;
+  return <button type="button" className={`pw-scope pw-scope-${scope} mr-pick`} title="Lọc theo phạm vi này" onClick={() => onPick(scope)} data-mr-pick-scope={scope}>{SCOPE_LABELS[scope]}</button>;
+}
 
-export function FindingRow({ item, sectionKey, CLAIM, BASIS, domainOf, sourceBy, flagged, hideScope }) {
+export function FindingRow({ item, sectionKey, CLAIM, BASIS, domainOf, sourceBy, flagged, hideScope, review = null, contexts = null, onPickScope = null, onPickClaim = null }) {
   const f = item.finding;
   const doms = item.siteIds.map((id) => domainOf(id));
   return (
     <div className="mr-finding" data-mr-finding={`${sectionKey}/${f.key}`} data-mr-claim={f.claim_type} data-mr-scope={item.scope}>
       <div className="row wrap">
-        <span className={`se-badge ${CLAIM[f.claim_type]?.tone || ''}`}>{CLAIM[f.claim_type]?.label || f.claim_type}</span>
-        {!hideScope && <ScopeChip scope={item.scope} />}
+        {onPickClaim ? <button type="button" className={`se-badge mr-pick ${CLAIM[f.claim_type]?.tone || ''}`} title="Lọc theo loại khẳng định này" onClick={() => onPickClaim(f.claim_type)} data-mr-pick-claim={f.claim_type}>{CLAIM[f.claim_type]?.label || f.claim_type}</button> : <span className={`se-badge ${CLAIM[f.claim_type]?.tone || ''}`}>{CLAIM[f.claim_type]?.label || f.claim_type}</span>}
+        {!hideScope && <ScopeChip scope={item.scope} onPick={onPickScope} />}
         {f.confidence && <span className="muted small">tin cậy {f.confidence}</span>}
         {f.evidence_basis && <span className="muted small">· {BASIS[f.evidence_basis] || f.evidence_basis}</span>}
         {item.scope !== 'shared' && item.scope !== 'cluster' && doms.length > 0 && <span className="muted small" data-mr-sites={doms.join(',')}>· {doms.join(', ')}</span>}
@@ -34,6 +38,7 @@ export function FindingRow({ item, sectionKey, CLAIM, BASIS, domainOf, sourceBy,
       <div>{f.statement}</div>
       {f.missing && <div className="muted small">Thiếu: {f.missing.what}{f.missing.capability ? ` · cần ${f.missing.capability}` : ''}{f.missing.how_to_obtain ? ` · cách lấy: ${f.missing.how_to_obtain}` : ''}</div>}
       {f.evidence_refs?.length > 0 && <div className="small mr-refs">Bằng chứng: {f.evidence_refs.map((x) => { const src = sourceBy.get(x); return <span key={x} className="mr-ref" title={src ? `${src.title || ''} ${src.url || ''}` : x}>{x}{src ? ` (${src.source_type})` : ''}</span>; })}</div>}
+      {review && contexts && <FindingTools fkey={`${sectionKey}/${f.key}`} review={review} contexts={contexts} />}
     </div>
   );
 }
@@ -48,12 +53,12 @@ function SourcesTable({ sources, label = 'Nguồn' }) {
   );
 }
 
-function ScopeMix({ counts }) {
+function ScopeMix({ counts, onPick = null, active = null }) {
   const total = SCOPE_ORDER.reduce((a, k) => a + counts[k], 0) || 1;
   return (
     <div className="stack" data-mr-scope-mix={SCOPE_ORDER.map((k) => `${k}:${counts[k]}`).join(',')}>
-      <div className="mrv-scopebar">{SCOPE_ORDER.map((k) => counts[k] ? <i key={k} className={`s-${k}`} style={{ width: `${(counts[k] / total) * 100}%` }} title={`${SCOPE_LABELS[k]}: ${counts[k]}`} /> : null)}</div>
-      <div className="row wrap small">{SCOPE_ORDER.map((k) => <span key={k} className="row"><ScopeChip scope={k} /> {counts[k]}</span>)}</div>
+      <div className="mrv-scopebar">{SCOPE_ORDER.map((k) => counts[k] ? <i key={k} className={`s-${k}${onPick ? ' mr-pickable' : ''}${active === k ? ' on' : ''}`} style={{ width: `${(counts[k] / total) * 100}%` }} title={`${SCOPE_LABELS[k]}: ${counts[k]}${onPick ? ' · bấm để lọc' : ''}`} onClick={onPick ? () => onPick(k) : undefined} data-mr-scope-seg={k} /> : null)}</div>
+      <div className="row wrap small">{SCOPE_ORDER.map((k) => <span key={k} className="row"><ScopeChip scope={k} onPick={onPick} /> {counts[k]}</span>)}</div>
     </div>
   );
 }
@@ -96,11 +101,14 @@ function Months({ monthly }) {
   );
 }
 
-export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL, flagged, sourceBy, open, toggle }) {
+export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL, flagged, sourceBy, open, toggle, review = null, contexts = null }) {
   const s = session.session;
   const r = session.result;
   const [view, setView] = useState('cluster');
   const [scopeFilter, setScopeFilter] = useState(null);
+  const [claimFilter, setClaimFilter] = useState(null);
+  const [siteFilter, setSiteFilter] = useState(null);
+  const [packetMsg, setPacketMsg] = useState(null);
   const [siteId, setSiteId] = useState(null);
   const [metrics, setMetrics] = useState({ loading: true, data: null, error: null });
   const snapRef = s.status === 'approved' && session.snapshot ? session.snapshot.snapshot_ref : null;
@@ -127,7 +135,21 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
   const perSite = useMemo(() => new Map(clusterIds.map((id) => [Number(id), findingsForSite(items, id).length])), [items, clusterIds]);
   const current = siteId ?? (clusterIds[0] != null ? Number(clusterIds[0]) : null);
   const pick = (id) => { setSiteId(Number(id)); setView('site'); };
-  const rowProps = { CLAIM, BASIS, domainOf, sourceBy, flagged };
+  const pickScope = (k) => setScopeFilter((cur) => (cur === k ? null : k));
+  const pickClaim = (k) => setClaimFilter((cur) => (cur === k ? null : k));
+  const rowProps = { CLAIM, BASIS, domainOf, sourceBy, flagged, review, contexts, onPickScope: pickScope, onPickClaim: pickClaim };
+  // Website, scope and claim-type filters combine (AND); every coloured indicator toggles its own filter.
+  const matches = (x) => (!scopeFilter || x.scope === scopeFilter) && (!claimFilter || x.finding.claim_type === claimFilter) && (siteFilter == null || x.siteIds.includes(siteFilter));
+  const filtered = items.filter(matches);
+  const filtering = !!(scopeFilter || claimFilter || siteFilter != null);
+  const claimCounts = Object.keys(CLAIM).map((k) => [k, items.filter((x) => x.finding.claim_type === k && (!scopeFilter || x.scope === scopeFilter) && (siteFilter == null || x.siteIds.includes(siteFilter))).length]);
+  const savePacket = async () => {
+    setPacketMsg(null);
+    try {
+      const r = await unwrap(api.marketResearch.saveEvidencePacket(s.session_ref, filtered.map((x) => `${x.section}/${x.finding.key}`)));
+      if (!r.canceled) setPacketMsg(`Đã lưu ${r.findings} phát hiện (${Math.round(r.bytes / 1024)} KB) vào ${r.file}`);
+    } catch (e) { setPacketMsg(e.message); }
+  };
 
   const bySection = (list) => {
     const out = new Map();
@@ -155,24 +177,37 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
           <div className="card stack">
             <b>Phạm vi phát hiện</b>
             <span className="muted small">Theo site_ids của từng phát hiện: thị trường chung (không gắn website), toàn cụm, nhiều website, một website.</span>
-            <ScopeMix counts={counts} />
+            <ScopeMix counts={counts} onPick={pickScope} active={scopeFilter} />
             <table className="dt small" data-mr-site-scope="1"><thead><tr><th>Website</th><th>Riêng</th><th>Nhiều website</th><th>Toàn cụm</th></tr></thead><tbody>
               {clusterIds.map((id) => { const mine = findingsForSite(items, id); return <tr key={id}><td><button type="button" className="linklike" onClick={() => pick(id)}>{domainOf(id)}</button></td><td>{mine.filter((x) => x.scope === 'site').length}</td><td>{mine.filter((x) => x.scope === 'multi').length}</td><td>{mine.filter((x) => x.scope === 'cluster').length}</td></tr>; })}
             </tbody></table>
           </div>
         </div>
-        <div className="row wrap small">Lọc: <button type="button" className={scopeFilter ? '' : 'chip'} onClick={() => setScopeFilter(null)}>Tất cả ({items.length})</button>{SCOPE_ORDER.map((k) => <button key={k} type="button" className={scopeFilter === k ? 'chip' : ''} onClick={() => setScopeFilter(k)} data-mr-scope-filter={k}>{SCOPE_LABELS[k]} ({counts[k]})</button>)}</div>
+        <div className="card stack mr-filters" data-mr-filters={`${siteFilter ?? ''}|${scopeFilter || ''}|${claimFilter || ''}`} data-mr-filtered={filtered.length}>
+          <div className="row wrap small">
+            <label className="row">Website <select value={siteFilter ?? ''} onChange={(e) => setSiteFilter(e.target.value === '' ? null : Number(e.target.value))} data-mr-site-filter="1"><option value="">Tất cả website</option>{clusterIds.map((id) => <option key={id} value={id}>{domainOf(id)} ({perSite.get(Number(id)) || 0})</option>)}</select></label>
+            <span className="muted">Phạm vi:</span>{SCOPE_ORDER.map((k) => <button key={k} type="button" className={scopeFilter === k ? 'chip' : ''} onClick={() => pickScope(k)} data-mr-scope-filter={k}>{SCOPE_LABELS[k]} ({counts[k]})</button>)}
+          </div>
+          <div className="row wrap small">
+            <span className="muted">Loại khẳng định:</span>{claimCounts.map(([k, n]) => <button key={k} type="button" className={claimFilter === k ? 'chip' : ''} onClick={() => pickClaim(k)} data-mr-claim-filter={k}><i className={`mr-dot ${CLAIM[k].tone}`} /> {CLAIM[k].label} ({n})</button>)}
+            <span className="muted" data-mr-filter-count={filtered.length}>→ {filtered.length}/{items.length} phát hiện</span>
+            {filtering && <button type="button" onClick={() => { setScopeFilter(null); setClaimFilter(null); setSiteFilter(null); }} data-mr-act="filters-clear">Bỏ lọc</button>}
+            {review && <button type="button" disabled={!filtered.length} onClick={savePacket} data-mr-act="evidence-json-filtered">Xuất JSON bằng chứng ({filtered.length})</button>}
+          </div>
+          {packetMsg && <div className="muted small" data-mr-packet-msg="1">{packetMsg}</div>}
+        </div>
         <div className="mr-sections" data-mr-sections="1">
           {Object.entries(r.sections || {}).map(([key, sec]) => {
-            const list = items.filter((x) => x.section === key && (!scopeFilter || x.scope === scopeFilter));
-            if (scopeFilter && !list.length) return null;
+            const list = filtered.filter((x) => x.section === key);
+            if (filtering && !list.length) return null;
             return (
               <div key={key} className="mr-sec" data-mr-section={key}>
-                <button type="button" className="mr-sec-head" onClick={() => toggle(key)}>
-                  <b>{sec.label || SECTION_LABEL[key] || key}</b><span className="row">{list.map((x) => <i key={x.finding.key} className={`mr-dot ${CLAIM[x.finding.claim_type]?.tone || ''}`} title={CLAIM[x.finding.claim_type]?.label} />)}<span className="muted small">{list.length} phát hiện</span></span>
-                </button>
-                {(open.has(key) || !!scopeFilter) && <div className="mr-sec-body">
-                  {sec.summary && !scopeFilter && <div className="muted small">{sec.summary}</div>}
+                <div className="mr-sec-head">
+                  <button type="button" className="linklike mr-sec-toggle" onClick={() => toggle(key)}><b>{sec.label || SECTION_LABEL[key] || key}</b></button>
+                  <span className="row">{list.map((x) => <button key={x.finding.key} type="button" className={`mr-dot mr-dot-btn ${CLAIM[x.finding.claim_type]?.tone || ''}${claimFilter === x.finding.claim_type ? ' on' : ''}`} title={`${CLAIM[x.finding.claim_type]?.label} · bấm để lọc`} aria-label={CLAIM[x.finding.claim_type]?.label} onClick={() => pickClaim(x.finding.claim_type)} data-mr-dot={x.finding.claim_type} />)}<button type="button" className="linklike muted small" onClick={() => toggle(key)}>{list.length} phát hiện</button></span>
+                </div>
+                {(open.has(key) || filtering) && <div className="mr-sec-body">
+                  {sec.summary && !filtering && <div className="muted small">{sec.summary}</div>}
                   {list.map((it) => <FindingRow key={it.finding.key} item={it} sectionKey={key} {...rowProps} />)}
                 </div>}
               </div>

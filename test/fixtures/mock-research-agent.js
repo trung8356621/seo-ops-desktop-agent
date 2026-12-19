@@ -105,6 +105,25 @@ async function onRequest(msg) {
     const fetched = searched ? await tool(params.sessionId, 'read_url_content', { url: MOCK_URL }) : false;
     s.probe = { searched, fetched };
     out = JSON.stringify({ results: searched ? 3 : 0, first_url: searched ? MOCK_URL : null, fetched });
+  } else if (prompt.includes('MR_AUDIT_REPAIR')) {
+    out = JSON.stringify(s.auditGood || s.last || {});
+  } else if (prompt.includes('<<<MR_AUDIT_ITEMS')) {
+    // Selective counterargument audit (no tools). Deterministic: an objection mentioning "giữ" is rejected (upheld);
+    // otherwise the finding is downgraded to an inference citing only refs it was given (first source + CTX items).
+    // MOCK_MR_AUDIT_BAD_REF=1 → first answer cites an unknown ref (tests the audit repair turn).
+    const items = JSON.parse(/<<<MR_AUDIT_ITEMS\n([\s\S]*?)\nMR_AUDIT_ITEMS>>>/.exec(prompt)[1]);
+    const good = { contract: 'seo-ops.market-research-audit.v1', audits: items.map((it) => {
+      const refs = (it.refs || []).filter((r) => !/^CTX/.test(r)).slice(0, 1).concat((it.refs || []).filter((r) => /^CTX/.test(r)).slice(0, 2));
+      if (/giữ/i.test(it.objection)) return { finding: it.finding, verdict: 'upheld', reasoning: 'Bằng chứng gốc vẫn ủng hộ kết luận; phản biện không đưa nguồn mâu thuẫn.', evidence_refs: refs.slice(0, 1), affects: [] };
+      return { finding: it.finding, verdict: 'revised', revised_statement: `${String(it.statement).replace(/\d[\d.,]*\s?%?/g, '').trim()} (chỉ là nhận định sau phản biện, cần kiểm chứng thêm)`, revised_claim_type: 'inference', revised_confidence: 'low', reasoning: `Phản biện hợp lý: ${String(it.objection).slice(0, 120)}`, evidence_refs: refs, affects: [] };
+    }) };
+    s.auditGood = good;
+    if (process.env.MOCK_MR_AUDIT_BAD_REF === '1' && !s.auditBroke) {
+      s.auditBroke = true;
+      const bad = JSON.parse(JSON.stringify(good));
+      bad.audits[0].evidence_refs = ['WEB-999'];
+      out = JSON.stringify(bad);
+    } else out = JSON.stringify(good);
   } else if (prompt.includes('MR_REPAIR')) {
     out = JSON.stringify(s.good || s.last || {});
   } else if (prompt.includes('<<<MR_INPUT')) {

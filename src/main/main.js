@@ -888,7 +888,78 @@ app.whenReady().then(() => {
       return canceled || !filePaths || !filePaths[0] ? null : filePaths[0];
     })());
     if (!dir) return { canceled: true };
-    return marketResearch.saveExport({ ...target, dir });
+    const saved = await marketResearch.saveExport({ ...target, dir });
+    // Session exports also carry the Desktop review (counterargument audits + context provenance), when any.
+    const extra = target.sessionRef ? mrReview.exportExtras(target.sessionRef) : null;
+    if (extra) { require('node:fs').writeFileSync(path.join(saved.folder, extra.name), extra.content); saved.files.push(extra.name); }
+    return saved;
+  });
+  // Market Research review: external context, counterargument queue, "Audit again", prompts and evidence packets.
+  // Desktop-only advisory records (userData/market-research); the backend research and its approval are untouched.
+  const { MarketResearchReview } = require('./market-research/review');
+  const mrReview = new MarketResearchReview({ research: marketResearch, seoData, rootDir: path.join(userData, 'market-research'), emit: sendEvent });
+  const findingArg = (v) => { const x = str(v, 130); if (!/^[a-z_]{2,40}\/[A-Za-z0-9_.-]{1,80}$/.test(x)) throw new Error('invalid finding'); return x; };
+  const ctxIdsArg = (v) => (Array.isArray(v) ? v.slice(0, 10).map((x) => { const s = str(x, 40); if (!/^(ctx|ds)_[a-f0-9]{20}$/.test(s)) throw new Error('invalid context id'); return s; }) : []);
+  const ctxIdArg = (v) => { const x = str(v, 40); if (!/^ctx_[a-f0-9]{20}$/.test(x)) throw new Error('invalid context id'); return x; };
+  const ctxImportArg = (o) => {
+    const v = obj(o || {}, 2_500_000);
+    const kind = ['json', 'markdown', 'text'].includes(v.kind) ? v.kind : null;
+    const src = v.source && typeof v.source === 'object' ? v.source : {};
+    return {
+      kind,
+      title: v.title ? str(v.title, 200) : null,
+      note: v.note ? str(v.note, 1000) : '',
+      collectedAt: v.collectedAt ? str(v.collectedAt, 40) : null,
+      scopeSiteIds: Array.isArray(v.scopeSiteIds) ? v.scopeSiteIds.slice(0, 50).map(int) : null,
+      source: { type: ['file', 'paste', 'drive'].includes(src.type) ? src.type : 'paste', name: src.name ? str(src.name, 200) : null, drive_file_id: src.drive_file_id ? str(src.drive_file_id, 120) : null, drive_url: src.drive_url ? str(src.drive_url, 500) : null },
+      content: typeof v.content === 'string' ? v.content : null,
+    };
+  };
+  handle('mr:ctxOverview', (siteId) => mrReview.contextOverview(int(siteId)));
+  handle('mr:ctxImportText', (siteId, o) => { const a = ctxImportArg(o); if (!a.kind) throw new Error('invalid context kind'); if (!a.content) throw new Error('empty context'); return mrReview.importContext(int(siteId), a); });
+  handle('mr:ctxImportFile', async (siteId, o) => {
+    const a = ctxImportArg(o);
+    const file = process.env.DESKTOP_AGENT_MR_CONTEXT_FILE || (await (async () => {
+      const { canceled, filePaths } = await dialog.showOpenDialog(win, { title: 'Chọn file bối cảnh (JSON, Markdown, văn bản)', properties: ['openFile'], filters: [{ name: 'Bối cảnh', extensions: ['json', 'md', 'markdown', 'txt'] }] });
+      return canceled || !filePaths || !filePaths[0] ? null : filePaths[0];
+    })());
+    if (!file) return { canceled: true };
+    const fs = require('node:fs');
+    if (fs.statSync(file).size > 2 * 1024 * 1024) throw new Error('File bối cảnh quá lớn (tối đa 2 MB).');
+    const ext = path.extname(file).toLowerCase();
+    const kind = a.kind || (ext === '.json' ? 'json' : ['.md', '.markdown'].includes(ext) ? 'markdown' : 'text');
+    return mrReview.importContext(int(siteId), { ...a, kind, content: fs.readFileSync(file, 'utf8'), source: { ...a.source, type: a.source.type === 'drive' ? 'drive' : 'file', name: path.basename(file), path: file } });
+  });
+  handle('mr:ctxGet', (id) => mrReview.context(ctxIdArg(id)));
+  handle('mr:ctxRemove', (id) => mrReview.removeContext(ctxIdArg(id)));
+  handle('mr:auditState', (ref) => mrReview.auditState(mrRef(ref)));
+  handle('mr:auditQueue', (ref, o) => { const v = obj(o || {}, 20000); return mrReview.queueObjection(mrRef(ref), { finding: findingArg(v.finding), objection: str(v.objection || '', 4000), contextIds: ctxIdsArg(v.contextIds) }); });
+  handle('mr:auditUpdate', (ref, id, o) => { const v = obj(o || {}, 20000); return mrReview.updateQueued(mrRef(ref), str(id, 20), { objection: v.objection == null ? null : str(v.objection, 4000), contextIds: v.contextIds == null ? null : ctxIdsArg(v.contextIds) }); });
+  handle('mr:auditRemove', (ref, id) => mrReview.removeQueued(mrRef(ref), str(id, 20)));
+  handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && RESEARCH_PROVIDERS[o.providerId] ? o.providerId : null }));
+  handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
+  handle('mr:copyFindingPrompt', async (ref, finding, o) => {
+    const v = o && typeof o === 'object' ? o : {};
+    const r = await mrReview.findingPrompt(mrRef(ref), findingArg(finding), { contextIds: ctxIdsArg(v.contextIds), objection: v.objection ? str(v.objection, 4000) : null });
+    clipboard.writeText(r.prompt);
+    return { finding: r.finding, chars: r.chars, too_large: r.too_large, evidence: r.evidence, ...(process.env.DESKTOP_AGENT_MR_EXPOSE_PROMPT === '1' ? { prompt: r.prompt } : {}) };
+  });
+  handle('mr:saveEvidencePacket', async (ref, findings, o) => {
+    const v = o && typeof o === 'object' ? o : {};
+    const keys = (Array.isArray(findings) ? findings : [findings]).slice(0, 200).map(findingArg);
+    const packet = await mrReview.evidencePacket(mrRef(ref), keys, { contextIds: ctxIdsArg(v.contextIds) });
+    const name = `evidence-${packet.session_ref}-${keys.length === 1 ? keys[0].replace(/[^\w.-]+/g, '_') : `${keys.length}-findings`}.json`;
+    let file = null;
+    if (process.env.DESKTOP_AGENT_MR_EXPORT_DIR) file = path.join(process.env.DESKTOP_AGENT_MR_EXPORT_DIR, name);
+    else {
+      const { canceled, filePath } = await dialog.showSaveDialog(win, { title: 'Lưu gói bằng chứng JSON', defaultPath: name, filters: [{ name: 'JSON', extensions: ['json'] }] });
+      if (canceled || !filePath) return { canceled: true };
+      file = filePath;
+    }
+    require('node:fs').mkdirSync(path.dirname(file), { recursive: true });
+    const text = JSON.stringify(packet, null, 2);
+    require('node:fs').writeFileSync(file, text);
+    return { file, findings: keys.length, bytes: Buffer.byteLength(text) };
   });
   const tokenArg = (v) => { const x = str(v, 40); if (!/^[a-f0-9]{32}$/.test(x)) throw new Error('invalid import token'); return x; };
   const dsArg = (v) => { const x = str(v, 40); if (!/^ds_[a-f0-9]{20}$/.test(x)) throw new Error('invalid dataset id'); return x; };

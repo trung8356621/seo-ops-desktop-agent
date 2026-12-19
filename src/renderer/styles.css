@@ -820,3 +820,22 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .mr-gaps { margin: 0; display: grid; gap: 4px; }
 .mr-check { flex-wrap: nowrap; align-items: flex-start; cursor: pointer; }
 .mr-check input[type="checkbox"] { width: auto; flex: 0 0 auto; margin: 2px 0 0; }
+
+/* Market Research review tools: clickable indicators, counterargument queue, audit history, external context */
+.mr-sec-head .mr-sec-toggle { color: inherit; text-align: left; flex: 1; }
+.mr-dot-btn { border: 0; padding: 0; min-height: 0; cursor: pointer; }
+.mr-dot-btn.on, .mrv-scopebar i.on { outline: 2px solid #1f2a5c; outline-offset: 1px; }
+.mr-pick { cursor: pointer; border: 0; font: inherit; }
+.mrv-scopebar i.mr-pickable { cursor: pointer; }
+.mr-filters { padding: 8px 12px; gap: 6px; }
+.mr-filters button .mr-dot { vertical-align: middle; }
+.mr-ftools { display: grid; gap: 4px; margin-top: 2px; }
+button.mini { padding: 1px 8px; font-size: 11px; min-height: 0; }
+.mr-counter { background: #fbfaf5; border: 1px dashed var(--warn); border-radius: 6px; padding: 8px; }
+.mr-audit { background: #f7f8fc; border: 1px solid var(--line2); border-radius: 6px; padding: 6px 8px; display: grid; gap: 4px; }
+.mr-audit-grid { display: grid; grid-template-columns: 130px 1fr; gap: 3px 10px; }
+.se-err-text { color: var(--err); }
+.mr-queue { display: grid; gap: 6px; border-color: var(--warn); }
+.mr-qitem { border-left: 3px solid var(--warn); padding: 2px 0 2px 8px; display: grid; gap: 3px; }
+.mr-ctx { gap: 6px; }
+.mr-ctx-items { display: grid; gap: 2px; max-height: 260px; overflow: auto; }
