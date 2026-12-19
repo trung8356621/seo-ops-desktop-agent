@@ -16,14 +16,17 @@
  * link lists): its raw JSON exceeds the 400k-char Agent task limit, so Generate only works with the compact input.
  * summary mirrors industry.summary (counts/statuses/directions only); noSummary simulates an older backend.
  */
-function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = false } = {}) {
+function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = false, layout = null } = {}) {
   const KEY = 'balo';
   const SITES = [
     { site_id: 5, domain: 'site5.test', is_primary_domain: false },
     { site_id: 7, domain: 'site7.test', is_primary_domain: true },
   ];
   const id = (n) => (stringIds ? String(n) : n); // MySQL-style string ids when requested
-  const state = { drafts: {}, confirmed: {}, criteriaDrafts: {}, criteriaConfirmed: {}, confirmedAt: {}, calls: [], reads: {} };
+  // layout (also switchable at run time through state.layout) for the Prepare Owner workspace:
+  //   null → one cluster (5, 7) · 'unassigned' → site 7 has no cluster · 'split' → site 7 forms a second cluster.
+  const state = { drafts: {}, confirmed: {}, criteriaDrafts: {}, criteriaConfirmed: {}, confirmedAt: {}, calls: [], reads: {}, layout };
+  const KEY2 = 'qua-tang';
   const node = (nid, name) => ({ id: nid, name, scope: `${name} (fake)`, topics: [{ id: `${nid}.t1`, name: `${name} topic`, ideas: [{ id: `${nid}.t1.i1`, title: `${name} idea` }] }] });
   const catalog = { available: true, semantic_ready: true, confirmed: true, status: 'active', synthesis_mode_active: 'semantic',
     active: { revision: 1, nodes: [node('n1', 'Chuyên môn ngành'), node('n2', 'Quà tặng')] }, draft: null, can_activate: false };
@@ -75,6 +78,12 @@ function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = fal
     state.calls.push(`${method} ${action}`);
     switch (action) {
       case 'overview':
+        if (state.layout) {
+          const main = siteRows().filter((r) => Number(r.site_id) !== 7);
+          const seven = { site_id: id(7), domain: 'site7.test', is_primary_domain: true };
+          return ok({ industries: [{ key: KEY, name: 'Balo túi xách', sites: main }, ...(state.layout === 'split' ? [{ key: KEY2, name: 'Quà tặng doanh nghiệp', sites: [{ ...seven, industry_context_key: KEY2 }] }] : [])],
+            primary_domain: { sites: main }, step0_ready_sites: main, bound_unconfirmed_sites: [], bound_missing_core_sites: [], unbound_sites: state.layout === 'unassigned' ? [seven] : [] });
+        }
         return ok({ industries: [{ key: KEY, name: 'Balo túi xách', sites: siteRows() }],
           primary_domain: { sites: siteRows() }, step0_ready_sites: siteRows(), bound_unconfirmed_sites: [], bound_missing_core_sites: [], unbound_sites: [] });
       case 'group-proposal':
@@ -92,6 +101,12 @@ function createIndustryFake({ stringIds = false, slowReads = {}, noSummary = fal
         return ok({ items: siteRows(), primary_domain: { sites: siteRows() } });
       case 'summary': {
         if (noSummary) return err(404, 'unknown_action', 'Unknown workflow action.');
+        if (state.layout === 'split' && input.key === KEY2) {
+          return ok({ available: true, key: KEY2, name: 'Quà tặng doanh nghiệp', industries: [{ key: KEY2, name: 'Quà tặng doanh nghiệp' }], completeness: { complete: false, core: true, discovery: false, breakout: false, match: false },
+            branches: { core: { active_id: 11, updated_at: '2026-12-12T08:00:00Z', expiry_status: 'fresh', stale: false, stats: {} } },
+            skill_catalog: { status: 'none', semantic_ready: false, node_count: 0, topic_count: 0, idea_count: 0, nodes: [] },
+            sites: [{ site_id: id(7), domain: 'site7.test', is_primary_domain: true, step0_ready: false, direction_draft: null, direction: null, criteria: null, criteria_draft: null }] });
+        }
         if (input.key && input.key !== KEY) return err(404, 'industry_not_found', 'Industry Context not found.');
         const nodes = catalog.active.nodes.map((n) => ({ id: n.id, name: n.name, topic_count: n.topics.length, idea_count: n.topics.reduce((a, t) => a + t.ideas.length, 0) }));
         const sites = SITES.map((s) => ({ site_id: id(s.site_id), domain: s.domain, is_primary_domain: s.is_primary_domain, step0_ready: true,

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
+import { ReviewViews } from './market-research/ReviewViews';
 
 /**
  * Prepare Step 1.5 — Market Research.
@@ -129,7 +130,7 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged }) {
         )}
 
         {tab === 'review' && (session?.result
-          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} />
+          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} clusterSites={ov?.cluster?.sites || []} />
           : <div className="muted small" data-mr-review-empty="1">Chưa có kết quả để duyệt{status ? ` (phiên: ${SESSION_STATUS[status] || status})` : ''}.</div>)}
 
         {tab === 'history' && <History siteId={siteId} act={act} busy={busy} onOpen={async (r) => { const s = await act('open', () => unwrap(api.marketResearch.session(r))); if (s) { setSession(s); setRuns(await unwrap(api.marketResearch.runs(r)).catch(() => [])); setTab('review'); } }} />}
@@ -174,7 +175,7 @@ function Discovery({ ov, opts, setOpts, disabled }) {
         <div data-mr-datasets="1">
           <b className="small">Dataset SEO đã nhập ({d.datasets.length})</b>
           {!d.datasets.length && <div className="muted small">Chưa có. Nhập báo cáo Ahrefs/Semrush/DataForSEO… ở Skills & Knowledge → Dữ liệu.</div>}
-          {d.datasets.map((x) => <label key={x.id} className="row small mr-ds mr-check"><input type="checkbox" disabled={disabled || !x.eligible} checked={(opts.datasetIds || []).includes(x.id)} onChange={() => toggleDs(x.id)} />{x.vendor_name} · {x.dataset_label} · {x.domain || `site ${x.site_id}`} · {x.rows} dòng · thu thập {x.collected_at}{x.freshness?.label ? ` (${x.freshness.label})` : ''}{!x.eligible && <span className="muted"> — {x.reason}</span>}</label>)}
+          {d.datasets.map((x) => <label key={x.id} className="row small mr-ds mr-check"><input type="checkbox" disabled={disabled || !x.eligible} checked={(opts.datasetIds || []).includes(x.id)} onChange={() => toggleDs(x.id)} />{x.vendor_name} · {x.dataset_label} · {x.domain || (ov?.cluster?.sites || []).find((c) => Number(c.site_id) === Number(x.site_id))?.domain || `website ${x.site_id}`} · {x.rows} dòng · thu thập {x.collected_at}{x.freshness?.label ? ` (${x.freshness.label})` : ''}{!x.eligible && <span className="muted"> — {x.reason}</span>}</label>)}
         </div>
       </div>
     </div>
@@ -214,7 +215,7 @@ function Progress({ run, runs }) {
   );
 }
 
-function Review({ session, runs, busy, act, setSession, onDone, onGo }) {
+function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSites }) {
   const s = session.session;
   const r = session.result;
   const a = session.actions || {};
@@ -243,32 +244,8 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo }) {
       {lastRun && lastRun.precheck && <div className={`banner small ${lastRun.precheck.trace && lastRun.precheck.trace.untraced ? 'warn' : 'ok'}`} data-mr-trace={lastRun.precheck.trace ? lastRun.precheck.trace.untraced : 0}>Kiểm tra độc lập của Desktop: {lastRun.precheck.trace ? `${lastRun.precheck.trace.checked} số trong phát hiện, ${lastRun.precheck.trace.untraced} số không tìm thấy trong dữ liệu đầu vào hoặc trích dẫn nguồn` : '—'}.{lastRun.provider && lastRun.provider.mock ? ' Kết quả từ agent MOCK (không phải AI thật).' : ''}</div>}
       {session.comparison && <Comparison cmp={session.comparison} />}
 
-      <div className="mr-sections" data-mr-sections="1">
-        {Object.entries(r.sections || {}).map(([key, sec]) => (
-          <div key={key} className="mr-sec" data-mr-section={key}>
-            <button type="button" className="mr-sec-head" onClick={() => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })}>
-              <b>{sec.label || SECTION_LABEL[key] || key}</b><span className="row">{sec.findings.map((f) => <i key={f.key} className={`mr-dot ${CLAIM[f.claim_type]?.tone || ''}`} title={CLAIM[f.claim_type]?.label} />)}<span className="muted small">{sec.findings.length} phát hiện</span></span>
-            </button>
-            {open.has(key) && <div className="mr-sec-body">
-              {sec.summary && <div className="muted small">{sec.summary}</div>}
-              {sec.findings.map((f) => (
-                <div key={f.key} className="mr-finding" data-mr-finding={`${key}/${f.key}`} data-mr-claim={f.claim_type}>
-                  <div className="row"><span className={`se-badge ${CLAIM[f.claim_type]?.tone || ''}`}>{CLAIM[f.claim_type]?.label || f.claim_type}</span>{f.confidence && <span className="muted small">tin cậy {f.confidence}</span>}{f.evidence_basis && <span className="muted small">· {BASIS[f.evidence_basis] || f.evidence_basis}</span>}{f.site_ids?.length > 0 && <span className="muted small">· chỉ cho site {f.site_ids.join(', ')}</span>}{flagged.has(`${key}/${f.key}`) && <span className="se-badge se-err" data-mr-untraced="1">số {flagged.get(`${key}/${f.key}`)} chưa truy được</span>}</div>
-                  <div>{f.statement}</div>
-                  {f.missing && <div className="muted small">Thiếu: {f.missing.what}{f.missing.capability ? ` · cần ${f.missing.capability}` : ''}{f.missing.how_to_obtain ? ` · cách lấy: ${f.missing.how_to_obtain}` : ''}</div>}
-                  {f.evidence_refs?.length > 0 && <div className="small mr-refs">Bằng chứng: {f.evidence_refs.map((x) => { const src = sourceBy.get(x); return <span key={x} className="mr-ref" title={src ? `${src.title || ''} ${src.url || ''}` : x}>{x}{src ? ` (${src.source_type})` : ''}</span>; })}</div>}
-                </div>
-              ))}
-            </div>}
-          </div>
-        ))}
-      </div>
-
-      <details data-mr-sources="1"><summary>Nguồn ({(r.sources || []).length})</summary>
-        <table className="dt"><thead><tr><th>Ref</th><th>Loại</th><th>Tiêu đề / URL</th><th>Ngày lấy</th><th>Chức năng</th></tr></thead><tbody>
-          {(r.sources || []).map((x) => <tr key={x.ref} data-mr-source={x.ref}><td>{x.ref}</td><td>{x.source_type}{x.origin ? ` · ${x.origin}` : ''}</td><td>{x.title}{x.url && <div className="muted small">{x.url}</div>}{x.excerpt && <div className="muted small">“{x.excerpt}”</div>}</td><td>{String(x.retrieved_at || '').slice(0, 10)}</td><td>{x.capability || x.tool || '—'}</td></tr>)}
-        </tbody></table>
-      </details>
+      <ReviewViews session={session} clusterSites={clusterSites} CLAIM={CLAIM} BASIS={BASIS} SECTION_LABEL={SECTION_LABEL} flagged={flagged} sourceBy={sourceBy} open={open}
+        toggle={(key) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })} />
       {(session.imports || []).length > 0 && <div className="small muted" data-mr-imports="1">Dữ liệu nhập đã gắn: {session.imports.map((i) => `${i.source_ref} ${i.label} (${i.rows_stored}/${i.row_count} dòng, thu thập ${i.collected_at})`).join(' · ')}</div>}
       <div className="small muted">Chức năng đã dùng: {(r.capabilities_used || []).join(', ') || '—'} · Còn thiếu: {(r.capabilities_missing || []).join(', ') || '—'}</div>
 

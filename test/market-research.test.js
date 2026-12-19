@@ -214,7 +214,7 @@ test('review: gaps acknowledged with hash → approve → snapshot, history, ref
   assert.ok(cmp.changes.length >= 1);
   const dir = tmp('mr-export-');
   const ex = await mr.saveExport({ snapshotRef: a2.snapshot.snapshot_ref, dir });
-  assert.deepEqual(ex.files.sort(), ['snapshot.json', 'snapshot.md']);
+  assert.deepEqual(ex.files.sort(), ['00-input.json', 'snapshot.json', 'snapshot.md']);
   assert.ok(fs.readFileSync(path.join(ex.folder, 'snapshot.md'), 'utf8').includes('Market Research'));
 });
 

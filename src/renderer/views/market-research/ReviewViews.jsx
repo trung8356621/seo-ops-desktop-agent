@@ -1,0 +1,236 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { api, unwrap } from '../../api';
+import { classifyFindings, scopeCounts, findingsForSite, sourcesForSite, compareSites, SCOPE_LABELS } from '../prepare/workspaceModel.mjs';
+import '../prepare/workspace.css';
+
+/**
+ * Market Research review in two views over the same result:
+ *   1. Cluster overview: scope mix, comparable GSC metrics per website, sections with every finding.
+ *   2. Website: one website's metrics, monthly trend, top queries, the findings and sources that concern it.
+ * Scopes come from each finding's own `site_ids`; metrics come from the research input (what the agent saw).
+ * Nothing here decides or writes: gaps, approval and exports stay in the review below.
+ */
+
+const fmt = (v) => (v == null ? '—' : Number(v).toLocaleString('vi-VN'));
+const pctf = (v, d = 1) => (v == null ? '—' : `${(v * 100).toFixed(d).replace('.', ',')}%`);
+const chg = (v) => (v == null ? <span className="muted">—</span> : <span className={v >= 0 ? 'mrv-chg-up' : 'mrv-chg-down'}>{v > 0 ? '+' : ''}{String(v).replace('.', ',')}%</span>);
+const SCOPE_ORDER = ['shared', 'cluster', 'multi', 'site'];
+
+function ScopeChip({ scope }) { return <span className={`pw-scope pw-scope-${scope}`}>{SCOPE_LABELS[scope]}</span>; }
+
+export function FindingRow({ item, sectionKey, CLAIM, BASIS, domainOf, sourceBy, flagged, hideScope }) {
+  const f = item.finding;
+  const doms = item.siteIds.map((id) => domainOf(id));
+  return (
+    <div className="mr-finding" data-mr-finding={`${sectionKey}/${f.key}`} data-mr-claim={f.claim_type} data-mr-scope={item.scope}>
+      <div className="row wrap">
+        <span className={`se-badge ${CLAIM[f.claim_type]?.tone || ''}`}>{CLAIM[f.claim_type]?.label || f.claim_type}</span>
+        {!hideScope && <ScopeChip scope={item.scope} />}
+        {f.confidence && <span className="muted small">tin cậy {f.confidence}</span>}
+        {f.evidence_basis && <span className="muted small">· {BASIS[f.evidence_basis] || f.evidence_basis}</span>}
+        {item.scope !== 'shared' && item.scope !== 'cluster' && doms.length > 0 && <span className="muted small" data-mr-sites={doms.join(',')}>· {doms.join(', ')}</span>}
+        {flagged.has(`${sectionKey}/${f.key}`) && <span className="se-badge se-err" data-mr-untraced="1">số {flagged.get(`${sectionKey}/${f.key}`)} chưa truy được</span>}
+      </div>
+      <div>{f.statement}</div>
+      {f.missing && <div className="muted small">Thiếu: {f.missing.what}{f.missing.capability ? ` · cần ${f.missing.capability}` : ''}{f.missing.how_to_obtain ? ` · cách lấy: ${f.missing.how_to_obtain}` : ''}</div>}
+      {f.evidence_refs?.length > 0 && <div className="small mr-refs">Bằng chứng: {f.evidence_refs.map((x) => { const src = sourceBy.get(x); return <span key={x} className="mr-ref" title={src ? `${src.title || ''} ${src.url || ''}` : x}>{x}{src ? ` (${src.source_type})` : ''}</span>; })}</div>}
+    </div>
+  );
+}
+
+function SourcesTable({ sources, label = 'Nguồn' }) {
+  return (
+    <details data-mr-sources="1"><summary>{label} ({sources.length})</summary>
+      <table className="dt"><thead><tr><th>Ref</th><th>Loại</th><th>Tiêu đề / URL</th><th>Ngày lấy</th><th>Chức năng</th></tr></thead><tbody>
+        {sources.map((x) => <tr key={x.ref} data-mr-source={x.ref}><td>{x.ref}</td><td>{x.source_type}{x.origin ? ` · ${x.origin}` : ''}</td><td>{x.title}{x.url && <div className="muted small">{x.url}</div>}{x.excerpt && <div className="muted small">“{x.excerpt}”</div>}</td><td>{String(x.retrieved_at || '').slice(0, 10)}</td><td>{x.capability || x.tool || '—'}</td></tr>)}
+      </tbody></table>
+    </details>
+  );
+}
+
+function ScopeMix({ counts }) {
+  const total = SCOPE_ORDER.reduce((a, k) => a + counts[k], 0) || 1;
+  return (
+    <div className="stack" data-mr-scope-mix={SCOPE_ORDER.map((k) => `${k}:${counts[k]}`).join(',')}>
+      <div className="mrv-scopebar">{SCOPE_ORDER.map((k) => counts[k] ? <i key={k} className={`s-${k}`} style={{ width: `${(counts[k] / total) * 100}%` }} title={`${SCOPE_LABELS[k]}: ${counts[k]}`} /> : null)}</div>
+      <div className="row wrap small">{SCOPE_ORDER.map((k) => <span key={k} className="row"><ScopeChip scope={k} /> {counts[k]}</span>)}</div>
+    </div>
+  );
+}
+
+function SiteComparison({ cmp, onPick, findingCounts }) {
+  if (!cmp.rows.length) return <div className="muted small">Chưa có số liệu GSC trong dữ liệu đầu vào của nghiên cứu.</div>;
+  const max = Math.max(...cmp.rows.map((r) => r.clicks || 0), 1);
+  const maxI = Math.max(...cmp.rows.map((r) => r.impressions || 0), 1);
+  return (
+    <div className="stack" data-mr-site-compare={cmp.rows.length}>
+      {cmp.rows.map((r) => (
+        <div key={r.site_id} className="mrv-sitebar" data-mr-site-bar={r.domain}>
+          <button type="button" className="linklike" onClick={() => onPick(r.site_id)} title="Mở góc nhìn website"><b>{r.domain}</b></button>
+          <div className="stack" style={{ gap: 2 }}>
+            <div className="pw-track" title={`Lượt nhấp 12 tháng: ${fmt(r.clicks)}`}><i style={{ width: `${Math.max(1, (r.clicks / max) * 100)}%` }} /></div>
+            <div className="pw-track" title={`Lượt hiển thị 12 tháng: ${fmt(r.impressions)}`}><i className="imp" style={{ width: `${Math.max(1, (r.impressions / maxI) * 100)}%` }} /></div>
+          </div>
+          <span className="small">{fmt(r.clicks)}</span>
+          <span className="small muted">{pctf(r.clickShare, 1)}</span>
+        </div>
+      ))}
+      <div className="row small muted"><span><i className="pw-track" style={{ display: 'inline-block', width: 18, verticalAlign: 'middle' }} /> lượt nhấp</span><span>· thanh nhạt: lượt hiển thị · cột cuối: tỷ trọng lượt nhấp của cụm</span></div>
+      <table className="dt" data-mr-site-table="1"><thead><tr><th>Website</th><th>Nhấp 12T</th><th>Hiển thị 12T</th><th>CTR</th><th>Vị trí TB</th><th>Δ nhấp 28N</th><th>Δ nhấp 90N</th><th>Truy vấn 90N</th><th>Phát hiện</th></tr></thead><tbody>
+        {cmp.rows.map((r) => <tr key={r.site_id}><td><button type="button" className="linklike" onClick={() => onPick(r.site_id)}>{r.domain}</button></td><td>{fmt(r.clicks)}</td><td>{fmt(r.impressions)}</td><td>{pctf(r.ctr, 2)}</td><td>{r.position == null ? '—' : String(r.position).replace('.', ',')}</td><td>{chg(r.change28)}</td><td>{chg(r.change90)}</td><td>{fmt(r.distinctQueries)}</td><td>{fmt(findingCounts.get(r.site_id) || 0)}</td></tr>)}
+        <tr className="small"><td><b>Toàn cụm</b></td><td><b>{fmt(cmp.totalClicks)}</b></td><td><b>{fmt(cmp.totalImpressions)}</b></td><td colSpan={6} className="muted">tổng của các website có dữ liệu GSC</td></tr>
+      </tbody></table>
+      {cmp.unavailable.length > 0 && <div className="muted small">Không có GSC: {cmp.unavailable.join(', ')}</div>}
+    </div>
+  );
+}
+
+function Months({ monthly }) {
+  const rows = (monthly || []).filter((m) => m.clicks != null);
+  if (!rows.length) return null;
+  const max = Math.max(...rows.map((m) => m.clicks), 1);
+  return (
+    <div className="mrv-months" data-mr-months={rows.length}>
+      {rows.map((m) => <div key={m.month} title={`${m.month}: ${fmt(m.clicks)} nhấp · ${fmt(m.impressions)} hiển thị`}><i style={{ height: `${Math.max(2, (m.clicks / max) * 70)}px` }} />{m.month.slice(5)}</div>)}
+    </div>
+  );
+}
+
+export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL, flagged, sourceBy, open, toggle }) {
+  const s = session.session;
+  const r = session.result;
+  const [view, setView] = useState('cluster');
+  const [scopeFilter, setScopeFilter] = useState(null);
+  const [siteId, setSiteId] = useState(null);
+  const [metrics, setMetrics] = useState({ loading: true, data: null, error: null });
+  const snapRef = s.status === 'approved' && session.snapshot ? session.snapshot.snapshot_ref : null;
+  useEffect(() => {
+    let cancelled = false;
+    setMetrics({ loading: true, data: null, error: null });
+    unwrap(api.marketResearch.siteMetrics(snapRef ? { snapshotRef: snapRef } : { sessionRef: s.session_ref }))
+      .then((d) => { if (!cancelled) setMetrics({ loading: false, data: d, error: null }); })
+      .catch((e) => { if (!cancelled) setMetrics({ loading: false, data: null, error: e.message }); });
+    return () => { cancelled = true; };
+  }, [s.session_ref, s.attempt, snapRef]);
+
+  const clusterIds = useMemo(() => (s.cluster && s.cluster.site_ids) || (clusterSites || []).map((x) => Number(x.site_id)), [s, clusterSites]);
+  const domains = useMemo(() => {
+    const m = new Map();
+    for (const x of clusterSites || []) if (x.domain) m.set(Number(x.site_id), x.domain);
+    for (const x of (metrics.data && metrics.data.sites) || []) if (x.domain && !m.has(x.site_id)) m.set(x.site_id, x.domain);
+    return m;
+  }, [clusterSites, metrics.data]);
+  const domainOf = (id) => domains.get(Number(id)) || `website ${id}`;
+  const items = useMemo(() => classifyFindings(r, clusterIds), [r, clusterIds]);
+  const counts = useMemo(() => scopeCounts(items), [items]);
+  const cmp = useMemo(() => compareSites(metrics.data), [metrics.data]);
+  const perSite = useMemo(() => new Map(clusterIds.map((id) => [Number(id), findingsForSite(items, id).length])), [items, clusterIds]);
+  const current = siteId ?? (clusterIds[0] != null ? Number(clusterIds[0]) : null);
+  const pick = (id) => { setSiteId(Number(id)); setView('site'); };
+  const rowProps = { CLAIM, BASIS, domainOf, sourceBy, flagged };
+
+  const bySection = (list) => {
+    const out = new Map();
+    for (const it of list) { if (!out.has(it.section)) out.set(it.section, []); out.get(it.section).push(it); }
+    return out;
+  };
+
+  return (
+    <div className="stack mrv" data-mr-views={view}>
+      <div className="row between wrap">
+        <div className="mrv-switch" role="tablist">
+          <button type="button" className={view === 'cluster' ? 'on' : ''} onClick={() => setView('cluster')} data-mr-view-tab="cluster">Tổng quan cụm</button>
+          <button type="button" className={view === 'site' ? 'on' : ''} onClick={() => setView('site')} data-mr-view-tab="site">Theo website</button>
+        </div>
+        <span className="muted small">{clusterIds.length} website: {clusterIds.map(domainOf).join(', ')}</span>
+      </div>
+
+      {view === 'cluster' && <>
+        <div className="mrv-grid">
+          <div className="card stack">
+            <b>So sánh website (GSC trong dữ liệu đầu vào nghiên cứu)</b>
+            <span className="muted small">{metrics.data && metrics.data.gsc_window ? `${metrics.data.gsc_window.start} → ${metrics.data.gsc_window.end} · ${metrics.data.gsc_window.days} ngày` : 'Số liệu agent đã nhận khi nghiên cứu'}</span>
+            {metrics.loading ? <span className="muted small">Đang đọc số liệu…</span> : metrics.error ? <span className="muted small">Không đọc được số liệu đầu vào: {metrics.error}</span> : metrics.data && metrics.data.available === false ? <span className="muted small">Phiên này chưa có dữ liệu đầu vào.</span> : <SiteComparison cmp={cmp} onPick={pick} findingCounts={perSite} />}
+          </div>
+          <div className="card stack">
+            <b>Phạm vi phát hiện</b>
+            <span className="muted small">Theo site_ids của từng phát hiện: thị trường chung (không gắn website), toàn cụm, nhiều website, một website.</span>
+            <ScopeMix counts={counts} />
+            <table className="dt small" data-mr-site-scope="1"><thead><tr><th>Website</th><th>Riêng</th><th>Nhiều website</th><th>Toàn cụm</th></tr></thead><tbody>
+              {clusterIds.map((id) => { const mine = findingsForSite(items, id); return <tr key={id}><td><button type="button" className="linklike" onClick={() => pick(id)}>{domainOf(id)}</button></td><td>{mine.filter((x) => x.scope === 'site').length}</td><td>{mine.filter((x) => x.scope === 'multi').length}</td><td>{mine.filter((x) => x.scope === 'cluster').length}</td></tr>; })}
+            </tbody></table>
+          </div>
+        </div>
+        <div className="row wrap small">Lọc: <button type="button" className={scopeFilter ? '' : 'chip'} onClick={() => setScopeFilter(null)}>Tất cả ({items.length})</button>{SCOPE_ORDER.map((k) => <button key={k} type="button" className={scopeFilter === k ? 'chip' : ''} onClick={() => setScopeFilter(k)} data-mr-scope-filter={k}>{SCOPE_LABELS[k]} ({counts[k]})</button>)}</div>
+        <div className="mr-sections" data-mr-sections="1">
+          {Object.entries(r.sections || {}).map(([key, sec]) => {
+            const list = items.filter((x) => x.section === key && (!scopeFilter || x.scope === scopeFilter));
+            if (scopeFilter && !list.length) return null;
+            return (
+              <div key={key} className="mr-sec" data-mr-section={key}>
+                <button type="button" className="mr-sec-head" onClick={() => toggle(key)}>
+                  <b>{sec.label || SECTION_LABEL[key] || key}</b><span className="row">{list.map((x) => <i key={x.finding.key} className={`mr-dot ${CLAIM[x.finding.claim_type]?.tone || ''}`} title={CLAIM[x.finding.claim_type]?.label} />)}<span className="muted small">{list.length} phát hiện</span></span>
+                </button>
+                {(open.has(key) || !!scopeFilter) && <div className="mr-sec-body">
+                  {sec.summary && !scopeFilter && <div className="muted small">{sec.summary}</div>}
+                  {list.map((it) => <FindingRow key={it.finding.key} item={it} sectionKey={key} {...rowProps} />)}
+                </div>}
+              </div>
+            );
+          })}
+        </div>
+        <SourcesTable sources={r.sources || []} />
+      </>}
+
+      {view === 'site' && current != null && (() => {
+        const m = ((metrics.data && metrics.data.sites) || []).find((x) => Number(x.site_id) === current) || null;
+        const mine = findingsForSite(items, current);
+        const groups = [['site', 'Riêng website này'], ['multi', 'Chung với một số website khác'], ['cluster', 'Toàn cụm (áp dụng cho website này)']];
+        const citedWeb = new Set(mine.flatMap((x) => x.finding.evidence_refs || []));
+        const siteSources = [...sourcesForSite(r.sources, domainOf(current)), ...(r.sources || []).filter((x) => x.source_type === 'web' && citedWeb.has(x.ref))];
+        const shared = items.filter((x) => x.scope === 'shared').length;
+        return (
+          <div className="stack" data-mr-site-view={domainOf(current)}>
+            <div className="mrv-tabs">{clusterIds.map((id) => <button key={id} type="button" className={Number(id) === current ? 'on' : ''} onClick={() => setSiteId(Number(id))} data-mr-site-tab={domainOf(id)}>{domainOf(id)} <span className="muted small">{perSite.get(Number(id)) || 0}</span></button>)}</div>
+            <div className="mrv-grid">
+              <div className="card stack">
+                <b>{domainOf(current)} · GSC</b>
+                {!m || !m.available ? <span className="muted small">Không có số liệu GSC cho website này trong dữ liệu đầu vào.</span> : <>
+                  <div className="pw-mini-kpis" data-mr-site-kpis="1">
+                    <div><strong>{fmt(m.total_12m.clicks)}</strong><span>Nhấp 12 tháng</span></div>
+                    <div><strong>{fmt(m.total_12m.impressions)}</strong><span>Hiển thị 12 tháng</span></div>
+                    <div><strong>{pctf(m.total_12m.ctr, 2)}</strong><span>CTR · vị trí {String(m.total_12m.position ?? '—').replace('.', ',')}</span></div>
+                  </div>
+                  <div className="small">28 ngày: {fmt(m.last_28?.current?.clicks)} nhấp ({chg(m.last_28?.change?.clicks_pct ?? null)}) · 90 ngày: {fmt(m.last_90?.current?.clicks)} nhấp ({chg(m.last_90?.change?.clicks_pct ?? null)})</div>
+                  <Months monthly={m.monthly} />
+                  <span className="muted small">{m.days_with_data} ngày có dữ liệu · {m.first_date} → {m.last_date}{m.captured_at ? ` · lấy lúc ${String(m.captured_at).slice(0, 16).replace('T', ' ')}` : ''}</span>
+                </>}
+              </div>
+              <div className="card stack">
+                <b>Truy vấn nhiều hiển thị nhất (90 ngày)</b>
+                {m && m.queries && m.queries.top.length ? <table className="dt small" data-mr-site-queries={m.queries.top.length}><thead><tr><th>Truy vấn</th><th>Nhấp</th><th>Hiển thị</th><th>Vị trí</th></tr></thead><tbody>
+                  {m.queries.top.map((q) => <tr key={q.query}><td>{q.query}</td><td>{fmt(q.clicks)}</td><td>{fmt(q.impressions)}</td><td>{q.position == null ? '—' : String(q.position).replace('.', ',')}</td></tr>)}
+                </tbody></table> : <span className="muted small">Không có danh sách truy vấn.</span>}
+                {m && m.queries && <span className="muted small">{fmt(m.queries.distinct)} truy vấn khác nhau trong {m.queries.window_days} ngày</span>}
+              </div>
+            </div>
+            {groups.map(([scope, title]) => {
+              const list = mine.filter((x) => x.scope === scope);
+              if (!list.length) return null;
+              const sections = bySection(list);
+              return (
+                <div key={scope} className="card stack" data-mr-site-group={scope}>
+                  <div className="row between"><b>{title} ({list.length})</b><ScopeChip scope={scope} /></div>
+                  {[...sections.entries()].map(([key, rows]) => <div key={key} className="stack"><span className="muted small"><b>{r.sections[key]?.label || SECTION_LABEL[key] || key}</b></span>{rows.map((it) => <FindingRow key={it.finding.key} item={it} sectionKey={key} {...rowProps} hideScope />)}</div>)}
+                </div>
+              );
+            })}
+            {!mine.length && <div className="muted small">Không có phát hiện nào gắn với website này.</div>}
+            <div className="muted small">Ngoài ra có {shared} phát hiện về thị trường chung (không gắn website), xem ở Tổng quan cụm.</div>
+            <SourcesTable sources={siteSources} label="Nguồn của website này" />
+          </div>
+        );
+      })()}
+    </div>
+  );
+}

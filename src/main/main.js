@@ -867,6 +867,19 @@ app.whenReady().then(() => {
   handle('mr:reject', (ref, note) => marketResearch.reject(mrRef(ref), noteArg(note)));
   handle('mr:cancel', (ref, note) => marketResearch.cancel(mrRef(ref), noteArg(note)));
   handle('mr:exportPreview', (o) => marketResearch.exportPreview(exportArg(o)));
+  handle('mr:siteMetrics', (o) => marketResearch.siteMetrics(exportArg(o)));
+  // Prepare Owner workspace: every accessible website grouped by cluster, independent of the website selector (read only).
+  const { PrepareWorkspace } = require('./prepare-workspace');
+  const prepareWorkspace = new PrepareWorkspace({
+    industry: () => manager.industry || null,
+    foundation: () => manager.foundation || null,
+    marketResearch,
+  });
+  handle('prep:workspace', (o) => {
+    const v = obj(o || {}, 20000);
+    const sites = (Array.isArray(v.sites) ? v.sites : []).slice(0, 500).map((x) => ({ id: int(x && x.id), label: str((x && x.label) || '', 200) }));
+    return prepareWorkspace.workspace({ sites, fresh: !!v.fresh });
+  });
   handle('mr:exportDrive', (o) => marketResearch.exportDrive(exportArg(o)));
   handle('mr:saveExport', async (o) => {
     const target = exportArg(o);

@@ -304,8 +304,12 @@ contextBridge.exposeInMainWorld('agent', {
     aiHistory: (id) => call('skillRun:aiHistory', id),
     compareAi: (id) => call('skillRun:compareAi', id),
   },
+  prepare: {
+    workspace: (sites, options) => call('prep:workspace', { sites, ...(options || {}) }),
+  },
   marketResearch: {
     overview: (siteId) => call('mr:overview', siteId),
+    siteMetrics: (target) => call('mr:siteMetrics', target),
     discover: (siteId, options) => call('mr:discover', siteId, options || {}),
     start: (siteId, options) => call('mr:start', siteId, options || {}),
     resume: (ref, siteId, options) => call('mr:resume', ref, siteId, options || {}),

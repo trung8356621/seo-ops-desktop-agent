@@ -47,12 +47,32 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
     return src;
   }
 
+  // Same shape as production (MarketResearchService GSC block): 12-month totals, 28/90-day windows, monthly series, top queries.
+  function gscOf(siteId) {
+    const big = siteId === 5;
+    const months = ['2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
+    const monthly = months.map((m, i) => ({ month: m, clicks: (big ? 260 : 80) + i * (big ? 18 : 9), impressions: (big ? 7400 : 2600) + i * 120 }));
+    const clicks = monthly.reduce((a, m) => a + m.clicks, 0);
+    const impressions = monthly.reduce((a, m) => a + m.impressions, 0);
+    return {
+      site_id: siteId, available: true,
+      performance: { days_with_data: 180, first_date: '2026-06-20', last_date: '2026-12-15',
+        total_12m: { clicks, impressions, ctr: Math.round((clicks / impressions) * 10000) / 10000, position: big ? 14.2 : 21.7, days: 180 },
+        windows: { last_28: { current: { clicks: big ? 330 : 120 }, previous: { clicks: big ? 300 : 130 }, change: { clicks_pct: big ? 10 : -7.7 } }, last_90: { current: { clicks: big ? 950 : 330 }, previous: { clicks: big ? 820 : 300 }, change: { clicks_pct: big ? 15.9 : 10 } } },
+        monthly },
+      queries: { available: true, window_days: 90, distinct_queries: big ? 412 : 96, lists: { top_impressions: [
+        { query: 'balo laptop', clicks: big ? 210 : 40, impressions: big ? 5400 : 1300, position: big ? 8.1 : 17.4 },
+        { query: 'balo học sinh', clicks: big ? 120 : 22, impressions: big ? 3100 : 900, position: big ? 11.5 : 24.2 }] } },
+      limitations: ['Dữ liệu tổng hợp (SYNTHETIC).'], captured_at: new Date().toISOString(),
+    };
+  }
+
   function input(s) {
     return {
       cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id), core_revision_id: 3 },
       research_language: s.language, research_market: s.market, owner_notes: s.notes,
       industry_context: { available: true, name: 'Balo túi xách', core: { products: ['balo laptop', 'balo học sinh', 'túi xách'] } },
-      sites: SITES.map((x) => ({ site_id: x.site_id, domain: x.domain, gsc: gsc ? { available: true, performance: { clicks: x.site_id === 5 ? 1840 : 620, impressions: x.site_id === 5 ? 52300 : 18100, days_with_data: 90, source: 'gsc' }, top_queries: [{ query: 'balo laptop', clicks: 210, impressions: 5400 }] } : { available: false } })),
+      sites: SITES.map((x) => ({ site_id: x.site_id, domain: x.domain, gsc: gsc ? gscOf(x.site_id) : { available: false } })),
       research_plan: Object.fromEntries(Object.entries(C.SECTIONS).map(([k, label]) => [k, { label, questions: [`${label}?`] }])),
       previous_snapshot: s.parent ? compact(s.parent) : null,
       collected_at: s.created_at,
@@ -259,7 +279,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
         const missing = ids.filter((x) => !acked.has(x));
         if (missing.length) return err(422, 'market_research_gaps_unacknowledged', 'Cần xác nhận các mục thiếu bằng chứng trước khi duyệt.', { gaps: missing });
         const prev = current();
-        const snap = { ref: ref('mrsn'), version: ++state.snapSeq, approved_at: now(), acknowledged_gaps: [...acked], content: { ...c, approved_at: now(), acknowledged_gaps: [...acked] } };
+        const snap = { ref: ref('mrsn'), session_ref: s.ref, version: ++state.snapSeq, approved_at: now(), acknowledged_gaps: [...acked], content: { ...c, approved_at: now(), acknowledged_gaps: [...acked] } };
         snap.hash = crypto.createHash('sha256').update(JSON.stringify(snap.content)).digest('hex');
         if (prev) { prev.superseded_at = now(); prev.superseded_by = snap.ref; }
         state.snapshots.push(snap);
@@ -304,7 +324,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
         if (!snap && need()) return need();
         const doc = snap ? snap.content : content(s);
         const md = [`# Market Research — Balo túi xách`, '', doc ? doc.summary : '', ...(doc ? Object.values(doc.sections).flatMap((d) => [`## ${d.label}`, ...d.findings.map((f) => `- [${f.claim_type}] ${f.statement}`)]) : [])].join('\n');
-        return ok({ kind: snap ? 'snapshot' : 'session', drive_folder: `SEO-OPS/market-research/${KEY}/${snap ? `snapshots/v${String(snap.version).padStart(3, '0')}-${snap.ref}` : `sessions/${s.ref}`}`, files: [{ name: snap ? 'snapshot.json' : 'session.json', mime: 'application/json', content: JSON.stringify(doc) }, { name: snap ? 'snapshot.md' : 'session.md', mime: 'text/markdown', content: md }] });
+        return ok({ kind: snap ? 'snapshot' : 'session', drive_folder: `SEO-OPS/market-research/${KEY}/${snap ? `snapshots/v${String(snap.version).padStart(3, '0')}-${snap.ref}` : `sessions/${s.ref}`}`, files: [{ name: '00-input.json', mime: 'application/json', content: JSON.stringify({ contract: C.CONTRACTS.input, session_ref: (snap ? snap.session_ref : s.ref) || null, input_hash: 'fake', input: input(snap ? (find(snap.session_ref) || s || {}) : s) }) }, { name: snap ? 'snapshot.json' : 'session.json', mime: 'application/json', content: JSON.stringify(doc) }, { name: snap ? 'snapshot.md' : 'session.md', mime: 'text/markdown', content: md }] });
       }
       case 'POST export': return ok({ queued: false, reason: 'google_drive_unavailable', message: 'Google Drive chưa kết nối; tải file về máy thay thế.' });
       default: return err(404, 'unknown_action', 'Unknown market-research action.');

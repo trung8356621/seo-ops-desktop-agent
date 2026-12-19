@@ -117,6 +117,33 @@ class MarketResearchService {
     };
   }
 
+  /** Step 1.5 state of every cluster the Owner can access (one read; used by the Prepare Owner workspace). */
+  async clusters() {
+    const ov = await this.call('overview', 'GET', {});
+    return { gate_mode: ov.gate_mode || 'advisory', clusters: ov.clusters || [], unbound_sites: ov.unbound_sites || [] };
+  }
+
+  /**
+   * Per-website GSC metrics exactly as the research received them, taken from the session or snapshot input
+   * (export-preview 00-input.json, read only). Lets the review compare websites without a second GSC read and
+   * without storing anything new. Inputs are immutable once claimed, so the compact result is kept in memory.
+   */
+  async siteMetrics({ sessionRef = null, snapshotRef = null }) {
+    const key = snapshotRef ? `snap:${snapshotRef}` : `sess:${sessionRef}`;
+    if (!this._metricsCache) this._metricsCache = new Map();
+    if (this._metricsCache.has(key)) return this._metricsCache.get(key);
+    const p = await this.exportPreview({ sessionRef, snapshotRef });
+    const file = (p.files || []).find((f) => /(^|[/_-])00-input\.json$|^input\.json$/.test(String(f.name || '')));
+    let doc = null;
+    try { doc = file ? JSON.parse(String(file.content || '')) : null; } catch { doc = null; }
+    const input = doc && (doc.input || doc);
+    if (!input || !Array.isArray(input.sites)) return { available: false, reason: 'input_unavailable' };
+    const out = { available: true, input_hash: (doc && doc.input_hash) || null, gsc_window: input.gsc_window || null, sites: input.sites.map(compactSiteGsc) };
+    this._metricsCache.set(key, out);
+    if (this._metricsCache.size > 8) this._metricsCache.delete(this._metricsCache.keys().next().value);
+    return out;
+  }
+
   /**
    * Dynamic discovery for one cluster: research skill candidates, every backend capability with its real Desktop
    * state (live tools, provider web tools, imported datasets, server-verified ones), and eligible datasets.
@@ -814,6 +841,30 @@ function repairPrompt(issues, sessionRef) {
 }
 
 /** Host-owned fields: contract ids and the scalar `agent` block (backend keeps scalars only — Q1). */
+function compactSiteGsc(site) {
+  const g = (site && site.gsc) || {};
+  const perf = g.performance || {};
+  const pick = (w) => (w ? { clicks: w.clicks ?? null, impressions: w.impressions ?? null, ctr: w.ctr ?? null, position: w.position ?? null, days: w.days ?? null } : null);
+  const win = (w) => (w ? { current: pick(w.current), previous: pick(w.previous), change: w.change || null } : null);
+  const q = g.queries || {};
+  const top = (q.lists && (q.lists.top_impressions || q.lists.top_clicks)) || [];
+  return {
+    site_id: Number(site.site_id),
+    domain: site.domain || null,
+    available: g.available !== false && !!perf.total_12m,
+    days_with_data: perf.days_with_data ?? null,
+    first_date: perf.first_date || null,
+    last_date: perf.last_date || null,
+    total_12m: pick(perf.total_12m),
+    last_28: win(perf.windows && perf.windows.last_28),
+    last_90: win(perf.windows && perf.windows.last_90),
+    monthly: (perf.monthly || []).map((m) => ({ month: m.month, clicks: m.clicks ?? null, impressions: m.impressions ?? null })),
+    queries: q.available === false ? null : { window_days: q.window_days ?? null, distinct: q.distinct_queries ?? null, totals_90d: q.totals_90d || null, top: top.slice(0, 5).map((x) => ({ query: x.query, clicks: x.clicks ?? null, impressions: x.impressions ?? null, position: x.position ?? null })) },
+    limitations: Array.isArray(g.limitations) ? g.limitations.slice(0, 5) : [],
+    captured_at: g.captured_at || null,
+  };
+}
+
 function finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified, ledger = null, evidence = [], market = null }) {
   const o = { ...output, contract: C.CONTRACTS.output, session_ref: sessionRef };
   delete o.lease_token;
@@ -857,4 +908,4 @@ function finalizeOutput(output, { sessionRef, providerId, model, runId, skill, k
   return o;
 }
 
-module.exports = { MarketResearchService, BUDGET, RESEARCH_PROVIDERS, STEPS, STEP_LABELS, parseJson, researchPrompt, probePrompt, repairPrompt, finalizeOutput, keywordTerms, packets };
+module.exports = { compactSiteGsc, MarketResearchService, BUDGET, RESEARCH_PROVIDERS, STEPS, STEP_LABELS, parseJson, researchPrompt, probePrompt, repairPrompt, finalizeOutput, keywordTerms, packets };

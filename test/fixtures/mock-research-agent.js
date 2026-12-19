@@ -198,6 +198,7 @@ function build(input, prompt, verified, web) {
   sections.opportunities = { findings: [sections.market_demand.findings[0].claim_type === 'verified_fact'
     ? { key: 'opportunity.top-keyword', statement: 'Có khả năng đây là cụm nhu cầu nên ưu tiên nội dung trước.', claim_type: 'inference', confidence: 'medium', evidence_refs: ['market_demand/demand.top-keyword'] }
     : missing('opportunity.unknown', 'cơ hội dựa trên nhu cầu', 'keyword_volume_tool', 'Thiếu nhu cầu')] };
+  sections.opportunities.findings[0].site_ids = siteIds; // cluster-wide (scope metadata)
   sections.content_gaps = { findings: [sysGsc && siteIds.length
     ? { key: 'gap.gsc-coverage', statement: 'Dữ liệu GSC của website cho thấy phạm vi truy vấn hiện có; đối chiếu với từ khóa nhập để tìm khoảng trống.', claim_type: 'inference', confidence: 'low', evidence_refs: [sysGsc.ref], site_ids: [siteIds[0]] }
     : missing('gap.coverage', 'độ phủ truy vấn hiện tại', 'gsc', 'GSC chưa có dữ liệu')] };

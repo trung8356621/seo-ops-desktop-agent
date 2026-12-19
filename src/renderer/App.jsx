@@ -393,7 +393,7 @@ export default function App() {
             tab={prepareTab} onTabChange={setPrepareTab} step={prepareStep} onStepChange={setPrepareStep}
             siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers}
             siteLabel={siteLabel} life={life} resourceCount={resources.length} onLifecycleChanged={loadLife}
-            onGo={goLifecycle}
+            onGo={goLifecycle} sites={resources} onSelectSite={setSiteId}
           />}
           {view === 'industry' && session.connected && <IndustryView siteId={null} dataLanguage="all" provider={provider} providers={providers} siteLabel="Phạm vi Manager (global)" resourceCount={resources.length} onGo={(v) => goLifecycle(v)} onLifecycleChanged={loadLife} />}
           {view === 'website-strategy' && session.connected && <WebsiteStrategyView dataLanguage="all" provider={provider} onGo={(v) => goLifecycle(v)} />}

@@ -221,12 +221,14 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     await page.locator('[data-prepare-step="market-research"]').scrollIntoViewIfNeeded();
     await shot('M13-prepare-steps-with-1-5.png', page.locator('.prepare-workflow'));
     const stepBadge = await page.locator('[data-prepare-step="market-research"] em').innerText();
+    // Prepare overview is the Owner workspace: Step 1.5 is a cluster-wide card and a matrix column.
     await page.locator('[data-prepare-tab="overview"]').click();
-    await page.locator('[data-prepare-overview]').waitFor({ timeout: 20000 });
+    await page.locator('[data-pw-research="balo"]').waitFor({ timeout: 30000 });
     await page.waitForTimeout(800);
     await shot('M14-prepare-overview.png');
-    const overviewText = await page.locator('.prepare-stepper').innerText();
-    pass('MR13_prepare_integration', /Market Research/.test(overviewText) && stepBadge === 'PASS', { settings_step_badge: stepBadge,  stepper: overviewText.replace(/\s+/g, ' ').slice(0, 200) });
+    const overviewText = await page.locator('[data-pw-research="balo"]').innerText();
+    const mrCells = await page.locator('[data-pw-matrix="balo"] [data-pw-site]').evaluateAll((rows) => rows.map((r) => r.querySelectorAll('[data-pw-state]')[1].getAttribute('data-pw-state')));
+    pass('MR13_prepare_integration', /Market Research/.test(overviewText) && /Snapshot v\d/.test(overviewText) && stepBadge === 'PASS' && mrCells.length === 2 && mrCells.every((x) => x === 'pass'), { settings_step_badge: stepBadge, card: overviewText.replace(/\s+/g, ' ').slice(0, 200), matrix_cells: mrCells });
 
     // ---- Unbound website: honest refusal ----------------------------------------------------------------
     // Site 9 is outside the cluster (and outside this connection's scope): no cluster, start refused honestly.
