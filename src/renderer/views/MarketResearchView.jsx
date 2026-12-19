@@ -29,7 +29,7 @@ const BASIS = { external: 'Nguồn ngoài', internal: 'Dữ liệu nội bộ', 
 function Badge({ children, tone = '' }) { return <span className={`se-badge ${tone}`}>{children}</span>; }
 function Err({ error }) { return error ? <div className="banner err small" data-mr-error="1">{error}</div> : null; }
 
-export function MarketResearchView({ siteId, siteLabel, onGo, onChanged }) {
+export function MarketResearchView({ siteId, siteLabel, onGo, onChanged, provider = '', providers = [] }) {
   const [tab, setTab] = useState('research');
   const [ov, setOv] = useState(null);
   const [session, setSession] = useState(null);
@@ -133,7 +133,7 @@ export function MarketResearchView({ siteId, siteLabel, onGo, onChanged }) {
         )}
 
         {tab === 'review' && (session?.result
-          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} clusterSites={ov?.cluster?.sites || []} contexts={contexts} />
+          ? <Review session={session} runs={runs} busy={busy} act={act} setSession={setSession} onDone={load} onGo={onGo} clusterSites={ov?.cluster?.sites || []} contexts={contexts} provider={provider} providers={providers} auditProviders={ov?.discovery?.providers || []} />
           : <div className="muted small" data-mr-review-empty="1">Chưa có kết quả để duyệt{status ? ` (phiên: ${SESSION_STATUS[status] || status})` : ''}.</div>)}
 
         {tab === 'history' && <History siteId={siteId} act={act} busy={busy} onOpen={async (r) => { const s = await act('open', () => unwrap(api.marketResearch.session(r))); if (s) { setSession(s); setRuns(await unwrap(api.marketResearch.runs(r)).catch(() => [])); setTab('review'); } }} />}
@@ -218,7 +218,7 @@ function Progress({ run, runs }) {
   );
 }
 
-function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSites, contexts }) {
+function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSites, contexts, provider, providers, auditProviders }) {
   const s = session.session;
   const r = session.result;
   const a = session.actions || {};
@@ -247,7 +247,7 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
       <div className="mr-summary">{r.summary}</div>
       {lastRun && lastRun.precheck && <div className={`banner small ${lastRun.precheck.trace && lastRun.precheck.trace.untraced ? 'warn' : 'ok'}`} data-mr-trace={lastRun.precheck.trace ? lastRun.precheck.trace.untraced : 0}>Kiểm tra độc lập của Desktop: {lastRun.precheck.trace ? `${lastRun.precheck.trace.checked} số trong phát hiện, ${lastRun.precheck.trace.untraced} số không tìm thấy trong dữ liệu đầu vào hoặc trích dẫn nguồn` : '—'}.{lastRun.provider && lastRun.provider.mock ? ' Kết quả từ agent MOCK (không phải AI thật).' : ''}</div>}
       {session.comparison && <Comparison cmp={session.comparison} />}
-      <AuditQueue review={review} contexts={contexts} />
+      <AuditQueue review={review} contexts={contexts} provider={provider} providers={providers} auditProviders={auditProviders} />
 
       <ReviewViews session={session} clusterSites={clusterSites} CLAIM={CLAIM} BASIS={BASIS} SECTION_LABEL={SECTION_LABEL} flagged={flagged} sourceBy={sourceBy} open={open}
         toggle={(key) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })} review={review} contexts={contexts} />

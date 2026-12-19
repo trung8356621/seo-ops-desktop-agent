@@ -13,9 +13,22 @@ const { appToolsFor } = require('../research-tools/mcp-server');
  *   the absence of any other allow rule; the run is unattended (`interactive: false`), so nothing asks the Owner.
  * - web off: `skill-porting` (every tool refused); the agent only reads the evidence Desktop supplies.
  * The mock provider (`mock-acp` + a Desktop mock agent script) is used by tests and the E2E, never by default.
+ * E2E only (needs the mock agent script): `simulateProviders` runs any selected provider on the mock agent, so the
+ * provider selection can be checked end to end without AI; `failProviders` makes those providers fail at session
+ * start the way Core refuses an unverified provider.
  */
-function researchAgentFactory({ baseDir, mockAgentPath = null, logger = null, createAgent = null }) {
+function researchAgentFactory({ baseDir, mockAgentPath = null, logger = null, createAgent = null, simulateProviders = false, failProviders = [] }) {
   const quiet = { info() {}, warn() {}, error() {}, debug() {} };
+  const build = researchAgent({ baseDir, mockAgentPath, logger, createAgent, quiet });
+  return (o) => {
+    if (!(simulateProviders && mockAgentPath && o.providerId !== 'mock-acp')) return build(o);
+    if (failProviders.includes(o.providerId)) return { async createSession() { throw new Error(`Provider security could not be verified: simulated refusal of ${o.providerId} (E2E, not a real provider)`); }, async shutdown() {} };
+    const a = build({ ...o, providerId: 'mock-acp' });
+    return { createSession: (x) => a.createSession({ ...x, providerId: 'mock-acp' }), shutdown: async () => { if (typeof a.shutdown === 'function') await a.shutdown(); } };
+  };
+}
+
+function researchAgent({ baseDir, mockAgentPath, logger, createAgent, quiet }) {
   return ({ providerId, web, mcp = null }) => {
     const core = createAgent || require('@trung8356621/native-agent-core').createAgent;
     const mock = providerId === 'mock-acp';

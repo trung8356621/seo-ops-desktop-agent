@@ -90,7 +90,7 @@ export function PrepareSettings({ activeStep, onStepChange, siteId, dataLanguage
 
       <div className="prepare-step-detail" data-prepare-step-detail={activeStep}>
         {activeStep === 'industry' && <IndustryView siteId={null} dataLanguage="all" provider={provider} providers={providers} siteLabel="Phạm vi Manager (global)" resourceCount={resourceCount} onGo={childGo} onLifecycleChanged={onLifecycleChanged} />}
-        {activeStep === 'market-research' && <MarketResearchView siteId={siteId} siteLabel={siteLabel} onGo={childGo} onChanged={onResearchChanged} />}
+        {activeStep === 'market-research' && <MarketResearchView siteId={siteId} siteLabel={siteLabel} provider={provider} providers={providers} onGo={childGo} onChanged={onResearchChanged} />}
         {activeStep === 'website-strategy' && <WebsiteStrategyView dataLanguage="all" provider={provider} onGo={childGo} />}
         {activeStep === 'master-strategy' && siteId && <MasterStrategyView siteId={siteId} dataLanguage={dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={childGo} onLifecycleChanged={onLifecycleChanged} />}
         {activeStep === 'foundation' && siteId && <FoundationView siteId={siteId} dataLanguage={dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={childGo} onUnlocked={onLifecycleChanged} />}

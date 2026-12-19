@@ -31,7 +31,7 @@ const PILOT = process.env.MR_PILOT_DIR || 'D:/AI-Workspace/seo-ops/prepare-unifi
   const base = `http://127.0.0.1:${server.address().port}`;
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
-    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, DESKTOP_AGENT_MR_MOCK_AGENT: MOCK, DESKTOP_AGENT_MR_EXPORT_DIR: exportDir, DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js') },
+    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData, DESKTOP_AGENT_MR_MOCK_AGENT: MOCK, DESKTOP_AGENT_MR_EXPORT_DIR: exportDir, DESKTOP_AGENT_FAKE_WEB: path.join(__dirname, '..', 'fixtures', 'fake-web.js'), DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1', DESKTOP_AGENT_MR_MOCK_FAIL_PROVIDERS: 'google-antigravity', DESKTOP_AGENT_MR_EXPOSE_PROMPT: '1' },
   });
   const R = { started_at: new Date().toISOString(), agent: 'mock-acp (NOT a model)', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 500)); };
@@ -146,14 +146,25 @@ const PILOT = process.env.MR_PILOT_DIR || 'D:/AI-Workspace/seo-ops/prepare-unifi
     await row.locator('[data-mr-ftools-msg]').waitFor({ timeout: 10000 });
     const clip = await app.evaluate(({ clipboard }) => clipboard.readText());
     const statement = allF.find((f) => f.key === 'demand.top-keyword').statement;
-    await row.locator('[data-mr-act="evidence-json"]').click();
-    await page.waitForTimeout(500);
+    // split button: primary "Sao chép prompt", the arrow opens "Tải file bằng chứng (.json)"
+    const oldJsonButtons = await row.locator('button:has-text("JSON bằng chứng")').count();
+    const menuBefore = await row.locator('[data-mr-act="evidence-json"]').count();
+    await row.locator('[data-mr-act="prompt-menu"]').click();
+    const menuItem = row.locator('[data-mr-act="evidence-json"]');
+    await menuItem.waitFor({ timeout: 5000 });
+    const menuLabel = (await menuItem.innerText()).trim();
+    { const b = await row.boundingBox(); await page.screenshot({ path: path.join(outDir, 'R03b-split-button-menu.png'), clip: { x: Math.max(0, b.x - 8), y: Math.max(0, b.y - 70), width: Math.min(700, b.width + 16), height: b.height + 130 } }); }
+    await menuItem.click();
+    await page.waitForFunction(() => document.querySelector('[data-mr-ftools-msg]') && /Đã lưu/.test(document.querySelector('[data-mr-ftools-msg]').textContent), null, { timeout: 10000 });
+    const menuClosed = (await row.locator('[data-mr-act="evidence-json"]').count()) === 0;
+    pass('RV3b_split_button', oldJsonButtons === 0 && menuBefore === 0 && menuLabel === 'Tải file bằng chứng (.json)' && menuClosed && (await row.locator('[data-mr-act="copy-prompt"]').innerText()).trim() === 'Sao chép prompt' && (await row.locator('[data-mr-act="counter-open"]').count()) === 1, { old_json_buttons: oldJsonButtons, menu_hidden_initially: menuBefore === 0, menu_label: menuLabel, menu_closed_after: menuClosed });
     const one = JSON.parse(fs.readFileSync(path.join(exportDir, `evidence-${ref}-${fk.replace(/[^\w.-]+/g, '_')}.json`), 'utf8'));
     await page.locator('[data-mr-act="evidence-json-filtered"]').click();
     await page.locator('[data-mr-packet-msg]').waitFor({ timeout: 10000 });
     const many = JSON.parse(fs.readFileSync(path.join(exportDir, `evidence-${ref}-${allF.length}-findings.json`), 'utf8'));
     fs.writeFileSync(path.join(outDir, 'R-copied-prompt.md'), clip);
-    pass('RV3_prompt_and_evidence_json', clip.includes(statement) && clip.includes('Bối cảnh ngành') && /IMP-\S+[^\n]*\n\s+#1 /.test(clip) && !clip.includes('seo-ops.market-research-audit.v1') && clip.includes('Nhiệm vụ điều tra độc lập') && clip.includes('### Nguồn tham khảo')
+    pass('RV3_prompt_and_evidence_json', clip.includes(statement) && clip.includes('Bối cảnh ngành') && /IMP-\S+[^\n]*\n\s+#1 /.test(clip) && !clip.includes('seo-ops.market-research-audit.v1') && clip.includes('Nhiệm vụ điều tra độc lập') && clip.includes('### Nguồn tham khảo') && clip.includes('Thị trường: Việt Nam (VN)') && clip.includes('## Quy tắc bằng chứng (bắt buộc)') && clip.includes('## Phạm vi dữ liệu trong prompt này') && clip.includes('lượt hiển thị GSC chia cho search volume') && !/<https?:/.test(clip) && !/\{"/.test(clip.slice(clip.indexOf('## Bối cảnh ngành'), clip.indexOf('## Website và phạm vi')))
+      && Array.isArray(one.findings[0].gsc) && one.findings[0].gsc.length >= 1 && typeof one.industry.industry_context === 'object'
       && one.contract === 'seo-ops.market-research-evidence-packet.v1' && one.findings[0].evidence.some((e) => Array.isArray(e.rows) && e.rows.length) && one.findings[0].dependents.includes('opportunities/opportunity.top-keyword') && many.findings.length === allF.length,
     { prompt_chars: clip.length, packet_one_evidence: one.findings[0].evidence.map((e) => e.ref), dependents: one.findings[0].dependents, packet_all: many.findings.length });
 
@@ -167,7 +178,10 @@ const PILOT = process.env.MR_PILOT_DIR || 'D:/AI-Workspace/seo-ops/prepare-unifi
       await page.locator(`[data-mr-qitem="${key}"]`).waitFor({ timeout: 10000 });
     };
     const ctx4 = ctxOv.contexts.find((d) => d.prefix === 'CTX4').id;
-    await counter(fk, 'Volume này là snapshot Semrush ngày 05/12, không phải nhu cầu hiện tại; MOQ thực tế của xưởng khác.', [p1.id, ctx4]);
+    const REPORT_URLS = ['https://www.semrush.com/kb/998-keyword-magic-tool', 'https://moit.gov.vn/tin-tuc/nghi-dinh-08-2022.html'];
+    await counter(fk, `Volume này là snapshot Semrush ngày 05/12, không phải nhu cầu hiện tại; MOQ thực tế của xưởng khác.\nNguồn tham khảo:\n1. Semrush KB · ${REPORT_URLS[0]} · 2026-12-19.\n2. [Bộ Công Thương](${REPORT_URLS[1]}), truy cập 2026-12-19`, [p1.id, ctx4]);
+    const rpt = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data.reports[fk];
+    pass('RV3c_report_urls_plain_text', JSON.stringify(rpt.revisions[rpt.revisions.length - 1].urls) === JSON.stringify(REPORT_URLS) && rpt.status === 'unverified', { urls: rpt.revisions[rpt.revisions.length - 1].urls, ref: rpt.ref, status: rpt.status });
     await openSection('competitors');
     const compKey = `competitors/${allF.find((f) => expected.result.sections.competitors.findings.includes(f)).key}`;
     await counter(compKey, 'Tôi muốn giữ kết luận đối thủ này, chỉ kiểm tra lại nguồn.');
@@ -189,9 +203,56 @@ const PILOT = process.env.MR_PILOT_DIR || 'D:/AI-Workspace/seo-ops/prepare-unifi
     await shot('R04-audit-queue.png', page.locator('[data-mr-queue]'));
     pass('RV4_persistent_queue', queued === 2 && /Audit lại \(2\)/.test(btn), { queued, button: btn });
 
-    // ---- Audit again ---------------------------------------------------------------------------------------------
+    // ---- Provider selection: the audit runs on the global Agent Provider, never another one ---------------------
+    // E2E: OpenCode / Antigravity run on the mock agent (DESKTOP_AGENT_MR_MOCK_PROVIDERS); Antigravity is refused at
+    // session start like Core refuses an unverified CLI (DESKTOP_AGENT_MR_MOCK_FAIL_PROVIDERS). No real AI.
+    const sel = page.locator('[data-scope="provider"]');
+    const provOptions = await sel.locator('option').evaluateAll((els) => els.map((o) => ({ id: o.value, disabled: o.disabled })));
+    // The isolated E2E profile is not signed in to Antigravity/OpenCode, so the selector lists them disabled. Set the
+    // global selection the way the Owner's signed-in Desktop has it (React change event); the run itself is mocked.
+    const choose = async (id) => {
+      if (provOptions.some((o) => o.id === id && !o.disabled)) return sel.selectOption(id);
+      return page.evaluate((v) => { const el = document.querySelector('[data-scope="provider"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); }, id);
+    };
+    const usable = (id) => provOptions.some((o) => o.id === id);
+    const queueOf = async () => (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
+    await sel.selectOption('');
+    const blockedNone = await page.locator('[data-mr-act="audit-again"]').isDisabled() && (await page.locator('[data-mr-audit-blocked]').count()) === 1;
+    const queueBefore = (await queueOf()).queue.map((q) => [q.finding, q.objection]);
+    let failCase = null;
+    if (usable('google-antigravity')) {
+      await choose('google-antigravity');
+      const withAgy = await page.locator('[data-mr-audit-with]').getAttribute('data-mr-audit-with');
+      await page.locator('[data-mr-act="audit-again"]').click();
+      await page.locator('[data-mr-batch="failed"]').waitFor({ timeout: 60000 });
+      await page.locator('[data-mr-audit-error]').waitFor({ timeout: 10000 });
+      await page.waitForTimeout(300);
+      const sf = await queueOf();
+      failCase = {
+        selected: withAgy, batch_provider: sf.batches[0].provider.id, status: sf.batches[0].status, error: sf.batches[0].error.message,
+        running_badge: await page.locator('[data-mr-audit-running]').count(), notice_shown: await page.locator('[data-mr-audit-notice]').count(),
+        error_banner: await page.locator('[data-mr-audit-error]').innerText(), running_state: sf.running,
+        queue_kept: JSON.stringify(sf.queue.map((q) => [q.finding, q.objection])) === JSON.stringify(queueBefore) && sf.queue.every((q) => q.status === 'queued'),
+        button_enabled: !(await page.locator('[data-mr-act="audit-again"]').isDisabled()),
+      };
+      await shot('R04b-audit-failed-antigravity.png', page.locator('[data-mr-queue]'));
+    }
+    pass('RV4b_failed_audit_on_selected_provider', blockedNone && !!failCase && failCase.selected === 'google-antigravity' && failCase.batch_provider === 'google-antigravity' && failCase.status === 'failed' && /^Antigravity/.test(failCase.error)
+      && failCase.running_badge === 0 && failCase.notice_shown === 0 && failCase.running_state === null && failCase.queue_kept && failCase.button_enabled && /Hàng đợi phản biện vẫn giữ nguyên/.test(failCase.error_banner),
+    { no_provider_blocked: blockedNone, options: provOptions, forced_selection: !provOptions.some((o) => o.id === 'google-antigravity' && !o.disabled), ...(failCase || { skipped: 'google-antigravity not usable on this machine' }) });
+
+    // ---- Audit again on OpenCode -----------------------------------------------------------------------------------
+    await choose('opencode');
+    const withOc = await page.locator('[data-mr-audit-with]').getAttribute('data-mr-audit-with');
+    const runLabel = await page.locator('[data-mr-audit-with]').innerText();
     await page.locator('[data-mr-act="audit-again"]').click();
     await page.locator('[data-mr-batch="completed"]').waitFor({ timeout: 120000 });
+    const errAfter = await page.locator('[data-mr-audit-error]').count();
+    const okNotice = await page.locator('[data-mr-audit-notice]').count();
+    const shownProvider = await page.locator('[data-mr-batch-provider]').getAttribute('data-mr-batch-provider');
+    const so = await queueOf();
+    pass('RV4c_audit_on_opencode', withOc === 'opencode' && /OpenCode/.test(runLabel) && so.batches[0].provider.id === 'opencode' && shownProvider === 'opencode' && so.batches[0].status === 'completed' && errAfter === 0 && okNotice === 1 && so.audits.filter((x) => x.batch_id === so.batches[0].id).every((x) => x.provider === 'opencode'),
+      { selected: withOc, label: runLabel, batch_provider: so.batches[0].provider, shown: shownProvider, error_banner_after: errAfter, completed_notice: okNotice });
     await openSection('market_demand');
     const audit = page.locator(`[data-mr-audit="${fk}"]`);
     await audit.waitFor({ timeout: 10000 });

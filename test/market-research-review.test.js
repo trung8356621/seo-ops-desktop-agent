@@ -160,7 +160,7 @@ test('prompt + evidence packet are self-contained and resolve the original snaps
   const siteKey = [...all.keys()].find((k) => (all.get(k).site_ids || []).length);
   assert.ok(siteKey, 'a site-scoped finding exists');
   const ps = (await review.findingPrompt(ref, siteKey)).prompt;
-  assert.match(ps, /## Dữ liệu Google Search Console trong snapshot \(kỳ đo\)[\s\S]*dữ liệu 2026-06-20 → 2026-12-15 \(180 ngày có dữ liệu\)[\s\S]*28 ngày cuối \(kết thúc 2026-12-15\)/, 'GSC snapshot data with its measurement period');
+  assert.match(ps, /## Dữ liệu Google Search Console trong snapshot[\s\S]*ngày có dữ liệu thực: 2026-06-20 → 2026-12-15 \(180 ngày\)[\s\S]*28 ngày[^\n]*\n\s+so với 28 ngày liền trước/, 'GSC snapshot data with its measurement period');
   const pk = await review.evidencePacket(ref, [...all.keys()].slice(0, 5), { contextIds: [ctx.id] });
   assert.equal(pk.contract, R.PACKET_CONTRACT);
   assert.equal(pk.findings.length, 5);
@@ -201,14 +201,14 @@ for (const claim of Object.keys(CLAIM_EXPECT)) {
     for (let i = 1; i <= 7; i++) assert.match(p, new RegExp(`\\n${i}\\. `), `step ${i}`);
     assert.match(p, /nhiều biến thể truy vấn/);
     assert.match(p, /nguồn độc lập/);
-    assert.match(p, /Một kết quả tìm kiếm hay một đoạn trích \(snippet\) đơn lẻ không đủ/);
+    assert.match(p, /Snippet trên trang kết quả tìm kiếm không phải là xác minh/);
     // honesty about access
     assert.match(p, /không duyệt web hay mở nguồn được, hãy nói rõ/);
     assert.match(p, /Không bao giờ nói đã tra cứu/);
     // evidence discipline
-    assert.match(p, /URL nguồn, ngày truy cập/);
+    assert.match(p, /URL nguồn đầy đủ, ngày truy cập/);
     assert.match(p, /công thức/);
-    assert.match(p, /Không bịa số/);
+    assert.match(p, /Không bịa\*\* số liệu, trích dẫn, URL/);
     assert.match(p, /số đại diện/);
     assert.match(p, /Đã xác minh[\s\S]*Ước tính[\s\S]*Giả định[\s\S]*Chưa giải quyết/);
     // finding-specific context preserved
@@ -216,7 +216,7 @@ for (const claim of Object.keys(CLAIM_EXPECT)) {
     assert.ok(p.includes('a.vn, b.vn') && p.includes('Phạm vi phát hiện: riêng a.vn'));
     assert.ok(p.includes(`Phát hiện mẫu loại ${claim}`) && p.includes(`**${claim}**`));
     assert.ok(p.includes('WEB-3') && p.includes('https://example.com/r') && p.includes('đoạn trích'));
-    assert.match(p, /dữ liệu 2025-12-01 → 2026-12-15[\s\S]*28 ngày cuối \(kết thúc 2026-12-15\)[\s\S]*balo in logo/);
+    assert.match(p, /ngày có dữ liệu thực: 2025-12-01 → 2026-12-15[\s\S]*28 ngày gần nhất: 120 click[\s\S]*so với 28 ngày liền trước: 130 click[\s\S]*balo in logo/);
     assert.ok(p.includes('CTX1-1') && p.includes('Nghi vấn của Owner') && p.includes('opportunities/y'));
     // human-readable report sections, in order
     const order = ['### Kết luận phản biện', '### Bằng chứng bổ sung', '### Những điểm chưa xác minh được', '### Nội dung đề xuất sửa', '### Nguồn tham khảo'].map((h) => p.indexOf(h));
@@ -287,7 +287,7 @@ test('re-audit includes the pasted report without a context import; it is cited 
   const { all } = await review.sessionData(ref);
   const key = [...all.keys()].find((k) => all.get(k).claim_type === 'inference') || [...all.keys()][0];
   await review.queueObjection(ref, { finding: key, objection: REPORT_V1 });
-  await review.auditAgain(ref);
+  await review.auditAgain(ref, { providerId: 'mock-acp' });
   const s = await review.waitAudit(ref);
   const b = s.batches[0];
   assert.equal(b.status, 'completed', JSON.stringify(b.error));
@@ -347,9 +347,9 @@ test('audit queue: confirm, edit, remove, Audit again (N) on queued findings onl
   assert.equal(again.auditState(ref).queue.length, 2);
 
   const before = calls.length;
-  const r = await review.auditAgain(ref);
+  const r = await review.auditAgain(ref, { providerId: 'mock-acp' });
   assert.equal(r.items, 2);
-  await assert.rejects(review.auditAgain(ref), /Đang audit/);
+  await assert.rejects(review.auditAgain(ref, { providerId: 'mock-acp' }), /Đang audit/);
   s = await review.waitAudit(ref);
   assert.equal(s.batches[0].status, 'completed', JSON.stringify(s.batches[0].error));
   assert.equal(s.queue.length, 0);
@@ -370,7 +370,7 @@ test('audit queue: confirm, edit, remove, Audit again (N) on queued findings onl
 
   // re-audit the same finding: history preserved, previous superseded
   await review.queueObjection(ref, { finding: keys[0], objection: 'Lần hai: hãy xem lại với bối cảnh mới.', contextIds: [ctx.id] });
-  await review.auditAgain(ref);
+  await review.auditAgain(ref, { providerId: 'mock-acp' });
   s = await review.waitAudit(ref);
   const hist = s.audits.filter((a) => a.finding === keys[0]);
   assert.equal(hist.length, 2);
@@ -388,7 +388,7 @@ test('audit repair: an unknown ref is rejected by the host and fixed in a second
   await review.queueObjection(ref, { finding: [...all.keys()][0], objection: 'Nguồn này không đủ mạnh cho kết luận.' });
   process.env.MOCK_MR_AUDIT_BAD_REF = '1';
   try {
-    await review.auditAgain(ref);
+    await review.auditAgain(ref, { providerId: 'mock-acp' });
     const s = await review.waitAudit(ref);
     assert.equal(s.batches[0].status, 'completed', JSON.stringify(s.batches[0]));
     assert.ok(s.batches[0].issues.some((i) => i.code === 'unknown_ref'));
@@ -403,4 +403,176 @@ test('validateAudit: missing finding, verified_fact without source, untraced num
   assert.ok(v.issues.some((i) => i.code === 'fact_without_source'));
   assert.deepEqual(v.audits[0].untraced_numbers, ['35%']);
   assert.deepEqual(v.audits[0].affects, ['b/y']);
+});
+
+// ---- Stabilization 2026-12-19: provider selection, finding-relevant prompt context, evidence rules, URLs ----------
+
+test('selective audit runs on the selected Agent Provider and its model: never the research provider, never a fallback', async () => {
+  const { review, ref, mr, events } = await setup();
+  const { all } = await review.sessionData(ref);
+  const keys = [...all.keys()];
+  const real = researchAgentFactory({ baseDir: tmp('mrr-agent-sel-'), mockAgentPath: MOCK_AGENT });
+  const created = [];
+  const models = { opencode: 'mock-research', 'google-antigravity': 'gemini-4-neon' };
+  const research = Object.create(mr);
+  research.providerId = 'google-antigravity'; // provider of the original research: must not be reused silently
+  research.model = async (id) => models[id] || null;
+  research.createAgent = ({ providerId }) => {
+    created.push(providerId);
+    // Antigravity fails like production (Core refuses an untested CLI version); OpenCode runs the mock agent.
+    if (providerId === 'google-antigravity') return { async createSession() { throw new Error('Provider security could not be verified: Antigravity CLI 1.5.30 is not a tested version for secured profiles (tested: 1.5.32, 1.6.0)'); }, async shutdown() {} };
+    const a = real({ providerId: 'mock-acp', web: false });
+    return { createSession: (o) => a.createSession({ ...o, providerId: 'mock-acp' }), shutdown: async () => { if (a.shutdown) await a.shutdown(); } };
+  };
+  const rv = new R.MarketResearchReview({ research, seoData: review.seoData, rootDir: review.rootDir, emit: (e) => events.push(e) });
+  await rv.queueObjection(ref, { finding: keys[0], objection: 'Phản biện 1: nguồn này đã cũ, xem https://example.org/a.' });
+  await rv.queueObjection(ref, { finding: keys[1], objection: 'Phản biện 2: số liệu cần kiểm lại với nguồn gốc.' });
+  const before = rv.auditState(ref);
+
+  // no selection, unsupported provider, mock provider on a real build: refused before anything starts
+  await assert.rejects(rv.auditAgain(ref, {}), (e) => e.kind === 'provider_required');
+  await assert.rejects(rv.auditAgain(ref, { providerId: 'openai-codex' }), (e) => e.kind === 'provider_unsupported' && /không tự chuyển sang provider khác/.test(e.message));
+  await assert.rejects(rv.auditAgain(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'provider_unsupported');
+  assert.deepEqual(created, []);
+  assert.equal(rv.auditState(ref).batches.length, before.batches.length);
+  assert.equal(rv.auditState(ref).running, null);
+
+  // Antigravity selected → Antigravity invoked; its failure clears the running state and keeps the queue
+  let r = await rv.auditAgain(ref, { providerId: 'google-antigravity' });
+  assert.deepEqual(r.provider, { id: 'google-antigravity', label: 'Antigravity', model: 'gemini-4-neon' });
+  let s = await rv.waitAudit(ref);
+  assert.deepEqual(created, ['google-antigravity']);
+  assert.equal(s.running, null, 'running state cleared on failure');
+  assert.equal(s.batches[0].status, 'failed');
+  assert.deepEqual([s.batches[0].provider.id, s.batches[0].provider.model, s.batches[0].provider.selected_by], ['google-antigravity', 'gemini-4-neon', 'agent_provider']);
+  assert.match(s.batches[0].error.message, /^Antigravity \/ gemini-4-neon: Provider security could not be verified/);
+  assert.deepEqual(s.queue.map((q) => [q.finding, q.objection, q.status]), before.queue.map((q) => [q.finding, q.objection, 'queued']), 'queued objections preserved');
+  assert.ok(s.queue.every((q) => /^Antigravity/.test(q.last_error)));
+  assert.equal(Object.keys(s.reports).length, 2, 'pasted reports (RPT evidence) preserved');
+  const ev = events.filter((e) => e.type === 'marketResearch.audit' && e.batchId === r.batch_id);
+  assert.deepEqual(ev.map((e) => e.status), ['running', 'failed'], 'one running event, then one final event');
+  assert.ok(ev.every((e) => e.provider && e.provider.id === 'google-antigravity'));
+
+  // switch to OpenCode → OpenCode invoked, result records the actual provider and model
+  r = await rv.auditAgain(ref, { providerId: 'opencode' });
+  assert.equal(rv.auditState(ref).running.provider.id, 'opencode');
+  s = await rv.waitAudit(ref);
+  assert.deepEqual(created, ['google-antigravity', 'opencode']);
+  assert.equal(s.batches[0].status, 'completed', JSON.stringify(s.batches[0].error));
+  assert.deepEqual([s.batches[0].provider.id, s.batches[0].provider.label, s.batches[0].provider.model], ['opencode', 'OpenCode', 'mock-research']);
+  const done = s.audits.filter((a) => a.batch_id === r.batch_id);
+  assert.equal(done.length, 2);
+  assert.ok(done.every((a) => a.provider === 'opencode' && a.provider_label === 'OpenCode' && a.model === 'mock-research'));
+  assert.equal(s.queue.length, 0);
+
+  // and back to Antigravity
+  await rv.queueObjection(ref, { finding: keys[0], objection: 'Phản biện 3: kiểm lại lần nữa với provider khác.' });
+  await rv.auditAgain(ref, { providerId: 'google-antigravity' });
+  s = await rv.waitAudit(ref);
+  assert.deepEqual(created, ['google-antigravity', 'opencode', 'google-antigravity']);
+  assert.equal(s.queue.length, 1);
+});
+
+test('stopped audit: status cancelled, running cleared, queue kept', async () => {
+  const { review, ref, mr } = await setup();
+  const { all } = await review.sessionData(ref);
+  const research = Object.create(mr);
+  let release;
+  research.createAgent = () => ({ async createSession() { await new Promise((res) => { release = res; }); return { async run() { throw Object.assign(new Error('aborted'), { kind: 'cancelled' }); }, async close() {}, async cancel() { } }; }, async shutdown() {} });
+  const rv = new R.MarketResearchReview({ research, seoData: review.seoData, rootDir: review.rootDir });
+  await rv.queueObjection(ref, { finding: [...all.keys()][0], objection: 'Phản biện để thử dừng audit giữa chừng.' });
+  await rv.auditAgain(ref, { providerId: 'mock-acp' });
+  while (!release) await new Promise((res) => setTimeout(res, 5));
+  assert.equal(rv.stopAudit(ref), true);
+  release();
+  const s = await rv.waitAudit(ref);
+  assert.equal(s.running, null);
+  assert.equal(s.batches[0].status, 'cancelled');
+  assert.equal(s.queue.length, 1);
+  assert.equal(s.queue[0].status, 'queued');
+});
+
+test('market resolves from the structured context; Industry Context renders as readable text, never clipped JSON', () => {
+  assert.equal(R.marketOf({ research_market: 'VN', industry_context: { core: { identity: { market: ['Việt Nam'] } } } }, {}, {}), 'Việt Nam (VN)');
+  assert.equal(R.marketOf({}, { research_market: 'vn' }, {}), 'Việt Nam (VN)');
+  assert.equal(R.marketOf({ industry_context: { core: { identity: { market: ['Việt Nam'] } } } }, {}, {}), 'Việt Nam', 'Industry Context market when the session has no code');
+  assert.equal(R.marketOf({}, {}, {}), null);
+  const big = { available: true, name: 'Balo', industry_context_key: 'b', core: { identity: { context_name: 'Balo', market: ['Việt Nam'], language: 'vi' }, audiences: Array.from({ length: 30 }, (_, i) => ({ name: `Khách hàng ${i} ${i === 17 ? 'quà tặng doanh nghiệp' : 'khác'}`, priority: 'high', needs: ['x'.repeat(500)] })) }, discovery: { _truncated: true, items: [] } };
+  const t = R.industryText({ industry_context: big }, new Set(['quà', 'tặng', 'doanh', 'nghiệp']), 3500);
+  assert.doesNotMatch(t.text, /[{}"\\]/, 'no JSON, no escaped quotes');
+  assert.match(t.text, /Thị trường theo Industry Context: Việt Nam/);
+  assert.match(t.text, /Khách hàng: Khách hàng 17 quà tặng doanh nghiệp/, 'the most relevant item comes first');
+  assert.match(t.text, /\(\+26 mục khác, có trong gói JSON\)/);
+  assert.ok(t.omitted.some((x) => /discovery/.test(x)));
+});
+
+const OWNER_REVIEW = 'D:/AI-Workspace/docs/seo-ops/SEO-OPS-Native-Agent-Integration/review/SEO-OPS-Market-Research-Owner-Review-2026-12-19/1-phien-moi-cho-duyet_mr_01ma56p96qabz01mqv9s69re1g';
+test('production snapshot: market-wide finding prompt has market, readable context, all-site GSC with periods, rules', { skip: !fs.existsSync(`${OWNER_REVIEW}/00-input.json`) }, () => {
+  const read = (n) => fs.readFileSync(`${OWNER_REVIEW}/${n}`, 'utf8');
+  const res = JSON.parse(read('01-result.json'));
+  const session = { session: { session_ref: res.session_ref, status: res.status, attempt: 1 }, result: res.result };
+  const idx = R.evidenceIndex(session, { files: [{ name: '00-input.json', content: read('00-input.json') }, { name: '03-sources.json', content: read('03-sources.json') }] });
+  const ctx = R.industryContext(session, idx);
+  assert.equal(ctx.market, 'Việt Nam (VN)');
+  const key = 'market_demand/missing_external_keyword_search_volume';
+  const fe = R.findingEvidence(session, idx, key);
+  assert.deepEqual(fe.finding.site_ids, [], 'market-wide finding');
+  const gscSites = R.gscScope(idx, fe.finding.site_ids);
+  assert.equal(gscSites.length, 6, 'every cluster website');
+  const p = R.externalPrompt({ ctx, fe, gscSites, all: R.findingsOf(session.result) });
+  assert.ok(p.length < 60000, `prompt ${p.length} chars`);
+  assert.match(p, /Thị trường: Việt Nam \(VN\)/);
+  const ic = p.slice(p.indexOf('## Bối cảnh ngành'), p.indexOf('## Website và phạm vi'));
+  assert.doesNotMatch(ic, /[{}\\]|"\w+":/, 'Industry Context is readable text, not (escaped) JSON');
+  assert.match(ic, /Thị trường theo Industry Context: Việt Nam/);
+  assert.ok(!p.includes(String(res.result.summary).slice(0, 80)), 'global research summary left out');
+  for (const s of idx.sites.values()) assert.ok(p.includes(s.domain), `GSC of ${s.domain}`);
+  assert.match(p, /Cửa sổ dữ liệu: 2025-12-17 → 2026-12-16/);
+  assert.match(p, /28 ngày 2026-11-19 → 2026-12-16: [^\n]+\n\s+so với 28 ngày liền trước 2026-10-22 → 2026-11-18/);
+  assert.match(p, /90 ngày 2026-09-18 → 2026-12-16/);
+  assert.match(p, /Tổng 6 website trên[\s\S]*Theo tháng \(tổng click\/hiển thị\)/);
+  assert.match(p, /\*\*Lược bớt\*\*[^\n]*tóm tắt toàn bộ nghiên cứu[^\n]*chuỗi GSC theo tháng/);
+  assert.match(p, /\*\*Thiếu\*\* \(snapshot không có dữ liệu này\)/);
+  for (const rule of R.EXTERNAL_EVIDENCE_RULES) assert.ok(p.includes(rule));
+  assert.doesNotMatch(p, /<https?:/, 'URLs are plain text');
+  // a verified fact with web sources: plain URLs, rules, and (for its own site scope) only cited evidence
+  const fact = R.findingEvidence(session, idx, 'market_demand/vn_packaging_pouches_market_forecast');
+  const pf = R.externalPrompt({ ctx, fe: fact, gscSites: R.gscScope(idx, fact.finding.site_ids), all: R.findingsOf(session.result) });
+  assert.match(pf, /WEB-3 [^\n]*URL: https?:\/\/\S+/);
+});
+
+test('rules: impression share, demand, cannibalization, causes, snippets, tables, plain URLs', () => {
+  const r = R.EXTERNAL_EVIDENCE_RULES.join('\n');
+  for (const re of [/Không bịa\*\* số liệu, trích dẫn, URL hay đoạn trích/, /Mở và đọc từng nguồn/, /từ khóa, giá trị, đơn vị, quốc gia và kỳ dữ liệu/, /ước tính do nguồn công bố[\s\S]*đo trực tiếp/, /Snippet trên trang kết quả tìm kiếm không phải là xác minh/, /từ \*\*bảng\*\*[\s\S]*không cần trích dẫn văn xuôi/, /lượt hiển thị GSC chia cho search volume/, /nhu cầu tìm kiếm với nhu cầu mua B2B/, /ăn thịt từ khóa[\s\S]*danh mục sản phẩm trùng nhau/, /Không suy đoán nguyên nhân giảm traffic/, /thiếu hoặc mâu thuẫn/, /Ít phát hiện chắc chắn tốt hơn/, /URL nguồn phải viết đầy đủ dạng văn bản thuần[\s\S]*link rút gọn/]) assert.match(r, re);
+});
+
+test('URLs of a pasted report survive as plain text (markdown links, trailing punctuation) into the audit evidence', async () => {
+  const { review, ref } = await setup();
+  const { all } = await review.sessionData(ref);
+  const key = [...all.keys()][0];
+  const text = 'Kết luận: chưa đủ bằng chứng.\n1. IMARC · https://www.imarcgroup.com/vietnam-pouches-market · 2026-12-19.\n2. [Bộ Công Thương](https://moit.gov.vn/tin-tuc/nghi-dinh-08.html), truy cập 2026-12-19\n3. Nguồn: https://example.org/bang-gia?id=12&sort=asc;';
+  const s = await review.queueObjection(ref, { finding: key, objection: text });
+  assert.deepEqual(s.reports[key].revisions[0].urls, ['https://www.imarcgroup.com/vietnam-pouches-market', 'https://moit.gov.vn/tin-tuc/nghi-dinh-08.html', 'https://example.org/bang-gia?id=12&sort=asc']);
+  assert.equal(s.reports[key].status, 'unverified');
+});
+
+test('evidence packet carries the full GSC of the finding scope and exact periods', async () => {
+  const { review, ref } = await setup();
+  const { all, idx } = await review.sessionData(ref);
+  const keys = [...all.keys()];
+  const pk = await review.evidencePacket(ref, keys.slice(0, 3));
+  assert.ok(pk.gsc_periods === null || /→/.test(pk.gsc_periods.window));
+  for (const f of pk.findings) {
+    const expect = f.finding.site_ids.length ? f.finding.site_ids.filter((id) => idx.sites.has(Number(id))).length : idx.sites.size;
+    assert.equal(f.gsc.length, expect, `${f.key}: GSC of ${expect} website(s)`);
+  }
+  assert.equal(typeof pk.industry.industry_context, 'object', 'structured Industry Context, not a clipped JSON string');
+});
+
+test('search-result sources are flagged as snippets in the brief', () => {
+  const fe = briefFe('verified_fact');
+  fe.evidence[0] = { ...fe.evidence[0], url: 'https://duckduckgo.com/?q=thi%20truong%20balo' };
+  const p = R.externalPrompt({ ctx: BRIEF_CTX, fe });
+  assert.match(p, /WEB-3[^\n]*URL: https:\/\/duckduckgo\.com\/\?q=thi%20truong%20balo[^\n]*\n\s+Lưu ý: đây là trang kết quả tìm kiếm/);
+  assert.doesNotMatch(R.externalPrompt({ ctx: BRIEF_CTX, fe: briefFe('verified_fact') }), /Lưu ý: đây là trang kết quả tìm kiếm/);
 });

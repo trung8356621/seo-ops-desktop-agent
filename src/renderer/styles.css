@@ -830,6 +830,12 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
 .mr-filters { padding: 8px 12px; gap: 6px; }
 .mr-filters button .mr-dot { vertical-align: middle; }
 .mr-ftools { display: grid; gap: 4px; margin-top: 2px; }
+.mr-split { position: relative; display: inline-flex; }
+.mr-split > button.mini:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.mr-split > button.mr-split-caret { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-width: 0; padding: 1px 5px; }
+.mr-split-menu { position: fixed; z-index: 50; display: grid; min-width: 190px; padding: 3px; background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.12); }
+.mr-split-menu > button { text-align: left; border: none; background: none; font-size: 12px; padding: 5px 8px; }
+.mr-split-menu > button:hover { background: #eef0f4; }
 button.mini { padding: 1px 8px; font-size: 11px; min-height: 0; }
 .mr-counter { background: #fbfaf5; border: 1px dashed var(--warn); border-radius: 6px; padding: 8px; }
 .mr-audit { background: #f7f8fc; border: 1px solid var(--line2); border-radius: 6px; padding: 6px 8px; display: grid; gap: 4px; }

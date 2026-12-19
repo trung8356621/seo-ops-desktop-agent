@@ -830,7 +830,7 @@ app.whenReady().then(() => {
     call: (action, method, data) => P().call('market-research', action, method, data),
     skillEco, seoData, rootDir: path.join(userData, 'market-research'), emit: sendEvent,
     providerId: mrMock ? 'mock-acp' : 'google-antigravity',
-    createAgent: researchAgentFactory({ baseDir: path.join(userData, 'market-research', 'agent'), mockAgentPath: mrMock }),
+    createAgent: researchAgentFactory({ baseDir: path.join(userData, 'market-research', 'agent'), mockAgentPath: mrMock, simulateProviders: !!mrMock && process.env.DESKTOP_AGENT_MR_MOCK_PROVIDERS === '1', failProviders: String(process.env.DESKTOP_AGENT_MR_MOCK_FAIL_PROVIDERS || '').split(',').filter(Boolean) }),
     webResearch,
     model: async (providerId) => { try { return providerAuth ? ((await providerAuth.preferences()).models || {})[providerId] || null : null; } catch { return null; } },
   });
@@ -936,7 +936,9 @@ app.whenReady().then(() => {
   handle('mr:auditQueue', (ref, o) => { const v = obj(o || {}, 40000); return mrReview.queueObjection(mrRef(ref), { finding: findingArg(v.finding), objection: str(v.objection || '', 12000), contextIds: ctxIdsArg(v.contextIds) }); });
   handle('mr:auditUpdate', (ref, id, o) => { const v = obj(o || {}, 40000); return mrReview.updateQueued(mrRef(ref), str(id, 20), { objection: v.objection == null ? null : str(v.objection, 12000), contextIds: v.contextIds == null ? null : ctxIdsArg(v.contextIds) }); });
   handle('mr:auditRemove', (ref, id) => mrReview.removeQueued(mrRef(ref), str(id, 20)));
-  handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && RESEARCH_PROVIDERS[o.providerId] ? o.providerId : null }));
+  // The renderer passes the global Agent Provider; review.auditProvider refuses a missing or unsupported one
+  // (no fallback to the research provider). The model is the one selected for that provider in Provider settings.
+  handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
   handle('mr:copyFindingPrompt', async (ref, finding, o) => {
     const v = o && typeof o === 'object' ? o : {};

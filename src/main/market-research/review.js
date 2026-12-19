@@ -20,6 +20,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./contract');
+const { RESEARCH_PROVIDERS } = require('./service');
 
 const AUDIT_CONTRACT = 'seo-ops.market-research-audit.v1';
 const PACKET_CONTRACT = 'seo-ops.market-research-evidence-packet.v1';
@@ -61,6 +62,23 @@ function flat(v, n = 400) {
   if (v == null) return '';
   if (typeof v !== 'object') return clip(v, n);
   return clip(Object.entries(v).filter(([, x]) => x != null && x !== '').map(([k, x]) => `${k}=${typeof x === 'object' ? JSON.stringify(x) : x}`).join('; '), n);
+}
+
+/** Nested data as readable text (no braces or quotes), cut at item boundaries; "" when empty. */
+function readable(v, n = 900) {
+  const parts = [];
+  let used = 0;
+  let cut = 0;
+  const walk = (x, label) => {
+    if (x == null || x === '') return;
+    if (Array.isArray(x) && x.every((y) => y == null || typeof y !== 'object')) { const t = x.filter((y) => y != null && y !== '').join(', '); if (t) push(label ? `${label}: ${t}` : t); return; }
+    if (Array.isArray(x)) { x.forEach((y, i) => walk(y, label ? `${label} ${i + 1}` : String(i + 1))); return; }
+    if (typeof x === 'object') { for (const [k, y] of Object.entries(x)) walk(y, label ? `${label}.${k}` : k); return; }
+    push(label ? `${label}: ${x}` : String(x));
+  };
+  const push = (t) => { if (used + t.length + 2 > n) { cut++; return; } parts.push(t); used += t.length + 2; };
+  walk(v, '');
+  return parts.length ? `${parts.join('; ')}${cut ? ` (+${cut} mục khác)` : ''}` : '';
 }
 
 // -------------------------------------------------------------------------------------------------
@@ -269,25 +287,122 @@ function evidenceIndex(session, preview) {
   return { refs, input, sites, input_hash: (inputDoc && inputDoc.input_hash) || null };
 }
 
+const MARKET_NAMES = Object.freeze({ VN: 'Việt Nam', US: 'Hoa Kỳ', GB: 'Vương quốc Anh', SG: 'Singapore', TH: 'Thái Lan', ID: 'Indonesia', MY: 'Malaysia', PH: 'Philippines', JP: 'Nhật Bản', KR: 'Hàn Quốc', CN: 'Trung Quốc', AU: 'Úc', GLOBAL: 'Toàn cầu' });
+const asList = (v) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).map((x) => String(x).trim()).filter(Boolean);
+
+/**
+ * Research market from the structured context: the session's market code (`research_market`), else the market
+ * declared by Industry Context (`core.identity.market`). Returns a readable label, e.g. "Việt Nam (VN)".
+ */
+function marketOf(input, s, r) {
+  const ic = (input && input.industry_context) || {};
+  const names = asList(ic.core && ic.core.identity && ic.core.identity.market);
+  const code = asList(input && input.research_market)[0] || asList(s && s.research_market)[0] || asList(input && input.market)[0] || asList(r && r.market)[0] || null;
+  if (code && /^[A-Za-z]{2,6}$/.test(code)) {
+    const name = MARKET_NAMES[code.toUpperCase()] || names[0] || null;
+    return name ? `${name} (${code.toUpperCase()})` : code.toUpperCase();
+  }
+  return code || (names.length ? names.join(', ') : null);
+}
+
 function industryContext(session, idx) {
   const s = (session && session.session) || {};
   const r = (session && session.result) || {};
   const input = (idx && idx.input) || {};
   const ic = input.industry_context && typeof input.industry_context === 'object' ? input.industry_context : null;
-  // Large nested blocks (discovery/breakout/match) stay out; other objects are kept whole up to 1500 chars of JSON.
-  const compactIc = ic ? Object.fromEntries(Object.entries(ic)
-    .filter(([k, v]) => !['discovery', 'breakout', 'match'].includes(k) && v != null)
-    .map(([k, v]) => [k, typeof v === 'object' && JSON.stringify(v).length > 1500 ? clip(JSON.stringify(v), 1500) : v])) : null;
   return {
     cluster: s.cluster_name || (s.cluster && s.cluster.name) || (input.cluster && input.cluster.name) || null,
-    industry_context_key: s.industry_context_key || (input.cluster && input.cluster.industry_context_key) || null,
+    industry_context_key: s.industry_context_key || (s.cluster && s.cluster.industry_context_key) || (input.cluster && input.cluster.industry_context_key) || null,
     sites: [...((idx && idx.sites) || new Map()).values()].map((x) => ({ site_id: Number(x.site_id), domain: x.domain || null })),
-    market: input.market || r.market || null,
-    language: r.language || input.language || 'vi',
+    market: marketOf(input, s, r),
+    language: r.language || input.research_language || s.research_language || input.language || 'vi',
     research_date: r.research_date || input.research_date || null,
+    gsc_window: input.gsc_window || null,
     summary: r.summary || null,
-    industry_context: compactIc,
+    // Structured Industry Context as stored in the session input (never re-serialized or clipped as JSON): prompts
+    // render it as readable text (industryText); the JSON evidence packet carries it whole.
+    industry_context: ic,
   };
+}
+
+// ---- readable, finding-relevant context (external prompt + internal audit) ----------------------------------
+
+const STOP = new Set(['của', 'và', 'cho', 'các', 'những', 'được', 'trong', 'với', 'theo', 'này', 'một', 'không', 'có', 'là', 'từ', 'the', 'and', 'for', 'with', 'from', 'that', 'this', 'chưa', 'đang', 'tại', 'như', 'hoặc', 'trên', 'về', 'khi', 'đến', 'thể', 'nhiều', 'cao', 'thấp']);
+/** Lower-case word terms of a text (letters/digits, ≥ 3 chars, no common stop words). */
+function termsOf(...texts) {
+  const out = new Set();
+  for (const t of texts) for (const w of String(t == null ? '' : typeof t === 'string' ? t : JSON.stringify(t)).toLowerCase().match(/[\p{L}\p{N}]+/gu) || []) if (w.length >= 3 && !STOP.has(w)) out.add(w);
+  return out;
+}
+function relevance(text, terms) { if (!terms || !terms.size) return 0; let n = 0; for (const w of termsOf(text)) if (terms.has(w)) n++; return n; }
+/** Items ordered by relevance to `terms` (stable: ties keep the source order, which carries the context's priority). */
+function byRelevance(list, terms, textOf) {
+  return list.map((x, i) => ({ x, i, s: relevance(textOf(x), terms) })).sort((a, b) => b.s - a.s || a.i - b.i).map((e) => e.x);
+}
+/** Readable name of a context item (object with name/topic/label…, or a string). */
+function nameOf(x) {
+  if (x == null) return '';
+  if (typeof x !== 'object') return String(x);
+  return String(x.name || x.topic || x.label || x.title || x.canonical || x.context_name || x.id || '').trim();
+}
+function pickNames(list, terms, n, extra = null) {
+  const arr = (Array.isArray(list) ? list : []).filter((x) => nameOf(x));
+  const ranked = byRelevance(arr, terms, (x) => (typeof x === 'object' ? JSON.stringify(x) : x));
+  const shown = ranked.slice(0, n).map((x) => `${nameOf(x)}${extra ? extra(x) : ''}`);
+  return { shown, omitted: Math.max(0, arr.length - shown.length) };
+}
+
+/**
+ * Industry Context as readable Vietnamese text, ordered by relevance to the finding. Large lists are cut at item
+ * boundaries (never mid-JSON) and every cut is reported as omitted (the JSON evidence packet has the full context).
+ * Returns { text, omitted: [labels] }.
+ */
+function industryText(ctx, terms, max = 3500) {
+  const ic = ctx && ctx.industry_context;
+  if (!ic || ic.available === false) return { text: '', omitted: [], missing: true };
+  const core = ic.core && typeof ic.core === 'object' ? ic.core : {};
+  const id = core.identity || {};
+  const lines = [];
+  const omitted = [];
+  const add = (label, r) => { if (r.shown.length) lines.push(`- ${label}: ${r.shown.join('; ')}${r.omitted ? ` (+${r.omitted} mục khác, có trong gói JSON)` : ''}`); if (r.omitted) omitted.push(`${label}: ${r.omitted} mục`); };
+  lines.push(`- Ngành: ${id.context_name || ic.name || ctx.cluster || '—'}${ic.industry_context_key || ctx.industry_context_key ? ` (${ic.industry_context_key || ctx.industry_context_key}${ic.core_revision_id ? `, revision ${ic.core_revision_id}` : ''})` : ''}`);
+  const mk = asList(id.market);
+  lines.push(`- Thị trường theo Industry Context: ${mk.join(', ') || '—'}${id.language ? ` · ngôn ngữ ${id.language}` : ''}`);
+  const tax = core.industry_taxonomy && Array.isArray(core.industry_taxonomy.hierarchy) ? core.industry_taxonomy.hierarchy : [];
+  if (tax.length) lines.push(`- Phân loại ngành: ${tax.map((h) => nameOf(h)).filter(Boolean).join(' › ')}`);
+  const biz = core.business || {};
+  if (asList(biz.business_models).length) lines.push(`- Mô hình kinh doanh: ${asList(biz.business_models).join(', ')}`);
+  add('Cách bán', pickNames(biz.sales_models, terms, 3));
+  add('Khách hàng', pickNames(core.audiences, terms, 4, (x) => (x && x.priority ? ` [${x.priority}]` : '')));
+  add('Sản phẩm', pickNames(core.offerings && core.offerings.product_families, terms, 6));
+  add('Việc khách hàng cần làm', pickNames(core.customer_needs && core.customer_needs.jobs_to_be_done, terms, 3));
+  add('Ý định tìm kiếm phổ biến', pickNames(core.search_behavior && core.search_behavior.common_intents, terms, 3));
+  add('Chủ đề nội dung cốt lõi', pickNames(core.content_universe && core.content_universe.core_topics, terms, 3));
+  // Any other (unknown) top-level key of `core`: its names / string values, still item-bounded.
+  const known = new Set(['schema_version', 'identity', 'industry_taxonomy', 'business', 'audiences', 'offerings', 'customer_needs', 'search_behavior', 'content_universe', 'content_boundaries']);
+  const meta = new Set(['available', 'industry_context_key', 'name', 'core_revision_id', 'core', 'discovery', 'breakout', 'match']);
+  const others = [...Object.entries(core).filter(([k]) => !known.has(k)), ...Object.entries(ic).filter(([k]) => !meta.has(k))];
+  for (const [k, v] of others) {
+    if (v == null) continue;
+    const list = Array.isArray(v) ? v : typeof v === 'object' ? Object.values(v).flatMap((x) => (Array.isArray(x) ? x : [x])) : [v];
+    add(k, pickNames(list.filter((x) => typeof x === 'string' || (x && typeof x === 'object')), terms, 5));
+  }
+  const rest = ['discovery', 'breakout', 'match'].filter((k) => ic[k] != null);
+  if (rest.length) omitted.push(`khối ${rest.join(', ')} của Industry Context`);
+  // Keep whole lines only.
+  const out = [];
+  let used = 0;
+  for (const l of lines) { if (used + l.length + 1 > max) { omitted.push(`${lines.length - out.length} dòng Industry Context`); break; } out.push(l); used += l.length + 1; }
+  return { text: out.join('\n'), omitted, missing: false };
+}
+
+function addDays(iso, n) { const t = Date.parse(`${String(iso).slice(0, 10)}T00:00:00Z`); if (Number.isNaN(t)) return null; return new Date(t + n * 86400000).toISOString().slice(0, 10); }
+/** Exact measurement and comparison periods of the backend GSC snapshot (windows end at gsc_window.end). */
+function gscPeriods(win) {
+  const end = win && win.end ? String(win.end).slice(0, 10) : null;
+  if (!end) return null;
+  const w = (n) => ({ current: `${addDays(end, -(n - 1))} → ${end}`, previous: `${addDays(end, -(2 * n - 1))} → ${addDays(end, -n)}` });
+  return { window: `${win.start || addDays(end, -364)} → ${end}`, last_28: w(28), last_90: w(90), queries: `${addDays(end, -((win.query_window_days || 90) - 1))} → ${end}` };
 }
 
 /** One finding with its cited evidence resolved against the original snapshot (what the agent saw). */
@@ -319,6 +434,12 @@ function findingEvidence(session, idx, key) {
   return { key, section: f.section, section_label: sec.label || C.SECTIONS[f.section] || f.section, section_summary: sec.summary || null, finding: { key: f.key, statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, evidence_basis: f.evidence_basis || null, site_ids: siteIds, evidence_refs: f.evidence_refs || [], missing: f.missing || null, data: f.data || null }, evidence };
 }
 
+/** Websites whose GSC a finding needs: its own (any number), or every cluster website when it is market-wide. */
+function gscScope(idx, siteIds) {
+  const ids = siteIds && siteIds.length ? siteIds.map(Number) : [...idx.sites.keys()];
+  return ids.filter((id) => idx.sites.has(id)).map((id) => { const site = idx.sites.get(id); return { ref: `SYS-GSC-${id}`, kind: "input_site", site_id: id, domain: site.domain || null, gsc: site.gsc || { available: false } }; });
+}
+
 function compactGsc(site) {
   const g = (site && site.gsc) || {};
   const p = g.performance || {};
@@ -340,12 +461,19 @@ function compactGsc(site) {
   };
 }
 
+/** A search engine results page (its excerpt is snippets, not the source). */
+function isSearchPage(e) {
+  if (e.tool && /search/.test(String(e.tool))) return true;
+  try { const u = new URL(String(e.url || '')); return /(^|\.)duckduckgo\.com$/.test(u.hostname) || (/(^|\.)(google|bing)\.[a-z.]+$/.test(u.hostname) && /^\/search/.test(u.pathname)); } catch { return false; }
+}
+
 function renderEvidence(e) {
   if (e.kind === 'finding') return `- ${e.ref} (phát hiện khác, ${e.claim_type}): ${e.statement}`;
   if (e.kind === 'input_site') return `- ${e.ref} (GSC trong input của phiên, ${e.domain || `site ${e.site_id}`}): ${clip(JSON.stringify(e.gsc), 900)}`;
   if (e.kind === 'unresolved') return `- ${e.ref}: (không tìm thấy trong snapshot)`;
-  const head = `- ${e.ref} (${e.source_type || '?'}${e.origin ? `, ${e.origin}` : ''}) ${e.title || ''}${e.url ? ` <${e.url}>` : ''} · lấy ${String(e.retrieved_at || e.research_date || '?').slice(0, 19)}${e.published_at ? ` · đăng ${e.published_at}` : ''}`;
+  const head = `- ${e.ref} (${e.source_type || '?'}${e.origin ? `, ${e.origin}` : ''}) ${e.title || ''}${e.url ? ` · URL: ${e.url}` : ''} · lấy ${String(e.retrieved_at || e.research_date || '?').slice(0, 19)}${e.published_at ? ` · đăng ${e.published_at}` : ''}`;
   const lines = [head];
+  if (isSearchPage(e)) lines.push('  Lưu ý: đây là trang kết quả tìm kiếm; đoạn trích dưới đây chỉ là snippet, chưa phải nội dung nguồn gốc.');
   if (e.excerpt) lines.push(`  Trích: "${clip(e.excerpt, 700)}"`);
   if (e.row) lines.push(`  Dòng trích dẫn: ${flat(e.row, 500)}`);
   else if (Array.isArray(e.rows) && e.rows.length) e.rows.slice(0, 8).forEach((row, i) => lines.push(`  #${i + 1} ${flat(row, 300)}`));
@@ -353,7 +481,7 @@ function renderEvidence(e) {
 }
 
 function renderContext(items) {
-  return items.map((i) => `- ${i.ref} [${i.doc_name} · ${i.type}${i.label ? ` ${i.label}` : ''} · ${i.date || i.collected_at || 'không rõ ngày'}${i.source_label ? ` · ${i.source_label}` : ''}]${i.url ? ` <${i.url}>` : ''}: ${clip(i.text, 900)}`).join('\n');
+  return items.map((i) => `- ${i.ref} [${i.doc_name} · ${i.type}${i.label ? ` ${i.label}` : ''} · ${i.date || i.collected_at || 'không rõ ngày'}${i.source_label ? ` · ${i.source_label}` : ''}]${i.url ? ` URL: ${i.url}` : ''}: ${clip(i.text, 900)}`).join('\n');
 }
 
 const OUTPUT_SHAPE = `{"contract":"${AUDIT_CONTRACT}","audits":[{"finding":"<section/key>","verdict":"upheld|revised|withdrawn|needs_evidence","revised_statement":"<kết luận sau phản biện; bắt buộc khi revised>","revised_claim_type":"verified_fact|inference|assumption|missing_evidence","revised_confidence":"high|medium|low","reasoning":"<vì sao, nêu bằng chứng nào ủng hộ/bác bỏ phản biện>","evidence_refs":["<ref đã cho>"],"affects":["<section/key của phát hiện khác cần xem lại>"]}]}`;
@@ -397,29 +525,131 @@ const INVESTIGATE_BY_CLAIM = Object.freeze({
   ],
 });
 
-function renderGsc(items) {
-  return items.map((e) => {
-    const g = e.gsc || {};
-    const period = g.first_date || g.last_date ? `dữ liệu ${g.first_date || '?'} → ${g.last_date || '?'}${g.days_with_data != null ? ` (${g.days_with_data} ngày có dữ liệu)` : ''}` : 'không rõ khoảng dữ liệu';
-    const lines = [`- ${e.ref} · ${e.domain || `site ${e.site_id}`} · ${g.available === false ? 'không có dữ liệu GSC' : period} · chụp lúc ${g.captured_at || '?'}`];
-    if (g.total_12m) lines.push(`  12 tháng: ${flat(g.total_12m, 300)}`);
-    if (g.last_28) lines.push(`  28 ngày cuối (kết thúc ${g.last_date || '?'}) so với 28 ngày liền trước: ${flat(g.last_28, 400)}`);
-    if (g.last_90) lines.push(`  90 ngày cuối (kết thúc ${g.last_date || '?'}) so với 90 ngày liền trước: ${flat(g.last_90, 400)}`);
-    if (g.top_queries && g.top_queries.length) lines.push(`  Truy vấn hàng đầu${g.query_window_days ? ` (${g.query_window_days} ngày)` : ''}: ${g.top_queries.map((x) => `${x.query} (${x.clicks ?? '?'} click, ${x.impressions ?? '?'} hiển thị, vị trí ${x.position ?? '?'})`).join('; ')}`);
-    if (g.limitations && g.limitations.length) lines.push(`  Giới hạn: ${g.limitations.map((x) => flat(x, 160)).join('; ')}`);
-    return lines.join('\n');
-  }).join('\n');
+const pct = (v) => (v == null ? '?' : `${v > 0 ? '+' : ''}${v}%`);
+function metricLine(m) {
+  if (!m) return '—';
+  return `${m.clicks ?? '?'} click · ${m.impressions ?? '?'} lượt hiển thị · CTR ${m.ctr ?? '?'} · vị trí TB ${m.position ?? '?'} · ${m.days ?? '?'} ngày có dữ liệu`;
 }
+function changeLine(c) { return c ? `thay đổi: click ${pct(c.clicks_pct)}, hiển thị ${pct(c.impressions_pct)}, vị trí ${c.position_delta == null ? '?' : `${c.position_delta > 0 ? '+' : ''}${c.position_delta}`}` : ''; }
+function sumMetrics(list) {
+  const ok = list.filter(Boolean);
+  if (!ok.length) return null;
+  return { clicks: ok.reduce((n, m) => n + (Number(m.clicks) || 0), 0), impressions: ok.reduce((n, m) => n + (Number(m.impressions) || 0), 0) };
+}
+function queriesOf(gsc) {
+  const lists = (gsc && gsc.queries && gsc.queries.lists) || {};
+  const seen = new Map();
+  for (const k of ['top_impressions', 'top_clicks', 'rising_28d', 'declining_28d', 'new_28d']) for (const x of lists[k] || []) if (x && x.query && !seen.has(x.query)) seen.set(x.query, x);
+  return [...seen.values()];
+}
+
+/**
+ * GSC of the websites a finding concerns, with exact measurement and comparison periods. One to three websites:
+ * per-site detail (relevant queries, monthly series). Market-wide or larger scope: compact per-site lines plus the
+ * cluster total; per-site monthly series and other queries are omitted (they are in the JSON evidence packet).
+ */
+/** Compact GSC (compactGsc, as in finding evidence) back in the backend snapshot shape. */
+function rawGsc(g) {
+  if (!g || g.performance || g.queries) return g || { available: false };
+  return {
+    available: g.available, captured_at: g.captured_at, limitations: g.limitations || [],
+    performance: { first_date: g.first_date, last_date: g.last_date, days_with_data: g.days_with_data, total_12m: g.total_12m, windows: { ...(g.last_28 ? { last_28: g.last_28 } : {}), ...(g.last_90 ? { last_90: g.last_90 } : {}) } },
+    queries: g.top_queries ? { available: true, window_days: g.query_window_days, lists: { top_impressions: g.top_queries } } : { available: false },
+  };
+}
+
+function renderGscSites(sites, { periods = null, terms = null } = {}) {
+  const detail = sites.length <= 3;
+  const out = [];
+  const omitted = [];
+  const missing = [];
+  let omittedQueries = 0;
+  let monthlyOmitted = 0;
+  let partialLists = false;
+  for (const e of sites) {
+    const g = rawGsc(e.gsc);
+    const p = g.performance || {};
+    const w = p.windows || {};
+    const name = e.domain || `site ${e.site_id}`;
+    if (g.available === false || (!p.days_with_data && !(g.queries && g.queries.available))) { out.push(`- ${e.ref} · ${name}: KHÔNG CÓ dữ liệu GSC trong snapshot.`); missing.push(`GSC của ${name}`); continue; }
+    const lines = [`- ${e.ref} · ${name} · ngày có dữ liệu thực: ${p.first_date || '?'} → ${p.last_date || '?'}${p.days_with_data != null ? ` (${p.days_with_data} ngày)` : ''} · chụp lúc ${g.captured_at || '?'}`];
+    if (p.total_12m) lines.push(`  Cả cửa sổ${periods ? ` ${periods.window}` : ' 12 tháng'}: ${metricLine(p.total_12m)}`);
+    for (const n of [28, 90]) {
+      const x = w[`last_${n}`];
+      if (!x) continue;
+      const per = periods ? periods[`last_${n}`] : null;
+      lines.push(`  ${n} ngày${per ? ` ${per.current}` : ' gần nhất'}: ${metricLine(x.current)}\n    so với ${n} ngày liền trước${per ? ` ${per.previous}` : ''}: ${metricLine(x.previous)} · ${changeLine(x.change)}`);
+    }
+    const qs = queriesOf(g);
+    if (qs.length) {
+      const ranked = byRelevance(qs, terms, (x) => x.query);
+      const relevant = ranked.filter((x) => relevance(x.query, terms) > 0);
+      const pick = (detail ? (relevant.length ? relevant : ranked).slice(0, 6) : (relevant.length ? relevant : ranked).slice(0, 3));
+      const q = g.queries || {};
+      lines.push(`  Truy vấn${periods ? ` (${q.window_days || 90} ngày, ${periods.queries})` : q.window_days ? ` (${q.window_days} ngày)` : ''}${relevant.length ? ', liên quan phát hiện' : ', nhiều hiển thị nhất'}: ${pick.map((x) => `"${x.query}" ${x.clicks ?? '?'} click / ${x.impressions ?? '?'} hiển thị / vị trí ${x.position ?? '?'}${x.impressions_28d != null ? ` (28 ngày: ${x.impressions_28d}, 28 ngày trước: ${x.impressions_prev_28d ?? '?'})` : ''}`).join('; ')}`);
+      omittedQueries += Math.max(0, qs.length - pick.length);
+      if (q.distinct_queries && q.distinct_queries > qs.length) partialLists = true;
+    }
+    if (detail && Array.isArray(p.monthly) && p.monthly.length) lines.push(`  Theo tháng (click/hiển thị, ngày có dữ liệu/ngày trong cửa sổ): ${p.monthly.map((m) => `${m.month} ${m.clicks ?? '?'}/${m.impressions ?? '?'} (${m.days ?? '?'}/${m.days_in_window ?? '?'})`).join('; ')}`);
+    else if (Array.isArray(p.monthly) && p.monthly.length) monthlyOmitted++;
+    if (Array.isArray(g.limitations) && g.limitations.filter(Boolean).length) lines.push(`  Giới hạn dữ liệu: ${g.limitations.filter(Boolean).slice(0, 4).map((x) => flat(x, 200)).join('; ')}`);
+    out.push(lines.join('\n'));
+  }
+  const live = sites.map((e) => rawGsc(e.gsc)).filter((g) => g && g.performance && g.performance.days_with_data);
+  if (live.length >= 2) {
+    const perf = live.map((g) => g.performance);
+    const total = sumMetrics(perf.map((p) => p.total_12m));
+    const l28 = [sumMetrics(perf.map((p) => p.windows && p.windows.last_28 && p.windows.last_28.current)), sumMetrics(perf.map((p) => p.windows && p.windows.last_28 && p.windows.last_28.previous))];
+    const l90 = [sumMetrics(perf.map((p) => p.windows && p.windows.last_90 && p.windows.last_90.current)), sumMetrics(perf.map((p) => p.windows && p.windows.last_90 && p.windows.last_90.previous))];
+    const lines = [`- Tổng ${live.length} website trên (Desktop cộng click và lượt hiển thị của từng site; không cộng CTR/vị trí):`];
+    if (total) lines.push(`  Cả cửa sổ${periods ? ` ${periods.window}` : ''}: ${total.clicks} click · ${total.impressions} lượt hiển thị`);
+    if (l28[0]) lines.push(`  28 ngày${periods ? ` ${periods.last_28.current}` : ''}: ${l28[0].clicks} click · ${l28[0].impressions} hiển thị; 28 ngày trước${periods ? ` ${periods.last_28.previous}` : ''}: ${l28[1] ? `${l28[1].clicks} click · ${l28[1].impressions} hiển thị` : '?'}`);
+    if (l90[0]) lines.push(`  90 ngày${periods ? ` ${periods.last_90.current}` : ''}: ${l90[0].clicks} click · ${l90[0].impressions} hiển thị; 90 ngày trước${periods ? ` ${periods.last_90.previous}` : ''}: ${l90[1] ? `${l90[1].clicks} click · ${l90[1].impressions} hiển thị` : '?'}`);
+    const months = new Map();
+    for (const p of perf) for (const m of p.monthly || []) { const x = months.get(m.month) || { clicks: 0, impressions: 0 }; x.clicks += Number(m.clicks) || 0; x.impressions += Number(m.impressions) || 0; months.set(m.month, x); }
+    if (months.size) lines.push(`  Theo tháng (tổng click/hiển thị): ${[...months.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([k, v]) => `${k} ${v.clicks}/${v.impressions}`).join('; ')}`);
+    out.push(lines.join('\n'));
+  }
+  if (omittedQueries) omitted.push(`${omittedQueries} truy vấn GSC khác trong danh sách hàng đầu của snapshot`);
+  if (monthlyOmitted) omitted.push(`chuỗi GSC theo tháng của từng website (${monthlyOmitted} website; tổng theo tháng có ở trên)`);
+  if (partialLists) missing.push('danh sách đầy đủ mọi truy vấn GSC (snapshot chỉ giữ các truy vấn hàng đầu của mỗi website)');
+  return { text: out.join('\n'), omitted, missing };
+}
+
+// Evidence rules for any external assistant (Gemini, ChatGPT, Claude, Dot…): stricter than a usual web answer.
+const EXTERNAL_EVIDENCE_RULES = Object.freeze([
+  '1. **Không bịa** số liệu, trích dẫn, URL hay đoạn trích nguồn. Không có thì ghi "không tìm thấy".',
+  '2. **Mở và đọc từng nguồn** bạn trích dẫn, rồi kiểm tra nguồn thật sự ủng hộ khẳng định. Nguồn không nói điều đó thì không được trích dẫn cho khẳng định đó.',
+  '3. **Giữ nguyên** từ khóa, giá trị, đơn vị, quốc gia và kỳ dữ liệu như nguồn ghi. Không làm tròn, không đổi đơn vị, không đổi năm, không đổi phạm vi địa lý.',
+  '4. **Phân biệt** số ước tính do nguồn công bố (dự báo, ước lượng của hãng nghiên cứu, volume của công cụ SEO) với dữ kiện đo trực tiếp (GSC, thống kê chính thức, giá niêm yết).',
+  '5. **Snippet trên trang kết quả tìm kiếm không phải là xác minh.** Phải mở trang nguồn. Không mở được thì ghi "chỉ thấy snippet, chưa xác minh".',
+  '6. Dữ liệu lấy đúng từ **bảng** (bảng giá, bảng số liệu) không cần trích dẫn văn xuôi nguyên văn: ghi tên bảng, dòng/cột và giá trị như trong bảng.',
+  '7. **Không tính tỷ lệ hiển thị tự nhiên (organic impression share) bằng cách lấy lượt hiển thị GSC chia cho search volume.** Hai số đo khác nhau (khác nguồn, khác cách đếm, khác kỳ). Muốn ước lượng thì nói rõ không thể kết luận từ phép chia này.',
+  '8. **Phân biệt nhu cầu tìm kiếm với nhu cầu mua B2B thật.** Volume hay lượt hiển thị không phải số đơn hàng, số khách hàng doanh nghiệp hay quy mô thị trường.',
+  '9. **Không kết luận ăn thịt từ khóa (keyword cannibalization)** chỉ vì các website có danh mục sản phẩm trùng nhau. Cần bằng chứng nhiều URL cùng xếp hạng cho cùng truy vấn trong cùng kỳ.',
+  '10. **Không suy đoán nguyên nhân giảm traffic** khi chưa đủ bằng chứng (cập nhật thuật toán, mùa vụ, kỹ thuật, đối thủ…). Nêu các giả thuyết là giả thuyết, kèm dữ liệu cần để kiểm chứng.',
+  '11. Báo cáo **trung thực** bằng chứng còn thiếu hoặc mâu thuẫn; nêu rõ nguồn nào nói gì.',
+  '12. **Ít phát hiện chắc chắn tốt hơn nhiều phát hiện suy đoán.** Không lấp chỗ trống cho đủ mục.',
+  '13. **Mọi URL nguồn phải viết đầy đủ dạng văn bản thuần**, ví dụ https://www.example.com/bao-cao-2026. Không dùng hyperlink nhúng vào chữ, nút/chú thích trích dẫn, số chú thích [1] không kèm URL, hay link rút gọn. Owner sẽ chép báo cáo dạng văn bản vào Desktop, nên link nhúng sẽ mất.',
+]);
 
 /**
  * Self-contained assignment for an independent external research agent (one finding). The agent investigates
  * with its own tools and returns a human-readable Vietnamese report; the Owner pastes that report into the
  * objection box and the internal re-audit (AUDIT_CONTRACT, auditPrompt) turns it into a structured verdict.
+ *
+ * Context is chosen for the finding: Industry Context as readable text ordered by relevance, the GSC of the
+ * websites in scope (every cluster website for a market-wide finding) with exact periods, the finding's own
+ * evidence and selected external context. The global research summary is left out. Whatever is cut is listed as
+ * "omitted" (in the JSON evidence packet), which is kept apart from what the snapshot does not have ("missing").
  */
-function externalPrompt({ ctx, fe, objection = null, contextItems = [], dependents = [], all = new Map(), gscSites = [] }) {
+function externalPrompt({ ctx, fe, objection = null, contextItems = [], dependents = [], all = new Map(), gscSites = [], contextTotal = null }) {
   const f = fe.finding;
   const parts = [];
+  const omitted = [];
+  const missing = [];
   const domains = new Map(ctx.sites.map((s) => [Number(s.site_id), s.domain || `site ${s.site_id}`]));
+  const terms = termsOf(f.statement, fe.section_label, f.missing, f.data);
   parts.push(`# Nhiệm vụ điều tra độc lập: kiểm chứng một phát hiện nghiên cứu thị trường (${fe.key})`);
   parts.push([
     'Bạn là nhà nghiên cứu thị trường và SEO độc lập. Phát hiện dưới đây do AI nội bộ của SEO-OPS viết, dựa trên một snapshot dữ liệu tại thời điểm nghiên cứu. Snapshot có thể thiếu, cũ hoặc sai.',
@@ -428,19 +658,43 @@ function externalPrompt({ ctx, fe, objection = null, contextItems = [], dependen
     'Kết quả là **một báo cáo điều tra bằng tiếng Việt cho người đọc**, theo định dạng ở cuối. Không cần trả JSON hay theo một schema máy nào. Owner sẽ đọc báo cáo này; SEO-OPS sẽ tự làm bước audit có cấu trúc sau đó.',
   ].join('\n\n'));
 
-  parts.push(`## Mục tiêu nghiên cứu\n- Nghiên cứu thị trường cho cụm website của Owner, để lập kế hoạch SEO và nội dung: ${ctx.cluster || '—'} (${ctx.industry_context_key || '—'}).\n- Thị trường: ${ctx.market || '—'} · ngôn ngữ ${ctx.language} · ngày nghiên cứu gốc ${ctx.research_date || '—'}.\n- Phát hiện thuộc mục **${fe.section_label}**${fe.section_summary ? `: ${clip(fe.section_summary, 400)}` : ''}.${ctx.summary ? `\n- Tóm tắt nghiên cứu gốc: ${clip(ctx.summary, 1200)}` : ''}`);
-  parts.push(`## Bối cảnh ngành (Industry Context)\n${ctx.industry_context ? clip(JSON.stringify(ctx.industry_context), 3500) : '- (không có trong snapshot)'}`);
-  const related = f.site_ids.map((id) => domains.get(Number(id)) || `site ${id}`);
-  parts.push(`## Website và phạm vi\n- Website của Owner trong cụm: ${[...domains.values()].join(', ') || '—'}\n- Phạm vi phát hiện: ${related.length ? `riêng ${related.join(', ')}` : 'thị trường chung / toàn cụm'}`);
+  parts.push(`## Mục tiêu nghiên cứu\n- Nghiên cứu thị trường cho cụm website của Owner, để lập kế hoạch SEO và nội dung: ${ctx.cluster || '—'} (${ctx.industry_context_key || '—'}).\n- Thị trường: ${ctx.market || 'không ghi trong snapshot'} · ngôn ngữ ${ctx.language} · ngày nghiên cứu gốc ${ctx.research_date || '—'}.\n- Phát hiện thuộc mục **${fe.section_label}**${fe.section_summary ? `. Tóm tắt mục này: ${clip(fe.section_summary, 500)}` : ''}.`);
+  if (!ctx.market) missing.push('thị trường nghiên cứu');
+  if (ctx.summary) omitted.push('tóm tắt toàn bộ nghiên cứu và các phát hiện không liên quan');
 
-  parts.push(`## Phát hiện gốc\n- Nội dung: ${f.statement}\n- Loại khẳng định hiện tại: **${f.claim_type}** · độ tin cậy: ${f.confidence || '—'} · cơ sở: ${f.evidence_basis || '—'}${f.missing ? `\n- Thiếu: ${flat(f.missing, 500)}` : ''}${f.data ? `\n- Dữ liệu kèm: ${clip(JSON.stringify(f.data), 800)}` : ''}\n- Ref bằng chứng gốc: ${f.evidence_refs.length ? f.evidence_refs.join(', ') : '(không có)'}`);
-  const gsc = [...fe.evidence.filter((e) => e.kind === 'input_site'), ...gscSites.filter((g) => !fe.evidence.some((e) => e.kind === 'input_site' && e.site_id === g.site_id))];
+  const ind = industryText(ctx, terms, 3500);
+  parts.push(`## Bối cảnh ngành (Industry Context, phần liên quan)\n${ind.missing ? '- Snapshot không có Industry Context.' : ind.text}`);
+  if (ind.missing) missing.push('Industry Context');
+  omitted.push(...ind.omitted);
+
+  const related = f.site_ids.map((id) => domains.get(Number(id)) || `site ${id}`);
+  parts.push(`## Website và phạm vi\n- Website của Owner trong cụm: ${[...domains.values()].join(', ') || '—'}\n- Phạm vi phát hiện: ${related.length ? `riêng ${related.join(', ')}` : 'thị trường chung / toàn cụm (mọi website trên)'}\n- Các website trên đều là của Owner: không coi chúng là đối thủ của nhau.`);
+
+  parts.push(`## Phát hiện gốc\n- Nội dung: ${f.statement}\n- Loại khẳng định hiện tại: **${f.claim_type}** · độ tin cậy: ${f.confidence || '—'} · cơ sở: ${f.evidence_basis || '—'}${readable(f.missing) ? `\n- Thiếu (theo nghiên cứu gốc): ${readable(f.missing)}` : ''}${readable(f.data) ? `\n- Dữ liệu kèm: ${readable(f.data)}` : ''}\n- Ref bằng chứng gốc: ${f.evidence_refs.length ? f.evidence_refs.join(', ') : '(không có)'}`);
   const other = fe.evidence.filter((e) => e.kind !== 'input_site');
   parts.push(`## Bằng chứng gốc trong snapshot\n${other.map(renderEvidence).join('\n') || '- (phát hiện không trích dẫn nguồn bên ngoài)'}`);
-  if (gsc.length) parts.push(`## Dữ liệu Google Search Console trong snapshot (kỳ đo)\nĐây là dữ liệu riêng của Owner: không cần, và không thể, kiểm chứng từ bên ngoài. Chỉ so sánh các số **cùng kỳ đo**.\n${renderGsc(gsc)}`);
+  for (const e of other) if (e.kind === 'unresolved') missing.push(`nguồn ${e.ref} (không có trong snapshot)`);
+  for (const e of other) if (Array.isArray(e.rows) && !e.row && e.rows.length > 8) omitted.push(`${(e.rows_total || e.rows.length) - 8} dòng dữ liệu của ${e.ref}`);
+
+  // GSC of the websites in scope; GSC the finding cites as evidence is shown here too (once per website).
+  const gscAll = [...gscSites, ...fe.evidence.filter((e) => e.kind === 'input_site' && !gscSites.some((g) => Number(g.site_id) === Number(e.site_id)))];
+  if (gscAll.length) {
+    const periods = gscPeriods(ctx.gsc_window);
+    const g = renderGscSites(gscAll, { periods, terms });
+    parts.push(`## Dữ liệu Google Search Console trong snapshot\nĐây là dữ liệu riêng của Owner: không cần, và không thể, kiểm chứng từ bên ngoài.${periods ? ` Cửa sổ dữ liệu: ${periods.window}. Mỗi kỳ so sánh với kỳ ngay trước nó, cùng độ dài.` : ''} Chỉ so sánh các số **cùng kỳ đo**. Lượt hiển thị GSC không phải search volume.\n${g.text}`);
+    omitted.push(...g.omitted);
+    missing.push(...g.missing);
+  } else missing.push('dữ liệu GSC của website trong phạm vi');
   if (dependents.length) parts.push(`## Phát hiện khác đang dựa vào phát hiện này\n${dependents.map((k) => `- ${k}: ${clip((all.get(k) || {}).statement, 300)}`).join('\n')}`);
   if (contextItems.length) parts.push(`## Bối cảnh ngoài do Owner cung cấp (có nguồn gốc và ngày)\n${renderContext(contextItems)}`);
+  if (contextTotal != null && contextTotal > contextItems.length) omitted.push(`${contextTotal - contextItems.length} mục bối cảnh ngoài`);
   if (objection) parts.push(`## Câu hỏi hoặc nghi vấn của Owner\n${objection}`);
+
+  parts.push(`## Phạm vi dữ liệu trong prompt này\n${[
+    `- **Lược bớt** (có trong snapshot nhưng không đưa hết vào đây; có trong gói bằng chứng JSON nếu Owner đính kèm): ${omitted.length ? [...new Set(omitted)].join('; ') : 'không có'}.`,
+    `- **Thiếu** (snapshot không có dữ liệu này): ${missing.length ? [...new Set(missing)].join('; ') : 'không có'}.`,
+    '- Phần "lược bớt" không có nghĩa là không tồn tại; phần "thiếu" mới là chưa có dữ liệu. Nếu không có gói JSON, đừng suy đoán nội dung phần lược bớt.',
+  ].join('\n')}`);
 
   const byClaim = INVESTIGATE_BY_CLAIM[f.claim_type] || INVESTIGATE_BY_CLAIM.inference;
   parts.push(`## Quy trình điều tra (lặp lại cho tới khi đủ bằng chứng)\n${[
@@ -451,15 +705,15 @@ function externalPrompt({ ctx, fe, objection = null, contextItems = [], dependen
     '5. Tìm kiếm tiếp khi bằng chứng còn thiếu hoặc mâu thuẫn.',
     '6. Dừng khi đã đủ bằng chứng, hoặc khi đã dùng hết khả năng nghiên cứu đang có.',
     '7. Báo cáo các câu hỏi còn bỏ ngỏ và những giới hạn truy cập bạn thực sự gặp.',
-    '',
-    '**Một kết quả tìm kiếm hay một đoạn trích (snippet) đơn lẻ không đủ để coi là đã xác minh.** Chỉ ghi "Đã xác minh" khi bạn đã đọc nội dung nguồn và nguồn chứa nguyên văn thông tin đó.',
   ].join('\n')}`);
+
+  parts.push(`## Quy tắc bằng chứng (bắt buộc)\n${EXTERNAL_EVIDENCE_RULES.join('\n')}`);
 
   parts.push(`## Việc cần làm\n${byClaim.join('\n')}\n\nVới mọi loại phát hiện:\n${[
     '- Kiểm chứng mọi khẳng định, con số, phép tính và nguồn trích dẫn trong phát hiện gốc và bằng chứng gốc.',
-    '- Phân loại rõ từng nhận định: **Đã xác minh** (có nguồn gốc chứa nguyên văn), **Ước tính** (tính hoặc ước lượng từ dữ liệu, nêu cách tính), **Giả định** (chưa có dữ liệu chứng minh), **Chưa giải quyết** (chưa trả lời được).',
-    '- Mỗi số liệu hoặc sự kiện bạn đưa ra phải kèm URL nguồn, ngày truy cập, ngày công bố (nếu có) và một đoạn trích ngắn nguyên văn. Phép tính phải ghi công thức và số đầu vào.',
-    '- Dữ liệu cần trả phí hoặc bị chặn (báo cáo thương mại, công cụ SEO trả phí): nêu tên nguồn và phần không truy cập được. **Không bịa số**, không đoán phần bị ẩn.',
+    '- Phân loại rõ từng nhận định: **Đã xác minh** (đã mở nguồn và nguồn chứa thông tin đó), **Ước tính** (số ước tính do nguồn công bố, hoặc bạn tính từ dữ liệu: nêu cách tính), **Giả định** (chưa có dữ liệu chứng minh), **Chưa giải quyết** (chưa trả lời được).',
+    '- Mỗi số liệu hoặc sự kiện bạn đưa ra phải kèm URL nguồn đầy đủ, ngày truy cập, ngày công bố (nếu có) và đoạn trích ngắn nguyên văn (hoặc tên bảng, dòng, cột với dữ liệu dạng bảng). Phép tính phải ghi công thức và số đầu vào.',
+    '- Dữ liệu cần trả phí hoặc bị chặn (báo cáo thương mại, công cụ SEO trả phí): nêu tên nguồn và phần không truy cập được. Không đoán phần bị ẩn.',
     '- Không lặng lẽ thay bằng chỉ số không cùng phạm vi (ví dụ thị trường bao bì nói chung thay cho gia công balo, toàn cầu thay cho Việt Nam). Nếu buộc phải dùng số đại diện, ghi rõ đó là "số đại diện", vì sao, và khác biệt phạm vi là gì.',
     '- Khi bàn về bằng chứng gốc hoặc bối cảnh ngoài, gọi đúng ref của chúng (ví dụ WEB-3, IMP-1, CTX1-5) để đối chiếu được.',
   ].join('\n')}`);
@@ -468,13 +722,13 @@ function externalPrompt({ ctx, fe, objection = null, contextItems = [], dependen
 ### Kết luận phản biện
 Dòng đầu tiên ghi cách bạn đã nghiên cứu: có duyệt web và mở nguồn không, hay chỉ dựa trên nội dung prompt. Sau đó kết luận 2–5 câu: phát hiện nên **giữ nguyên**, **sửa**, **rút lại** hay **chưa đủ bằng chứng**. Đề xuất loại khẳng định (dữ kiện đã kiểm chứng / suy luận / giả định / thiếu bằng chứng) và độ tin cậy (cao / trung bình / thấp).
 ### Bằng chứng bổ sung
-Mỗi bằng chứng gồm: nhận định · phân loại (Đã xác minh / Ước tính / Giả định) · nguồn và URL · ngày truy cập · ngày công bố · trích dẫn nguyên văn ngắn · ý nghĩa với phát hiện (ủng hộ hay trái chiều). Phép tính ghi công thức.
+Mỗi bằng chứng gồm: nhận định · phân loại (Đã xác minh / Ước tính / Giả định) · tên nguồn · URL đầy đủ dạng văn bản (https://…) · ngày truy cập · ngày công bố · trích dẫn nguyên văn ngắn hoặc vị trí trong bảng · ý nghĩa với phát hiện (ủng hộ hay trái chiều). Phép tính ghi công thức.
 ### Những điểm chưa xác minh được
-Điều gì chưa xác minh được, vì sao (trả phí, không công khai, nguồn mâu thuẫn, không duyệt web được…), và bạn đã tìm ở đâu, bằng những truy vấn nào. Ghi đúng những giới hạn truy cập bạn thực sự gặp.
+Điều gì chưa xác minh được, vì sao (trả phí, không công khai, nguồn mâu thuẫn, chỉ thấy snippet, không duyệt web được…), và bạn đã tìm ở đâu, bằng những truy vấn nào. Ghi đúng những giới hạn truy cập bạn thực sự gặp.
 ### Nội dung đề xuất sửa
 Câu phát hiện đề xuất (hoặc "giữ nguyên"), loại khẳng định và độ tin cậy. Mỗi số trong câu phải có nguồn ở mục Bằng chứng bổ sung.
 ### Nguồn tham khảo
-Danh sách đánh số: tiêu đề · URL · ngày truy cập.`);
+Danh sách đánh số, mỗi dòng: tiêu đề · URL đầy đủ dạng văn bản thuần (https://…, không hyperlink nhúng, không link rút gọn) · ngày truy cập.`);
   return parts.join('\n\n');
 }
 
@@ -690,12 +944,15 @@ class MarketResearchReview {
     const { session, idx, ctx, all } = await this.sessionData(ref);
     const fe = findingEvidence(session, idx, key);
     const deps = dependentsOf(session.result, [key]).get(key) || [];
-    // The investigation brief carries the GSC snapshot of the finding's websites (any claim type, up to 3 sites);
-    // the internal audit evidence (findingEvidence) is unchanged.
+    // The investigation brief carries the GSC snapshot of the websites in scope: the finding's websites, or every
+    // cluster website for a market-wide finding (compact, with the cluster total). Internal audit evidence
+    // (findingEvidence) is unchanged.
     const siteIds = fe.finding.site_ids.map(Number);
-    const gscSites = siteIds.length && siteIds.length <= 3 ? siteIds.filter((id) => idx.sites.has(id)).map((id) => ({ ref: `input:site:${id}`, kind: 'input_site', site_id: id, domain: idx.sites.get(id).domain || null, gsc: compactGsc(idx.sites.get(id)) })) : [];
-    const prompt = externalPrompt({ ctx, fe, objection, contextItems: this.contextItems(contextIds, { siteIds: siteIds.length ? siteIds : null, max: 40 }), dependents: deps, all, gscSites });
-    return { finding: key, prompt, chars: prompt.length, too_large: prompt.length > LIMITS.promptChars, evidence: fe.evidence.length };
+    const gscSites = gscScope(idx, siteIds);
+    const contextItems = this.contextItems(contextIds, { siteIds: siteIds.length ? siteIds : null, max: 40 });
+    const contextTotal = contextIds.length ? this.contextItems(contextIds, { siteIds: siteIds.length ? siteIds : null, max: LIMITS.items }).length : 0;
+    const prompt = externalPrompt({ ctx, fe, objection, contextItems, dependents: deps, all, gscSites, contextTotal });
+    return { finding: key, prompt, chars: prompt.length, too_large: prompt.length > LIMITS.promptChars, evidence: fe.evidence.length, gsc_sites: gscSites.length };
   }
 
   /** JSON evidence packet for one or many findings (larger context for external AI tools). */
@@ -705,7 +962,13 @@ class MarketResearchReview {
     const { session, idx, ctx } = await this.sessionData(ref);
     const deps = dependentsOf(session.result, keys);
     const state = this.auditState(ref);
-    const items = keys.map((k) => ({ ...findingEvidence(session, idx, k), dependents: deps.get(k) || [], audits: state.audits.filter((a) => a.finding === k) }));
+    // Full GSC of each finding's websites (every cluster website for a market-wide finding), with exact periods:
+    // the external prompt only carries a compact summary of it.
+    const items = keys.map((k) => {
+      const fe = findingEvidence(session, idx, k);
+      const gsc = gscScope(idx, fe.finding.site_ids.map(Number)).map((e) => ({ ref: e.ref, site_id: e.site_id, domain: e.domain, gsc: e.gsc }));
+      return { ...fe, gsc, dependents: deps.get(k) || [], audits: state.audits.filter((a) => a.finding === k), reports: state.reports && state.reports[k] ? [{ ref: state.reports[k].ref, status: 'unverified', revisions: state.reports[k].revisions.length }] : [] };
+    });
     const docs = [...new Set(contextIds)].map((id) => { try { const d = this.context(id); return { id: d.id, prefix: d.prefix, title: d.title, source: d.source, scope: d.scope, dates: d.dates, schema: d.schema, valid: d.valid }; } catch { return null; } }).filter(Boolean);
     return {
       contract: PACKET_CONTRACT,
@@ -716,6 +979,7 @@ class MarketResearchReview {
       input_hash: idx.input_hash,
       advisory: 'Gói bằng chứng chỉ đọc. Không phải kết quả đã duyệt; không thay đổi nghiên cứu trên SEO-OPS.',
       industry: ctx,
+      gsc_periods: gscPeriods(ctx.gsc_window),
       findings: items,
       external_context: { documents: docs, items: this.contextItems(contextIds, { max: 300 }) },
       response_contract: { contract: AUDIT_CONTRACT, shape: JSON.parse(OUTPUT_SHAPE.replace(/<[^>]*>/g, '')), rules: auditRules().split('\n') },
@@ -729,7 +993,7 @@ class MarketResearchReview {
     const s = readJson(this.auditFile(ref), null) || { contract: AUDIT_CONTRACT, session_ref: ref, queue: [], audits: [], batches: [] };
     if (!s.reports || typeof s.reports !== 'object') s.reports = {};
     const run = this.running.get(ref);
-    return { ...s, running: run ? { batch_id: run.batch_id, items: run.items } : null };
+    return { ...s, running: run ? { batch_id: run.batch_id, items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null } : null };
   }
   saveAudit(ref, s) { const { running, ...rest } = s; writeJson(this.auditFile(ref), rest); }
 
@@ -805,39 +1069,70 @@ class MarketResearchReview {
 
   cleanContextIds(ids) { return [...new Set((Array.isArray(ids) ? ids : []).map(String).filter((x) => /^(ctx|ds)_[a-f0-9]{20}$/.test(x)))].slice(0, 10); }
 
+  /**
+   * The provider for a selective audit: exactly the one the Owner selected (global Agent Provider). Never the
+   * provider of the original research and never a fallback: a missing or unsupported choice is refused.
+   */
+  auditProvider(providerId) {
+    const id = providerId == null ? '' : String(providerId).trim();
+    if (!id) throw tagged('provider_required', 'Chưa chọn Agent Provider. Chọn provider ở thanh trên cùng rồi bấm Audit lại.');
+    const p = Object.prototype.hasOwnProperty.call(RESEARCH_PROVIDERS, id) ? RESEARCH_PROVIDERS[id] : null;
+    // The mock provider is usable only where Desktop runs the mock research agent (tests / E2E).
+    if (!p || (p.mock && this.research.providerId !== id)) {
+      const ok = Object.values(RESEARCH_PROVIDERS).filter((x) => !x.mock).map((x) => x.label).join(', ');
+      throw tagged('provider_unsupported', `Agent Provider "${id}" chưa hỗ trợ audit lại Market Research (hỗ trợ: ${ok}). Desktop không tự chuyển sang provider khác.`);
+    }
+    return { id, label: p.label, mock: !!p.mock };
+  }
+
   /** "Audit again (N)": one background agent turn over the queued findings; returns at once. */
   async auditAgain(ref, { providerId = null, model = null } = {}) {
     const sessionRef = sessionRefArg(ref);
+    const provider = this.auditProvider(providerId);
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang audit lại phiên này.');
     if (this.research.active && this.research.active.has(sessionRef)) throw tagged('conflict', 'Agent nghiên cứu đang chạy cho phiên này.');
     const s = this.auditState(sessionRef);
     if (!s.queue.length) throw tagged('invalid', 'Hàng đợi phản biện trống.');
     const data = await this.sessionData(sessionRef);
+    // The model selected for that provider (Provider settings), resolved now: what is shown is what runs.
+    provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
     const batchId = `aub_${crypto.randomBytes(6).toString('hex')}`;
-    const entry = { batch_id: batchId, items: s.queue.length, controller: new AbortController() };
+    const entry = { batch_id: batchId, items: s.queue.length, provider, controller: new AbortController() };
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang audit lại phiên này.');
     this.running.set(sessionRef, entry);
     // The final event is sent only after the run is unregistered, so a UI refresh on it never sees "running".
-    const p = this.runAudit(sessionRef, batchId, data, { providerId, model }, entry).catch(() => null).finally(() => {
+    const p = this.runAudit(sessionRef, batchId, data, provider, entry).catch((e) => {
+      // Defensive: runAudit records its own failures; anything escaping it still ends the batch as failed.
+      if (!entry.result) entry.result = { status: 'failed', detail: clip(e && e.message, 300) };
+      try {
+        const fresh = this.auditState(sessionRef);
+        fresh.queue = fresh.queue.map((q) => ({ ...q, status: 'queued' }));
+        const b = fresh.batches.find((x) => x.id === batchId);
+        if (b && b.status === 'running') Object.assign(b, { status: 'failed', ended_at: this.iso(), error: { kind: (e && e.kind) || 'error', message: clip(e && e.message, 400) } });
+        this.saveAudit(sessionRef, fresh);
+      } catch { /* state file unreadable: nothing more to restore */ }
+    }).finally(() => {
       this.running.delete(sessionRef);
-      if (entry.result) this.emit({ type: 'marketResearch.audit', sessionRef, batchId, ...entry.result });
+      if (!entry.result) entry.result = { status: 'failed', detail: 'Audit kết thúc không rõ kết quả.' };
+      this.emit({ type: 'marketResearch.audit', sessionRef, batchId, provider: { id: provider.id, label: provider.label, model: provider.model }, ...entry.result });
     });
     entry.promise = p;
-    return { batch_id: batchId, items: s.queue.length };
+    return { batch_id: batchId, items: s.queue.length, provider: { id: provider.id, label: provider.label, model: provider.model } };
   }
 
   async waitAudit(ref) { const e = this.running.get(ref); if (e && e.promise) await e.promise; return this.auditState(ref); }
 
   stopAudit(ref) { const e = this.running.get(ref); if (!e) return false; e.controller.abort(); if (e.session && e.session.cancel) e.session.cancel().catch(() => {}); return true; }
 
-  async runAudit(sessionRef, batchId, { session, idx, ctx, all }, { providerId, model }, entry) {
+  async runAudit(sessionRef, batchId, { session, idx, ctx, all }, selected, entry) {
     const state = this.auditState(sessionRef);
-    const provider = providerId || this.research.providerId;
-    const mdl = model || (await this.research.model(provider).catch(() => null));
-    const batch = { id: batchId, started_at: this.iso(), status: 'running', provider: { id: provider, model: mdl, profile: 'skill-porting', tools: 'none' }, session_attempt: session.session.attempt, items: state.queue.map((q) => q.finding), outcomes: [], budget: null, error: null, issues: [] };
+    const provider = selected.id;
+    const mdl = selected.model || null;
+    const batch = { id: batchId, started_at: this.iso(), status: 'running', provider: { id: provider, label: selected.label, model: mdl, profile: 'skill-porting', tools: 'none', selected_by: 'agent_provider' }, session_attempt: session.session.attempt, items: state.queue.map((q) => q.finding), outcomes: [], budget: null, error: null, issues: [] };
     state.batches.unshift(batch);
     for (const q of state.queue) q.status = 'processing';
     this.saveAudit(sessionRef, state);
-    const emit = (status, detail = null) => this.emit({ type: 'marketResearch.audit', sessionRef, batchId, status, detail });
+    const emit = (status, detail = null) => this.emit({ type: 'marketResearch.audit', sessionRef, batchId, status, detail, provider: { id: provider, label: selected.label, model: mdl } });
     emit('running', `${state.queue.length} phát hiện`);
     let agent = null;
     let agentSession = null;
@@ -904,7 +1199,7 @@ class MarketResearchReview {
             return e ? { ref, title: e.title || e.doc_name || e.statement || null, url: e.url || null, date: e.retrieved_at || e.date || null, excerpt: clip(e.excerpt || e.text || e.statement || '', 400) } : { ref };
           }),
           untraced_numbers: a.untraced_numbers, report_numbers: a.report_numbers, dependents, previous_audit_id: prev ? prev.id : null,
-          provider: provider, model: mdl, advisory: true, applied: false,
+          provider: provider, provider_label: selected.label, model: mdl, advisory: true, applied: false,
         });
         done.add(a.finding);
       }
@@ -914,12 +1209,15 @@ class MarketResearchReview {
       this.saveAudit(sessionRef, fresh);
       entry.result = { status: 'completed', detail: `${done.size} phát hiện đã audit lại` };
     } catch (e) {
+      // Failure or stop: the queue (objections, context, reports) stays as it was, ready for another run.
+      const who = `${selected.label}${mdl ? ` / ${mdl}` : ''}`;
+      const msg = `${who}: ${e.message}`;
       const fresh = this.auditState(sessionRef);
-      fresh.queue = fresh.queue.map((q) => ({ ...q, status: 'queued', last_error: q.last_error || clip(e.message, 300) }));
+      fresh.queue = fresh.queue.map((q) => ({ ...q, status: 'queued', last_error: /không còn trong kết quả/.test(q.last_error || '') ? q.last_error : clip(msg, 300) }));
       const b = fresh.batches.find((x) => x.id === batchId);
-      if (b) Object.assign(b, batch, { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', ended_at: this.iso(), error: { kind: e.kind || 'error', message: clip(e.message, 400) } });
+      if (b) Object.assign(b, batch, { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', ended_at: this.iso(), error: { kind: e.kind || 'error', message: clip(msg, 400) } });
       this.saveAudit(sessionRef, fresh);
-      entry.result = { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', detail: clip(e.message, 300) };
+      entry.result = { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', detail: clip(msg, 300) };
     } finally {
       if (agentSession) await agentSession.close().catch(() => {});
       if (agent && typeof agent.shutdown === 'function') await agent.shutdown().catch(() => {});
@@ -940,7 +1238,7 @@ class MarketResearchReview {
 function auditPrompt(ctx, work) {
   const parts = [];
   parts.push('MR_AUDIT — phản biện có chọn lọc các phát hiện Market Research của SEO-OPS. Chỉ xem xét các phát hiện được liệt kê; không nghiên cứu lại toàn bộ, không dùng công cụ.');
-  parts.push(`## Bối cảnh ngành\n- Cụm: ${ctx.cluster || '—'} · website: ${ctx.sites.map((s) => s.domain || s.site_id).join(', ') || '—'} · thị trường ${ctx.market || '—'} · ngày nghiên cứu ${ctx.research_date || '—'}${ctx.industry_context ? `\n- Industry Context: ${clip(JSON.stringify(ctx.industry_context), 2500)}` : ''}`);
+  parts.push(`## Bối cảnh ngành\n- Cụm: ${ctx.cluster || '—'} · website: ${ctx.sites.map((s) => s.domain || s.site_id).join(', ') || '—'} · thị trường ${ctx.market || '—'} · ngày nghiên cứu ${ctx.research_date || '—'}${ctx.industry_context ? `\n- Industry Context (phần liên quan):\n${industryText(ctx, termsOf(...work.map((w) => w.fe.finding.statement)), 2500).text}` : ''}`);
   parts.push(`## Quy tắc\n${auditRules()}`);
   work.forEach((w, i) => {
     const f = w.fe.finding;
@@ -960,4 +1258,4 @@ function auditPrompt(ctx, work) {
   return parts.join('\n\n');
 }
 
-module.exports = { MarketResearchReview, normalizeContext, dependentsOf, findingsOf, evidenceIndex, findingEvidence, externalPrompt, validateAudit, auditPrompt, AUDIT_CONTRACT, PACKET_CONTRACT, CONTEXT_CONTRACT, VERDICTS, AUDIT_BUDGET };
+module.exports = { MarketResearchReview, normalizeContext, dependentsOf, findingsOf, evidenceIndex, findingEvidence, externalPrompt, industryContext, industryText, marketOf, gscScope, gscPeriods, EXTERNAL_EVIDENCE_RULES, validateAudit, auditPrompt, AUDIT_CONTRACT, PACKET_CONTRACT, CONTEXT_CONTRACT, VERDICTS, AUDIT_BUDGET };
