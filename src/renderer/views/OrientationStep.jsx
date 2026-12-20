@@ -180,6 +180,34 @@ function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAd
   );
 }
 
+/**
+ * Proposed Master Strategy additions for an already confirmed strategy (shown outside the orientation step, which
+ * only renders while orientation is pending). Approved topics keep their IDs; a proposal is only added on Owner action.
+ */
+export function StrategyAdditions({ siteId, status, dataLanguage, provider, providerKind, busy, runner, act, onRefresh, onLocalError }) {
+  if (!(status && status.strategy_init && status.strategy_init.state === 'confirmed')) return null;
+  const orientRunner = runner && runner.kind === 'foundation.orientations' ? runner : null;
+  const orientLive = !!(orientRunner && (orientRunner.live || orientRunner.status === 'running'));
+  const refresh = (r) => { if (r && onRefresh) onRefresh({ keepMsg: true }); return r; };
+  const current = ((status.strategy_init.draft && status.strategy_init.draft.directions) || []).filter((d) => d && d.name && d.selected !== false);
+  return (
+    <div data-ms="strategy-additions">
+      <ProposedAdditions
+        proposal={status.strategy_init.proposed_additions}
+        topics={status.strategy && status.strategy.topics_summary}
+        busy={busy || orientLive}
+        canPropose={!!provider && !!status.strategy_init.can_start_orientations}
+        onPropose={() => act(
+          () => unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage, provider, providerKind, additions: true, current })),
+          'Đã đề xuất chủ đề bổ sung (chưa thêm vào Master Strategy).',
+        ).then(refresh).catch((e) => { if (onLocalError) onLocalError(e.message || String(e)); })}
+        onAdd={() => act(() => unwrap(api.foundation.orientationConfirm(siteId)), 'Đã thêm chủ đề mới. Chủ đề đã duyệt giữ nguyên ID và nội dung.').then(refresh)}
+        onDismiss={() => act(() => unwrap(api.foundation.orientationDismissAdditions(siteId)), 'Đã bỏ đề xuất. Master Strategy giữ nguyên.').then(refresh)}
+      />
+    </div>
+  );
+}
+
 export function OrientationStep({
   siteId,
   siteLabel = null,

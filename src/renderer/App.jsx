@@ -184,19 +184,25 @@ export default function App() {
   // Per-website Initialization lifecycle (Step 0 → 1 → 2 → Growth). Failed reads never invent a lock.
   // Industry menu itself is global — lifecycle banners use preferred/restored site when available.
   const lifeSiteId = isIndustryGlobal ? (sitePrefRef.current.siteId || siteId || null) : (siteId || null);
-  const [lifeStatus, setLifeStatus] = useState(null);
+  // Lifecycle status is tagged with the website it was loaded for: after a website switch the previous website's
+  // locks are never shown, and a slower response for an older website cannot overwrite the current one.
+  const [lifeEntry, setLifeEntry] = useState({ siteId: null, status: null });
+  const lifeSeq = useRef(0);
+  const lifeStatus = lifeEntry.siteId === lifeSiteId ? lifeEntry.status : null;
   const loadLife = useCallback(async () => {
-    if (!session.connected || !lifeSiteId || !api.foundation) { setLifeStatus(null); return; }
-    try {
-      setLifeStatus(await unwrap(api.foundation.status(lifeSiteId)));
-    } catch { setLifeStatus(null); }
+    const seq = ++lifeSeq.current;
+    if (!session.connected || !lifeSiteId || !api.foundation) { setLifeEntry({ siteId: null, status: null }); return; }
+    let status = null;
+    try { status = await unwrap(api.foundation.status(lifeSiteId)); } catch { status = null; }
+    if (seq === lifeSeq.current) setLifeEntry({ siteId: lifeSiteId, status });
   }, [session.connected, lifeSiteId]);
   useEffect(() => { loadLife(); }, [loadLife, refreshKey, siteId]);
   useEffect(() => api.onEvent((ev) => {
     if (ev.type === 'foundation.progress' && ev.siteId === lifeSiteId && ['done', 'error', 'paused'].includes(ev.checkpoint && ev.checkpoint.status)) loadLife();
     if (ev.type === 'industry.progress' && ['done'].includes(ev.phase) && lifeSiteId) loadLife();
   }), [lifeSiteId, loadLife]);
-  const life = useMemo(() => deriveLifecycle(lifeStatus), [lifeStatus]);
+  const lifeLoading = !!(session.connected && lifeSiteId && lifeEntry.siteId !== lifeSiteId);
+  const life = useMemo(() => ({ ...deriveLifecycle(lifeStatus), loading: lifeLoading }), [lifeStatus, lifeLoading]);
   useEffect(() => {
     if (!session.connected || !api.planning) {
       setLegacyNav('primary');

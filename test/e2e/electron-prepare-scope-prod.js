@@ -77,7 +77,13 @@ const EXPECT_REF = process.env.MR_EXPECT_REF || 'mr_01ma56p96qabz01mqv9s69re1g';
     const counts = review ? await page.locator('[data-mr-claim-count]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-mr-claim-count'), Number((e.textContent.match(/(\d+)\s*$/) || [])[1])]))) : {};
     const total = Object.values(counts).reduce((n, v) => n + (v || 0), 0);
     const refShown = review ? (await page.locator('[data-mr-review]').innerText()).includes(EXPECT_REF) : false;
-    pass('P5_rejected_research_visible', review && refShown && total === 49, { reviewState, counts, total, refShown, rejectedCard: await page.locator('[data-mr-rejected]').count(), reopenUnsupported: await page.locator('[data-mr-reopen-unsupported]').count() });
+    const reopenButton = await page.locator('[data-mr-act="reopen"]').count();
+    const reopenUnsupported = await page.locator('[data-mr-reopen-unsupported]').count();
+    pass('P5_rejected_research_visible', review && refShown && total === 49, { reviewState, counts, total, refShown, rejectedCard: await page.locator('[data-mr-rejected]').count(), reopenButton, reopenUnsupported });
+    if (process.env.EXPECT_REOPEN === '1') pass('P5b_reopen_offered_not_clicked', reopenButton === 1 && reopenUnsupported === 0, { reopenButton });
+    // Shared API Capability & Evidence layer seen by the Desktop (read only).
+    const se = await page.evaluate(async (ref) => { const ov = await window.agent.marketResearch.overview(null, {}); const r = await window.agent.marketResearch.tools(ov.ok ? ov.data.anchor_site_id : null, ref, {}); return r.ok ? { state: r.data.server_evidence && r.data.server_evidence.state, keys: Object.keys(r.data.server_evidence || {}) } : { error: r.error }; }, EXPECT_REF);
+    pass('P9_shared_evidence_layer', !!se && se.state === 'available', se);
     await page.locator('[data-mr-rejected]').first().scrollIntoViewIfNeeded().catch(() => {});
     await shot('03-market-research-rejected-review.png');
 
@@ -91,12 +97,21 @@ const EXPECT_REF = process.env.MR_EXPECT_REF || 'mr_01ma56p96qabz01mqv9s69re1g';
         for (const s of sites) {
           await sel.selectOption(s.id);
           await page.waitForTimeout(Number(process.env.PW_STEP_MS || 2500));
+          // Classify only once this website's lifecycle has arrived (no stale lock from the previous website).
+          await page.locator(`[data-prepare-life-loading="${step}"]`).waitFor({ state: 'detached', timeout: 60000 }).catch(() => {});
           const value = await sel.inputValue();
           const locked = await page.locator(`[data-prepare-locked="${step}"]`).count();
           const http = ((await page.locator('[data-prepare-step-detail]').innerText().catch(() => '')).match(/HTTP \d{3}/g) || []);
           visited.push({ site: s.label, selected: value === s.id, shows: locked ? 'locked' : 'step', http });
           if (s === sites[sites.length - 1] || s === sites[0]) await shot(`${file}-${step}-site${s.id}.png`);
         }
+      }
+      if (step === 'master-strategy') {
+        await sel.selectOption(sites[0].id);
+        await page.waitForTimeout(Number(process.env.PW_STEP_MS || 2500));
+        const panel = await page.locator('[data-ms="proposed-additions"]').count();
+        pass('P10_master_strategy_proposed_additions_panel', panel === 1, { site: sites[0].label, panel, dismiss: await page.locator('[data-act="dismiss-proposed"]').count() });
+        await shot('05b-master-strategy-proposals-site1.png');
       }
       pass(`P6_${step}_six_websites`, ok && visited.length === 6 && visited.every((v) => v.selected), { visited: visited.map((v) => `${v.site}:${v.selected ? v.shows : 'x'}`) });
       pass(`P6b_${step}_content_loaded`, visited.length === 6 && visited.every((v) => v.http.length === 0), { http: visited.filter((v) => v.http.length).map((v) => `${v.site}:${v.http.join(',')}`) });

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
 import { ClassificationBuckets } from './ClassificationBuckets';
-import { OrientationStep } from './OrientationStep';
+import { OrientationStep, StrategyAdditions } from './OrientationStep';
 import { selectedRevisionHelpers } from './industry/branchActions';
 import { WEBSITE_STRATEGY_CRITERIA } from '../../shared/website-strategy.js';
 import {
@@ -460,6 +460,21 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
               onGo={onGo}
               onConfirmed={() => { if (onLifecycleChanged) onLifecycleChanged(); }}
               confirmLabel="Xác nhận Master Strategy"
+            />
+          )}
+          {!showOrientation && fndStatus && (
+            <StrategyAdditions
+              key={`additions-${siteId}`}
+              siteId={siteId}
+              status={fndStatus}
+              dataLanguage={dataLanguage}
+              provider={provider}
+              providerKind={providerKind}
+              busy={busy}
+              runner={runner}
+              act={act}
+              onLocalError={setOrientError}
+              onRefresh={(opts) => load({ soft: true, keepMsg: !!(opts && opts.keepMsg) })}
             />
           )}
           {lifecycle === 'empty' && !showOrientation && (

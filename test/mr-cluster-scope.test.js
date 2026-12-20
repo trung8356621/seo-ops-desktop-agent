@@ -136,3 +136,27 @@ test('Master Strategy proposals: dismiss goes to the backend; rejected gap refer
   assert.match(v, /data-act="dismiss-proposed"/);
   assert.match(v, /data-ms-gap-refs-rejected=/);
 });
+
+test('Master Strategy proposals: the panel is reachable on a confirmed strategy, not only while orientation is pending', () => {
+  const v = src('src/renderer/views/MasterStrategyView.jsx');
+  // Rendered outside the orientation-pending gate (OrientationStep is hidden once the strategy is confirmed).
+  assert.match(v, /\{!showOrientation && fndStatus && \(\s*<StrategyAdditions/);
+  const o = src('src/renderer/views/OrientationStep.jsx');
+  assert.match(o, /export function StrategyAdditions\(/);
+  assert.match(o, /status\.strategy_init\.state === 'confirmed'\)\) return null;/);
+  assert.match(o, /data-ms="strategy-additions"/);
+});
+
+test('Prepare locks follow the selected website: stale or out-of-order lifecycle responses are ignored', () => {
+  const a = src('src/renderer/App.jsx');
+  assert.match(a, /const lifeStatus = lifeEntry\.siteId === lifeSiteId \? lifeEntry\.status : null;/);
+  assert.match(a, /const seq = \+\+lifeSeq\.current;/);
+  assert.match(a, /if \(seq === lifeSeq\.current\) setLifeEntry\(\{ siteId: lifeSiteId, status \}\);/);
+  assert.doesNotMatch(a, /setLifeStatus\(/);
+  assert.match(a, /const lifeLoading = !!\(session\.connected && lifeSiteId && lifeEntry\.siteId !== lifeSiteId\);/);
+  const p = src('src/renderer/views/PrepareSettings.jsx');
+  assert.match(p, /data-prepare-life-loading=\{activeStep\}/);
+  assert.match(p, /siteId && !life\.loading && !allowed\(life, activeStep\)/);
+  assert.match(p, /activeStep === 'master-strategy' && siteId && !life\.loading && allowed/);
+  assert.match(p, /activeStep === 'foundation' && siteId && !life\.loading && allowed/);
+});

@@ -121,7 +121,10 @@ export function PrepareSettings({ activeStep, onStepChange, siteId, dataLanguage
         {activeStep === 'industry' && <IndustryView siteId={null} dataLanguage="all" provider={provider} providers={providers} siteLabel="Phạm vi Manager (global)" resourceCount={resourceCount} onGo={childGo} onLifecycleChanged={onLifecycleChanged} />}
         {activeStep === 'market-research' && <MarketResearchView siteId={null} siteLabel={siteLabel} provider={provider} providers={providers} onGo={childGo} onChanged={onResearchChanged} />}
         {activeStep === 'website-strategy' && <WebsiteStrategyView dataLanguage="all" provider={provider} onGo={childGo} focusSiteId={siteId} onSelectSite={onSelectSite} />}
-        {STEP_SCOPE[activeStep] === 'site' && siteId && !allowed(life, activeStep) && (
+        {STEP_SCOPE[activeStep] === 'site' && siteId && life.loading && activeStep !== 'website-strategy' && (
+          <div className="card muted" data-prepare-life-loading={activeStep}>Đang tải trạng thái của {siteLabel}…</div>
+        )}
+        {STEP_SCOPE[activeStep] === 'site' && siteId && !life.loading && !allowed(life, activeStep) && (
           <div className="card stack mr-gap8" data-prepare-locked={activeStep}>
             <b>{STEPS.find((x) => x.id === activeStep)?.title} chưa mở cho {siteLabel}.</b>
             {life.banner && <div className="muted small">{life.banner.title}. {life.banner.body}</div>}
@@ -129,8 +132,8 @@ export function PrepareSettings({ activeStep, onStepChange, siteId, dataLanguage
             {life.cta && life.cta.view && <div><button type="button" onClick={() => childGo(life.cta.view)}>{life.cta.label}</button></div>}
           </div>
         )}
-        {activeStep === 'master-strategy' && siteId && allowed(life, activeStep) && <MasterStrategyView siteId={siteId} dataLanguage={dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={childGo} onLifecycleChanged={onLifecycleChanged} />}
-        {activeStep === 'foundation' && siteId && allowed(life, activeStep) && <FoundationView siteId={siteId} dataLanguage={dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={childGo} onUnlocked={onLifecycleChanged} />}
+        {activeStep === 'master-strategy' && siteId && !life.loading && allowed(life, activeStep) && <MasterStrategyView siteId={siteId} dataLanguage={dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={childGo} onLifecycleChanged={onLifecycleChanged} />}
+        {activeStep === 'foundation' && siteId && !life.loading && allowed(life, activeStep) && <FoundationView siteId={siteId} dataLanguage={dataLanguage} provider={provider} providers={providers} siteLabel={siteLabel} onGo={childGo} onUnlocked={onLifecycleChanged} />}
         {(activeStep === 'master-strategy' || activeStep === 'foundation') && !siteId && <div className="card muted" data-prepare-needs-site="1">Chọn website ở ô "Website" phía trên để mở chi tiết bước này.</div>}
       </div>
     </div>
