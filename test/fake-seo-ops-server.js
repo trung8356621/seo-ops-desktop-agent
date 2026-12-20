@@ -178,6 +178,11 @@ function start(port = 0, { log = [], workflows = true, industry = {}, marketRese
         if (wf) {
           if (!workflows) return json(404, { error: { code: 'workflow_unavailable', message: 'No Native Manager workflow provider is installed.' } });
           const input = req.method === 'GET' ? Object.fromEntries(url.searchParams) : (JSON.parse(body || '{}') || {});
+          // Test switch: simulate the SEO-OPS rate limit (HTTP 429) for chosen workflow actions, e.g. 'foundation/status'.
+          if (server.force429 && server.force429.has(`${wf[1]}/${wf[2]}`)) return json(429, { message: 'Too Many Attempts.' });
+          // Test fixtures for workflows this fake does not model (e.g. 'foundation/status'): (input) => body.
+          const fixture = server.workflowFixtures && server.workflowFixtures[`${wf[1]}/${wf[2]}`];
+          if (fixture) return json(200, fixture(input));
           let out;
           if (wf[1] === 'market-research') out = mr.handle(wf[2], req.method, input, sites.map((s) => s.site_id));
           else if (wf[1] === 'api-evidence') out = ae.handle(wf[2], req.method, input);
@@ -216,6 +221,8 @@ function start(port = 0, { log = [], workflows = true, industry = {}, marketRese
     });
     return undefined;
   });
+  server.force429 = null;
+  server.workflowFixtures = null;
   server.contentPlanning = cp;
   server.industry = ind;
   server.marketResearch = mr;

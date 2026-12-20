@@ -277,7 +277,7 @@ const LIFE = {
   keyword_audit: 'Đang Keyword Audit', keyword_review: 'Chờ duyệt keyword', applying: 'Đang Apply', growth_ready: 'Đã mở tăng trưởng',
 };
 
-export function FoundationView({ siteId, dataLanguage, provider, providers = [], siteLabel, onGo, onUnlocked }) {
+export function FoundationView({ siteId, dataLanguage, provider, providers = [], siteLabel, onGo, onUnlocked, focusReview = 0 }) {
   const [status, setStatus] = useState(null);
   const [runner, setRunner] = useState(null);
   const [overview, setOverview] = useState(null);
@@ -287,6 +287,16 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
   const [busy, setBusy] = useState(false);
   const [strategy, setStrategy] = useState(null);
   const [step, setStep] = useState(0);
+  // "Mở hàng chờ duyệt" from the Prepare summary: open the survey & review tab and bring the review queue into view.
+  useEffect(() => {
+    if (!focusReview) return undefined;
+    setStep(2);
+    const t = setTimeout(() => {
+      const el = document.querySelector('[data-fnd="review"], [data-fnd="review-gated"], [data-fnd="need-step1"]') || document.querySelector('[data-fnd="steps"]');
+      if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 400);
+    return () => clearTimeout(t);
+  }, [focusReview]);
   const loadGen = useRef(0);
   const providerKind = useMemo(() => {
     const p = (providers || []).find((x) => x.id === provider);
@@ -351,7 +361,13 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
     else setStep(2);
   }, [status, runRef, canAudit, step1Done]);
   if (!status) {
-    return <div className="stack" data-view="foundation"><h3>Keyword Foundation</h3>{msg ? <div className="banner danger small">{msg}</div> : <div className="muted">Đang tải…</div>}</div>;
+    return (
+      <div className="stack" data-view="foundation"><h3>Keyword Foundation</h3>
+        {msg
+          ? <div className="banner danger small row wrap" data-fnd="load-error"><span>Không đọc được Keyword Foundation: {msg}. Đây là lỗi tải; dữ liệu keyword không thay đổi.</span><button type="button" className="mini" onClick={() => { setMsg(null); load().catch((e) => setMsg(e.message)); }} data-act="fnd-load-retry">Thử lại</button></div>
+          : <div className="muted">Đang tải…</div>}
+      </div>
+    );
   }
 
   // Prefer current coverage; fall back to legacy_run / runner so prep failures never paint a false 0/0.

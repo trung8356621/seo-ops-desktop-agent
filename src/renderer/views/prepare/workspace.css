@@ -130,3 +130,7 @@
 .mr-report-summary > summary { cursor: pointer; }
 .mr-report-summary[open] > summary .muted { display: none; }
 details.mr-audit > summary { cursor: pointer; }
+
+/* Keyword Foundation summary: pending items with their inline action or prerequisite (2026-12-21). */
+.mr-gap4 { gap: 4px; }
+[data-prepare-pending] { align-items: center; gap: 8px; }

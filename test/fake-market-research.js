@@ -12,10 +12,13 @@ const C = require('../src/main/market-research/contract');
 
 const API = 'market-research.api.v1';
 
-function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
+function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false } = {}) {
+  // singleVersion: mirrors the deployed MarketResearchService (9a69ffd5) — draft revisions, apply-audit, finding history,
+  // one approval of a specific draft (draft_hash, no per-gap acknowledgement) and the analysis compact that keeps
+  // missing_evidence and withdrawn findings out of the analytical input. Off = the older acknowledge-then-approve server.
   const KEY = 'balo';
   const SITES = [{ site_id: 5, domain: 'site5.test' }, { site_id: 7, domain: 'site7.test' }];
-  const state = { sessions: [], snapshots: [], imports: [], calls: [], seq: 0, snapSeq: 0 };
+  const state = { sessions: [], snapshots: [], imports: [], calls: [], seq: 0, snapSeq: 0, findingSeq: 0, singleVersion };
   // SEO-OPS API Connections as seen by the `tools` action; tests switch SerpApi on/off and make searches fail.
   state.tools = { serpapi: { configured: false, active: false, connection_id: null }, credits: 250, failSerp: false, searches: 0 };
   // Shared API Capability & Evidence fake (test/fake-api-evidence.js) when attached: `tools` carries capability tags and
@@ -108,23 +111,42 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
     if (!s.output) return null;
     const v = s.validated;
     const sections = {};
+    const withdrawn = [];
     const counts = { verified_fact: 0, inference: 0, assumption: 0, missing_evidence: 0 };
     for (const [k, label] of Object.entries(C.SECTIONS)) {
       const raw = (s.output.sections || {})[k] || {};
-      sections[k] = { label, summary: raw.summary || null, findings: (raw.findings || []).map((f) => {
+      sections[k] = { label, summary: raw.summary || null, findings: (raw.findings || []).map((f0) => {
+        const rv = singleVersion ? revOf(s, k, f0) : null;
+        const f = rv ? { ...f0, statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence || f0.confidence, evidence_refs: rv.evidence_refs || f0.evidence_refs } : f0;
+        if (rv && rv.status === 'withdrawn') { withdrawn.push({ id: rv.id, section: k, key: f.key, revision: rv.revision, statement: f.statement }); return null; }
         counts[f.claim_type] = (counts[f.claim_type] || 0) + 1;
         const refs = f.evidence_refs || [];
         const known = refs.filter((r) => !r.includes('/') && v.sources.has(r));
         const internal = known.filter((r) => C.INTERNAL_SOURCE_TYPES.includes(v.sources.get(r).source_type));
-        return { key: f.key, statement: f.statement, claim_type: f.claim_type, evidence_basis: !known.length ? (refs.length ? 'findings' : 'none') : (!internal.length ? 'external' : (internal.length === known.length ? 'internal' : 'mixed')), confidence: f.confidence || null, evidence_refs: refs, site_ids: f.site_ids || [], missing: f.missing || null, data: f.data || null };
-      }) };
+        return { key: f.key, statement: f.statement, claim_type: f.claim_type, evidence_basis: !known.length ? (refs.length ? 'findings' : 'none') : (!internal.length ? 'external' : (internal.length === known.length ? 'internal' : 'mixed')), confidence: f.confidence || null, evidence_refs: refs, site_ids: f.site_ids || [], missing: f.missing || null, data: f.data || null, ...(rv ? { id: rv.id, revision: rv.revision, status: 'active', ...(rv.revised_at ? { revised_at: rv.revised_at } : {}) } : {}) };
+      }).filter(Boolean) };
     }
     const imports = state.imports.filter((i) => i.session === s.ref);
     return {
       research_date: s.output.research_date, language: s.output.language || 'vi', summary: s.output.summary, sections, claim_counts: counts,
       sources: [...(s.output.sources || []).map((x) => ({ ...x, origin: 'agent' })), ...imports.map((i) => ({ ref: i.source_ref, source_type: 'import', title: i.title, retrieved_at: i.collected_at, tool: i.tool, origin: 'import' })), ...systemSources(s).map((x) => ({ ...x, origin: 'system' }))],
       agent: s.output.agent || {}, capabilities_used: s.output.capabilities_used || [], capabilities_missing: s.output.capabilities_missing || [],
+      ...(singleVersion ? { withdrawn } : {}),
     };
+  }
+
+  // Per-session finding revisions (backend seo_market_research_findings): stable id, revision, status, history.
+  function revOf(s, section, f) {
+    s.revs = s.revs || {};
+    const k = `${section}/${f.key}`;
+    if (!s.revs[k]) s.revs[k] = { id: ++state.findingSeq, revision: 1, status: 'active', statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, evidence_refs: f.evidence_refs || [], history: [{ revision: 1, event: 'agent_submitted', statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, at: s.submitted_at || now() }] };
+    return s.revs[k];
+  }
+  const draftHash = (s) => crypto.createHash('sha256').update(`${s.ref}:${s.attempt}:${s.draft_revision || 0}`).digest('hex').slice(0, 40);
+  function unresolvedSummary(g) {
+    const bySection = {};
+    for (const x of g) if (x.kind === 'missing_evidence') bySection[x.section] = (bySection[x.section] || 0) + 1;
+    return { count: g.length, by_section: bySection, capabilities: g.filter((x) => x.kind === 'capability_missing').map((x) => x.capability) };
   }
 
   function presentSnapshot(snap, withContent = false) {
@@ -133,8 +155,14 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
 
   function compact(snap) {
     const sections = {};
-    for (const [k, d] of Object.entries(snap.content.sections)) sections[k] = { label: d.label, summary: d.summary, findings: d.findings.slice(0, 15).map((f) => ({ key: f.key, statement: f.statement, claim_type: f.claim_type, confidence: f.confidence, evidence_basis: f.evidence_basis, ...(f.site_ids && f.site_ids.length ? { site_ids: f.site_ids } : {}), ...(f.evidence_refs && f.evidence_refs.length ? { evidence_refs: f.evidence_refs } : {}) })), finding_count: d.findings.length };
-    return { contract: C.CONTRACTS.compact, snapshot_ref: snap.ref, version: snap.version, industry_context_key: KEY, site_ids: SITES.map((x) => x.site_id), research_date: snap.content.research_date, approved_at: snap.approved_at, content_hash: snap.hash, superseded: !!snap.superseded_at, summary: snap.content.summary, claim_counts: snap.content.claim_counts, acknowledged_gaps: snap.acknowledged_gaps, sections, sources: snap.content.sources.slice(0, 100).map((x) => ({ ref: x.ref, source_type: x.source_type, url: x.url, title: x.title, retrieved_at: x.retrieved_at })), usage_rules: { verified_fact: 'Dùng như dữ kiện, giữ nguồn.', inference: 'Dùng như nhận định.', assumption: 'Chỉ dùng khi ghi rõ là giả định.', missing_evidence: 'Không suy diễn số liệu cho mục này.' }, consumer_rules: CONSUMER_RULES };
+    const gapItems = [];
+    for (const [k, d0] of Object.entries(snap.content.sections)) {
+      if (singleVersion) for (const f of d0.findings) if (f.claim_type === 'missing_evidence') gapItems.push({ id: `${k}/${f.key}`, section: k, key: f.key, statement: f.statement });
+      const d = singleVersion ? { ...d0, findings: d0.findings.filter((f) => f.claim_type !== 'missing_evidence' && (f.status || 'active') === 'active') } : d0;
+      sections[k] = { label: d.label, summary: d.summary, findings: d.findings.slice(0, 15).map((f) => ({ key: f.key, statement: f.statement, claim_type: f.claim_type, confidence: f.confidence, evidence_basis: f.evidence_basis, ...(f.site_ids && f.site_ids.length ? { site_ids: f.site_ids } : {}), ...(f.evidence_refs && f.evidence_refs.length ? { evidence_refs: f.evidence_refs } : {}) })), finding_count: d.findings.length };
+    }
+    const analysis = singleVersion ? { consumer: 'analysis', analytical_input: { claim_types: ['verified_fact', 'inference', 'assumption'], excluded: ['missing_evidence', 'withdrawn'] }, evidence_gaps: { note: 'Không phải phát hiện; không dùng làm đầu vào phân tích.', count: gapItems.length, items: gapItems } } : {};
+    return { ...analysis, contract: C.CONTRACTS.compact, snapshot_ref: snap.ref, version: snap.version, industry_context_key: KEY, site_ids: SITES.map((x) => x.site_id), research_date: snap.content.research_date, approved_at: snap.approved_at, content_hash: snap.hash, superseded: !!snap.superseded_at, summary: snap.content.summary, claim_counts: snap.content.claim_counts, acknowledged_gaps: snap.acknowledged_gaps, sections, sources: snap.content.sources.slice(0, 100).map((x) => ({ ref: x.ref, source_type: x.source_type, url: x.url, title: x.title, retrieved_at: x.retrieved_at })), usage_rules: { verified_fact: 'Dùng như dữ kiện, giữ nguồn.', inference: 'Dùng như nhận định.', assumption: 'Chỉ dùng khi ghi rõ là giả định.', missing_evidence: 'Không suy diễn số liệu cho mục này.' }, consumer_rules: CONSUMER_RULES };
   }
 
   function present(s) {
@@ -146,7 +174,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
     const cur = current();
     return {
       session: { session_ref: s.ref, status: s.status, trigger: s.trigger, attempt: s.attempt, cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id) }, industry_core_revision_id: 3, parent_snapshot_ref: s.parent ? s.parent.ref : null, research_language: s.language, research_market: s.market, capabilities: s.capabilities, lease_expires_at: s.lease_expires_at || null, review_note: s.review_note, collected_at: s.created_at, submitted_at: s.submitted_at || null, decided_at: s.decided_at || null, created_at: s.created_at },
-      result: c ? { research_date: c.research_date, summary: c.summary, claim_counts: c.claim_counts, sections: c.sections, sources: c.sources, capabilities_used: c.capabilities_used, capabilities_missing: c.capabilities_missing } : null,
+      result: c ? { research_date: c.research_date, summary: c.summary, claim_counts: c.claim_counts, sections: c.sections, sources: c.sources, capabilities_used: c.capabilities_used, capabilities_missing: c.capabilities_missing, ...(singleVersion ? { withdrawn: c.withdrawn } : {}) } : null,
       imports: state.imports.filter((i) => i.session === s.ref).map((i) => ({ import_ref: i.import_ref, source_ref: i.source_ref, dataset_id: i.dataset_id, vendor: i.vendor, dataset_type: i.dataset_type, subject: i.subject, tool: i.tool, label: i.title, row_count: i.row_count, rows_stored: i.rows.length, collected_at: i.collected_at })),
       gaps: g,
       validation: s.validation || null,
@@ -154,7 +182,8 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
       snapshot: snap ? presentSnapshot(snap) : null,
       decisions: s.decisions,
       exports: s.exports,
-      actions: { can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review', approve_requires_ack: ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status) },
+      ...(singleVersion && c ? { draft: { draft_revision: s.draft_revision || 0, draft_hash: draftHash(s), derived_from_snapshot_ref: null, revised_findings: Object.values(s.revs || {}).filter((r) => r.revision > 1).length, withdrawn_findings: (c.withdrawn || []).length }, unresolved_gaps: unresolvedSummary(g) } : {}),
+      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review', approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status) },
     };
   }
 
@@ -282,9 +311,13 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
         const ids = gaps(c).map((g) => g.id);
         const acked = new Set([...(s.ack_attempt === s.attempt ? s.acked || [] : []), ...(body.acknowledge_gaps || [])]);
         const missing = ids.filter((x) => !acked.has(x));
-        if (missing.length) return err(422, 'market_research_gaps_unacknowledged', 'Cần xác nhận các mục thiếu bằng chứng trước khi duyệt.', { gaps: missing });
+        if (singleVersion) {
+          // One approval of the draft the Owner saw; unresolved gaps stay listed and need no acknowledgement.
+          if (!body.draft_hash) return err(422, 'market_research_draft_hash_required', 'Cần draft_hash của phiên bản đang xem để duyệt. Tải lại phiên.', { draft_hash: draftHash(s) });
+          if (body.draft_hash !== draftHash(s)) return err(409, 'market_research_draft_changed', 'Bản nháp đã thay đổi sau khi bạn xem.', { draft_hash: draftHash(s), draft_revision: s.draft_revision || 0 });
+        } else if (missing.length) return err(422, 'market_research_gaps_unacknowledged', 'Cần xác nhận các mục thiếu bằng chứng trước khi duyệt.', { gaps: missing });
         const prev = current();
-        const snap = { ref: ref('mrsn'), session_ref: s.ref, version: ++state.snapSeq, approved_at: now(), acknowledged_gaps: [...acked], content: { ...c, approved_at: now(), acknowledged_gaps: [...acked] } };
+        const snap = { ref: ref('mrsn'), session_ref: s.ref, version: ++state.snapSeq, approved_at: now(), acknowledged_gaps: [...acked], content: JSON.parse(JSON.stringify({ ...c, approved_at: now(), acknowledged_gaps: [...acked], ...(singleVersion ? { approval: { mode: 'single_version', draft_hash: draftHash(s), draft_revision: s.draft_revision || 0 }, unresolved_gaps: unresolvedSummary(gaps(c)) } : {}) })) };
         snap.hash = crypto.createHash('sha256').update(JSON.stringify(snap.content)).digest('hex');
         if (prev) { prev.superseded_at = now(); prev.superseded_by = snap.ref; }
         state.snapshots.push(snap);
@@ -292,6 +325,31 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90 } = {}) {
         s.decisions.push({ decision: 'approve', actor_id: 1, note: body.note || null, acknowledged_gaps: [...acked], at: now() });
         s.exports.push({ kind: 'snapshot', status: 'skipped', drive_path: null, files: null, error: 'Google Drive chưa kết nối', exported_at: null });
         return ok({ snapshot: presentSnapshot(snap), ...present(s) });
+      }
+      case 'POST apply-audit': {
+        if (need()) return need();
+        if (!singleVersion) return err(404, 'unknown_action', 'Unknown market-research action (fake).');
+        if (s.status !== 'review') return err(409, 'market_research_not_reviewable', `Phiên ở trạng thái ${s.status}.`);
+        if (!['revised', 'withdrawn', 'upheld'].includes(body.verdict)) return err(422, 'market_research_audit_invalid', 'verdict không hợp lệ.');
+        content(s); // make sure revisions exist
+        const rv = (s.revs || {})[body.finding];
+        if (!rv || (body.finding_id != null && Number(body.finding_id) !== rv.id)) return err(404, 'market_research_finding_not_found', 'Phát hiện không còn trong bản nháp.');
+        if (Number(body.expected_revision) !== rv.revision) return err(409, 'market_research_finding_changed', 'Phát hiện đã đổi sau lần audit này.');
+        if (body.verdict !== 'upheld') {
+          const at = now();
+          if (body.verdict === 'revised') Object.assign(rv, { statement: body.revised.statement, claim_type: body.revised.claim_type, confidence: body.revised.confidence || rv.confidence, evidence_refs: body.revised.evidence_refs || rv.evidence_refs });
+          else rv.status = 'withdrawn';
+          rv.revision += 1; rv.revised_at = at;
+          rv.history.push({ revision: rv.revision, event: body.verdict === 'revised' ? 'reaudit_revised' : 'reaudit_withdrawn', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at, audit: { audit_ref: body.audit_ref || null, objection: body.objection || null, reasoning: body.reasoning || null } });
+          s.draft_revision = (s.draft_revision || 0) + 1;
+        }
+        return ok({ applied: { verdict: body.verdict, finding_id: rv.id, revision: rv.revision, status: rv.status }, ...present(s) });
+      }
+      case 'GET finding-history': {
+        if (need()) return need();
+        const rv = Object.values(s.revs || {}).find((r) => r.id === Number(body.finding_id));
+        if (!rv) return err(404, 'market_research_finding_not_found', 'Không tìm thấy phát hiện.');
+        return ok({ finding_id: rv.id, revisions: rv.history.slice().reverse() });
       }
       case 'POST request-changes': {
         if (need()) return need();

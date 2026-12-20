@@ -267,6 +267,8 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState('lifecycle');
   const [msg, setMsg] = useState(null);
+  // Failed read of the strategy itself (e.g. HTTP 429): ends loading, shows the error and an inline retry.
+  const [loadError, setLoadError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [editDraft, setEditDraft] = useState(false);
   const [orientError, setOrientError] = useState(null);
@@ -294,6 +296,8 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
       unwrap(api.foundation.metrics(siteId)).catch(() => null),
     ]);
     if (gen !== loadGen.current) return d;
+    loadGen.dataLoaded = true;
+    setLoadError(null);
     setData(d);
     setOverviewError(ovErr);
     setSiteContext(normalizeSiteContext((ov && ov.site_context) || (d && d.site_context) || null));
@@ -306,7 +310,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
 
   useEffect(() => {
     const gen = ++loadGen.current;
-    setData(null); setSiteContext(null); setOverviewError(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); tabPicked.current = false; setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null); setExportMsg(null);
+    setData(null); setSiteContext(null); setOverviewError(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); tabPicked.current = false; setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null); setExportMsg(null); setLoadError(null); loadGen.dataLoaded = false;
     load().then(() => {
       if (gen + 1 !== loadGen.current) return null;
       return unwrap(api.foundation.hydrateOrientations({ siteId, dataLanguage, provider })).catch(() => null);
@@ -323,7 +327,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
       })
       .catch((e) => {
         if (gen + 1 !== loadGen.current) return;
-        setMsg(e.message);
+        if (!loadGen.dataLoaded) setLoadError(e.message || String(e)); else setMsg(e.message);
         setLoading(false);
       });
     return () => clearTimeout(reloadTimer.current);
@@ -418,6 +422,23 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
     }
   };
 
+  if (loadError && !data) {
+    const retryLoad = () => {
+      setLoadError(null);
+      const gen = loadGen.current + 1;
+      load().catch((e) => { if (gen === loadGen.current) { setLoadError(e.message || String(e)); setLoading(false); } });
+    };
+    return (
+      <div className="card stack small" data-ms="load-error">
+        <b>Master Strategy · {siteLabel}</b>
+        <div className="row wrap">
+          <span>Không đọc được Master Strategy: {loadError}. Đây là lỗi tải; chiến lược đang dùng không thay đổi.</span>
+          <button type="button" className="mini" onClick={retryLoad} data-act="ms-retry">Thử lại</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="stack" data-view="master-strategy" data-ms-phase={lifecycle}>
       <div className="row between">
@@ -440,7 +461,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
         </div>
       )}
       <OfficialProfilePanel siteContext={siteContext} />
-      <WebsiteStrategySummaryCard siteContext={siteContext} overviewError={overviewError} onGo={onGo} />
+      <WebsiteStrategySummaryCard siteContext={siteContext} overviewError={overviewError} onGo={onGo} activeVersion={currentActive ? currentActive.version : null} />
 
       {tab === 'lifecycle' && currentActive && <div className="muted small" data-ms="lifecycle-note">Chiến lược v{currentActive.version} vẫn đang dùng trong khi xem đề xuất hoặc bản nháp ở đây.</div>}
       {tab === 'lifecycle' && (
@@ -819,7 +840,7 @@ function History({ siteId, history }) {
   );
 }
 
-function WebsiteStrategySummaryCard({ siteContext, overviewError, onGo }) {
+function WebsiteStrategySummaryCard({ siteContext, overviewError, onGo, activeVersion = null }) {
   const ind = siteContext && siteContext.industry_context;
   const ws = ind && ind.confirmed_website_strategy;
   const direction = (ws && ws.direction) || (ind && ind.confirmed_group_direction) || null;
@@ -829,21 +850,26 @@ function WebsiteStrategySummaryCard({ siteContext, overviewError, onGo }) {
     <div className="card stack small" data-ms="website-strategy-summary">
       <div className="row between wrap">
         <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-          <b>Định hướng website đang áp dụng</b>
+          <b>Website Direction của website này</b>
           <span className={`pill ${direction ? 'pill-ok' : 'pill-partial'}`}>
             {overviewError ? 'Lỗi tải ngữ cảnh' : (direction ? 'Đã xác nhận' : 'Chưa xác nhận')}
           </span>
         </div>
         {onGo && (
           <button type="button" className="link" onClick={() => onGo('website-strategy')} data-act="open-website-strategy">
-            Mở Định hướng website →
+            Mở Website Direction →
           </button>
         )}
       </div>
       {overviewError ? (
-        <div className="banner warn small">Không tải được Official Site Context ({overviewError}) — không suy diễn trạng thái Website Strategy.</div>
+        <div className="banner warn small">Không tải được Official Site Context ({overviewError}) — không suy diễn trạng thái Website Direction.</div>
       ) : !direction ? (
-        <div className="muted small">Chưa có Website Strategy được xác nhận cho website này.</div>
+        <div className="muted small" data-ms-direction-missing="1">
+          Website Direction của website này chưa được xác nhận (đang là bản nháp).
+          {activeVersion != null
+            ? ` Master Strategy v${activeVersion} đang dùng vẫn có hiệu lực; chỉ việc tạo Master Strategy mới cần Website Direction đã xác nhận cho cả cụm.`
+            : ' Tạo Master Strategy cần Website Direction đã xác nhận cho cả cụm.'}
+        </div>
       ) : (
         <>
           <div className="small">{direction}</div>

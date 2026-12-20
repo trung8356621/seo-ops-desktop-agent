@@ -348,7 +348,7 @@ export function OrientationStep({
         <span className="pill">{confirmed ? `Đã xác nhận · v${status.strategy_init.confirmed_version}` : (busy || orientLive ? 'Đang Generate…' : (dirs.length ? 'Chờ xác nhận' : 'Chưa Generate'))}</span>
       </div>
       <div className="muted small">
-        Agent đề xuất 5 chủ đề chiến lược × 5 Content Ideas + Skill Nodes từ Official Site Context, Industry Context, Website Strategy và Skill Catalog.
+        Agent đề xuất 5 chủ đề chiến lược × 5 Content Ideas + Skill Nodes từ Official Site Context, Industry Context, Website Direction và Skill Catalog.
         Xác nhận tại đây để mở Keyword Foundation. Không tạo bài viết, keyword hay chủ đề từ ý tưởng mẫu.
       </div>
       {!canStart && !confirmed && (

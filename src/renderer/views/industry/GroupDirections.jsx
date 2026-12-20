@@ -64,6 +64,9 @@ export function GroupDirections({
   const skipMountRead = useRef(!!initialSites);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  // Cluster-wide confirmation goes through a preview that lists every website it will write (backend confirms the
+  // whole cluster in one call: direction-confirm requires every website of the cluster, GROUP_DIRECTION_COVERAGE_REQUIRED).
+  const [preview, setPreview] = useState(false);
   const readSeq = useRef(0);
   const mutSeq = useRef(0);
   const wasBusy = useRef(busy);
@@ -192,6 +195,65 @@ export function GroupDirections({
         </div>
       )}
 
+      {items.length > 0 && (
+        <div className="card stack mr-gap8" data-ws-cluster-scope="1">
+          <div className="row between wrap">
+            <div>
+              <b>Xác nhận định hướng · phạm vi cả cụm</b>
+              <div className="small muted">Server xác nhận định hướng cho mọi website của cụm trong một lần; không xác nhận riêng từng website.</div>
+            </div>
+            <span className={`pill ${confirmedCount === items.length ? 'pill-ok' : 'pill-partial'}`} data-ws-cluster-confirmed={`${confirmedCount}/${items.length}`}>{confirmedCount}/{items.length} website đã xác nhận</span>
+          </div>
+          {!preview && (
+            <div className="row wrap">
+              <button type="button" disabled={busy} onClick={() => setPreview(true)} data-act="group-directions-preview">Xem trước xác nhận cả cụm ({items.length} website)…</button>
+              {!valid && <span className="prepare-restricted" data-ws-confirm-blocked="1">Chưa xác nhận được: cần câu định hướng và tỷ trọng 5 tiêu chí bằng 100% cho mọi website. Còn thiếu: {items.filter((x) => !isRowValid(x)).map((x) => x.domain).join(', ')}.</span>}
+            </div>
+          )}
+          {preview && (
+            <div className="stack mr-gap8" data-ws-confirm-preview={items.length}>
+              <div className="small">Thao tác này sẽ xác nhận định hướng của <b>{items.length} website</b> sau:</div>
+              <table className="dt small">
+                <thead><tr><th>Website</th><th>Sau khi xác nhận</th><th>Kiểm tra</th></tr></thead>
+                <tbody>
+                  {items.map((x) => {
+                    const ok = isRowValid(x);
+                    const effect = !x.confirmed_direction ? 'Xác nhận lần đầu'
+                      : (String(x.direction || '').trim() !== String(x.confirmed_direction || '').trim() ? 'Thay định hướng đang dùng (tạo phiên bản mới)' : (x.confirmed ? 'Giữ nguyên định hướng đang dùng' : 'Xác nhận lại (tỷ trọng thay đổi)'));
+                    return (
+                      <tr key={x.site_id} data-ws-preview-site={x.domain} data-ws-preview-valid={ok ? '1' : '0'}>
+                        <td>{x.domain}{x.site_id === (selected && selected.site_id) ? <span className="muted"> · đang chỉnh</span> : null}</td>
+                        <td>{effect}</td>
+                        <td>{ok ? 'Đủ định hướng và tỷ trọng 100%' : <span className="prepare-restricted">Thiếu định hướng hoặc tỷ trọng chưa đủ 100%</span>}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="row wrap">
+                <button
+                  className="primary"
+                  disabled={busy || !valid}
+                  data-act="group-directions-confirm"
+                  onClick={() => act('group-directions-confirm', async () => {
+                    const r = await unwrap(api.industry.confirmDirections(industryKey, payload()));
+                    if (!r || !Array.isArray(r.confirmed) || r.confirmed.length !== items.length) {
+                      throw new Error('Server chưa xác nhận lưu định hướng.');
+                    }
+                    setPreview(false);
+                    return merge(r.confirmed, { confirmed: true });
+                  })}
+                >
+                  Xác nhận {items.length} website
+                </button>
+                <button type="button" disabled={busy} onClick={() => setPreview(false)} data-act="group-directions-preview-cancel">Hủy</button>
+                {!valid && <span className="prepare-restricted" data-ws-confirm-blocked="1">Cần sửa các website được đánh dấu trước khi xác nhận.</span>}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {selected && (
         <div className="card stack" data-ws-editor={selected.site_id}>
           <div className="row between wrap">
@@ -208,6 +270,8 @@ export function GroupDirections({
               Tổng tỷ trọng: {selectedSum}%
             </span>
           </div>
+
+          <div className="muted small" data-ws-edit-scope={selected.site_id}>Chỉnh sửa ở đây chỉ thay đổi bản nháp của {selected.domain} trên máy này; định hướng đang dùng giữ nguyên cho đến khi xác nhận cả cụm ở phần trên.</div>
 
           <DirectionReview row={selected} industryKey={industryKey} busy={busy} onKept={load} />
           {selected.confirmed_direction && selected.direction !== selected.confirmed_direction && (
@@ -300,23 +364,6 @@ export function GroupDirections({
 
       {items.length > 0 && (
         <div className="card stack mr-gap8" data-ws-actions="1">
-          <div className="row wrap">
-            <button
-              className="primary"
-              disabled={busy || !valid}
-              data-act="group-directions-confirm"
-              onClick={() => act('group-directions-confirm', async () => {
-                const r = await unwrap(api.industry.confirmDirections(industryKey, payload()));
-                if (!r || !Array.isArray(r.confirmed) || r.confirmed.length !== items.length) {
-                  throw new Error('Server chưa xác nhận lưu định hướng.');
-                }
-                return merge(r.confirmed, { confirmed: true });
-              })}
-            >
-              Xác nhận định hướng cho cả cụm ({confirmedCount}/{items.length} đã xác nhận)
-            </button>
-            {!valid && <span className="prepare-restricted" data-ws-confirm-blocked="1">Cần câu định hướng và tỷ trọng 5 tiêu chí bằng 100% cho mọi website. Còn thiếu: {items.filter((x) => !isRowValid(x)).map((x) => x.domain).join(', ')}.</span>}
-          </div>
           <details className="small" data-ws-generate="1">
             <summary className="muted">Tạo đề xuất mới cho cả cụm (AI)</summary>
             <div className="row wrap mr-gap8">
