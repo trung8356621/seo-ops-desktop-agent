@@ -152,8 +152,9 @@ function DirectionCard({
  * Accumulated topic registry: once confirmed, research and Generate only PROPOSE additions. Approved topics keep
  * their ids, content and status; nothing is replaced or paused. The Owner adds the new ones explicitly.
  */
-function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAdd }) {
+function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAdd, onDismiss }) {
   const fresh = (proposal && proposal.new) || [];
+  const rejectedRefs = (proposal && proposal.gap_refs_rejected) || [];
   const existing = (proposal && proposal.already_in_registry) || [];
   return (
     <div className="card stack small" data-ms="proposed-additions" data-ms-proposed={fresh.length}>
@@ -167,7 +168,12 @@ function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAd
           {fresh.length === 0 && <div className="muted" data-ms-proposed-empty="1">Đề xuất gần nhất không có chủ đề mới.</div>}
           {fresh.map((d, i) => <div key={`${d.name}-${i}`} className="row wrap" data-ms-proposed-new={d.name}><span className="pill pill-partial">Mới</span><b>{d.name}</b>{d.goal ? <span className="muted">· {d.goal}</span> : null}</div>)}
           {existing.length > 0 && <div className="muted" data-ms-proposed-existing={existing.length}>Đã có trong Master Strategy (bỏ qua): {existing.map((e) => e.name).join(', ')}</div>}
-          {fresh.length > 0 && <div className="row"><button type="button" className="primary" disabled={busy} onClick={onAdd} data-act="add-proposed">Thêm {fresh.length} chủ đề mới vào Master Strategy</button></div>}
+          {fresh.map((d, i) => (d.depends_on_gaps || []).length > 0 && <div key={`g-${i}`} className="banner warn small" data-ms-proposed-gaps={d.name}>{d.name} dựa trên khoảng trống bằng chứng: {d.depends_on_gaps.join(', ')}</div>)}
+          {rejectedRefs.length > 0 && <div className="muted" data-ms-gap-refs-rejected={rejectedRefs.length}>Bỏ tham chiếu không hợp lệ: {rejectedRefs.map((r) => `${r.topic} → ${r.ref} (${r.reason === 'no_approved_research' ? 'chưa có nghiên cứu được duyệt' : 'không phải khoảng trống của snapshot hiện hành'})`).join('; ')}</div>}
+          <div className="row">
+            {fresh.length > 0 && <button type="button" className="primary" disabled={busy} onClick={onAdd} data-act="add-proposed">Thêm {fresh.length} chủ đề mới vào Master Strategy</button>}
+            {onDismiss && <button type="button" disabled={busy} onClick={onDismiss} data-act="dismiss-proposed">Bỏ đề xuất này</button>}
+          </div>
         </div>
       )}
     </div>
@@ -426,6 +432,7 @@ export function OrientationStep({
           canPropose={!!provider && canStart}
           onPropose={() => runGenerate({ additions: true, current: dirs.filter((d) => d.selected !== false && d.name) }, 'Đã đề xuất chủ đề bổ sung (chưa thêm vào Master Strategy).')}
           onAdd={() => act(() => unwrap(api.foundation.orientationConfirm(siteId)), 'Đã thêm chủ đề mới. Chủ đề đã duyệt giữ nguyên ID và nội dung.').then((r) => r && onRefresh && onRefresh({ keepMsg: true }))}
+          onDismiss={() => act(() => unwrap(api.foundation.orientationDismissAdditions(siteId)), 'Đã bỏ đề xuất. Master Strategy giữ nguyên.').then((r) => r && onRefresh && onRefresh({ keepMsg: true }))}
         />
       )}
       {(status.strategy_init && status.strategy_init.draft && status.strategy_init.draft.legacy_run_ref) && (

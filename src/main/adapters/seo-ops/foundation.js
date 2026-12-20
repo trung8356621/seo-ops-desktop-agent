@@ -1129,6 +1129,8 @@ class Foundation {
   }
   orientationSave(siteId, draft) { return this.call('orientation-save', 'POST', { site_id: siteId, ...draft }); }
   orientationConfirm(siteId, draft = null) { return this.call('orientation-confirm', 'POST', { site_id: siteId, ...(draft || {}) }); }
+  /** Owner dismisses pending proposed topic additions; the confirmed registry is untouched. */
+  orientationDismissAdditions(siteId, note = null) { return this.call('orientation-dismiss-additions', 'POST', { site_id: siteId, ...(note ? { note: String(note).slice(0, 500) } : {}) }); }
   topicProposals(siteId, runRef) { return this.call('topic-proposals', 'GET', { site_id: siteId, run_ref: runRef }); }
   review(siteId, runRef, filter = {}) { return this.call('review', 'GET', { site_id: siteId, run_ref: runRef, ...filter }); }
   /** KF V5.2 Manager Review: Skill Node → Catalog Topic → Canonical Tag → Keyword (preview = Survey, official = after Apply). */

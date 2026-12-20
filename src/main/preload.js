@@ -257,6 +257,7 @@ contextBridge.exposeInMainWorld('agent', {
     recoverOrientations: (req) => call('fnd:recoverOrientations', req),
     orientationSave: (siteId, draft) => call('fnd:orientationSave', siteId, draft),
     orientationConfirm: (siteId, draft) => call('fnd:orientationConfirm', siteId, draft),
+    orientationDismissAdditions: (siteId, note) => call('fnd:orientationDismissAdditions', siteId, note || null),
     addDirection: (siteId, proposal, meta) => call('fnd:addDirection', siteId, proposal, meta),
     linkPreview: (siteId, linkId, runRef) => call('fnd:linkPreview', siteId, linkId, runRef),
     linkApply: (siteId, req) => call('fnd:linkApply', siteId, req),

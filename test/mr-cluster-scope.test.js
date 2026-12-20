@@ -123,3 +123,16 @@ test('Prepare: no header website selector; cluster scope for Industry/Market Res
   assert.match(ps, /focusSiteId=\{siteId\} onSelectSite=\{onSelectSite\}/);
   assert.match(src('src/renderer/views/industry/GroupDirections.jsx'), /onClick=\{\(\) => pickSite\(x\.site_id\)\}/);
 });
+
+test('Master Strategy proposals: dismiss goes to the backend; rejected gap references are shown', async () => {
+  const { Foundation } = require('../src/main/adapters/seo-ops/foundation');
+  const calls = [];
+  const f = Object.create(Foundation.prototype);
+  f.call = async (action, method, data) => { calls.push({ action, method, data }); return { ok: true }; };
+  await f.orientationDismissAdditions(4, 'Chưa cần');
+  assert.deepEqual(calls[0], { action: 'orientation-dismiss-additions', method: 'POST', data: { site_id: 4, note: 'Chưa cần' } });
+  assert.match(src('src/main/preload.js'), /orientationDismissAdditions: \(siteId, note\) => call\('fnd:orientationDismissAdditions'/);
+  const v = src('src/renderer/views/OrientationStep.jsx');
+  assert.match(v, /data-act="dismiss-proposed"/);
+  assert.match(v, /data-ms-gap-refs-rejected=/);
+});

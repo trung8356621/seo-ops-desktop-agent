@@ -665,6 +665,7 @@ app.whenReady().then(() => {
   }).then(after(int(r && r.siteId))));
   handle('fnd:orientationSave', (siteId, draft) => F().orientationSave(int(siteId), obj(draft, 200000)).then(after(int(siteId))));
   handle('fnd:orientationConfirm', (siteId, draft) => F().orientationConfirm(int(siteId), draft ? obj(draft, 200000) : null).then(after(int(siteId))));
+  handle('fnd:orientationDismissAdditions', (siteId, note) => F().orientationDismissAdditions(int(siteId), note ? str(note, 500) : null).then(after(int(siteId))));
   handle('fnd:addDirection', (siteId, proposal, meta) => F().addDirection(int(siteId), obj(proposal, 20000), { provider: meta && meta.provider ? str(meta.provider, 64) : null, conversationId: meta && meta.conversationId ? str(meta.conversationId, 64) : null }).then(after(int(siteId))));
   handle('fnd:redraftStrategy', async (r) => {
     const siteId = int(r && r.siteId);
