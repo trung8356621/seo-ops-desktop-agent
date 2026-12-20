@@ -858,7 +858,8 @@ app.whenReady().then(() => {
   const noteArg = (v) => (v == null || v === '' ? null : str(v, 2000));
   const exportArg = (o) => (o && o.snapshotRef ? { snapshotRef: mrRef(o.snapshotRef) } : { sessionRef: mrRef(o && o.sessionRef) });
   // `providerId` present (even empty) = the renderer passes the global Agent Provider; discovery then describes exactly it.
-  handle('mr:overview', (siteId, o) => marketResearch.overview(int(siteId), o && Object.prototype.hasOwnProperty.call(o, 'providerId') ? { selected: true, providerId: o.providerId ? str(o.providerId, 60) : null } : {}));
+  // Cluster level: siteId may be null (Prepare shows Market Research for the cluster, not for a picked website).
+  handle('mr:overview', (siteId, o) => marketResearch.overview(siteId == null ? null : int(siteId), { ...(o && Object.prototype.hasOwnProperty.call(o, 'providerId') ? { selected: true, providerId: o.providerId ? str(o.providerId, 60) : null } : {}), ...(o && o.clusterKey ? { clusterKey: str(o.clusterKey, 120) } : {}) }));
   handle('mr:discover', (siteId, o) => marketResearch.discover(int(siteId), { skillId: o && o.skillId ? skillId(o.skillId) : null, providerId: o && RESEARCH_PROVIDERS[o.providerId] ? o.providerId : null }));
   handle('mr:start', (siteId, o) => marketResearch.start(int(siteId), mrOpts(o)));
   handle('mr:resume', (ref, siteId, o) => marketResearch.resume(mrRef(ref), int(siteId), mrOpts(o)));
@@ -875,6 +876,7 @@ app.whenReady().then(() => {
   handle('mr:openRevision', (snapshotRef, note) => marketResearch.openRevision(mrRef(snapshotRef), noteArg(note)));
   handle('mr:requestChanges', (ref, note) => marketResearch.requestChanges(mrRef(ref), str(note || '', 2000)));
   handle('mr:reject', (ref, note) => marketResearch.reject(mrRef(ref), noteArg(note)));
+  handle('mr:reopen', (ref, note) => marketResearch.reopen(mrRef(ref), noteArg(note)));
   handle('mr:cancel', (ref, note) => marketResearch.cancel(mrRef(ref), noteArg(note)));
   handle('mr:exportPreview', (o) => marketResearch.exportPreview(exportArg(o)));
   handle('mr:siteMetrics', (o) => marketResearch.siteMetrics(exportArg(o)));

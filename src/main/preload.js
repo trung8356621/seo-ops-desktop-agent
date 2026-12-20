@@ -329,6 +329,7 @@ contextBridge.exposeInMainWorld('agent', {
     applyAudit: (ref, auditId) => call('mr:auditApply', ref, auditId),
     requestChanges: (ref, note) => call('mr:requestChanges', ref, note),
     reject: (ref, note) => call('mr:reject', ref, note || null),
+    reopen: (ref, note) => call('mr:reopen', ref, note || null),
     cancel: (ref, note) => call('mr:cancel', ref, note || null),
     exportPreview: (target) => call('mr:exportPreview', target),
     exportDrive: (target) => call('mr:exportDrive', target),

@@ -6,7 +6,7 @@ import { GroupDirections } from './industry/GroupDirections';
  * §12 Website Strategy (Định hướng website) — Global Workspace by Industry group.
  * Loads lightweight industry.summary by default; heavy research context is only fetched when Generate runs.
  */
-export function WebsiteStrategyView({ dataLanguage, provider, onGo }) {
+export function WebsiteStrategyView({ dataLanguage, provider, onGo, focusSiteId = null, onSelectSite = null }) {
   const [hydrating, setHydrating] = useState(true);
   const [summary, setSummary] = useState(null);
   const [selectedKey, setSelectedKey] = useState('');
@@ -123,6 +123,8 @@ export function WebsiteStrategyView({ dataLanguage, provider, onGo }) {
         runAction={runAction}
         initialSites={sites}
         loadSites={reloadSites}
+        focusSiteId={focusSiteId}
+        onSelectSite={onSelectSite}
       />
 
       <div className="row">

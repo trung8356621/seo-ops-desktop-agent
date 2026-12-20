@@ -58,7 +58,7 @@ function DirectionReview({ row, industryKey, busy, onKept }) {
 
 export function GroupDirections({
   industryKey, provider, dataLanguage, enabled, hydrating = false, busy, runAction,
-  initialSites = null, loadSites = null,
+  initialSites = null, loadSites = null, focusSiteId = null, onSelectSite = null,
 }) {
   const [items, setItems] = useState(() => (initialSites ? directionRows(initialSites) : []));
   const [selectedSiteId, setSelectedSiteId] = useState(() => {
@@ -71,6 +71,12 @@ export function GroupDirections({
   const readSeq = useRef(0);
   const mutSeq = useRef(0);
   const wasBusy = useRef(busy);
+
+  // The section's website selector (Prepare) and the row selection here are one choice.
+  useEffect(() => {
+    if (focusSiteId != null && items.some((r) => r.site_id === Number(focusSiteId))) setSelectedSiteId(Number(focusSiteId));
+  }, [focusSiteId, items]);
+  const pickSite = (id) => { setSelectedSiteId(id); if (onSelectSite) onSelectSite(id); };
 
   const syncRows = (sites) => {
     const next = directionRows(sites);
@@ -224,7 +230,7 @@ export function GroupDirections({
               <div
                 key={x.site_id}
                 data-direction-site={x.site_id}
-                onClick={() => setSelectedSiteId(x.site_id)}
+                onClick={() => pickSite(x.site_id)}
                 style={{
                   padding: '10px 12px',
                   borderRadius: 8,
@@ -244,7 +250,7 @@ export function GroupDirections({
                       type="button"
                       className="link"
                       data-act={`select-site-${x.site_id}`}
-                      onClick={(e) => { e.stopPropagation(); setSelectedSiteId(x.site_id); }}
+                      onClick={(e) => { e.stopPropagation(); pickSite(x.site_id); }}
                     >
                       {isSelected ? 'Đang chỉnh sửa' : 'Chỉnh sửa'}
                     </button>

@@ -17,6 +17,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./contract');
+const { resolveCluster, latestClosedFromHistory } = require('./cluster-scope');
 const { startResearchMcp } = require('../research-tools/mcp-server');
 
 // maxToolCalls covers Desktop web tools (research-tools DEFAULT_LIMITS: 5 searches + 6 pages) plus headroom for
@@ -97,18 +98,31 @@ class MarketResearchService {
   // -----------------------------------------------------------------------------------------------
 
   /** Step 1.5 state for a website: backend overview of its cluster, readiness, local discovery and run state. */
-  async overview(siteId, { providerId = null, selected = false } = {}) {
+  /**
+   * Cluster-level Step 1.5 state. Resolved by cluster key, else by website, else the Owner's cluster(s) — never only
+   * through the website picked elsewhere. A cluster without an open session also carries its latest closed session
+   * (rejected / cancelled research stays visible; older backends: read from history).
+   */
+  async overview(siteId, { providerId = null, selected = false, clusterKey = null } = {}) {
     const ov = await this.call('overview', 'GET', {});
-    const cluster = (ov.clusters || []).find((c) => (c.sites || []).some((s) => Number(s.site_id) === Number(siteId))) || null;
-    const unbound = (ov.unbound_sites || []).some((s) => Number(s.site_id) === Number(siteId));
+    let cluster = resolveCluster(ov.clusters, { siteId, clusterKey });
+    const unbound = !cluster && siteId != null && (ov.unbound_sites || []).some((s) => Number(s.site_id) === Number(siteId));
+    const anchor = cluster && cluster.sites && cluster.sites[0] ? Number(cluster.sites[0].site_id) : (siteId != null ? Number(siteId) : null);
+    let latestUnknown = false;
+    if (cluster && !cluster.open_session && !Object.prototype.hasOwnProperty.call(cluster, 'latest_session') && anchor != null) {
+      try { cluster = { ...cluster, latest_session: latestClosedFromHistory(await this.history(anchor)) }; } catch { latestUnknown = true; }
+    }
     const siteIds = cluster ? cluster.sites.map((s) => Number(s.site_id)) : (siteId != null ? [Number(siteId)] : []);
-    const discovery = await this.discover(siteId, { siteIds, providerId, selected }).catch((e) => ({ error: errInfo(e) }));
+    const discovery = anchor != null ? await this.discover(anchor, { siteIds, providerId, selected }).catch((e) => ({ error: errInfo(e) })) : null;
     const ref = cluster && cluster.open_session ? cluster.open_session.session_ref : null;
     let notices = [];
     try { notices = ((await this.call('notices', 'GET', {})).notices || []).filter((n) => !cluster || !n.context || !n.context.industry_context_key || n.context.industry_context_key === cluster.industry_context_key); } catch { /* optional */ }
     return {
       gate_mode: ov.gate_mode || 'advisory',
       cluster,
+      clusters: (ov.clusters || []).map((c) => ({ industry_context_key: c.industry_context_key, name: c.name, sites: (c.sites || []).map((s) => ({ site_id: s.site_id, domain: s.domain })) })),
+      anchor_site_id: anchor,
+      latest_unknown: latestUnknown,
       unbound,
       discovery,
       notices,
@@ -319,6 +333,8 @@ class MarketResearchService {
     return this.call('request-changes', 'POST', { session_ref: refArg(ref), note: String(note).slice(0, 2000) });
   }
 
+  /** Owner reopens a REJECTED session for review in place (same ref and findings; no agent run). */
+  async reopen(ref, note = null) { return this.call('reopen', 'POST', { session_ref: refArg(ref), ...(note ? { note: String(note).slice(0, 2000) } : {}) }); }
   async reject(ref, note = null) { return this.call('reject', 'POST', { session_ref: refArg(ref), ...(note ? { note: String(note).slice(0, 2000) } : {}) }); }
 
   async cancel(ref, note = null) {

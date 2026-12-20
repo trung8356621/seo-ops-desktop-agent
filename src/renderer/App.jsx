@@ -293,12 +293,18 @@ export default function App() {
               </div>
             ) : (
               <>
-                <label>Website
-                  <select value={siteId ?? ''} onChange={(e) => setSiteId(e.target.value ? Number(e.target.value) : null)} disabled={!session.connected} data-scope="site">
-                    {!needsSite && <option value="">Toàn bộ website ({resources.length})</option>}
-                    {resources.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-                  </select>
-                </label>
+                {/* Prepare picks the website inside the steps that are per website (Direction, Strategy, Foundation);
+                    Industry Context and Market Research are cluster-wide. Every other module keeps this selector. */}
+                {view === 'prepare' ? (
+                  <span className="muted small" data-scope="prepare-sections">Website: chọn trong từng bước</span>
+                ) : (
+                  <label>Website
+                    <select value={siteId ?? ''} onChange={(e) => setSiteId(e.target.value ? Number(e.target.value) : null)} disabled={!session.connected} data-scope="site">
+                      {!needsSite && <option value="">Toàn bộ website ({resources.length})</option>}
+                      {resources.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+                    </select>
+                  </label>
+                )}
                 <label>Ngôn ngữ dữ liệu
                   <select value={site ? dataLanguage : ''} onChange={(e) => setDataLanguage(e.target.value)} disabled={!site} data-scope="language">
                     {!site && <option value="">ngôn ngữ chính mỗi site</option>}
