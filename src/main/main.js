@@ -891,7 +891,8 @@ app.whenReady().then(() => {
   handle('prep:workspace', (o) => {
     const v = obj(o || {}, 20000);
     const sites = (Array.isArray(v.sites) ? v.sites : []).slice(0, 500).map((x) => ({ id: int(x && x.id), label: str((x && x.label) || '', 200) }));
-    return prepareWorkspace.workspace({ sites, fresh: !!v.fresh });
+    // Each website's state is sent as it arrives, so the Overview can show progress instead of a premature lock.
+    return prepareWorkspace.workspace({ sites, fresh: !!v.fresh, onSite: (row) => sendEvent({ type: 'prepare.workspaceSite', row }) });
   });
   handle('mr:exportDrive', (o) => marketResearch.exportDrive(exportArg(o)));
   handle('mr:saveExport', async (o) => {

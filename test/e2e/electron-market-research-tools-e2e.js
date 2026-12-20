@@ -47,6 +47,10 @@ const OTHER_FK = 'business_implications/implication.priority';
   const agent = (fn, ...args) => page.evaluate(fn, ...args);
   const chip = (k) => page.locator(`[data-mr-tool="${k}"]`);
   const state = async (k) => chip(k).getAttribute('data-mr-tool-state');
+  // The tools panel is a collapsed <details> and finding actions sit in a "Thao tác" menu (Prepare UX 2026-12-20).
+  const openTools = () => page.evaluate(() => document.querySelectorAll('details[data-mr-toolbar="1"]').forEach((d) => { d.open = true; }));
+  const refreshTools = async () => { await openTools(); await page.locator('[data-mr-act="tools-refresh"]').click(); };
+  const openMenu = (fk) => page.evaluate((k) => { const d = document.querySelector(`[data-mr-finding-menu="${k}"]`); if (d) d.open = true; }, fk);
   const waitState = (k, s) => page.locator(`[data-mr-tool="${k}"][data-mr-tool-state="${s}"]`).waitFor({ timeout: 15000 });
   const openSection = async (key) => { const sec = page.locator(`[data-mr-section="${key}"]`); if (!(await sec.locator('.mr-sec-body').count())) await sec.locator('.mr-sec-toggle').click(); await sec.locator('.mr-sec-body').waitFor({ timeout: 10000 }); };
   try {
@@ -67,6 +71,8 @@ const OTHER_FK = 'business_implications/implication.priority';
       await page.locator('[data-nav="prepare"]').click();
       await page.locator('[data-prepare-tab="settings"]').click();
       await page.locator('[data-prepare-step="market-research"]').click();
+      // With a stored result the view opens on "Kết quả & duyệt" (2026-12-20); the run form is on "Chạy nghiên cứu".
+      await page.locator('[data-mr-tab="research"]').click();
       await page.locator('[data-mr-discovery]').waitFor({ timeout: 30000 });
     };
     await openMr();
@@ -84,11 +90,11 @@ const OTHER_FK = 'business_implications/implication.priority';
     const sessions0 = fake.sessions.length;
 
     // ---- TL1 readiness on all tabs ------------------------------------------------------------------------------
-    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await refreshTools();
     await waitState('serp_snapshot', 'red');
     const onTabs = {};
     for (const t of ['research', 'review', 'history']) { await page.locator(`[data-mr-tab="${t}"]`).click(); onTabs[t] = await page.locator('[data-mr-toolbar="1"]').isVisible(); }
-    const affected = await chip('serp_snapshot').locator('[data-mr-tool-affected]').getAttribute('data-mr-tool-affected');
+    const affected = await chip('serp_snapshot').getAttribute('data-mr-tool-affected');
     const tl1 = { before_session: pre, serp: await state('serp_snapshot'), affected, gsc: await state('gsc'), trend: await state('trend_tool'), keyword: await state('keyword_volume_tool'), on_tabs: onTabs };
     await shot('T01-toolbar-missing.png', page.locator('[data-mr-toolbar="1"]'));
     pass('TL1_readiness_missing', tl1.serp === 'red' && affected === '2' && tl1.gsc === 'green' && tl1.trend === 'red' && Object.values(onTabs).every(Boolean), tl1);
@@ -108,15 +114,15 @@ const OTHER_FK = 'business_implications/implication.priority';
       { counter_disabled: counterDisabled, unrelated_enabled: otherEnabled, text: (await blk.innerText()).slice(0, 200) });
 
     // ---- TL3 configure → SEO-OPS API Connection page ------------------------------------------------------------
-    await chip('serp_snapshot').click();
-    await page.locator('[data-mr-tool-detail="serp_snapshot"] [data-mr-tool-act="configure"]').click();
+    await openTools();
+    await chip('serp_snapshot').locator('[data-mr-tool-act="configure"]').click();
     await page.waitForTimeout(300);
     const opened = await app.evaluate(() => global.__opened.slice());
     pass('TL3_configure_link', opened.length === 1 && opened[0].startsWith(base) && /\/seo\/settings\/api/.test(opened[0]), { opened });
 
     // ---- TL4 newly connected ------------------------------------------------------------------------------------
     fake.tools.serpapi = { configured: true, active: true, connection_id: 41 };
-    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await refreshTools();
     await waitState('serp_snapshot', 'yellow');
     const offer = page.locator('[data-mr-new-connection="serpapi"]');
     await offer.waitFor({ timeout: 10000 });
@@ -174,6 +180,7 @@ const OTHER_FK = 'business_implications/implication.priority';
     // ---- TL7 unlocked → queued → re-audited; compact advisory result ------------------------------------------
     await openSection('search_intent');
     const ft2 = page.locator(`[data-mr-ftools="${SERP_FK}"]`);
+    await openMenu(SERP_FK);
     await ft2.locator('[data-mr-act="counter-open"]').click();
     await ft2.locator('[data-mr-counter-text]').fill('SERP Quick Audit cho thấy People Also Ask và Local Pack; hãy đánh giá lại.');
     await ft2.locator('[data-mr-act="counter-confirm"]').click();
@@ -198,16 +205,14 @@ const OTHER_FK = 'business_implications/implication.priority';
     // ---- TL11 shared layer status, quota and Trends evidence -------------------------------------------------------
     await openMr(); // TL8 left Market Research for Skills & Knowledge
     await page.locator('[data-mr-toolbar="1"]').waitFor({ timeout: 20000 });
-    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await refreshTools();
     const srv = page.locator('[data-mr-server-evidence]');
     await page.locator('[data-mr-server-evidence="available"]').waitFor({ timeout: 15000 });
     const quotaShown = await srv.locator('[data-mr-server-quota]').getAttribute('data-mr-server-quota');
     const st11 = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
     const rd11 = (await agent((r) => window.agent.marketResearch.tools(7, r), ref)).data;
     const trendItem = rd11.items.find((i) => i.key === 'trend_tool');
-    await chip('trend_tool').click();
     await shot('T11-shared-layer-trends.png', page.locator('[data-mr-toolbar="1"]'));
-    await chip('trend_tool').click();
     const usedToday = ae.ledger.filter((l) => l.outcome !== 'refused').reduce((a, l) => a + l.requests, 0);
     pass('TL11_shared_status_quota_trends', Number(quotaShown) === usedToday && st11.trends.length >= 1 && /^TRD-[a-f0-9]{8}$/.test(st11.trends[0].ref) && st11.trends[0].unit === 'relative_interest_0_100'
       && trendItem.state === 'green' && /tương đối 0–100/.test(trendItem.coverage.note) && st11.serp.every((e) => e.server_synced) && ae.evidence.length === st11.serp.length + st11.trends.length,
@@ -217,7 +222,7 @@ const OTHER_FK = 'business_implications/implication.priority';
     const other = server.apiEvidence.handle('serp', 'POST', { queries: ['balo du lịch'], consumer: 'market-research', consumer_ref: ref });
     const otherRef = other.body.refs[0];
     const searches12 = fake.tools.searches;
-    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await refreshTools();
     await page.waitForFunction(() => { const el = document.querySelector('[data-mr-server-evidence="available"]'); return el && /vừa nhận 1 bằng chứng/.test(el.textContent); }, null, { timeout: 15000 });
     const st12 = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
     const mirrored = st12.serp.find((e) => e.ref === otherRef);
@@ -240,17 +245,17 @@ const OTHER_FK = 'business_implications/implication.priority';
     // ---- TL14 server quota used up; backend unreadable ----------------------------------------------------------------
     const capBefore = ae.dailyCap;
     ae.dailyCap = ae.ledger.filter((l) => l.outcome !== 'refused').reduce((a, l) => a + l.requests, 0);
-    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await refreshTools();
     await page.waitForFunction((cap) => { const el = document.querySelector('[data-mr-server-quota]'); return el && el.parentElement && el.parentElement.textContent.includes(`/${cap} lượt`); }, ae.dailyCap, { timeout: 15000 });
-    await chip('serp_snapshot').click();
-    await page.locator('[data-mr-tool-act="quick-audit"]').click();
+    await openTools();
+    await chip('serp_snapshot').locator('[data-mr-tool-act="quick-audit"]').click();
     const qa14 = page.locator('[data-mr-quick-audit="agent"]');
     await qa14.waitFor({ timeout: 10000 });
     const expected = await qa14.locator('[data-mr-qa-expected]').getAttribute('data-mr-qa-expected');
     await shot('T14-quota-used-up.png', qa14);
     await qa14.locator('[data-mr-act="quick-audit-close"]').click();
     ae.down = true;
-    await page.locator('[data-mr-act="tools-refresh"]').click();
+    await refreshTools();
     await page.locator('[data-mr-server-evidence="unknown"]').waitFor({ timeout: 15000 });
     const serpWhenDown = await state('serp_snapshot');
     await shot('T14b-backend-unknown.png', page.locator('[data-mr-toolbar="1"]'));

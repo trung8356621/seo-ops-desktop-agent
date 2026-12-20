@@ -13,7 +13,6 @@ import { api, unwrap } from '../../api';
 const DOT = { green: 'Sẵn sàng', yellow: 'Cần kiểm chứng', red: 'Thiếu', gray: 'Không cần', unknown: 'Chưa xác định' };
 const REFRESH_GAP_MS = 20000;
 const when = (v) => (v ? String(v).slice(0, 16).replace('T', ' ') : '—');
-const TAG = { verified: 'đã xác minh', declared: 'theo tài liệu, chưa xác minh', discovered: 'agent phát hiện, chưa xác minh', failed: 'lỗi', stale: 'xác minh đã cũ', unknown: 'chưa xác định' };
 const CALL = { searched: (c) => `lượt mới → ${c.ref}`, reused: (c) => `dùng lại ${c.ref}${c.where === 'server' ? ' (kho SEO-OPS)' : ''}`, refused_budget: () => 'bị từ chối: hết ngân sách', refused_quota: (c) => `chưa xác định / vượt giới hạn: ${c.error || ''}` };
 
 /** Readiness for the website (and open session), refreshed on focus (throttled), on tool events and on demand. */
@@ -54,78 +53,112 @@ export function toolActions({ tools, onGo, setQa }) {
   };
 }
 
-export function ToolBar({ tools, actions, sessionRef, qaOpen, setQa, provider = '', providers = [] }) {
-  const [sel, setSel] = useState(null);
+const CAP = { verified: 'Đã xác minh', declared: 'Khai báo, chưa xác minh', discovered: 'Agent phát hiện, chưa xác minh', failed: 'Lỗi', stale: 'Xác minh đã cũ', unknown: 'Chưa xác định' };
+
+/** Declared capability: what the connection or Desktop tool says it can do (not proof of anything). */
+function capabilityText(i) {
+  if (i.server_tag) return CAP[i.server_tag.state] || i.server_tag.state;
+  if (i.connections && i.connections.length) return 'Có kết nối';
+  return i.state === 'red' ? 'Chưa có công cụ' : 'Công cụ Desktop';
+}
+/** Verified connection / readiness: whether the tool was actually reachable. */
+function readinessText(i) {
+  if (i.connections && i.connections.length) return i.connections.map((c) => `${c.label}: ${c.status_label}${c.usage_label ? ` · ${c.usage_label}` : ''}`).join('; ');
+  if (i.tool_verified) return 'Đã kiểm tra hoạt động';
+  return DOT[i.state] || i.state;
+}
+/** Evidence coverage in this research session: a green connection alone is never "enough evidence". */
+function evidenceText(i) {
+  const n = (i.evidence || []).length;
+  const level = i.coverage && i.coverage.level;
+  if (!i.required && !n) return 'Phiên này không cần';
+  if (!n) return `Chưa có bằng chứng${i.needing ? ` · ${i.needing} phát hiện cần` : ''}`;
+  return `${n} bằng chứng${level === 'sample' ? ' (mẫu, chưa đại diện)' : level ? ` (${level})` : ''}${i.needing ? ` · ${i.needing} phát hiện cần` : ''}`;
+}
+
+/**
+ * Tools and evidence, one table: declared capability · verified readiness · evidence coverage · what to do.
+ * Collapsed by default; the summary line says how many findings still lack evidence.
+ */
+export function ToolPanel({ tools, actions, sessionRef, qaOpen, setQa, provider = '', providers = [] }) {
   const [disc, setDisc] = useState(null);
   const d = tools.data;
   if (!d && !tools.error) return <div className="mr-toolbar muted small" data-mr-toolbar="loading">Đang đọc trạng thái công cụ…</div>;
   const items = (d && d.items) || [];
-  const item = items.find((i) => i.key === sel);
   const fresh = (d && d.new_connections) || [];
   const se = (d && d.server_evidence) || null;
   const due = se && se.state === 'available' ? (se.discovery || []).filter((x) => x.due) : [];
   const pSel = provider ? (providers.find((p) => p.id === provider) || { id: provider, label: provider }) : null;
+  const lacking = items.filter((i) => i.required && !(i.evidence || []).length);
+  const affected = items.reduce((n, i) => n + (i.affected || 0), 0);
   const discover = async (cref) => {
     setDisc({ busy: cref });
     try { const r = await unwrap(api.marketResearch.capabilityDiscovery(cref, { providerId: provider || null })); setDisc({ result: r }); tools.reload({ refresh: true }); } catch (e) { setDisc({ error: e.message }); }
   };
   return (
-    <div className="mr-toolbar-wrap" data-mr-toolbar="1">
-      <div className="mr-toolbar row wrap">
-        <span className="muted small">Công cụ:</span>
-        {items.map((i) => (
-          <button key={i.key} type="button" className={`mr-tool mr-tool-${i.state}${sel === i.key ? ' on' : ''}`} onClick={() => setSel(sel === i.key ? null : i.key)} title={`${i.label}: ${DOT[i.state]}\n${i.detail}`} data-mr-tool={i.key} data-mr-tool-state={i.state}>
-            <span className="mr-dot" aria-hidden="true" />{i.short}{i.state === 'red' && i.affected > 0 ? <b className="mr-tool-n" data-mr-tool-affected={i.affected}>{i.affected}</b> : null}
-          </button>
-        ))}
-        <span className="mr-toolbar-end row">
-          <span className="muted small" data-mr-tools-checked={d ? d.checked_at : ''}>{d ? `kiểm tra ${when(d.checked_at)}` : ''}</span>
+    <details className="mr-toolbar-wrap" data-mr-toolbar="1" data-mr-tools-lacking={lacking.length}>
+      <summary className="small">
+        <b>Công cụ &amp; bằng chứng</b>
+        <span className="muted"> · {lacking.length ? `${lacking.length} nguồn cần cho phiên này chưa có bằng chứng${affected ? ` (${affected} phát hiện đang chờ)` : ''}` : 'không thiếu bằng chứng bắt buộc'} · kiểm tra {d ? when(d.checked_at) : '—'}</span>
+      </summary>
+      <div className="stack mr-gap8">
+        <div className="row between wrap small">
+          <span className="muted">Khả năng khai báo không chứng minh dữ liệu: một kết nối xanh chưa có nghĩa là phiên đã đủ bằng chứng.</span>
           <button type="button" className="mini" disabled={tools.loading} onClick={() => tools.reload({ refresh: true })} data-mr-act="tools-refresh" title="Đọc lại trạng thái API Connections, chức năng và bằng chứng dùng chung">{tools.loading ? '…' : '↻ Làm mới'}</button>
-        </span>
-      </div>
-      {tools.error && <div className="banner err small" data-mr-tools-error="1">Không đọc được trạng thái công cụ: {tools.error}</div>}
-      {d && d.requirements_unknown && <div className="banner warn small" data-mr-tools-error="session">Không đọc được phiên nghiên cứu ({d.session_error ? d.session_error.message : 'lỗi'}). Giữ trạng thái chặn audit gần nhất; bấm Làm mới để thử lại.</div>}
-      {se && se.state !== 'none' && (
-        <div className={`small ${se.state === 'available' ? 'muted' : 'banner warn'}`} data-mr-server-evidence={se.state}>
-          {se.state === 'available'
-            ? <>Kho bằng chứng SEO-OPS: dùng chung cho mọi máy Desktop{se.sync && se.sync.added ? ` · vừa nhận ${se.sync.added} bằng chứng từ máy khác` : ''}{se.sync && se.sync.uploaded ? ` · đã gửi ${se.sync.uploaded} bằng chứng của máy này` : ''}{se.quota && se.quota.daily_cap != null ? <> · SerpApi hôm nay <b data-mr-server-quota={se.quota.used_today}>{se.quota.used_today}/{se.quota.daily_cap}</b> lượt</> : ''}.</>
-            : se.state === 'unavailable' ? <>Máy chủ SEO-OPS chưa có kho bằng chứng dùng chung: Desktop dùng bằng chứng đã lưu trên máy này; Google Trends chưa dùng được.</>
-              : <>Chưa xác định trạng thái kho bằng chứng dùng chung ({se.error || 'không đọc được'}). Đây không có nghĩa là không có bằng chứng; bấm Làm mới để thử lại.</>}
         </div>
-      )}
-      {due.length > 0 && (
-        <div className="banner small row wrap" data-mr-discovery-due={due.map((x) => x.connection_ref).join(',')}>
-          <span>Chưa khám phá chức năng của {due.map((x) => x.provider).join(', ')} ({due[0].reason === 'connection_changed' ? 'kết nối đã đổi' : due[0].reason === 'expired' ? 'quá 30 ngày' : 'chưa chạy lần nào'}). Agent chỉ đọc tài liệu công khai, không gọi API, không tốn lượt; kết quả là "chưa xác minh".</span>
-          <button type="button" className="mini" disabled={!pSel || !!(disc && disc.busy)} title={pSel ? `Chạy trên ${pSel.label}` : 'Chọn Agent Provider ở thanh trên cùng'} onClick={() => discover(due[0].connection_ref)} data-mr-act="capability-discovery">{disc && disc.busy ? 'Đang đọc tài liệu…' : 'Khám phá chức năng (agent)'}</button>
-        </div>
-      )}
-      {disc && disc.result && <div className="banner ok small" data-mr-discovery-result={disc.result.ran ? 'ran' : 'skipped'}>{disc.result.ran ? <>{disc.result.provider.label}: đọc {disc.result.docs_read.length} trang tài liệu · {disc.result.accepted.length} chức năng đề xuất (chưa xác minh) · {disc.result.rejected.length + disc.result.local_rejected.length} bị loại · 0 lượt API.</> : 'Không cần khám phá lại lúc này.'}</div>}
-      {disc && disc.error && <div className="banner err small" data-mr-discovery-error="1">{disc.error}</div>}
-      {d && d.tools_error && <div className="banner warn small" data-mr-tools-error="api">Không đọc được API Connections từ SEO-OPS: {d.tools_error.message}. Trạng thái API hiển thị là chưa xác định.</div>}
-      {fresh.length > 0 && !qaOpen && (
-        <div className="banner ok small row wrap" data-mr-new-connection={fresh.map((c) => c.provider).join(',')}>
-          <span>Kết nối mới trên SEO-OPS: <b>{fresh.map((c) => c.label).join(', ')}</b>. Kết nối chưa có nghĩa là đã có dữ liệu phù hợp.</span>
-          {fresh.some((c) => c.quick_audit) && <button type="button" className="mini" disabled={!sessionRef} title={sessionRef ? undefined : 'Cần một phiên nghiên cứu để lưu bằng chứng'} onClick={() => setQa(true)} data-mr-act="quick-audit-offer">Kiểm tra / Quick Audit</button>}
-        </div>
-      )}
-      {item && (
-        <div className={`mr-tool-detail mr-tool-${item.state}`} data-mr-tool-detail={item.key} data-mr-tool-verified={item.tool_verified ? '1' : '0'} data-mr-tool-coverage={item.coverage ? item.coverage.level : 'none'}>
-          <div className="row wrap small"><b>{item.label}</b><span className="muted">{DOT[item.state]}{item.state === 'unknown' ? '' : item.required ? ` · ${item.needing} phát hiện cần` : ' · phiên hiện tại không cần'}{item.affected ? ` · ${item.affected} đang bị chặn audit` : ''}</span></div>
-          <div className="small">{item.detail}</div>
-          {item.server_tag && <div className="muted small" data-mr-tool-tag={item.server_tag.state}>SEO-OPS: {TAG[item.server_tag.state] || item.server_tag.state}{item.server_tag.operations && item.server_tag.operations.length ? ` (${item.server_tag.operations.map((o) => `${o.operation}: ${TAG[o.state] || o.state}`).join(', ')})` : ''}</div>}
-          {item.connections.length > 0 && <div className="muted small">Kết nối: {item.connections.map((c) => `${c.label} (${c.status_label}${c.usage_label ? ` · ${c.usage_label}` : ''})`).join(', ')}</div>}
-          {item.evidence.length > 0 && <div className="muted small">Bằng chứng: {item.evidence.slice(0, 6).join(', ')}</div>}
-          <div className="row wrap">
-            {item.actions.map((a) => (
-              a.kind === 'configure' ? <button key="cfg" type="button" className="mini" onClick={() => actions.configure(a.path)} data-mr-tool-act="configure">{a.label} ↗</button>
-                : a.kind === 'import' ? <button key="imp" type="button" className="mini" onClick={actions.importData} data-mr-tool-act="import" title={`Loại dữ liệu: ${a.dataset_types.join(', ')}`}>{a.label}</button>
-                  : a.kind === 'quick_audit' ? <button key="qa" type="button" className="mini" disabled={!sessionRef} title={sessionRef ? undefined : 'Cần một phiên nghiên cứu để lưu bằng chứng'} onClick={() => setQa(true)} data-mr-tool-act="quick-audit">Quick Audit (agent)</button>
-                    : a.kind === 'connection_check' ? <button key="cc" type="button" className="mini" disabled={!sessionRef} title="Không tốn lượt tìm kiếm" onClick={() => setQa(true)} data-mr-tool-act="connection-check">Kiểm tra kết nối</button> : null
-            ))}
+        {tools.error && <div className="banner err small" data-mr-tools-error="1">Không đọc được trạng thái công cụ: {tools.error}</div>}
+        {d && d.requirements_unknown && <div className="banner warn small" data-mr-tools-error="session">Không đọc được phiên nghiên cứu ({d.session_error ? d.session_error.message : 'lỗi'}). Giữ trạng thái chặn audit gần nhất; bấm Làm mới để thử lại.</div>}
+        {d && d.tools_error && <div className="banner warn small" data-mr-tools-error="api">Không đọc được API Connections từ SEO-OPS: {d.tools_error.message}. Trạng thái API hiển thị là chưa xác định.</div>}
+        {items.length > 0 && (
+          <table className="dt small mr-tool-table" data-mr-tool-table={items.length}>
+            <thead><tr><th>Nguồn</th><th>Khả năng khai báo</th><th>Kết nối / sẵn sàng</th><th>Bằng chứng trong phiên</th><th>Việc nên làm</th></tr></thead>
+            <tbody>
+              {items.map((i) => (
+                <tr key={i.key} data-mr-tool={i.key} data-mr-tool-state={i.state} data-mr-tool-coverage={i.coverage ? i.coverage.level : 'none'} data-mr-tool-affected={i.affected || 0}>
+                  <td><span className={`mr-tool mr-tool-${i.state}`}><span className="mr-dot" aria-hidden="true" /></span> <b>{i.label}</b><div className="muted">{i.detail}</div></td>
+                  <td>{capabilityText(i)}</td>
+                  <td>{readinessText(i)}</td>
+                  <td data-mr-tool-evidence={(i.evidence || []).length}>{evidenceText(i)}{(i.evidence || []).length > 0 && <div className="muted">{i.evidence.slice(0, 4).join(', ')}{i.evidence.length > 4 ? '…' : ''}</div>}</td>
+                  <td>
+                    <div className="row wrap">
+                      {(i.actions || []).map((a) => (
+                        a.kind === 'configure' ? <button key="cfg" type="button" className="mini" onClick={() => actions.configure(a.path)} data-mr-tool-act="configure">{a.label} ↗</button>
+                          : a.kind === 'import' ? <button key="imp" type="button" className="mini" onClick={actions.importData} data-mr-tool-act="import" title={`Skills & Knowledge → Dữ liệu · loại: ${a.dataset_types.join(', ')}`}>{a.label}</button>
+                            : a.kind === 'quick_audit' ? <button key="qa" type="button" className="mini" disabled={!sessionRef} title={sessionRef ? 'Agent chọn truy vấn, dùng ngân sách lượt hiện có' : 'Cần một phiên nghiên cứu để lưu bằng chứng'} onClick={() => setQa(true)} data-mr-tool-act="quick-audit">Quick Audit (agent)</button>
+                              : a.kind === 'connection_check' ? <button key="cc" type="button" className="mini" disabled={!sessionRef} title="Không tốn lượt tìm kiếm" onClick={() => setQa(true)} data-mr-tool-act="connection-check">Kiểm tra kết nối</button> : null
+                      ))}
+                    </div>
+                    {!i.required && <div className="muted">Tùy chọn, không chặn duyệt.</div>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {se && se.state !== 'none' && (
+          <div className={`small ${se.state === 'available' ? 'muted' : 'banner warn'}`} data-mr-server-evidence={se.state}>
+            {se.state === 'available'
+              ? <>Kho bằng chứng SEO-OPS dùng chung cho mọi máy Desktop{se.sync && se.sync.added ? ` · vừa nhận ${se.sync.added} bằng chứng từ máy khác` : ''}{se.sync && se.sync.uploaded ? ` · đã gửi ${se.sync.uploaded} bằng chứng của máy này` : ''}{se.quota && se.quota.daily_cap != null ? <> · SerpApi hôm nay <b data-mr-server-quota={se.quota.used_today}>{se.quota.used_today}/{se.quota.daily_cap}</b> lượt</> : ''}.</>
+              : se.state === 'unavailable' ? <>Máy chủ SEO-OPS chưa có kho bằng chứng dùng chung: Desktop dùng bằng chứng đã lưu trên máy này; Google Trends chưa dùng được.</>
+                : <>Chưa xác định trạng thái kho bằng chứng dùng chung ({se.error || 'không đọc được'}). Không có nghĩa là không có bằng chứng; bấm Làm mới để thử lại.</>}
           </div>
-        </div>
-      )}
-    </div>
+        )}
+        {due.length > 0 && (
+          <div className="small row wrap" data-mr-discovery-due={due.map((x) => x.connection_ref).join(',')}>
+            <span className="muted">Chưa khám phá chức năng của {due.map((x) => x.provider).join(', ')} ({due[0].reason === 'connection_changed' ? 'kết nối đã đổi' : due[0].reason === 'expired' ? 'quá 30 ngày' : 'chưa chạy lần nào'}). Agent chỉ đọc tài liệu công khai, không gọi API, không tốn lượt.</span>
+            <button type="button" className="mini" disabled={!pSel || !!(disc && disc.busy)} title={pSel ? `Chạy trên ${pSel.label}` : 'Chọn Agent Provider ở thanh trên cùng'} onClick={() => discover(due[0].connection_ref)} data-mr-act="capability-discovery">{disc && disc.busy ? 'Đang đọc tài liệu…' : 'Khám phá chức năng (agent)'}</button>
+          </div>
+        )}
+        {disc && disc.result && <div className="banner ok small" data-mr-discovery-result={disc.result.ran ? 'ran' : 'skipped'}>{disc.result.ran ? <>{disc.result.provider.label}: đọc {disc.result.docs_read.length} trang tài liệu · {disc.result.accepted.length} chức năng đề xuất (chưa xác minh) · {disc.result.rejected.length + disc.result.local_rejected.length} bị loại · 0 lượt API.</> : 'Không cần khám phá lại lúc này.'}</div>}
+        {disc && disc.error && <div className="banner err small" data-mr-discovery-error="1">{disc.error}</div>}
+        {fresh.length > 0 && !qaOpen && (
+          <div className="banner ok small row wrap" data-mr-new-connection={fresh.map((c) => c.provider).join(',')}>
+            <span>Kết nối mới trên SEO-OPS: <b>{fresh.map((c) => c.label).join(', ')}</b>. Kết nối chưa có nghĩa là đã có dữ liệu phù hợp.</span>
+            {fresh.some((c) => c.quick_audit) && <button type="button" className="mini" disabled={!sessionRef} title={sessionRef ? undefined : 'Cần một phiên nghiên cứu để lưu bằng chứng'} onClick={() => setQa(true)} data-mr-act="quick-audit-offer">Kiểm tra / Quick Audit</button>}
+          </div>
+        )}
+      </div>
+    </details>
   );
 }
 

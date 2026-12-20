@@ -76,59 +76,44 @@ export function IndustryReport({
   const catalog = summary?.skill_catalog || {};
   const nodes = Array.isArray(catalog.nodes) ? catalog.nodes : [];
   const branches = summary?.branches || {};
-  const allReady = sites.length > 0 && sites.every((s) => s.step0_ready);
 
+  const updated = Object.values(branches).map((b) => day(b && b.updated_at)).filter(Boolean).sort().pop() || day(catalog.activated_at);
+  const pendingSites = sites.filter((s) => !s.step0_ready);
+
+  // One scope line and one entry point; technical statistics (Skill Node / Topic / Idea counts) live in the details.
   return (
     <div className="stack" data-industry-report="1">
-      <div className="row between">
+      <div className="row between wrap">
         <div>
           <h2 style={{ margin: 0 }}>{summary?.name || summary?.key}</h2>
-          <div className="muted small">Industry Context của nhóm website · dùng chung cho mọi website trong nhóm</div>
+          <div className="muted small" data-ind-scope="1">Kho kiến thức ngành dùng chung cho {sites.length} website trong cụm{updated ? ` · cập nhật ${updated}` : ''}{catalog.semantic_ready ? ' · đang dùng' : ' · chưa hoàn tất'}</div>
         </div>
-        <div className="row">
-          <button type="button" onClick={onOpenManage} data-act="industry-manage">Quản lý kiến thức ngành</button>
+        <button type="button" className="primary" onClick={onOpenManage} data-act="industry-manage">Xem kiến thức ngành</button>
+      </div>
+      {pendingSites.length > 0 && (
+        <div className="prepare-restricted" data-ind-pending-sites={pendingSites.length}>
+          {pendingSites.length} website chưa xác nhận dùng kiến thức này: {pendingSites.map((s) => s.domain || s.site_id).join(', ')}. <button type="button" className="link" onClick={() => onOpenDetail('done')}>Mở bước xác nhận</button>
         </div>
-      </div>
-
-      <div className="metrics" data-ind-metrics="1">
-        <Metric id="sites" label="Website trong nhóm" value={sites.length} />
-        <Metric id="nodes" label="Skill Node" value={catalog.node_count ?? nodes.length} />
-        <Metric id="topics" label="Catalog Topic" value={catalog.topic_count} />
-        <Metric id="ideas" label="Idea" value={catalog.idea_count} />
-      </div>
-
-      <div className="card stack">
-        <b>Cấu trúc kiến thức ngành</b>
-        <div className="muted small">Số Catalog Topic và Idea của từng Skill Node trong Skill Map đang dùng.</div>
-        <KnowledgeStructureChart nodes={nodes} />
-      </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', gap: 10 }} data-ind-branch-cards="1">
         {BRANCHES.map((b) => (
           <BranchCard key={b.id} {...b} branch={branches[b.id]} onOpen={() => onOpenDetail(b.id)} />
         ))}
-        <div className="card stack small" data-ind-branch-card="catalog">
-          <div className="row between">
-            <b>Skill Catalog</b>
-            <span className={`pill ${catalog.semantic_ready ? 'pill-ok' : 'pill-partial'}`}>{catalog.semantic_ready ? 'Đã xác nhận' : 'Chưa xác nhận'}</span>
-          </div>
-          <div className="muted">Skill Map ngành</div>
-          <div>Skill Node: <b>{catalog.node_count ?? nodes.length}</b></div>
-          <div>Catalog Topic: <b>{catalog.topic_count ?? 0}</b></div>
-          {catalog.catalog_revision != null && <div className="muted">Revision {catalog.catalog_revision}{day(catalog.activated_at) ? ` · ${day(catalog.activated_at)}` : ''}</div>}
-          <div><button type="button" className="link" data-act="detail-catalog" onClick={() => onOpenDetail('done')}>Xem chi tiết →</button></div>
-        </div>
       </div>
 
-      <div className="row">
-        <button className="primary" disabled={!allReady} onClick={() => onGo('website-strategy')} data-act="go-website-strategy">Sang Định hướng website →</button>
-        {!allReady && (
-          <span className="muted small">
-            Còn website chưa xác nhận Industry Context —{' '}
-            <button type="button" className="link" onClick={() => onOpenDetail('done')}>mở bước xác nhận</button>
-          </span>
-        )}
-      </div>
+      <details className="card stack" data-ind-technical="1">
+        <summary><b>Chi tiết kỹ thuật</b> <span className="muted small">bản đồ kỹ năng, số chủ đề và ý tưởng</span></summary>
+        <div className="metrics" data-ind-metrics="1">
+          <Metric id="sites" label="Website trong cụm" value={sites.length} />
+          <Metric id="nodes" label="Nhóm kỹ năng (Skill Node)" value={catalog.node_count ?? nodes.length} />
+          <Metric id="topics" label="Chủ đề (Catalog Topic)" value={catalog.topic_count} />
+          <Metric id="ideas" label="Ý tưởng" value={catalog.idea_count} />
+        </div>
+        <div className="muted small">Số chủ đề và ý tưởng của từng nhóm kỹ năng trong bản đồ đang dùng{catalog.catalog_revision != null ? ` · bản ${catalog.catalog_revision}` : ''}{day(catalog.activated_at) ? ` · kích hoạt ${day(catalog.activated_at)}` : ''}.</div>
+        <KnowledgeStructureChart nodes={nodes} />
+        <div><button type="button" className="link" data-act="detail-catalog" onClick={() => onOpenDetail('done')}>Xem bản đồ kỹ năng →</button></div>
+      </details>
     </div>
   );
 }

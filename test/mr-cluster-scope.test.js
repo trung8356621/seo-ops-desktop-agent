@@ -116,8 +116,12 @@ test('Prepare: no header website selector; cluster scope for Industry/Market Res
   const ps = src('src/renderer/views/PrepareSettings.jsx');
   assert.match(ps, /STEP_SCOPE = Object\.freeze\(\{ industry: 'cluster', 'market-research': 'cluster', 'website-strategy': 'site', 'master-strategy': 'site', foundation: 'site' \}\)/);
   assert.match(ps, /data-prepare-site-select=\{step\}/);
-  assert.match(ps, /disabled=\{!canOpen && STEP_SCOPE\[step\.id\] !== 'site'\}/, 'a step locked for one website still opens to switch website');
-  assert.match(ps, /data-prepare-locked=\{activeStep\}/);
+  // Modules are never disabled in the nav: a module whose new actions are restricted still opens, shows its
+  // existing assets and lets the Owner switch website (the restriction sits next to the action).
+  assert.match(ps, /onClick=\{\(\) => onStepChange\(id\)\} data-prepare-step=\{id\}/);
+  assert.doesNotMatch(ps, /data-prepare-step=\{[^}]+\}[^>]*disabled=/, 'a module restricted for one website still opens to switch website');
+  assert.match(ps, /data-prepare-locked="master-strategy"/);
+  assert.match(ps, /data-prepare-locked="foundation"/);
   assert.match(ps, /<MarketResearchView siteId=\{null\}/);
   assert.match(ps, /api\.marketResearch\.overview\(null\)/);
   assert.match(ps, /focusSiteId=\{siteId\} onSelectSite=\{onSelectSite\}/);
@@ -156,7 +160,9 @@ test('Prepare locks follow the selected website: stale or out-of-order lifecycle
   assert.match(a, /const lifeLoading = !!\(session\.connected && lifeSiteId && lifeEntry\.siteId !== lifeSiteId\);/);
   const p = src('src/renderer/views/PrepareSettings.jsx');
   assert.match(p, /data-prepare-life-loading=\{activeStep\}/);
-  assert.match(p, /siteId && !life\.loading && !allowed\(life, activeStep\)/);
-  assert.match(p, /activeStep === 'master-strategy' && siteId && !life\.loading && allowed/);
-  assert.match(p, /activeStep === 'foundation' && siteId && !life\.loading && allowed/);
+  assert.match(p, /activeStep === 'master-strategy' && siteId && !life\.loading && strategyOpen/);
+  assert.match(p, /activeStep === 'foundation' && siteId && !life\.loading && foundationOpen/);
+  assert.match(p, /siteId && !life\.loading && !strategyOpen/);
+  // Site state is read for the selected website only; a response for another website is discarded.
+  assert.match(p, /const st = siteStatus\.siteId === siteId \? siteStatus/);
 });

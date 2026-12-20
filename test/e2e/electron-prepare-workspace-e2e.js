@@ -60,16 +60,23 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     await shot('W01-owner-overview.png', page.locator('[data-prepare-owner]'));
     const matrixSites = () => page.locator('[data-pw-matrix] [data-pw-site]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-site')));
     const before = { clusters: await page.locator('[data-pw-cluster]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-cluster'))), matrix: await matrixSites(), unassigned: await page.locator('[data-pw-unassigned-site]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-unassigned-site'))) };
-    const shared = { industry: await page.locator('[data-pw-industry]').count(), research: await page.locator('[data-pw-research]').count(), scopeTags: await page.locator('[data-pw-matrix] th .pw-scope').allInnerTexts() };
+    const shared = { industry: await page.locator('[data-pw-shared="industry"]').count(), research: await page.locator('[data-pw-shared="market-research"]').count(), scopeTags: await page.locator('[data-pw-shared] .pw-scope').allInnerTexts() };
     pass('PW1_owner_overview_all_sites_by_cluster', before.clusters.includes('balo') && before.matrix.slice().sort().join() === 'site5.test,site7.test' && before.unassigned.length === 0 && shared.industry === 1 && shared.research === 1, { ...before, ...shared });
     const ids = await page.locator('[data-prepare-owner]').innerText();
     pass('PW2_domains_not_numeric_ids', !/\bsite (5|7|9)\b/.test(ids) && /site5\.test/.test(ids), {});
 
     // Independent of the website selector.
-    const selBefore = await page.locator('[data-scope="site"]').inputValue();
-    await page.locator('[data-scope="site"]').selectOption(selBefore === '7' ? '5' : '7');
+    // Prepare has no header website selector (2026-12-20): switch the website inside a per-website module, come back.
+    await page.locator('[data-prepare-tab="settings"]').click();
+    await page.locator('[data-prepare-step="master-strategy"]').click();
+    const sel = page.locator('[data-prepare-site-select="master-strategy"]');
+    const selBefore = await sel.inputValue();
+    await sel.selectOption(selBefore === '7' ? '5' : '7');
     await page.waitForTimeout(800);
-    const afterSel = { selector: await page.locator('[data-scope="site"]').inputValue(), matrix: await matrixSites() };
+    const selAfter = await sel.inputValue();
+    await page.locator('[data-prepare-tab="overview"]').click();
+    await page.locator('[data-pw-matrix]').first().waitFor({ timeout: 30000 });
+    const afterSel = { selector: selAfter, matrix: await matrixSites() };
     pass('PW3_independent_of_selector', afterSel.matrix.join() === before.matrix.join(), { before: selBefore, ...afterSel });
 
     // ---- Website detail ------------------------------------------------------------------------------
@@ -79,11 +86,9 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     await page.waitForTimeout(500);
     await shot('W02-website-detail.png', detail);
     const parts = { direction: await detail.locator('[data-pw-detail-direction]').count(), strategy: await detail.locator('[data-pw-detail-strategy]').count(), foundation: await detail.locator('[data-pw-detail-foundation]').count() };
-    await detail.locator('[data-pw-deep]').click();
-    await detail.locator('[data-prepare-overview]').waitFor({ timeout: 20000 });
-    await page.waitForTimeout(800);
-    await shot('W03-website-dashboard.png', detail);
-    pass('PW4_website_detail', parts.direction && parts.strategy && parts.foundation, parts);
+    // The numbered per-website dashboard is gone: the detail shows the three per-website assets directly.
+    const tones = await detail.locator('[data-pw-asset]').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-pw-asset')}=${e.getAttribute('data-pw-asset-tone')}`));
+    pass('PW4_website_detail', parts.direction && parts.strategy && parts.foundation && tones.length === 3 && tones.every((t) => !/=loading$/.test(t)), { ...parts, tones });
 
     // ---- Website without a cluster, then a second cluster (fake layout switched; read on refresh) ------
     server.industry.state.layout = 'unassigned';
@@ -98,17 +103,17 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     await page.locator('[data-pw-cluster="qua-tang"]').waitFor({ timeout: 30000 });
     await page.waitForTimeout(400);
     await shot('W05-two-clusters.png', page.locator('[data-prepare-owner]'));
-    const two = { clusters: await page.locator('[data-pw-cluster]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-cluster'))), unassigned: await page.locator('[data-pw-unassigned]').count(), quaTangMatrix: await page.locator('[data-pw-matrix="qua-tang"] [data-pw-site]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-site'))), quaTangResearch: await page.locator('[data-pw-research="qua-tang"] .pw-cell').innerText() };
+    const two = { clusters: await page.locator('[data-pw-cluster]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-cluster'))), unassigned: await page.locator('[data-pw-unassigned]').count(), quaTangMatrix: await page.locator('[data-pw-matrix="qua-tang"] [data-pw-site]').evaluateAll((els) => els.map((e) => e.getAttribute('data-pw-site'))), quaTangResearch: await page.locator('[data-pw-cluster="qua-tang"] [data-pw-shared="market-research"]').innerText() };
     pass('PW6_multiple_clusters', two.clusters.join() === 'balo,qua-tang' && two.unassigned === 0 && two.quaTangMatrix.join() === 'site7.test', two);
     server.industry.state.layout = null;
     await page.locator('[data-pw-refresh]').click();
     await page.locator('[data-pw-cluster="qua-tang"]').waitFor({ state: 'detached', timeout: 30000 });
 
     // ---- Open a step for one website from the matrix ---------------------------------------------------
-    const cell = page.locator('[data-pw-matrix="balo"] [data-pw-site="site5.test"] td').nth(4).locator('.pw-cell');
+    const cell = page.locator('[data-pw-matrix="balo"] [data-pw-asset="site5.test:master-strategy"]');
     await cell.click();
     await page.locator('[data-prepare-settings]').waitFor({ timeout: 15000 });
-    const opened = { step: await page.locator('[data-prepare-step-detail]').getAttribute('data-prepare-step-detail'), site: await page.locator('[data-scope="site"]').inputValue() };
+    const opened = { step: await page.locator('[data-prepare-step-detail]').getAttribute('data-prepare-step-detail'), site: await page.locator('[data-prepare-site-select="master-strategy"]').inputValue() };
     await shot('W06-open-step-for-site.png');
     pass('PW7_cell_opens_step_for_site', opened.step === 'master-strategy' && opened.site === '5', opened);
 
@@ -125,6 +130,9 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     const runEnd = await page.locator('[data-mr-progress]').getAttribute('data-mr-progress');
     await page.locator('[data-mr-tab="review"]').click();
     await page.locator('[data-mr-review="review"]').waitFor({ timeout: 30000 });
+    // GSC comparison and scope mix are supporting content in a collapsed <details> below the findings (2026-12-20).
+    await page.locator('[data-mr-gsc-details]').waitFor({ timeout: 30000 });
+    await page.evaluate(() => document.querySelectorAll('details[data-mr-gsc-details]').forEach((d) => { d.open = true; }));
     await page.locator('[data-mr-site-compare]').waitFor({ timeout: 30000 });
     await page.locator('[data-mr-section="opportunities"] .mr-sec-head').click();
     await page.waitForTimeout(400);
@@ -143,6 +151,7 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
     await page.locator('[data-mr-view-tab="site"]').click();
     await page.locator('[data-mr-site-tab="site7.test"]').click();
     await page.locator('[data-mr-site-view="site7.test"]').waitFor({ timeout: 10000 });
+    await page.evaluate(() => document.querySelectorAll('details[data-mr-site-gsc]').forEach((d) => { d.open = true; }));
     await shot('W08-mr-website-view-site7.png', page.locator('[data-mr-views]'));
     const s7 = { kpis: await page.locator('[data-mr-site-kpis]').innerText(), months: await page.locator('[data-mr-months]').getAttribute('data-mr-months'), groups: await page.locator('[data-mr-site-group]').evaluateAll((els) => els.map((e) => e.getAttribute('data-mr-site-group'))), queries: await page.locator('[data-mr-site-queries]').getAttribute('data-mr-site-queries') };
     await page.locator('[data-mr-site-tab="site5.test"]').click();
@@ -153,9 +162,10 @@ const MOCK = path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js');
 
     // Back to the Owner overview: the research state reaches the cluster card.
     await page.locator('[data-prepare-tab="overview"]').click();
-    await page.locator('[data-pw-research="balo"]').waitFor({ timeout: 30000 });
+    const research = page.locator('[data-pw-cluster="balo"] [data-pw-shared="market-research"]');
+    await research.waitFor({ timeout: 30000 });
     await page.waitForTimeout(800);
-    const card = await page.locator('[data-pw-research="balo"]').innerText();
+    const card = await research.innerText();
     await shot('W10-owner-overview-research-review.png', page.locator('[data-prepare-owner]'));
     const next = await page.locator('[data-pw-next]').getAttribute('data-pw-next').catch(() => null);
     pass('PW11_research_state_in_workspace', /Duyệt kết quả/.test(card) && next === 'market-research', { next, card: card.slice(0, 200) });

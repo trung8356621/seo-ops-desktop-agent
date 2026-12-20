@@ -127,7 +127,7 @@ function Months({ monthly }) {
   );
 }
 
-export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL, flagged, sourceBy, open, toggle, review = null, contexts = null }) {
+export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL, flagged, sourceBy, open, toggle, review = null, contexts = null, summary = null }) {
   const s = session.session;
   const r = session.result;
   const [view, setView] = useState('cluster');
@@ -187,28 +187,14 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
     <div className="stack mrv" data-mr-views={view}>
       <div className="row between wrap">
         <div className="mrv-switch" role="tablist">
-          <button type="button" className={view === 'cluster' ? 'on' : ''} onClick={() => setView('cluster')} data-mr-view-tab="cluster">Tổng quan cụm</button>
+          <button type="button" className={view === 'cluster' ? 'on' : ''} onClick={() => setView('cluster')} data-mr-view-tab="cluster">Tất cả phát hiện</button>
           <button type="button" className={view === 'site' ? 'on' : ''} onClick={() => setView('site')} data-mr-view-tab="site">Theo website</button>
         </div>
         <span className="muted small">{clusterIds.length} website: {clusterIds.map(domainOf).join(', ')}</span>
       </div>
 
       {view === 'cluster' && <>
-        <div className="mrv-grid">
-          <div className="card stack">
-            <b>So sánh website (GSC trong dữ liệu đầu vào nghiên cứu)</b>
-            <span className="muted small">{metrics.data && metrics.data.gsc_window ? `${metrics.data.gsc_window.start} → ${metrics.data.gsc_window.end} · ${metrics.data.gsc_window.days} ngày` : 'Số liệu agent đã nhận khi nghiên cứu'}</span>
-            {metrics.loading ? <span className="muted small">Đang đọc số liệu…</span> : metrics.error ? <span className="muted small">Không đọc được số liệu đầu vào: {metrics.error}</span> : metrics.data && metrics.data.available === false ? <span className="muted small">Phiên này chưa có dữ liệu đầu vào.</span> : <SiteComparison cmp={cmp} onPick={pick} findingCounts={perSite} />}
-          </div>
-          <div className="card stack">
-            <b>Phạm vi phát hiện</b>
-            <span className="muted small">Theo site_ids của từng phát hiện: thị trường chung (không gắn website), toàn cụm, nhiều website, một website.</span>
-            <ScopeMix counts={counts} onPick={pickScope} active={scopeFilter} />
-            <table className="dt small" data-mr-site-scope="1"><thead><tr><th>Website</th><th>Riêng</th><th>Nhiều website</th><th>Toàn cụm</th></tr></thead><tbody>
-              {clusterIds.map((id) => { const mine = findingsForSite(items, id); return <tr key={id}><td><button type="button" className="linklike" onClick={() => pick(id)}>{domainOf(id)}</button></td><td>{mine.filter((x) => x.scope === 'site').length}</td><td>{mine.filter((x) => x.scope === 'multi').length}</td><td>{mine.filter((x) => x.scope === 'cluster').length}</td></tr>; })}
-            </tbody></table>
-          </div>
-        </div>
+        {summary && <details className="small mr-report-summary" data-mr-summary="1"><summary><b>Tóm tắt báo cáo</b> <span className="muted">{String(summary).slice(0, 140)}{String(summary).length > 140 ? '…' : ''}</span></summary><div className="mr-summary">{summary}</div></details>}
         <div className="card stack mr-filters" data-mr-filters={`${siteFilter ?? ''}|${scopeFilter || ''}|${claimFilter || ''}`} data-mr-filtered={filtered.length}>
           <div className="row wrap small">
             <label className="row">Website <select value={siteFilter ?? ''} onChange={(e) => setSiteFilter(e.target.value === '' ? null : Number(e.target.value))} data-mr-site-filter="1"><option value="">Tất cả website</option>{clusterIds.map((id) => <option key={id} value={id}>{domainOf(id)} ({perSite.get(Number(id)) || 0})</option>)}</select></label>
@@ -218,7 +204,7 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
             <span className="muted">Loại khẳng định:</span>{claimCounts.map(([k, n]) => <button key={k} type="button" className={claimFilter === k ? 'chip' : ''} onClick={() => pickClaim(k)} data-mr-claim-filter={k}><i className={`mr-dot ${CLAIM[k].tone}`} /> {CLAIM[k].label} ({n})</button>)}
             <span className="muted" data-mr-filter-count={filtered.length}>→ {filtered.length}/{items.length} phát hiện</span>
             {filtering && <button type="button" onClick={() => { setScopeFilter(null); setClaimFilter(null); setSiteFilter(null); }} data-mr-act="filters-clear">Bỏ lọc</button>}
-            {review && <button type="button" disabled={!filtered.length} onClick={savePacket} data-mr-act="evidence-json-filtered">Xuất JSON bằng chứng ({filtered.length})</button>}
+            {review && <button type="button" className="mini" disabled={!filtered.length} onClick={savePacket} title="Lưu phát hiện đang lọc cùng bằng chứng thành file JSON" data-mr-act="evidence-json-filtered">Lưu JSON ({filtered.length})</button>}
           </div>
           {packetMsg && <div className="muted small" data-mr-packet-msg="1">{packetMsg}</div>}
         </div>
@@ -240,6 +226,24 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
             );
           })}
         </div>
+        <details className="card small" data-mr-gsc-details="1">
+          <summary><b>So sánh website (GSC) và phạm vi phát hiện</b> <span className="muted">số liệu agent đã nhận khi nghiên cứu</span></summary>
+        <div className="mrv-grid">
+            <div className="card stack">
+              <b>So sánh website (GSC trong dữ liệu đầu vào nghiên cứu)</b>
+              <span className="muted small">{metrics.data && metrics.data.gsc_window ? `${metrics.data.gsc_window.start} → ${metrics.data.gsc_window.end} · ${metrics.data.gsc_window.days} ngày` : 'Số liệu agent đã nhận khi nghiên cứu'}</span>
+              {metrics.loading ? <span className="muted small">Đang đọc số liệu…</span> : metrics.error ? <span className="muted small">Không đọc được số liệu đầu vào: {metrics.error}</span> : metrics.data && metrics.data.available === false ? <span className="muted small">Phiên này chưa có dữ liệu đầu vào.</span> : <SiteComparison cmp={cmp} onPick={pick} findingCounts={perSite} />}
+            </div>
+            <div className="card stack">
+              <b>Phạm vi phát hiện</b>
+              <span className="muted small">Theo site_ids của từng phát hiện: thị trường chung (không gắn website), toàn cụm, nhiều website, một website.</span>
+              <ScopeMix counts={counts} onPick={pickScope} active={scopeFilter} />
+              <table className="dt small" data-mr-site-scope="1"><thead><tr><th>Website</th><th>Riêng</th><th>Nhiều website</th><th>Toàn cụm</th></tr></thead><tbody>
+                {clusterIds.map((id) => { const mine = findingsForSite(items, id); return <tr key={id}><td><button type="button" className="linklike" onClick={() => pick(id)}>{domainOf(id)}</button></td><td>{mine.filter((x) => x.scope === 'site').length}</td><td>{mine.filter((x) => x.scope === 'multi').length}</td><td>{mine.filter((x) => x.scope === 'cluster').length}</td></tr>; })}
+              </tbody></table>
+            </div>
+          </div>
+        </details>
         <SourcesTable sources={r.sources || []} />
       </>}
 
@@ -253,6 +257,20 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
         return (
           <div className="stack" data-mr-site-view={domainOf(current)}>
             <div className="mrv-tabs">{clusterIds.map((id) => <button key={id} type="button" className={Number(id) === current ? 'on' : ''} onClick={() => setSiteId(Number(id))} data-mr-site-tab={domainOf(id)}>{domainOf(id)} <span className="muted small">{perSite.get(Number(id)) || 0}</span></button>)}</div>
+            {groups.map(([scope, title]) => {
+              const list = mine.filter((x) => x.scope === scope);
+              if (!list.length) return null;
+              const sections = bySection(list);
+              return (
+                <div key={scope} className="card stack" data-mr-site-group={scope}>
+                  <div className="row between"><b>{title} ({list.length})</b><ScopeChip scope={scope} /></div>
+                  {[...sections.entries()].map(([key, rows]) => <div key={key} className="stack"><span className="muted small"><b>{r.sections[key]?.label || SECTION_LABEL[key] || key}</b></span>{rows.map((it) => <FindingRow key={it.finding.key} item={it} sectionKey={key} {...rowProps} hideScope />)}</div>)}
+                </div>
+              );
+            })}
+            {!mine.length && <div className="muted small">Không có phát hiện nào gắn với website này.</div>}
+            <details className="card small" data-mr-site-gsc={domainOf(current)}>
+              <summary><b>{domainOf(current)} · số liệu GSC</b> <span className="muted">dữ liệu agent đã nhận khi nghiên cứu</span></summary>
             <div className="mrv-grid">
               <div className="card stack">
                 <b>{domainOf(current)} · GSC</b>
@@ -275,18 +293,7 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
                 {m && m.queries && <span className="muted small">{fmt(m.queries.distinct)} truy vấn khác nhau trong {m.queries.window_days} ngày</span>}
               </div>
             </div>
-            {groups.map(([scope, title]) => {
-              const list = mine.filter((x) => x.scope === scope);
-              if (!list.length) return null;
-              const sections = bySection(list);
-              return (
-                <div key={scope} className="card stack" data-mr-site-group={scope}>
-                  <div className="row between"><b>{title} ({list.length})</b><ScopeChip scope={scope} /></div>
-                  {[...sections.entries()].map(([key, rows]) => <div key={key} className="stack"><span className="muted small"><b>{r.sections[key]?.label || SECTION_LABEL[key] || key}</b></span>{rows.map((it) => <FindingRow key={it.finding.key} item={it} sectionKey={key} {...rowProps} hideScope />)}</div>)}
-                </div>
-              );
-            })}
-            {!mine.length && <div className="muted small">Không có phát hiện nào gắn với website này.</div>}
+            </details>
             <div className="muted small">Ngoài ra có {shared} phát hiện về thị trường chung (không gắn website), xem ở Tổng quan cụm.</div>
             <SourcesTable sources={siteSources} label="Nguồn của website này" />
           </div>

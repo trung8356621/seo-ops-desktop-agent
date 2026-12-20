@@ -68,21 +68,21 @@ export function deriveLifecycle(status) {
   if (phase === 'industry') {
     banner = {
       tone: 'warn',
-      title: 'Bước 0 · Industry Context chưa hoàn tất',
+      title: 'Industry Context chưa hoàn tất',
       body: 'Website này chưa có Industry Context được Manager xác nhận. Master Strategy, Keyword Foundation, Quarantine và Growth đang khóa. Overview, Settings và Industry Context vẫn dùng được.',
     };
     cta = { view: 'industry', label: 'Mở Industry Context' };
   } else if (industryReady && !clusterDirectionReady && !growthReady) {
     banner = {
       tone: 'warn',
-      title: 'Bước 2 · Định hướng website toàn cụm chưa hoàn tất',
-      body: 'Xác nhận định hướng và đủ 5 tiêu chí cho mọi website trong cụm trước khi Generate Master Strategy mới.',
+      title: 'Website Direction của cụm chưa xác nhận',
+      body: 'Chiến lược đang dùng vẫn giữ nguyên. Chỉ việc tạo Master Strategy mới cần định hướng và 5 tiêu chí đã xác nhận cho mọi website trong cụm.',
     };
-    cta = { view: 'website-strategy', label: 'Mở Định hướng website' };
+    cta = { view: 'website-strategy', label: 'Mở Website Direction' };
   } else if (phase === 'strategy') {
     banner = {
       tone: 'warn',
-      title: 'Bước 1 · Master Strategy / định hướng chưa xác nhận',
+      title: 'Master Strategy chưa xác nhận',
       body: 'Industry Context đã sẵn sàng. Xác nhận 5 Directions trước khi mở Keyword Foundation. Growth modules vẫn khóa.',
     };
     cta = { view: 'master-strategy', label: 'Mở Master Strategy' };

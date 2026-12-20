@@ -25,6 +25,9 @@ export function directionRows(sites) {
       domain: s.domain || `Website #${s.site_id}`,
       is_primary_domain: s.is_primary_domain === true,
       direction: String(s.direction_draft || s.direction || ''),
+      // Text in effect (confirmed), kept apart from the proposal being edited.
+      confirmed_direction: s.direction_confirmed_at ? String(s.direction || '') : '',
+      confirmed_at: s.direction_confirmed_at || null,
       criteria,
       has_criteria: hasCriteria,
       confirmed: dirConfirmed && critConfirmed && isCriteriaComplete(criteria),

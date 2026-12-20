@@ -6,11 +6,13 @@
  * (the caller passes deriveLifecycle), so the matrix can never show a step as PASS that a gate would block.
  */
 
+import { strategyAsset, keywordAsset, directionAsset, researchAsset, industryAsset } from './assetModel.mjs';
+
 export const STEP_IDS = ['industry', 'market-research', 'website-strategy', 'master-strategy', 'foundation'];
 export const STEP_LABELS = {
   industry: 'Industry Context',
   'market-research': 'Market Research',
-  'website-strategy': 'Định hướng website',
+  'website-strategy': 'Website Direction',
   'master-strategy': 'Master Strategy',
   foundation: 'Keyword Foundation',
 };
@@ -73,6 +75,12 @@ export function buildWorkspace(raw, derive) {
   const industries = (raw && raw.industries) || [];
   const industryKeys = new Set(industries.map((i) => i.key));
 
+  const directionBy = new Map(industries.map((ind) => {
+    const cd = ind.summary && ind.summary.cluster_direction;
+    return [ind.key, cd ? { total: cd.total, confirmed: cd.confirmed } : null];
+  }));
+  const clusterDirection = (key) => (key ? directionBy.get(key) || null : null);
+
   const rowFor = (site) => {
     const life = site.status ? derive(site.status) : null;
     const assigned = !!(site.industry_key && industryKeys.has(site.industry_key)) && site.binding !== 'unbound';
@@ -113,6 +121,13 @@ export function buildWorkspace(raw, derive) {
     const topics = st.strategy && st.strategy.topics_summary;
     if (topics && topics.proposed_pending > 0 && cells['master-strategy']) cells['master-strategy'] = { ...cells['master-strategy'], review: 'proposal_pending', detail: `${cells['master-strategy'].detail} · ${topics.proposed_pending} chủ đề mới được đề xuất` };
     const passCount = STEP_IDS.filter((id) => cells[id].state === 'pass').length;
+    // Owner-facing state: the same asset definitions the module details use (assetModel.mjs).
+    const failed = site.error ? { load: 'failed', loadError: site.error.message } : null;
+    const assets = {
+      'website-strategy': assigned ? directionAsset(site.direction) : null,
+      'master-strategy': failed || strategyAsset(site.status, clusterDirection(site.industry_key)),
+      foundation: failed || keywordAsset(site.status, life && life.phase !== 'unknown' ? life : null),
+    };
     return {
       site_id: site.site_id,
       domain: site.domain || site.label || `website ${site.site_id}`,
@@ -121,6 +136,8 @@ export function buildWorkspace(raw, derive) {
       life,
       cells,
       passCount,
+      assets,
+      growth: !!(life && life.growthReady),
       ready: !!(life && life.growthReady && dirReady),
       keywords: { total: num(st.coverage && st.coverage.inventory_total), evaluated: num(st.coverage && st.coverage.evaluated), applied: num(st.applied) },
       strategyVersion: num(st.strategy_init && st.strategy_init.confirmed_version),
@@ -142,6 +159,7 @@ export function buildWorkspace(raw, derive) {
       summary: ind.summary || { available: false },
       research,
       researchCell: researchCell(research, gateMode),
+      assets: { industry: industryAsset(ind.summary || { available: false }, sites.length), 'market-research': researchAsset(research) },
       sites,
       perStep,
       readiness: cellsTotal ? Math.round((passCells / cellsTotal) * 100) : 0,
@@ -166,6 +184,15 @@ export function buildWorkspace(raw, derive) {
       researchReview: reviewQueue.length,
       directionConfirmed: rows.filter((r) => r.cells['website-strategy'].state === 'pass').length,
       strategyConfirmed: rows.filter((r) => r.cells['master-strategy'].state === 'pass').length,
+      // Same definitions as the module details: effective = approved version in effect; pending = draft / proposals.
+      strategyEffective: rows.filter((r) => r.assets['master-strategy'] && r.assets['master-strategy'].effective).length,
+      strategyPending: rows.filter((r) => r.assets['master-strategy'] && (r.assets['master-strategy'].pending || []).some((p) => p.kind === 'draft' || p.kind === 'proposal')).length,
+      directionEffective: rows.filter((r) => r.assets['website-strategy'] && r.assets['website-strategy'].effective).length,
+      directionPending: rows.filter((r) => r.assets['website-strategy'] && r.assets['website-strategy'].pending).length,
+      keywordEffective: rows.filter((r) => r.assets.foundation && r.assets.foundation.effective).length,
+      keywordsProposed: rows.reduce((a, r) => a + ((r.assets.foundation && r.assets.foundation.inventory && r.assets.foundation.inventory.proposed) || 0), 0),
+      growthSites: rows.filter((r) => r.growth).length,
+      researchLatestClosed: clusters.filter((c) => c.research && !c.research.current_snapshot && c.research.latest_session && c.research.latest_session.status !== 'approved').length,
       keywordsTotal: rows.reduce((a, r) => a + (r.keywords.total || 0), 0),
       keywordsApplied: rows.reduce((a, r) => a + (r.keywords.applied || 0), 0),
       unavailable: rows.filter((r) => r.error).length,
@@ -175,20 +202,26 @@ export function buildWorkspace(raw, derive) {
   };
 }
 
-/** The next actionable step for the Owner, cluster first (shared results unblock every website). */
+/**
+ * The next thing for the Owner to look at, cluster first. Built on the asset model: a draft or proposal waiting for
+ * the Owner comes before creating anything new; nothing that is already in effect is presented as missing.
+ */
 export function nextAction(ws) {
   for (const c of ws.clusters) {
     if (c.research && c.research.open_session && c.research.open_session.status === 'review') return { kind: 'review-research', cluster: c, label: `Duyệt Market Research cụm ${c.name}`, step: 'market-research', siteId: c.sites[0] && c.sites[0].site_id };
   }
   for (const c of ws.clusters) {
-    for (const id of STEP_IDS) {
-      const row = c.sites.find((r) => ['pending', 'needs_update', 'review'].includes(r.cells[id].state));
-      if (row) return { kind: 'step', cluster: c, label: `${STEP_LABELS[id]} · ${row.domain}`, step: id, siteId: row.site_id };
+    const drafts = c.sites.filter((r) => r.assets && r.assets['website-strategy'] && r.assets['website-strategy'].pending);
+    if (drafts.length) return { kind: 'direction', cluster: c, label: `Xem và xác nhận Website Direction (${drafts.length} website có bản nháp)`, step: 'website-strategy', siteId: drafts[0].site_id };
+    for (const id of ['master-strategy', 'foundation']) {
+      const row = c.sites.find((r) => r.assets && r.assets[id] && (r.assets[id].pending || []).some((p) => ['draft', 'proposal', 'review'].includes(p.kind)) && !(id === 'foundation' && r.assets[id].blocked));
+      if (row) return { kind: 'step', cluster: c, label: `${STEP_LABELS[id]} · ${row.domain}: ${r0(row.assets[id].pending)}`, step: id, siteId: row.site_id };
     }
   }
   if (ws.unassigned.length) return { kind: 'assign', label: `Gán cụm ngành cho ${ws.unassigned.length} website`, step: 'industry', siteId: null };
   return null;
 }
+const r0 = (list) => ((list || []).find((p) => p.kind !== 'survey') || list[0]).label.toLowerCase();
 
 /** Findings grouped for the cluster view (scope buckets) and per website. */
 export function classifyFindings(result, clusterSiteIds) {

@@ -75,12 +75,11 @@ export function WebsiteStrategyView({ dataLanguage, provider, onGo, focusSiteId 
   const industries = Array.isArray(summary && summary.industries) ? summary.industries : [];
   const sites = Array.isArray(summary && summary.sites) ? summary.sites : [];
   const catalogReady = !!(summary && summary.skill_catalog && summary.skill_catalog.semantic_ready);
-  const allReady = sites.length > 0 && sites.every((s) => s.step0_ready);
 
   if (!summary || summary.available === false || !catalogReady) {
     return (
       <div className="card stack" data-website-strategy-empty="1">
-        <h2 style={{ margin: 0 }}>Định hướng website</h2>
+        <h2 style={{ margin: 0 }}>Website Direction</h2>
         <div className="muted small">
           Cần hoàn tất Industry Context (4 nhánh kiến thức và Skill Catalog) trước khi thiết lập chiến lược cho nhóm website.
         </div>
@@ -97,8 +96,8 @@ export function WebsiteStrategyView({ dataLanguage, provider, onGo, focusSiteId 
     <div className="stack" data-website-strategy="1">
       <div className="row between wrap">
         <div>
-          <h2 style={{ margin: 0 }}>Định hướng website · {summary.name || summary.key}</h2>
-          <div className="muted small">Phân hóa vai trò và tỷ trọng 5 tiêu chí cho toàn nhóm website · {sites.length} website</div>
+          <h2 style={{ margin: 0 }}>Website Direction</h2>
+          <div className="muted small">Định vị lâu dài và ưu tiên giai đoạn của từng website trong cụm "{summary.name || summary.key}" · {sites.length} website. Nghiên cứu mới không bắt buộc xác nhận lại.</div>
         </div>
         {industries.length > 1 && (
           <select
@@ -127,17 +126,6 @@ export function WebsiteStrategyView({ dataLanguage, provider, onGo, focusSiteId 
         onSelectSite={onSelectSite}
       />
 
-      <div className="row">
-        <button
-          type="button"
-          className="primary"
-          disabled={!allReady}
-          onClick={() => onGo('master-strategy')}
-          data-act="go-master-strategy"
-        >
-          Sang Master Strategy →
-        </button>
-      </div>
     </div>
   );
 }

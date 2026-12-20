@@ -33,7 +33,8 @@ test('Prepare has exactly two main tabs and mounts one workflow detail at a time
 });
 
 test('Prepare reuses lifecycle and read models without a duplicate state machine', () => {
-  const overview = read('src/renderer/views/PrepareOverview.jsx');
+  assert.ok(!fs.existsSync(path.join(__dirname, '..', 'src/renderer/views/PrepareOverview.jsx')), 'the numbered-step overview is replaced by the asset model');
+  const overview = read('src/renderer/views/prepare/OwnerWorkspace.jsx');
   const settings = read('src/renderer/views/PrepareSettings.jsx');
   const lifecycle = require('../src/renderer/lifecycle');
   const unknown = lifecycle.deriveLifecycle(null);
@@ -45,18 +46,40 @@ test('Prepare reuses lifecycle and read models without a duplicate state machine
   });
   assert.equal(ready.access.prepare, true);
   assert.equal(ready.growthReady, true);
-  assert.match(overview, /api\.industry\.summary/);
-  assert.match(overview, /api\.foundation\.(overview|status|metrics|strategy)/);
+  // Overview and module details share one asset definition (assetModel.mjs) over the same reads.
+  assert.match(read('src/renderer/views/prepare/workspaceModel.mjs'), /from '\.\/assetModel\.mjs'/);
+  assert.match(settings, /from '\.\/prepare\/assetModel\.mjs'/);
+  assert.match(settings, /api\.industry\.summary/);
+  assert.match(settings, /api\.foundation\.status\(siteId\)/);
   assert.match(settings, /<IndustryView/);
   assert.match(settings, /<WebsiteStrategyView/);
   assert.match(settings, /<MasterStrategyView/);
   assert.match(settings, /<FoundationView/);
-  assert.doesNotMatch(`${overview}\n${settings}`, /api\.[\w.]+\.(start|apply|verify|survey|generate)\(/);
+  assert.doesNotMatch(`${overview}\n${settings}`, /api\.[\w.]+\.(start|apply|verify|survey|generate|approve|reject|reopen)\(/);
 });
 
-test('Prepare uses cluster Website Direction contract and never marks a legacy strategy PASS', () => {
-  const overview = read('src/renderer/views/PrepareOverview.jsx');
+test('Prepare shows three asset groups without numbered steps or PASS/BLOCKED badges', () => {
+  const overview = read('src/renderer/views/prepare/OwnerWorkspace.jsx');
   const settings = read('src/renderer/views/PrepareSettings.jsx');
+  const model = read('src/renderer/views/prepare/assetModel.mjs');
+  assert.match(model, /id: 'foundation', label: 'Nền tảng'[\s\S]*modules: \['industry'\]/);
+  assert.match(model, /id: 'recurring'[\s\S]*modules: \['market-research', 'website-strategy'\]/);
+  assert.match(model, /id: 'assets'[\s\S]*modules: \['master-strategy', 'foundation'\]/);
+  assert.match(settings, /ASSET_GROUPS\.map/);
+  assert.match(overview, /ASSET_GROUPS/);
+  for (const src of [overview, settings]) {
+    assert.doesNotMatch(src, />\s*(PASS|PENDING|BLOCKED)\s*</);
+    assert.doesNotMatch(src, /Bước \d|Step \d/);
+  }
+  // Restrictions sit next to the action, with the existing asset still shown.
+  assert.match(settings, /export function Restricted/);
+  assert.match(settings, /data-prepare-asset=\{module\}/);
+  assert.match(model, /action: 'Tạo Master Strategy mới'/);
+  assert.match(model, /cluster_direction_pending_sites/);
+  assert.match(model, /blocked_reason/);
+});
+
+test('Prepare uses cluster Website Direction contract and never marks a legacy strategy effective', () => {
   const lifecycle = require('../src/renderer/lifecycle');
   const life = lifecycle.deriveLifecycle({
     state: 'ready', unlocked: true,
@@ -66,11 +89,10 @@ test('Prepare uses cluster Website Direction contract and never marks a legacy s
   assert.equal(life.clusterDirectionReady, false);
   assert.equal(life.canStartStrategy, false);
   assert.equal(life.access['master-strategy'], true, 'legacy strategy stays inspectable without reopening Generate');
-  assert.match(overview, /cluster_direction_pending_sites/);
-  assert.match(overview, /blocked_reason/);
-  assert.match(overview, /step\.legacy[\s\S]*CẦN CẬP NHẬT/);
-  assert.match(settings, /cluster\.ready/);
+  const settings = read('src/renderer/views/PrepareSettings.jsx');
+  assert.match(settings, /cluster_direction/);
   assert.match(settings, /direction_status/);
   assert.match(settings, /criteria_status/);
-  assert.match(settings, /CẦN CẬP NHẬT/);
+  const model = read('src/renderer/views/prepare/assetModel.mjs');
+  assert.match(model, /s\.draft_legacy \? \{ kind: 'legacy_draft'/);
 });

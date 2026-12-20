@@ -2,11 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
 import { ReviewViews } from './market-research/ReviewViews';
 import { AuditQueue, ExternalContext, useAudit, useContexts } from './market-research/ReviewTools';
-import { QuickAudit, ToolBar, toolActions, useTools } from './market-research/ToolReadiness';
+import { QuickAudit, ToolPanel, toolActions, useTools } from './market-research/ToolReadiness';
+import { researchAsset } from './prepare/assetModel.mjs';
 import { researchPresence } from './market-research/presence.mjs';
 
 /**
- * Prepare Step 1.5 — Market Research.
+ * Prepare · Market Research (cluster level, refreshed periodically).
  * One click starts research; Desktop discovers skills, capabilities and imported datasets dynamically, runs the
  * agent and shows progress. The Owner reviews findings, sources and missing evidence, approves the version shown once,
  * requests changes, refreshes, compares versions and exports. Approved snapshots feed Direction and Strategy.
@@ -35,7 +36,9 @@ function Err({ error }) { return error ? <div className="banner err small" data-
 // resolves the Owner's cluster itself and offers a cluster picker when there are several. Loading failures are never
 // shown as "no research".
 export function MarketResearchView({ siteId = null, clusterKey: clusterKeyProp = null, siteLabel, onGo, onChanged, provider = '', providers = [] }) {
-  const [tab, setTab] = useState('research');
+  // null = not chosen yet: a stored result opens on the review tab (readable without reopening anything).
+  const [tab, setTabState] = useState(null);
+  const setTab = setTabState;
   const [ov, setOv] = useState(null);
   const [clusterKey, setClusterKey] = useState(clusterKeyProp);
   const [loadError, setLoadError] = useState(null);
@@ -117,6 +120,12 @@ export function MarketResearchView({ siteId = null, clusterKey: clusterKeyProp =
   const canResume = ref && ['awaiting_agent', 'researching'].includes(status) && !running;
   // Start / Resume run only on the selected Agent Provider; Desktop never switches to another one.
   const dp = ov?.discovery?.provider;
+  const asset = researchAsset(cluster, ov?.notices);
+  if (tab === null) {
+    // Stored results (open, approved, rejected) open on the review tab; otherwise the research tab.
+    if (session?.result && !running) setTab('review');
+    else if (ov && !loading) setTab(session?.result ? 'review' : 'research');
+  }
   const runBlocked = !provider ? 'Chưa chọn Agent Provider. Chọn provider ở thanh trên cùng để bắt đầu nghiên cứu.'
     : dp && dp.id === provider && dp.supported === false ? dp.message : dp && dp.id !== provider ? 'Đang đọc Agent Provider đã chọn…' : null;
 
@@ -125,28 +134,25 @@ export function MarketResearchView({ siteId = null, clusterKey: clusterKeyProp =
       <div className="card">
         <div className="se-head">
           <div>
-            <h2 className="prepare-section-title">Bước 1.5 — Market Research</h2>
-            <div className="muted small">Nghiên cứu thị trường có bằng chứng cho {cluster ? `cụm "${cluster.name}" (${cluster.sites.map((s) => s.domain).join(', ')})` : siteLabel}. Owner duyệt trước khi dùng cho Định hướng website và Master Strategy.</div>
+            <h2 className="prepare-section-title">Market Research</h2>
+            <div className="muted small">Nghiên cứu có bằng chứng của {cluster ? `cụm "${cluster.name}" (${cluster.sites.length} website)` : siteLabel}. Bản đã duyệt được dùng cho Website Direction và Master Strategy; nghiên cứu mới chỉ gợi ý xem lại, không làm mất hiệu lực quyết định đã có.</div>
           </div>
-          <div className="row">
-            <Badge tone={ov?.gate_mode === 'enforce' ? 'se-err' : 'se-warn'}>{ov?.gate_mode === 'enforce' ? 'Bắt buộc' : 'Khuyến nghị (advisory)'}</Badge>
-            {current && <Badge tone="se-ok">Snapshot v{current.version} · {current.research_date}</Badge>}
-            {status && <Badge tone={status === 'review' ? 'se-warn' : status === 'approved' ? 'se-ok' : ''}>{SESSION_STATUS[status] || status}</Badge>}
-          </div>
+          <span className="muted small" data-mr-gate={ov?.gate_mode || 'advisory'}>{ov?.gate_mode === 'enforce' ? 'Bắt buộc trước bước sau' : 'Khuyến nghị, không chặn bước sau'}</span>
         </div>
+        <SessionStatus asset={asset} session={session} status={status} onView={() => setTab('review')} viewing={tab === 'review'} />
         {(ov?.clusters || []).length > 1 && <label className="field mr-narrow" data-mr-cluster-picker="1">Cụm (Industry Context)
           <select value={cluster?.industry_context_key || ''} onChange={(e) => { setClusterKey(e.target.value || null); setSession(null); }}>
             {ov.clusters.map((c) => <option key={c.industry_context_key} value={c.industry_context_key}>{c.name} · {c.sites.length} website</option>)}
           </select></label>}
         {loadError && ov && <div className="banner warn small" data-mr-reload-error="1">Không làm mới được trạng thái ({loadError}). Đang hiển thị dữ liệu đọc lần trước. <button type="button" onClick={load} disabled={loading} data-mr-act="retry">Thử lại</button></div>}
-        {presence.state === 'closed' && <div className={`banner small ${presence.status === 'rejected' ? 'warn' : ''}`} data-mr-latest={presence.status}>Phiên gần nhất <b>{presence.session_ref}</b> {presence.status === 'rejected' ? 'đã bị từ chối' : presence.status === 'cancelled' ? 'đã bị hủy' : SESSION_STATUS[presence.status] || presence.status}{presence.latest?.decided_at ? ` lúc ${presence.latest.decided_at}` : ''}. {presence.latest?.findings != null ? `${presence.latest.findings} phát hiện` : 'Kết quả'} vẫn được lưu nguyên — xem ở tab "Duyệt kết quả".</div>}
-        {presence.state === 'no_cluster' && <div className="banner warn small" data-mr-no-cluster="1">Chưa có cụm website nào gắn Industry Context. Hoàn tất Bước 1 trước.</div>}
-        {ov?.unbound && <div className="banner warn small" data-mr-unbound="1">Website chưa gắn Industry Context (Bước 1) nên chưa có cụm để nghiên cứu.</div>}
-        {(ov?.notices || []).map((n) => <div key={n.id || n.kind} className="banner warn small">{n.message}</div>)}
-        <ToolBar tools={tools} actions={tActs} sessionRef={ref} qaOpen={qaOpen} setQa={setQa} provider={provider} providers={providers} />
+        {presence.state === 'no_cluster' && <div className="banner warn small" data-mr-no-cluster="1">Chưa có cụm website nào gắn Industry Context. Hoàn tất Industry Context trước.</div>}
+        {ov?.unbound && <div className="banner warn small" data-mr-unbound="1">Website chưa gắn Industry Context nên chưa có cụm để nghiên cứu.</div>}
+        {/* "No approved research" is already the status line above; only other notices (freshness, context change) show here. */}
+        {(ov?.notices || []).filter((n) => n.kind !== 'research_missing').map((n) => <div key={n.id || n.kind} className="banner warn small" data-mr-notice-kind={n.kind}>{n.message}</div>)}
+        <ToolPanel tools={tools} actions={tActs} sessionRef={ref} qaOpen={qaOpen} setQa={setQa} provider={provider} providers={providers} />
         {qaOpen && ref && <QuickAudit tools={tools} sessionRef={ref} onClose={() => setQa(false)} provider={provider} providers={providers} auditProviders={ov?.discovery?.providers || []} />}
         <div className="tabs">
-          {[['research', 'Nghiên cứu'], ['review', 'Duyệt kết quả'], ['history', 'Lịch sử & xuất']].map(([id, label]) => <button key={id} type="button" className={tab === id ? 'on' : ''} onClick={() => setTab(id)} data-mr-tab={id}>{label}</button>)}
+          {[['review', 'Kết quả & duyệt'], ['research', 'Chạy nghiên cứu'], ['history', 'Lịch sử & xuất']].map(([id, label]) => <button key={id} type="button" className={tab === id ? 'on' : ''} onClick={() => setTab(id)} data-mr-tab={id}>{label}</button>)}
         </div>
         <Err error={error} />
         {notice && <div className="banner ok small" data-mr-notice="1">{notice}</div>}
@@ -173,7 +179,29 @@ export function MarketResearchView({ siteId = null, clusterKey: clusterKeyProp =
 
         {tab === 'history' && anchor != null && <History siteId={anchor} act={act} busy={busy} onOpen={async (r) => { const s = await act('open', () => unwrap(api.marketResearch.session(r))); if (s) { setSession(s); setRuns(await unwrap(api.marketResearch.runs(r)).catch(() => [])); setTab('review'); } }} />}
       </div>
-      {current && <UsedBy current={current} onGo={onGo} />}
+      {current && tab !== 'research' && <UsedBy current={current} onGo={onGo} />}
+    </div>
+  );
+}
+
+/** One status line for the cluster's research: in effect, waiting, or the last decision, with the way to the findings. */
+function SessionStatus({ asset, session, status, onView, viewing }) {
+  if (!asset) return null;
+  const r = session && session.result;
+  const total = r ? Object.values(r.claim_counts || {}).reduce((n, v) => n + Number(v || 0), 0) : null;
+  const s = session && session.session;
+  const line = [
+    asset.effective ? `Đang dùng: ${asset.effective.label}` : 'Chưa có nghiên cứu đã duyệt cho cụm',
+    asset.freshness && asset.freshness.tone === 'warn' ? asset.freshness.label : null,
+  ].filter(Boolean).join(' · ');
+  const shown = s ? `${s.status === 'rejected' ? 'Phiên gần nhất bị từ chối' : s.status === 'cancelled' ? 'Phiên gần nhất đã hủy' : s.status === 'approved' ? 'Phiên gần nhất đã duyệt' : SESSION_STATUS[s.status] || s.status}${r && r.research_date ? ` · nghiên cứu ngày ${r.research_date}` : ''}` : (asset.pending ? asset.pending[0].label : null);
+  return (
+    <div className="mr-status row between wrap" data-mr-status={status || 'none'}>
+      <div className="stack" style={{ gap: 2 }}>
+        <b data-mr-status-effective={asset.effective ? '1' : '0'}>{line}</b>
+        {shown && <span className="small" data-mr-latest={s ? s.status : ''}>{shown}{s && s.status === 'rejected' ? '. Kết quả vẫn đọc được; chưa dùng cho Website Direction hay Master Strategy.' : ''}</span>}
+      </div>
+      {total != null && !viewing && <button type="button" className="primary" onClick={onView} data-mr-act="view-findings">Xem {total} phát hiện</button>}
     </div>
   );
 }
@@ -291,63 +319,95 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
   const audit = useAudit(s.session_ref);
   // Blocked findings (missing a tool's data) and the actions to configure / import / Quick Audit travel with the review.
   const review = { ...audit, blocked: (tools && tools.blocked) || {}, sufficiency: (tools && tools.sufficiency) || {}, toolActions: toolActs || {}, canApply: !!a.can_apply_audit, onApplied: () => reload().catch(() => {}) };
+  const counts = r.claim_counts || {};
+  const withdrawn = (session.draft && session.draft.withdrawn_findings) || 0;
+  // What one approval passes downstream: analytical findings with their classification; gaps and withdrawn stay out.
+  const downstream = `${counts.verified_fact || 0} dữ kiện, ${counts.inference || 0} nhận định, ${counts.assumption || 0} giả định (giữ nguyên phân loại và điều kiện)`;
+  const excluded = `${counts.missing_evidence || 0} thiếu bằng chứng${withdrawn ? `, ${withdrawn} đã rút` : ''}`;
   return (
     <div className="stack" data-mr-review={s.status}>
-      {s.status === 'rejected' && (
-        <div className="card mr-gap8" data-mr-rejected="1">
-          <div><b>Phiên này đã bị từ chối</b>{lastReject ? ` lúc ${lastReject.at} (tài khoản #${lastReject.actor_id})` : ''}{lastReject && lastReject.note ? ` — lý do: ${lastReject.note}` : ' — không ghi lý do'}.</div>
-          <div className="muted small">Toàn bộ {Object.values((r && r.claim_counts) || {}).reduce((n, v) => n + Number(v || 0), 0)} phát hiện, bằng chứng, bản sửa và lịch sử quyết định vẫn được lưu. Kết quả bị từ chối không được dùng cho Định hướng website hay Master Strategy.</div>
-          {a.can_reopen && <div className="row"><input className="mr-grow" placeholder="Ghi chú khi mở lại (tuỳ chọn)" value={note} onChange={(e) => setNote(e.target.value)} data-mr-reopen-note="1" /><button className="primary" disabled={busy === 'reopen'} onClick={reopen} data-mr-act="reopen">{busy === 'reopen' ? 'Đang mở lại…' : 'Mở lại để duyệt'}</button></div>}
-          {!a.can_reopen && a.can_reopen !== undefined && <div className="muted small">Không thể mở lại từ kết nối này (cần toàn quyền trên cụm).</div>}
-          {a.can_reopen === undefined && <div className="muted small" data-mr-reopen-unsupported="1">Máy chủ SEO-OPS chưa hỗ trợ mở lại phiên đã từ chối (cần bản cập nhật backend).</div>}
+      <div className="row between wrap" data-mr-review-head="1">
+        <div className="stack" style={{ gap: 2 }}>
+          <div><b>Kết quả nghiên cứu ngày {r.research_date}</b> <span className="muted small">lần {s.attempt} · {s.trigger === 'refresh' ? 'làm mới' : 'nghiên cứu mới'}{s.parent_snapshot_ref ? ' · so với snapshot trước' : ''}</span></div>
+          {s.status === 'rejected' && <div className="small" data-mr-rejected="1">Đã từ chối{lastReject ? ` lúc ${String(lastReject.at).slice(0, 16)}` : ''}{lastReject && lastReject.note ? ` — lý do: ${lastReject.note}` : ' — không ghi lý do'}. Phát hiện, bằng chứng và lịch sử được giữ nguyên; kết quả chưa được dùng cho bước sau.</div>}
         </div>
-      )}
-      <div className="row between wrap">
-        <div><b>Phiên {s.session_ref}</b> <span className="muted small">lần {s.attempt} · {s.trigger === 'refresh' ? 'làm mới' : 'mới'} · ngày nghiên cứu {r.research_date}{s.parent_snapshot_ref ? ` · so với ${s.parent_snapshot_ref}` : ''}</span></div>
-        <div className="row">{Object.entries(r.claim_counts || {}).map(([k, v]) => <span key={k} className={`se-badge ${CLAIM[k]?.tone || ''}`} data-mr-claim-count={k}>{CLAIM[k]?.label || k}: {v}</span>)}</div>
+        <div className="row">
+          <SessionMenu s={s} a={a} busy={busy} note={note} setNote={setNote} reopen={reopen} cancel={cancel} reload={reload} reviewable={reviewable} />
+          <Exports target={s.status === 'approved' && session.snapshot ? { snapshotRef: session.snapshot.snapshot_ref } : { sessionRef: s.session_ref }} act={act} busy={busy} />
+        </div>
       </div>
-      <div className="mr-summary">{r.summary}</div>
-      {lastRun && lastRun.precheck && <div className={`banner small ${lastRun.precheck.trace && lastRun.precheck.trace.untraced ? 'warn' : 'ok'}`} data-mr-trace={lastRun.precheck.trace ? lastRun.precheck.trace.untraced : 0}>Kiểm tra độc lập của Desktop: {lastRun.precheck.trace ? `${lastRun.precheck.trace.checked} số trong phát hiện, ${lastRun.precheck.trace.untraced} số không tìm thấy trong dữ liệu đầu vào hoặc trích dẫn nguồn` : '—'}.{lastRun.provider && lastRun.provider.mock ? ' Kết quả từ agent MOCK (không phải AI thật).' : ''}</div>}
-      {session.comparison && <Comparison cmp={session.comparison} />}
+      <div className="row wrap">{Object.entries(counts).map(([k, v]) => <span key={k} className={`se-badge ${CLAIM[k]?.tone || ''}`} data-mr-claim-count={k}>{CLAIM[k]?.label || k}: {v}</span>)}</div>
+
       <AuditQueue review={review} contexts={contexts} provider={provider} providers={providers} auditProviders={auditProviders} />
 
       <ReviewViews session={session} clusterSites={clusterSites} CLAIM={CLAIM} BASIS={BASIS} SECTION_LABEL={SECTION_LABEL} flagged={flagged} sourceBy={sourceBy} open={open}
-        toggle={(key) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })} review={review} contexts={contexts} />
-      {(session.imports || []).length > 0 && <div className="small muted" data-mr-imports="1">Dữ liệu nhập đã gắn: {session.imports.map((i) => `${i.source_ref} ${i.label} (${i.rows_stored}/${i.row_count} dòng, thu thập ${i.collected_at})`).join(' · ')}</div>}
-      <div className="small muted">Chức năng đã dùng: {(r.capabilities_used || []).join(', ') || '—'} · Còn thiếu: {(r.capabilities_missing || []).join(', ') || '—'}</div>
+        toggle={(key) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })} review={review} contexts={contexts}
+        summary={r.summary} />
+
+      <details className="card small" data-mr-supporting="1">
+        <summary><b>Báo cáo bổ sung</b> <span className="muted">kiểm tra số liệu, so sánh phiên, dữ liệu nhập, chức năng đã dùng</span></summary>
+        <div className="stack mr-gap8">
+          {lastRun && lastRun.precheck && <div className="small" data-mr-trace={lastRun.precheck.trace ? lastRun.precheck.trace.untraced : 0}>Kiểm tra độc lập của Desktop: {lastRun.precheck.trace ? `${lastRun.precheck.trace.checked} số trong phát hiện, ${lastRun.precheck.trace.untraced} số không tìm thấy trong dữ liệu đầu vào hoặc trích dẫn nguồn` : '—'}.{lastRun.provider && lastRun.provider.mock ? ' Kết quả từ agent MOCK (không phải AI thật).' : ''}</div>}
+          {session.comparison && <Comparison cmp={session.comparison} />}
+          {(session.imports || []).length > 0 && <div className="muted" data-mr-imports="1">Dữ liệu nhập đã gắn: {session.imports.map((i) => `${i.source_ref} ${i.label} (${i.rows_stored}/${i.row_count} dòng, thu thập ${i.collected_at})`).join(' · ')}</div>}
+          <div className="muted">Chức năng đã dùng: {(r.capabilities_used || []).join(', ') || '—'} · Còn thiếu: {(r.capabilities_missing || []).join(', ') || '—'}</div>
+          <div className="muted">Mã phiên: {s.session_ref}</div>
+        </div>
+      </details>
 
       {single && reviewable && <UnresolvedGaps unresolved={unresolved} draft={session.draft} />}
       {!single && gaps.length > 0 && (
         <div className="card mr-gaps" data-mr-gaps={gaps.length}>
-          <div className="row between"><b>Thiếu bằng chứng ({gaps.length}) — Owner cần xác nhận trước khi duyệt</b>
+          <div className="row between"><b>Thiếu bằng chứng ({gaps.length}) — máy chủ cũ yêu cầu xác nhận trước khi duyệt</b>
             {reviewable && <span className="row"><button type="button" onClick={() => setAck(new Set(gaps.map((g) => g.id)))} data-mr-act="ack-all-select">Chọn tất cả</button><button type="button" disabled={busy === 'ack' || !ack.size} onClick={ackSave} data-mr-act="ack">Xác nhận đã biết</button></span>}</div>
           {gaps.map((g) => <label key={g.id} className="row small mr-check" data-mr-gap={g.id}><input type="checkbox" disabled={!reviewable} checked={ack.has(g.id)} onChange={() => setAck((cur) => { const n = new Set(cur); if (n.has(g.id)) n.delete(g.id); else n.add(g.id); return n; })} />{g.kind === 'capability_missing' ? `Thiếu chức năng: ${g.label}` : `${SECTION_LABEL[g.section] || g.section}: ${g.what || g.statement}`}{(a.acknowledged_gaps || []).includes(g.id) && <Badge tone="se-ok">đã xác nhận</Badge>}</label>)}
         </div>
       )}
 
       {reviewable && (
-        <div className="stack mr-gap8" data-mr-decision="1">
-          <textarea rows={2} placeholder="Ghi chú cho agent (bắt buộc khi yêu cầu chỉnh sửa)" value={note} onChange={(e) => setNote(e.target.value)} data-mr-note="1" />
-          <div className="row">
-            {single && <label className="row small mr-check" data-mr-approve-confirm="1"><input type="checkbox" checked={seen} onChange={() => setSeen((v) => !v)} />Tôi duyệt phiên bản này{session.draft ? ` (bản nháp ${session.draft.draft_revision})` : ''} cùng {unresolved.count} khoảng trống chưa giải quyết.</label>}
+        <div className="card stack mr-gap8" data-mr-decision="1">
+          <b>Quyết định của Owner</b>
+          <div className="small" data-mr-downstream="1">Khi duyệt, chuyển cho Website Direction và Master Strategy: {downstream}. Không dùng làm đầu vào phân tích: {excluded} (vẫn hiển thị trong snapshot). Snapshot đã duyệt không bị sửa về sau.</div>
+          <textarea rows={2} placeholder="Ghi chú (bắt buộc khi yêu cầu chỉnh sửa hoặc từ chối)" value={note} onChange={(e) => setNote(e.target.value)} data-mr-note="1" />
+          <div className="row wrap">
+            {single && <label className="row small mr-check" data-mr-approve-confirm="1"><input type="checkbox" checked={seen} onChange={() => setSeen((v) => !v)} />Tôi duyệt phiên bản này{session.draft ? ` (bản nháp ${session.draft.draft_revision})` : ''}; {unresolved.count} khoảng trống vẫn được ghi lại.</label>}
             <button className="primary" disabled={!a.can_approve || busy === 'approve' || (single ? !seen : pending.some((g) => !ack.has(g.id)))} onClick={approve} data-mr-act="approve">Duyệt phiên bản này</button>
             <button disabled={busy === 'changes' || !note.trim()} onClick={changes} data-mr-act="request-changes">Yêu cầu chỉnh sửa</button>
             {!confirmReject && <button disabled={busy === 'reject'} onClick={() => setConfirmReject(true)} data-mr-act="reject">Từ chối…</button>}
-            <button disabled={busy === 'cancel'} onClick={cancel} data-mr-act="cancel">Hủy phiên</button>
             {!single && pending.some((g) => !ack.has(g.id)) && <span className="muted small">Chọn và xác nhận hết các mục thiếu bằng chứng để duyệt.</span>}
-            <button type="button" className="link" onClick={() => reload().catch(() => {})} data-mr-act="reload">Tải lại bản nháp</button>
           </div>
           {confirmReject && (
             <div className="banner warn small stack mr-gap8" data-mr-reject-confirm="1">
-              <div><b>Từ chối phiên {s.session_ref}?</b> Kết quả sẽ không được dùng cho các bước sau. Phát hiện và lịch sử vẫn được lưu và có thể mở lại. Ghi lý do vào ô ghi chú phía trên.</div>
+              <div><b>Từ chối kết quả này?</b> Kết quả sẽ không được dùng cho các bước sau. Phát hiện và lịch sử vẫn được lưu và có thể mở lại. Ghi lý do vào ô ghi chú phía trên.</div>
               <div className="row"><button disabled={busy === 'reject' || !note.trim()} onClick={reject} data-mr-act="reject-confirm">Xác nhận từ chối</button><button type="button" onClick={() => setConfirmReject(false)} data-mr-act="reject-cancel">Không từ chối</button>{!note.trim() && <span className="muted">Cần lý do.</span>}</div>
             </div>
           )}
         </div>
       )}
-      {s.status === 'approved' && session.snapshot && <div className="banner ok small" data-mr-approved={session.snapshot.snapshot_ref}>Đã duyệt thành snapshot v{session.snapshot.version} ({session.snapshot.snapshot_ref}). <button type="button" onClick={() => onGo && onGo('website-strategy')}>Mở Định hướng website →</button>{a.can_open_revision && <button type="button" disabled={busy === 'revise'} onClick={openRevision} data-mr-act="open-revision">Mở bản nháp mới để audit lại</button>}</div>}
-      <Exports target={s.status === 'approved' && session.snapshot ? { snapshotRef: session.snapshot.snapshot_ref } : { sessionRef: s.session_ref }} act={act} busy={busy} />
+      {s.status === 'approved' && session.snapshot && <div className="banner ok small" data-mr-approved={session.snapshot.snapshot_ref}>Đã duyệt thành snapshot v{session.snapshot.version}. Snapshot không bị sửa; muốn cập nhật thì mở bản nháp mới. <button type="button" onClick={() => onGo && onGo('website-strategy')}>Mở Website Direction</button>{a.can_open_revision && <button type="button" disabled={busy === 'revise'} onClick={openRevision} data-mr-act="open-revision">Mở bản nháp mới để audit lại</button>}</div>}
     </div>
+  );
+}
+
+/** Session actions that change the session's state, kept out of the reading flow (explicit, never automatic). */
+function SessionMenu({ s, a, busy, note, setNote, reopen, cancel, reload, reviewable }) {
+  const canReopen = s.status === 'rejected' && a.can_reopen;
+  if (!canReopen && !reviewable && !(s.status === 'rejected' && a.can_reopen === undefined)) return null;
+  return (
+    <details className="mr-menu" data-mr-session-menu="1">
+      <summary className="mini" data-mr-act="session-menu">Thao tác phiên ▾</summary>
+      <div className="mr-menu-body stack mr-gap8">
+        {canReopen && <>
+          <div className="small muted">Mở lại để duyệt: phát hiện, bản sửa và lịch sử giữ nguyên; không chạy lại agent.</div>
+          <input placeholder="Ghi chú khi mở lại (tuỳ chọn)" value={note} onChange={(e) => setNote(e.target.value)} data-mr-reopen-note="1" />
+          <button type="button" disabled={busy === 'reopen'} onClick={reopen} data-mr-act="reopen">{busy === 'reopen' ? 'Đang mở lại…' : 'Mở lại để duyệt'}</button>
+        </>}
+        {s.status === 'rejected' && a.can_reopen === false && <div className="muted small">Không thể mở lại từ kết nối này (cần toàn quyền trên cụm).</div>}
+        {s.status === 'rejected' && a.can_reopen === undefined && <div className="muted small" data-mr-reopen-unsupported="1">Máy chủ SEO-OPS chưa hỗ trợ mở lại phiên đã từ chối.</div>}
+        {reviewable && <button type="button" onClick={() => reload().catch(() => {})} data-mr-act="reload">Tải lại bản nháp</button>}
+        {reviewable && <button type="button" disabled={busy === 'cancel'} onClick={cancel} data-mr-act="cancel">Hủy phiên</button>}
+      </div>
+    </details>
   );
 }
 
@@ -383,14 +443,17 @@ function Exports({ target, act, busy }) {
   const [files, setFiles] = useState(null);
   const [saved, setSaved] = useState(null);
   return (
-    <div className="row small" data-mr-export="1">
-      <button disabled={busy === 'preview'} onClick={() => act('preview', async () => setFiles(await unwrap(api.marketResearch.exportPreview(target))))} data-mr-act="export-preview">Xem file xuất</button>
-      <button disabled={busy === 'save'} onClick={() => act('save', async () => { const r = await unwrap(api.marketResearch.saveExport(target)); if (!r.canceled) setSaved(r); })} data-mr-act="export-save">Lưu file về máy</button>
-      <button disabled={busy === 'drive'} onClick={() => act('drive', async () => { const r = await unwrap(api.marketResearch.exportDrive(target)); setSaved({ drive: r }); })} data-mr-act="export-drive">Xuất lên Google Drive</button>
-      {files && <span className="muted" data-mr-export-files="1">{files.drive_folder}: {(files.files || []).map((f) => f.name).join(', ')}</span>}
-      {saved && saved.folder && <span className="muted" data-mr-export-saved="1">Đã lưu {saved.files.join(', ')} vào {saved.folder}</span>}
-      {saved && saved.drive && <span className="muted" data-mr-export-drive="1">{saved.drive.message || (saved.drive.queued ? 'Đã xếp hàng xuất Drive.' : 'Không xuất được lên Drive.')}</span>}
-    </div>
+    <details className="mr-menu" data-mr-export="1">
+      <summary className="mini" data-mr-act="export-menu">Xuất ▾</summary>
+      <div className="mr-menu-body stack mr-gap8 small">
+        <button disabled={busy === 'preview'} onClick={() => act('preview', async () => setFiles(await unwrap(api.marketResearch.exportPreview(target))))} data-mr-act="export-preview">Xem file xuất</button>
+        <button disabled={busy === 'save'} onClick={() => act('save', async () => { const r = await unwrap(api.marketResearch.saveExport(target)); if (!r.canceled) setSaved(r); })} data-mr-act="export-save">Lưu file về máy</button>
+        <button disabled={busy === 'drive'} onClick={() => act('drive', async () => { const r = await unwrap(api.marketResearch.exportDrive(target)); setSaved({ drive: r }); })} data-mr-act="export-drive">Xuất lên Google Drive</button>
+        {files && <span className="muted" data-mr-export-files="1">{files.drive_folder}: {(files.files || []).map((f) => f.name).join(', ')}</span>}
+        {saved && saved.folder && <span className="muted" data-mr-export-saved="1">Đã lưu {saved.files.join(', ')} vào {saved.folder}</span>}
+        {saved && saved.drive && <span className="muted" data-mr-export-drive="1">{saved.drive.message || (saved.drive.queued ? 'Đã xếp hàng xuất Drive.' : 'Không xuất được lên Drive.')}</span>}
+      </div>
+    </details>
   );
 }
 
@@ -420,8 +483,8 @@ function History({ siteId, act, busy, onOpen }) {
 function UsedBy({ current, onGo }) {
   return (
     <div className="card small" data-mr-used-by="1">
-      <b>Đang dùng cho bước sau:</b> snapshot v{current.version} ({current.snapshot_ref}, ngày nghiên cứu {current.research_date}) được gửi kèm quy tắc dùng bằng chứng (dữ kiện / nhận định / giả định / thiếu bằng chứng) vào prompt của Định hướng website (Bước 2) và Master Strategy (Bước 3).
-      <div className="row"><button type="button" onClick={() => onGo && onGo('website-strategy')} data-mr-go="website-strategy">Bước 2 — Định hướng website</button><button type="button" onClick={() => onGo && onGo('master-strategy')} data-mr-go="master-strategy">Bước 3 — Master Strategy</button></div>
+      <b>Đang dùng:</b> snapshot v{current.version} (ngày nghiên cứu {current.research_date}) được gửi kèm phân loại bằng chứng (dữ kiện / nhận định / giả định) cho Website Direction và Master Strategy. Phát hiện thiếu bằng chứng và đã rút không được dùng làm đầu vào phân tích.
+      <div className="row"><button type="button" onClick={() => onGo && onGo('website-strategy')} data-mr-go="website-strategy">Website Direction</button><button type="button" onClick={() => onGo && onGo('master-strategy')} data-mr-go="master-strategy">Master Strategy</button></div>
     </div>
   );
 }

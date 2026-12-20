@@ -13,8 +13,8 @@ import {
 } from '../../shared/master-strategy-presentation.js';
 
 /**
- * Master Strategy = Step 1 (5 Directions × 5 Ideas) then active strategy lifecycle.
- * Keyword Foundation is Step 2 only — do not send the Manager to a locked Foundation menu.
+ * Master Strategy: 5 strategic topics × 5 ideas, then the effective strategy's lifecycle (shown first when it exists).
+ * Keyword Foundation follows it — do not send the Manager to a locked Foundation menu.
  */
 const TEXT = [
   ['audiences', 'Đối tượng nội dung ưu tiên', 3],
@@ -273,6 +273,8 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   const [overviewError, setOverviewError] = useState(null);
   const [exportMsg, setExportMsg] = useState(null);
   const loadGen = useRef(0);
+  // The effective strategy opens first; once the Owner picks a tab, loads no longer move them.
+  const tabPicked = useRef(false);
   const reloadTimer = useRef(null);
   const providerKind = (() => {
     const p = (providers || []).find((x) => x.id === provider);
@@ -304,7 +306,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
 
   useEffect(() => {
     const gen = ++loadGen.current;
-    setData(null); setSiteContext(null); setOverviewError(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null); setExportMsg(null);
+    setData(null); setSiteContext(null); setOverviewError(null); setFndStatus(null); setRunner(null); setSkillMetrics(null); setTab('lifecycle'); tabPicked.current = false; setEditDraft(false); setBusy(false); setMsg(null); setOrientError(null); setExportMsg(null);
     load().then(() => {
       if (gen + 1 !== loadGen.current) return null;
       return unwrap(api.foundation.hydrateOrientations({ siteId, dataLanguage, provider })).catch(() => null);
@@ -371,6 +373,8 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   const currentActive = active && !isLegacyDraft(active) ? active : null;
   const currentDraft = legacyDraft ? null : draft;
   const lifecycle = deriveLifecycle({ loading, fndStatus, runner, active: currentActive, draft: currentDraft });
+  useEffect(() => { if (!tabPicked.current && currentActive) setTab('active'); }, [currentActive && currentActive.version]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickTab = (t) => { tabPicked.current = true; setTab(t); };
   const orientationPending = !!(fndStatus && fndStatus.strategy_init && fndStatus.strategy_init.state !== 'confirmed'
     && (fndStatus.strategy_init.can_start_orientations
       || fndStatus.industry_init?.step0_ready
@@ -419,10 +423,10 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
       <div className="row between">
         <h3>Master Strategy · {siteLabel}</h3>
         <div className="tabs">
-          <button className={tab === 'lifecycle' ? 'on' : ''} onClick={() => setTab('lifecycle')} data-tab="lifecycle">Vòng đời</button>
-          <button className={tab === 'active' ? 'on' : ''} onClick={() => setTab('active')} data-tab="active">Hiệu lực{currentActive ? ` · v${currentActive.version}` : ''}</button>
-          <button className={tab === 'draft' ? 'on' : ''} onClick={() => { setTab('draft'); setEditDraft(false); }} data-tab="draft">Bản nháp{currentDraft ? ` · v${currentDraft.version}` : ''}</button>
-          <button className={tab === 'history' ? 'on' : ''} onClick={() => setTab('history')} data-tab="history">Lịch sử ({(history || []).length})</button>
+          <button className={tab === 'active' ? 'on' : ''} onClick={() => pickTab('active')} data-tab="active">Đang dùng{currentActive ? ` · v${currentActive.version}` : ''}</button>
+          <button className={tab === 'lifecycle' ? 'on' : ''} onClick={() => pickTab('lifecycle')} data-tab="lifecycle">Đề xuất & tạo mới</button>
+          <button className={tab === 'draft' ? 'on' : ''} onClick={() => { pickTab('draft'); setEditDraft(false); }} data-tab="draft">Bản nháp{currentDraft ? ` · v${currentDraft.version}` : ''}</button>
+          <button className={tab === 'history' ? 'on' : ''} onClick={() => pickTab('history')} data-tab="history">Lịch sử ({(history || []).length})</button>
         </div>
       </div>
       {msg && <div className="banner small" data-ms="msg">{msg}</div>}
@@ -438,6 +442,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
       <OfficialProfilePanel siteContext={siteContext} />
       <WebsiteStrategySummaryCard siteContext={siteContext} overviewError={overviewError} onGo={onGo} />
 
+      {tab === 'lifecycle' && currentActive && <div className="muted small" data-ms="lifecycle-note">Chiến lược v{currentActive.version} vẫn đang dùng trong khi xem đề xuất hoặc bản nháp ở đây.</div>}
       {tab === 'lifecycle' && (
         <div className="stack" data-ms="lifecycle">
           {lifecycle === 'loading' && <StrategySkeleton />}
@@ -479,8 +484,8 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
           )}
           {lifecycle === 'empty' && !showOrientation && (
             <div className="card stack" data-ms="empty">
-              <b>Chưa sẵn sàng Step 1</b>
-              <div className="muted">Hoàn tất Industry Context (Step 0) trước khi Generate 5 Directions tại Master Strategy.</div>
+              <b>Chưa thể tạo Master Strategy</b>
+              <div className="muted">Tạo 5 chủ đề chiến lược cần Industry Context đã hoàn tất và Website Direction đã xác nhận cho cụm.</div>
               <div className="small">Lifecycle: <b>{(fndStatus && fndStatus.lifecycle) || (fndStatus && fndStatus.state) || '—'}</b></div>
               {onGo && <button className="primary" onClick={() => onGo('industry')}>Mở Industry Context</button>}
               {legacyDraft && draft && <StrategyPreview body={draft.body} title={`Lịch sử draft v${draft.version} (phương pháp cũ) — không dùng để duyệt`} />}
@@ -488,8 +493,8 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
           )}
           {lifecycle === 'orientation_confirmed' && (
             <div className="card stack" data-ms="orientation-confirmed">
-              <b>Đã xác nhận Master Strategy (Step 1)</b>
-              <div className="muted">Growth Agent vẫn khóa cho đến khi Step 2 (Keyword Foundation) hoàn tất Verify.</div>
+              <b>Master Strategy đã xác nhận</b>
+              <div className="muted">Các phân hệ tăng trưởng mở sau khi Keyword Foundation được duyệt và kiểm tra.</div>
               {currentActive && <StrategyPreview body={currentActive.body} title={`Directions đã xác nhận · v${currentActive.version}`} />}
               <StrategyScopeRadar body={(currentActive && currentActive.body) || (fndStatus?.strategy_init?.draft) || {}} metrics={skillMetrics} catalogNodes={catalogNodes} confirmed />
               {onGo && <button className="primary" onClick={() => onGo('foundation')} data-act="next-foundation">Tiếp theo · Keyword Foundation →</button>}
@@ -538,8 +543,18 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
       )}
 
       {tab === 'active' && !loading && (currentActive
-        ? <div className="stack"><StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} confirmed /><ActiveStrategy key={`active-tab-${siteId}`} s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} /></div>
-        : <div className="card">Chưa có revision hiệu lực. {currentDraft ? 'Duyệt bản nháp ở tab Vòng đời / Bản nháp.' : 'Generate và xác nhận 5 Directions ở tab Vòng đời (Step 1).'}</div>)}
+        ? <div className="stack" data-ms="active-first">
+          <ActiveStrategy key={`active-tab-${siteId}`} s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { pickTab('draft'); setEditDraft(true); }} />
+          <StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} confirmed />
+          {fndStatus && (
+            <div className="card stack" data-ms="active-proposals">
+              <b>Đề xuất bổ sung</b>
+              <div className="muted small">Tách khỏi chủ đề đã duyệt: chấp nhận thêm chủ đề mới hoặc bỏ đề xuất đều không sửa chủ đề đang dùng, ID và trạng thái tạm dừng.</div>
+              <StrategyAdditions key={`additions-active-${siteId}`} siteId={siteId} status={fndStatus} dataLanguage={dataLanguage} provider={provider} providerKind={providerKind} busy={busy} runner={runner} act={act} onLocalError={setOrientError} onRefresh={(opts) => load({ soft: true, keepMsg: !!(opts && opts.keepMsg) })} />
+            </div>
+          )}
+        </div>
+        : <div className="card">Chưa có revision hiệu lực. {currentDraft ? 'Duyệt bản nháp ở tab Bản nháp.' : 'Tạo và xác nhận 5 chủ đề ở tab "Đề xuất & tạo mới".'}</div>)}
 
       {tab === 'draft' && !loading && (
         lifecycle === 'surveying' || lifecycle === 'synthesizing'
@@ -550,7 +565,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
               : <div className="stack"><StrategyPreview body={currentDraft.body} /><button onClick={() => setEditDraft(true)}>Chỉnh sửa bản nháp</button></div>)
             : currentActive
               ? <DraftEditor key={`${siteId}-from-active`} base={currentActive} isDraft={false} hydrated siteId={siteId} siteContext={siteContext} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} onActivated={() => setTab('active')} />
-              : <div className="card">{legacyDraft ? 'Draft hiện có thuộc phương pháp cũ — Generate Step 1 mới tại tab Vòng đời.' : 'Chưa có bản nháp Step 1. Dùng tab Vòng đời để Generate 5 chủ đề.'}</div>
+              : <div className="card">{legacyDraft ? 'Bản nháp hiện có thuộc phương pháp cũ, chỉ để tham khảo. Tạo bản mới ở tab "Đề xuất & tạo mới".' : 'Chưa có bản nháp. Dùng tab "Đề xuất & tạo mới" để tạo 5 chủ đề.'}</div>
       )}
 
       {tab === 'history' && !loading && <History siteId={siteId} history={history || []} />}

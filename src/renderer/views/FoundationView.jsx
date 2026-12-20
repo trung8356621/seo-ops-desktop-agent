@@ -5,8 +5,8 @@ import { applyFoundationUntilDone, withApplyLock } from '../foundation-apply';
 import { ClassificationBuckets } from './ClassificationBuckets';
 
 /**
- * Keyword Foundation — Step 2 only (Keyword Audit / Coverage / Alignment).
- * Step 1 (5 Directions) lives in Master Strategy. Do not unlock Foundation early to fix navigation.
+ * Keyword Foundation — keyword survey, review and apply (Coverage / Alignment).
+ * The 5 strategic topics live in Master Strategy. Do not unlock Foundation early to fix navigation.
  */
 const STATE = {
   not_started: ['Chưa khởi tạo', 'pill-partial'], surveying: ['Đang khảo sát', 'pill-partial'], review: ['Chờ duyệt', 'pill-plan-approved'],
@@ -15,7 +15,7 @@ const STATE = {
 const RUN = { idle: 'Chưa chạy', running: 'Đang chạy', paused: 'Đã tạm dừng', interrupted: 'Bị gián đoạn', done: 'Đã khảo sát xong', error: 'Lỗi' };
 const PHASE = {
   starting: 'Preparing', context: 'Loading Context', survey: 'Agent running / Validating', synthesize: 'Synthesize',
-  strategy: 'Persisting summary', review: 'Manager Review (sau full survey)', error: 'Dừng do lỗi',
+  strategy: 'Persisting summary', review: 'Duyệt keyword (sau khảo sát đủ)', error: 'Dừng do lỗi',
 };
 /** B3 — confirmation text of "Khảo sát lại toàn bộ". Nothing is deleted; applied data is not touched. */
 const RESTART_CONFIRM = (runRef) => [
@@ -160,9 +160,9 @@ function SkillMetricsStrip({ metrics, surveyPartial = false }) {
           hint={ic.available ? `${ic.numerator}/${ic.denominator} Catalog Topic` : 'cần Apply Keyword ↔ Tag (≠ 0%)'}
         />
         <Stat
-          label="Skill Coverage (Survey Preview)"
+          label="Độ phủ kỹ năng (ước tính từ khảo sát)"
           value={pv.available && pv.ratio != null ? `${Math.round(pv.ratio * 100)}%` : 'chưa có'}
-          hint={pv.available ? `${pv.numerator}/${pv.denominator} Catalog Topic · chưa Apply` : (pv.reason || 'unavailable')}
+          hint={pv.available ? `${pv.numerator}/${pv.denominator} chủ đề · chưa áp dụng` : (pv.reason || 'unavailable')}
         />
         <Stat label="Core" value={ia.available ? (ia.counts?.core ?? '—') : '—'} />
         <Stat label="Discovery" value={ia.available ? (ia.counts?.discovery ?? '—') : '—'} />
@@ -224,7 +224,7 @@ export function WebsiteOverview({ overview, status, runner, loading, skillMetric
         </div>
       )}
       {skillMetrics && skillMetrics.run_ref && skillMetrics.node_coverage && skillMetrics.node_coverage.available === false && (
-        <div className="muted small" data-fnd="overview-radar-unavailable">Skill Map chính thức chưa có (cần Apply Keyword ↔ Canonical Tag) — không hiển thị 0%. Xem Survey Preview tại Manager Review › Cấu trúc Skill Map.</div>
+        <div className="muted small" data-fnd="overview-radar-unavailable">Skill Map chính thức chưa có (cần Apply Keyword ↔ Canonical Tag) — không hiển thị 0%. Xem ước tính ở phần Duyệt keyword › Cấu trúc Skill Map.</div>
       )}
       <ClassificationBuckets metrics={skillMetrics} scope="website-overview" />
       <div className="row wrap gap" data-fnd="overview-identity">
@@ -274,7 +274,7 @@ export function WebsiteOverview({ overview, status, runner, loading, skillMetric
 
 const LIFE = {
   not_started: 'Chưa khởi tạo', awaiting_industry: 'Chờ Industry Context', industry_confirmed: 'Đã xác nhận ngành', awaiting_orientation_confirm: 'Chờ duyệt định hướng', orientation_confirmed: 'Đã xác nhận định hướng',
-  keyword_audit: 'Đang Keyword Audit', keyword_review: 'Chờ duyệt Keyword/Topic', applying: 'Đang Apply', growth_ready: 'Growth Agent Ready',
+  keyword_audit: 'Đang Keyword Audit', keyword_review: 'Chờ duyệt keyword', applying: 'Đang Apply', growth_ready: 'Đã mở tăng trưởng',
 };
 
 export function FoundationView({ siteId, dataLanguage, provider, providers = [], siteLabel, onGo, onUnlocked }) {
@@ -389,13 +389,13 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
   return (
     <div className="stack" data-view="foundation">
       <div className="row between">
-        <h3>Keyword Foundation · Step 2 · {siteLabel}</h3>
-        <span className={`pill ${stCls}`} data-fnd="state">{life}{status.unlocked ? ' · Growth mở' : ''}</span>
+        <h3>Keyword Foundation · {siteLabel}</h3>
+        <span className={`pill ${stCls}`} data-fnd="state">{life}{status.unlocked && status.lifecycle !== 'growth_ready' ? ' · đã mở tăng trưởng' : ''}</span>
       </div>
       {msg && <div className="banner small" data-fnd="msg">{msg}</div>}
       {needsReinit && (
         <div className="banner warn stack small" data-fnd="reinit">
-          <div>Checkpoint phương pháp cũ{status.legacy_run?.run_ref ? ` · ${status.legacy_run.run_ref}` : (status.methodology_version ? ` · ${status.methodology_version}` : '')} — hiện tại {status.current_methodology || 'two-stage'}. Không resume tự động. Giữ lịch sử; hoàn tất Step 1 tại Master Strategy rồi chạy Step 2 mới tại đây.</div>
+          <div>Checkpoint phương pháp cũ{status.legacy_run?.run_ref ? ` · ${status.legacy_run.run_ref}` : (status.methodology_version ? ` · ${status.methodology_version}` : '')} — hiện tại {status.current_methodology || 'two-stage'}. Không resume tự động. Giữ lịch sử; xác nhận Master Strategy rồi chạy khảo sát mới tại đây.</div>
         </div>
       )}
       {(status.reasons || []).includes('strategy_revision_mismatch') && (
@@ -405,21 +405,21 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
       <WebsiteOverview overview={overview} status={status} runner={runner} loading={overviewLoading} skillMetrics={skillMetrics} />
 
       <div className="tabs" data-fnd="steps">
-        <button className={step === 0 ? 'on' : ''} onClick={() => setStep(0)} data-step="0">Bước 0 · Industry</button>
-        <button className={step === 2 ? 'on' : ''} onClick={() => setStep(2)} data-step="2" disabled={!canAudit && !runRef && !step1Done}>Bước 2 · Keyword Audit</button>
+        <button className={step === 0 ? 'on' : ''} onClick={() => setStep(0)} data-step="0">Bối cảnh ngành</button>
+        <button className={step === 2 ? 'on' : ''} onClick={() => setStep(2)} data-step="2" disabled={!canAudit && !runRef && !step1Done}>Khảo sát & duyệt keyword</button>
       </div>
 
       {step === 0 && (
         <div className="card stack" data-fnd="step0">
-          <b>Bước 0 · Industry Context</b>
-          <div className="small">Bắt buộc trước Master Strategy Step 1. Industry quản lý tại menu Industry Context.</div>
+          <b>Industry Context</b>
+          <div className="small">Cần trước khi tạo Master Strategy. Quản lý trong phân hệ Industry Context.</div>
           <div>Trạng thái: {status.industry_init?.state || '—'} {(status.industry_init?.step0_ready || status.industry_init?.ready) ? <span className="pill pill-ok">Ready</span> : <span className="pill pill-partial">Blocked</span>}</div>
           {status.industry_init?.industry_context_key && <div>Key: <code>{status.industry_init.industry_context_key}</code></div>}
           {(status.industry_init?.reasons || []).length > 0 && <div className="muted small">{status.industry_init.reasons.join(', ')}</div>}
           <div className="row">
             <button className="primary" onClick={() => onGo && onGo('industry')}>Mở Industry Context</button>
             {(status.industry_init?.step0_ready || status.industry_init?.can_start_strategy) && onGo && (
-              <button className="primary" onClick={() => onGo('master-strategy')}>Sang Master Strategy (Step 1) →</button>
+              <button className="primary" onClick={() => onGo('master-strategy')}>Mở Master Strategy</button>
             )}
           </div>
         </div>
@@ -427,7 +427,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
 
       {step === 2 && !canAudit && !runRef && (
         <div className="banner warn stack small" data-fnd="need-step1">
-          <div>Keyword Foundation chỉ làm Step 2. Cần xác nhận Master Strategy (5 Directions) trước — menu Master Strategy đang mở.</div>
+          <div>Khảo sát và duyệt keyword mới cần Master Strategy đã xác nhận cho website này. Dữ liệu keyword đã có vẫn được giữ.</div>
           {onGo && <button className="primary" onClick={() => onGo('master-strategy')} data-act="go-master-strategy">Mở Master Strategy →</button>}
         </div>
       )}
@@ -455,7 +455,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
 
           <div className="card stack" data-fnd="runner">
             <div className="row between">
-              <b>Bước 2 · Keyword Audit ({execProvider || 'chưa chọn provider'} · {execProviderKind})</b>
+              <b>Khảo sát keyword ({execProvider || 'chưa chọn provider'} · {execProviderKind})</b>
               <span className="pill" data-fnd="run-status">{RUN[(runner && runner.status) || 'idle'] || runner.status}{runner && runner.phase ? ` · ${PHASE[runner.phase] || runner.phase}` : ''}</span>
               {runner && runner.modelPin && (runner.modelPin.modelName || runner.modelPin.model) && (
                 <span className="muted small" data-fnd-model> · {runner.modelPin.modelName || runner.modelPin.model}{runner.modelPin.thoughtLevelName || runner.modelPin.thoughtLevel ? ` · ${runner.modelPin.thoughtLevelName || runner.modelPin.thoughtLevel}` : ''}</span>
@@ -469,7 +469,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
               <div>Run hiện tại: Prompt Version <b>{(runner && runner.currentRunPrompt) || 'chưa có'}</b> · Grouping Policy <b data-fnd="current-grouping">{groupingLabel(runner)}</b>.</div>
               <div>Run mới: Prompt Version <b>{(runner && runner.nextRunPrompt) || '—'}</b> · Grouping Policy <b>{(runner && runner.nextGroupingPolicy) || '—'}</b>.</div>
             </div>
-            <div className="muted small">Agent tự khảo sát toàn bộ inventory theo batch — không cần Manager duyệt từng lô. Retrieved ≠ Evaluated. Manager Review chỉ sau full survey + synthesis.</div>
+            <div className="muted small">Agent tự khảo sát toàn bộ inventory theo batch — không cần Manager duyệt từng lô. Đã lấy chưa phải là đã đánh giá. Bước duyệt keyword chỉ mở sau khi khảo sát đủ và tổng hợp xong.</div>
             {runner && runner.reconnecting ? <div className="banner warn small" data-fnd="reconnecting">Đang thử kết nối lại SEO-OPS…</div> : null}
             {runner && runner.message ? <div className="small" data-fnd="run-msg">{runner.message}</div> : null}
             {runner && runner.contextReused ? <div className="muted small" data-fnd="ctx-reuse">Đang dùng Survey Context đã pin (cùng run/revision).</div> : null}
@@ -500,7 +500,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
             ) : runner && runner.error && <div className="banner danger small" data-fnd="run-error">{runner.error}</div>}
             {!surveyComplete && runRef && (cov.retrieved || 0) > (cov.evaluated || 0) && (
               <div className="banner warn small" data-fnd="retrieved-gap">
-                Có {((cov.retrieved || 0) - (cov.evaluated || 0))} Keyword đã lấy nhưng chưa đánh giá — chưa hoàn thành survey, chưa vào Manager Review.
+                Có {((cov.retrieved || 0) - (cov.evaluated || 0))} Keyword đã lấy nhưng chưa đánh giá — chưa khảo sát xong, chưa vào bước duyệt.
               </div>
             )}
             <CanonicalTags key={`tags-${siteId}`} siteId={siteId} dataLanguage={dataLanguage} provider={provider} />
@@ -537,7 +537,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
           {showManagerReview && <Review siteId={siteId} runRef={runRef} directions={directions} busy={busy} act={act} refreshFoundation={() => load({ soft: true, keepMsg: true })} refreshKey={cov.evaluated} coverage={cov} status={status} surveyComplete={surveyComplete} />}
           {runRef && !showManagerReview && (
             <div className="banner small" data-fnd="review-gated">
-              Manager Review sẽ mở sau khi survey đủ inventory ({cov.evaluated || 0}/{cov.inventory_total || '—'} evaluated) và synthesis xong.
+              Bước duyệt keyword sẽ mở sau khi khảo sát đủ ({cov.evaluated || 0}/{cov.inventory_total || '—'} evaluated) và synthesis xong.
             </div>
           )}
 
@@ -868,16 +868,18 @@ function FoundationStatusSummary({ coverage, status, surveyComplete, pendingRevi
   const applyIssues = Number(byState.failed || 0) + Number(byState.stale || 0);
   const waitingApply = Number(byState.approved || 0);
   const applied = Number(byState.applied || coverage?.applied || 0);
-  const item = (label, state, note) => <div><span>{label}</span><b className={`fnd-foundation-state is-${state.toLowerCase()}`}>{state}</b><small>{note}</small></div>;
+  // Plain words instead of PASS / PENDING / BLOCKED badges; the class keeps the colour.
+  const WORD = { PASS: 'Xong', PENDING: 'Chưa xong', BLOCKED: 'Có lỗi' };
+  const item = (label, state, note) => <div><span>{label}</span><b className={`fnd-foundation-state is-${state.toLowerCase()}`}>{WORD[state] || state}</b><small>{note}</small></div>;
   return (
     <section className="fnd-foundation-status" data-fnd="foundation-status">
-      <div className="fnd-foundation-status-heading"><b>Foundation Status</b></div>
+      <div className="fnd-foundation-status-heading"><b>Tiến độ kho keyword</b></div>
       <div className="fnd-foundation-status-grid">
-        {item('Survey', surveyComplete ? 'PASS' : 'PENDING', surveyComplete ? 'Đã khảo sát đủ inventory' : 'Chưa hoàn tất survey')}
-        {item('Manager Review', pendingReview === 0 ? 'PASS' : 'PENDING', pendingReview ? `${pendingReview} đề xuất chờ xử lý` : 'Không còn đề xuất chờ xử lý')}
-        {item('Applied', applyIssues ? 'BLOCKED' : waitingApply ? 'PENDING' : applied ? 'PASS' : 'PENDING', applyIssues ? `${applyIssues} mục lỗi hoặc stale` : waitingApply ? `${waitingApply} mục chờ Apply` : applied ? `${applied} mục đã Apply` : 'Chưa có dữ liệu Applied')}
-        {item('Verify / Website Ready', status?.unlocked ? 'PASS' : Object.values(checks).some((ok) => ok === false) ? 'BLOCKED' : 'PENDING', status?.unlocked ? 'Website Ready' : 'Chưa mở khóa Website Ready')}
-        {item('Skill Mapping', checks.clean_scope_verified === true ? 'PASS' : applyIssues ? 'BLOCKED' : 'PENDING', checks.clean_scope_verified === true ? 'Phạm vi mapping đã kiểm tra' : 'Chờ Verify Skill Mapping')}
+        {item('Khảo sát', surveyComplete ? 'PASS' : 'PENDING', surveyComplete ? 'Đã khảo sát đủ inventory' : 'Chưa hoàn tất survey')}
+        {item('Duyệt keyword', pendingReview === 0 ? 'PASS' : 'PENDING', pendingReview ? `${pendingReview} đề xuất chờ xử lý` : 'Không còn đề xuất chờ xử lý')}
+        {item('Áp dụng', applyIssues ? 'BLOCKED' : waitingApply ? 'PENDING' : applied ? 'PASS' : 'PENDING', applyIssues ? `${applyIssues} mục lỗi hoặc stale` : waitingApply ? `${waitingApply} mục chờ Apply` : applied ? `${applied} mục đã Apply` : 'Chưa có dữ liệu Applied')}
+        {item('Kiểm tra & mở tăng trưởng', status?.unlocked ? 'PASS' : Object.values(checks).some((ok) => ok === false) ? 'BLOCKED' : 'PENDING', status?.unlocked ? 'Đã mở tăng trưởng' : 'Chưa mở tăng trưởng')}
+        {item('Gắn kỹ năng', checks.clean_scope_verified === true ? 'PASS' : applyIssues ? 'BLOCKED' : 'PENDING', checks.clean_scope_verified === true ? 'Phạm vi mapping đã kiểm tra' : 'Chờ Verify Skill Mapping')}
       </div>
       <details className="fnd-foundation-checks"><summary className="muted small">Xem Verify checks và lý do chưa đạt</summary>{Object.keys(checks).length > 0 ? <ul className="checks small" data-fnd="checks">{Object.entries(checks).map(([k, ok]) => <li key={k} className={ok ? 'ok' : 'bad'}>{ok ? '✓' : '✗'} {CHECK[k] || k}</li>)}</ul> : <div className="muted small" data-fnd="checks-missing">Backend chưa trả Verify checks.</div>}</details>
     </section>
@@ -1015,7 +1017,7 @@ function Review({ siteId, runRef, busy, act, refreshFoundation, refreshKey, cove
   return (
     <div className="card stack" data-fnd="review">
       <div className="row between">
-        <b>Manager Review</b>
+        <b>Duyệt keyword</b>
         <div className="row wrap">
           <button disabled={busy} onClick={exportAudit} data-act="export-audit">Export Audit (Excel + JSON)</button>
           <button disabled={busy || applyLock.current || !((coverage?.by_state?.approved || 0) > 0)} onClick={applyAll} data-act="fnd-apply">{applyProgress?.state === 'running' ? 'Đang áp dụng...' : 'Áp dụng phần đã duyệt'}</button>

@@ -134,7 +134,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     const excluded = await page.locator('[data-mr-excluded]').innerText().catch(() => '');
     const caps = await page.locator('[data-mr-cap]').evaluateAll((els) => els.map((e) => ({ key: e.getAttribute('data-mr-cap'), status: e.getAttribute('data-mr-cap-status') })));
     const dsRows = await page.locator('[data-mr-datasets] input[type=checkbox]').count();
-    const gateBadge = await mr().locator('.se-head .se-badge').first().innerText();
+    const gateBadge = await mr().locator('[data-mr-gate]').first().getAttribute('data-mr-gate'); // plain line, not a badge (Prepare UX 2026-12-20)
     await page.locator('[data-mr-capabilities]').screenshot({ path: path.join(outDir, 'M02-capabilities-honest.png') });
     pass('MR1_dynamic_discovery', caps.length >= 5 && caps.some((c) => c.status === 'needs_probe') && caps.some((c) => c.status === 'unavailable') && dsRows > 0, { selected_skill: selectedSkill, skills: skillOptions.map((o) => o.t), excluded: excluded.slice(0, 200), capabilities: caps, datasets: dsRows });
     pass('MR2_gate_advisory', /advisory/i.test(gateBadge), { gate: gateBadge });
@@ -188,6 +188,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     pass('MR8_ack_and_approve', /^mrsn_/.test(snap1 || ''), { snapshot: snap1 });
 
     // ---- Export -----------------------------------------------------------------------------------------
+    await page.locator('[data-mr-review] [data-mr-act="export-menu"]').click(); // exports sit in the "Xuất" menu (2026-12-20)
     await page.locator('[data-mr-review] [data-mr-act="export-preview"]').click();
     await page.locator('[data-mr-export-files]').waitFor({ timeout: 10000 });
     await page.locator('[data-mr-review] [data-mr-act="export-save"]').click();
@@ -201,7 +202,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     pass('MR9_export', exported.length >= 2, { files: exported, drive: await page.locator('[data-mr-export-drive]').innerText() });
 
     // ---- Direction and Strategy receive the approved snapshot -------------------------------------------
-    await page.locator('[data-mr-tab="research"]').click();
+    await page.locator('[data-mr-tab="review"]').click(); // "Đang dùng" sits with the result, not on the run form (2026-12-20)
     await page.locator('[data-mr-used-by]').waitFor({ timeout: 15000 });
     await shot('M10-used-by-direction-strategy.png', page.locator('[data-mr-used-by]'));
     const ctx = await fetch(`${base}/api/v1/external-agent/manager/workflows/industry/direction-context?key=balo&site_id=7`, { headers: { Authorization: `Bearer ${MANAGER_KEY}` } }).then((r) => r.json()).catch(() => null);
@@ -212,6 +213,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
 
     // ---- Refresh → comparison → request changes → resume → approve v2 (mock only: saves real quota) ------
     if (!REAL) {
+    await page.locator('[data-mr-tab="research"]').click();
     await page.locator('[data-mr-notes]').fill('Làm mới sau 1 tuần.');
     await page.locator('[data-mr-act="refresh"]').click();
     await waitRun('submitted');
@@ -253,16 +255,21 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
 
     // ---- Prepare stepper shows Step 1.5 -----------------------------------------------------------------
     await page.locator('[data-prepare-step="market-research"]').scrollIntoViewIfNeeded();
-    await shot('M13-prepare-steps-with-1-5.png', page.locator('.prepare-workflow'));
-    const stepBadge = await page.locator('[data-prepare-step="market-research"] em').innerText();
-    // Prepare overview is the Owner workspace: Step 1.5 is a cluster-wide card and a matrix column.
+    // Prepare UX 2026-12-20: three asset groups, no step numbers or PASS badges; Market Research is a cluster asset.
+    await page.locator('[data-prepare-nav]').waitFor({ timeout: 15000 });
+    await shot('M13-prepare-asset-groups.png', page.locator('[data-prepare-nav]'));
+    const mrNav = page.locator('[data-prepare-step="market-research"]');
+    const navTone = await mrNav.getAttribute('data-prepare-step-tone');
+    const navText = await mrNav.innerText();
     await page.locator('[data-prepare-tab="overview"]').click();
-    await page.locator('[data-pw-research="balo"]').waitFor({ timeout: 30000 });
+    const card = page.locator('[data-pw-cluster="balo"] [data-pw-shared="market-research"]');
+    await card.waitFor({ timeout: 30000 });
     await page.waitForTimeout(800);
     await shot('M14-prepare-overview.png');
-    const overviewText = await page.locator('[data-pw-research="balo"]').innerText();
-    const mrCells = await page.locator('[data-pw-matrix="balo"] [data-pw-site]').evaluateAll((rows) => rows.map((r) => r.querySelectorAll('[data-pw-state]')[1].getAttribute('data-pw-state')));
-    pass('MR13_prepare_integration', /Market Research/.test(overviewText) && /Snapshot v\d/.test(overviewText) && stepBadge === 'PASS' && mrCells.length === 2 && mrCells.every((x) => x === 'pass'), { settings_step_badge: stepBadge, card: overviewText.replace(/\s+/g, ' ').slice(0, 200), matrix_cells: mrCells });
+    const overviewText = await card.innerText();
+    const matrixHasResearch = await page.locator('[data-pw-matrix="balo"] [data-pw-asset$=":market-research"]').count();
+    pass('MR13_prepare_integration', /Market Research/.test(overviewText) && /Snapshot v\d/.test(overviewText) && navTone === 'effective' && /Snapshot v\d/.test(navText) && !/PASS/.test(navText) && matrixHasResearch === 0,
+      { nav_tone: navTone, nav: navText.replace(/\s+/g, ' ').slice(0, 160), card: overviewText.replace(/\s+/g, ' ').slice(0, 200), per_site_research_cells: matrixHasResearch });
 
     // ---- Unbound website: honest refusal ----------------------------------------------------------------
     // Site 9 is outside the cluster (and outside this connection's scope): no cluster, start refused honestly.

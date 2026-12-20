@@ -8,7 +8,7 @@ import { directionRows, isRowValid, rowWeightSum } from './groupDirectionRows';
  * Reads and mutations are numbered so a slow read never overwrites a newer Generate/Confirm/edit.
  */
 const REVIEW_LABEL = {
-  review_suggested: 'Có Market Research mới hơn: nên xem lại. Định hướng hiện tại vẫn có hiệu lực.',
+  review_suggested: 'Có Market Research mới hơn: có thể xem lại (không bắt buộc). Định hướng hiện tại vẫn có hiệu lực.',
   kept: 'Đã giữ định hướng trên Market Research hiện hành.',
   current: 'Đã xác nhận trên Market Research hiện hành.',
 };
@@ -33,8 +33,6 @@ function DirectionReview({ row, industryKey, busy, onKept }) {
     if (!e.currentTarget.open || hist) return;
     try { setHist((await unwrap(api.industry.directionHistory(industryKey, row.site_id))).versions || []); } catch (x) { setMsg(x.message || String(x)); }
   };
-  const gaps = (lc.active && lc.active.depends_on_gaps) || [];
-  const priorities = (lc.active && lc.active.period_priorities) || [];
   return (
     <div className="stack small" data-ws-direction-review={state}>
       {state !== 'none' && REVIEW_LABEL[state] && (
@@ -43,8 +41,6 @@ function DirectionReview({ row, industryKey, busy, onKept }) {
           {state === 'review_suggested' && <button type="button" disabled={busy || working} onClick={keep} data-act={`direction-keep-${row.site_id}`}>Giữ định hướng hiện tại</button>}
         </div>
       )}
-      {priorities.length > 0 && <div data-ws-period-priorities={priorities.length}><b>Ưu tiên giai đoạn này:</b> {priorities.join(' · ')}</div>}
-      {gaps.length > 0 && <div className="banner warn small" data-ws-depends-on-gaps={gaps.length}>Định hướng này dựa trực tiếp vào khoảng trống bằng chứng: {gaps.join(', ')}</div>}
       {lc.active && lc.active.version > 1 && (
         <details onToggle={loadHist} data-ws-direction-history={row.site_id}>
           <summary className="muted">Lịch sử định hướng ({lc.active.version - 1} phiên bản trước)</summary>
@@ -188,18 +184,173 @@ export function GroupDirections({
 
   return (
     <div className="stack" data-industry-group-directions="1">
-      <div className="card stack">
-        <div className="row between wrap">
+      {loading && items.length === 0 && <div className="muted small">Đang tải danh sách website trong nhóm…</div>}
+      {error && (
+        <div className="banner error small row between" data-group-directions-error="1">
+          <span>{error}</span>
+          <button type="button" disabled={busy || loading} onClick={() => load()}>Tải lại</button>
+        </div>
+      )}
+
+      {selected && (
+        <div className="card stack" data-ws-editor={selected.site_id}>
+          <div className="row between wrap">
+            <div>
+              <b>{selected.domain}</b>
+              {selected.is_primary_domain && <span className="pill" style={{ marginLeft: 6 }}>Domain chính</span>}
+              <div className="small" data-ws-status={selected.confirmed ? 'confirmed' : 'draft'}>
+                {selected.confirmed
+                  ? <span>Đang dùng{selected.lifecycle && selected.lifecycle.active ? <span data-ws-version={selected.lifecycle.active.version}> · phiên bản {selected.lifecycle.active.version}</span> : null}{selected.confirmed_at ? ` · xác nhận ${String(selected.confirmed_at).slice(0, 10)}` : ''}</span>
+                  : <span>{selected.confirmed_direction ? 'Có đề xuất thay đổi chưa xác nhận; định hướng đang dùng vẫn giữ nguyên' : 'Bản nháp, chưa xác nhận'}</span>}
+              </div>
+            </div>
+            <span className={`pill ${selectedSum === 100 ? 'pill-ok' : 'pill-partial'}`} data-ws-weight-sum="1">
+              Tổng tỷ trọng: {selectedSum}%
+            </span>
+          </div>
+
+          <DirectionReview row={selected} industryKey={industryKey} busy={busy} onKept={load} />
+          {selected.confirmed_direction && selected.direction !== selected.confirmed_direction && (
+            <div className="stack small" data-ws-proposed-change={selected.site_id}>
+              <div><b>Đang dùng</b> <span className="muted">(đã xác nhận{selected.confirmed_at ? ` ${String(selected.confirmed_at).slice(0, 10)}` : ''})</span>: {selected.confirmed_direction}</div>
+              <div><b>Đề xuất thay đổi</b> <span className="muted">(chưa xác nhận, bên dưới)</span></div>
+            </div>
+          )}
+          <div className="stack small" data-ws-durable="1">
+            <b>Định vị lâu dài</b>
+            <span className="muted">Vai trò bền vững của website trong cụm; chỉ đổi khi Owner xác nhận.</span>
+            <label className="small"><b>Định hướng tổng thể</b></label>
+            <textarea
+              rows={2}
+              value={selected.direction}
+              disabled={busy}
+              placeholder="Một câu định hướng tổng thể cho website này"
+              aria-label={`Định hướng tổng thể ${selected.domain}`}
+              data-ws-overall-input={selected.site_id}
+              onChange={(e) => patchOverall(selected.site_id, e.target.value)}
+              maxLength={1000}
+            />
+            <b className="small">5 tiêu chí chiến lược</b>
+            {WEBSITE_STRATEGY_CRITERIA.map((meta) => {
+              const row = selected.criteria.find((c) => c.id === meta.id) || { id: meta.id, direction: '', weight: '' };
+              return (
+                <div
+                  key={meta.id}
+                  data-ws-criterion={meta.id}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'minmax(160px, 24%) 1fr 90px',
+                    gap: 10,
+                    alignItems: 'start',
+                    padding: '8px 0',
+                    borderTop: '1px solid var(--border, #e2e8f0)',
+                  }}
+                >
+                  <div>
+                    <div className="row" style={{ gap: 6, alignItems: 'center' }}>
+                      <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: meta.color }} />
+                      <b>{meta.label}</b>
+                    </div>
+                    <div className="muted small">{meta.description}</div>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={row.direction}
+                    disabled={busy}
+                    placeholder={`Định hướng ${meta.label.toLowerCase()} cho ${selected.domain}`}
+                    aria-label={`${meta.label} ${selected.domain}`}
+                    data-ws-criterion-text={meta.id}
+                    onChange={(e) => patchCriterion(selected.site_id, meta.id, 'direction', e.target.value)}
+                    maxLength={1000}
+                  />
+                  <div className="row" style={{ gap: 4, alignItems: 'center' }}>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={1}
+                      value={row.weight}
+                      disabled={busy}
+                      aria-label={`Tỷ trọng ${meta.label} ${selected.domain}`}
+                      data-ws-criterion-weight={meta.id}
+                      onChange={(e) => patchCriterion(selected.site_id, meta.id, 'weight', e.target.value)}
+                      style={{ width: 64 }}
+                    />
+                    <span className="muted small">%</span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="stack small" data-ws-period={selected.site_id}>
+            <b>Ưu tiên giai đoạn này</b>
+            {(selected.period_priorities || []).length > 0
+              ? <div data-ws-period-priorities={selected.period_priorities.length}>{selected.period_priorities.join(' · ')}</div>
+              : <span className="muted">Chưa có ưu tiên riêng cho giai đoạn hiện tại.</span>}
+            {(selected.depends_on_gaps || []).length > 0 && <div className="muted" data-ws-depends-on-gaps={selected.depends_on_gaps.length}>Dựa vào khoảng trống bằng chứng: {selected.depends_on_gaps.join(', ')}</div>}
+          </div>
+
+          {selectedSum !== 100 && (
+            <div className="muted small" data-ws-sum-warning="1">
+              Tổng tỷ trọng 5 tiêu chí phải bằng 100% trước khi xác nhận (hiện tại: {selectedSum}%).
+            </div>
+          )}
+        </div>
+      )}
+
+      {items.length > 0 && (
+        <div className="card stack mr-gap8" data-ws-actions="1">
+          <div className="row wrap">
+            <button
+              className="primary"
+              disabled={busy || !valid}
+              data-act="group-directions-confirm"
+              onClick={() => act('group-directions-confirm', async () => {
+                const r = await unwrap(api.industry.confirmDirections(industryKey, payload()));
+                if (!r || !Array.isArray(r.confirmed) || r.confirmed.length !== items.length) {
+                  throw new Error('Server chưa xác nhận lưu định hướng.');
+                }
+                return merge(r.confirmed, { confirmed: true });
+              })}
+            >
+              Xác nhận định hướng cho cả cụm ({confirmedCount}/{items.length} đã xác nhận)
+            </button>
+            {!valid && <span className="prepare-restricted" data-ws-confirm-blocked="1">Cần câu định hướng và tỷ trọng 5 tiêu chí bằng 100% cho mọi website. Còn thiếu: {items.filter((x) => !isRowValid(x)).map((x) => x.domain).join(', ')}.</span>}
+          </div>
+          <details className="small" data-ws-generate="1">
+            <summary className="muted">Tạo đề xuất mới cho cả cụm (AI)</summary>
+            <div className="row wrap mr-gap8">
+              <span className="muted">Agent soạn bản nháp mới cho mọi website; định hướng đang dùng giữ nguyên cho đến khi Owner xác nhận.</span>
+              <button
+                disabled={busy || !provider}
+                data-act="group-directions-generate"
+                onClick={() => act('group-directions-generate', async () => {
+                  const r = await unwrap(api.industry.generateGroupDirections({ key: industryKey, provider, dataLanguage }));
+                  if (!r || !r.saved || !Array.isArray(r.items) || r.items.length !== items.length) {
+                    throw new Error('Server chưa xác nhận lưu kết quả Generate.');
+                  }
+                  return merge(r.items, { confirmed: false });
+                })}
+              >
+                {busy ? 'Đang xử lý…' : 'Tạo đề xuất cho cả cụm'}
+              </button>
+              {!provider && <span className="muted small">Chọn Agent Provider trên thanh công cụ để tạo đề xuất.</span>}
+            </div>
+          </details>
+        </div>
+      )}
+      <details className="card stack" data-ws-cluster-compare="1">
+        <summary className="row between wrap">
           <div>
-            <b>Tổng quan tỷ trọng chiến lược theo website</b>
-            <div className="muted small">Chọn một website để xem và điều chỉnh câu định hướng cùng tỷ trọng 5 tiêu chí.</div>
+            <b>So sánh cả cụm</b>
+            <div className="muted small">Tỷ trọng 5 tiêu chí của {items.length} website. Chọn một website để xem.</div>
           </div>
           {items.length > 0 && (
             <span className={`pill ${confirmedCount === items.length ? 'pill-ok' : ''}`} data-ws-confirmed-count="1">
               {confirmedCount}/{items.length} đã xác nhận
             </span>
           )}
-        </div>
+        </summary>
 
         <div className="row wrap small muted" style={{ gap: 12 }} data-ws-legend="1">
           {WEBSITE_STRATEGY_CRITERIA.map((c) => (
@@ -209,14 +360,6 @@ export function GroupDirections({
             </span>
           ))}
         </div>
-
-        {loading && items.length === 0 && <div className="muted small">Đang tải danh sách website trong nhóm…</div>}
-        {error && (
-          <div className="banner error small row between" data-group-directions-error="1">
-            <span>{error}</span>
-            <button type="button" disabled={busy || loading} onClick={() => load()}>Tải lại</button>
-          </div>
-        )}
 
         <div className="stack small" data-ws-overview-list="1">
           {items.map((x) => {
@@ -302,131 +445,7 @@ export function GroupDirections({
             );
           })}
         </div>
-      </div>
-
-      {selected && (
-        <div className="card stack" data-ws-editor={selected.site_id}>
-          <div className="row between wrap">
-            <div>
-              <b>{selected.domain}</b>
-              {selected.is_primary_domain && <span className="pill" style={{ marginLeft: 6 }}>Domain chính</span>}
-              {selected.confirmed && <span className="pill pill-ok" style={{ marginLeft: 6 }}>Đã xác nhận</span>}
-              {selected.lifecycle && selected.lifecycle.active && <span className="pill" style={{ marginLeft: 6 }} data-ws-version={selected.lifecycle.active.version}>Phiên bản {selected.lifecycle.active.version}</span>}
-            </div>
-            <span className={`pill ${selectedSum === 100 ? 'pill-ok' : 'pill-partial'}`} data-ws-weight-sum="1">
-              Tổng tỷ trọng: {selectedSum}%
-            </span>
-          </div>
-
-          <DirectionReview row={selected} industryKey={industryKey} busy={busy} onKept={load} />
-          <div className="stack small">
-            <label className="small"><b>Định hướng tổng thể</b></label>
-            <textarea
-              rows={2}
-              value={selected.direction}
-              disabled={busy}
-              placeholder="Một câu định hướng tổng thể cho website này"
-              aria-label={`Định hướng tổng thể ${selected.domain}`}
-              data-ws-overall-input={selected.site_id}
-              onChange={(e) => patchOverall(selected.site_id, e.target.value)}
-              maxLength={1000}
-            />
-          </div>
-
-          <div className="stack small">
-            <b className="small">5 tiêu chí chiến lược</b>
-            {WEBSITE_STRATEGY_CRITERIA.map((meta) => {
-              const row = selected.criteria.find((c) => c.id === meta.id) || { id: meta.id, direction: '', weight: '' };
-              return (
-                <div
-                  key={meta.id}
-                  data-ws-criterion={meta.id}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'minmax(160px, 24%) 1fr 90px',
-                    gap: 10,
-                    alignItems: 'start',
-                    padding: '8px 0',
-                    borderTop: '1px solid var(--border, #e2e8f0)',
-                  }}
-                >
-                  <div>
-                    <div className="row" style={{ gap: 6, alignItems: 'center' }}>
-                      <span style={{ display: 'inline-block', width: 10, height: 10, borderRadius: 2, background: meta.color }} />
-                      <b>{meta.label}</b>
-                    </div>
-                    <div className="muted small">{meta.description}</div>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={row.direction}
-                    disabled={busy}
-                    placeholder={`Định hướng ${meta.label.toLowerCase()} cho ${selected.domain}`}
-                    aria-label={`${meta.label} ${selected.domain}`}
-                    data-ws-criterion-text={meta.id}
-                    onChange={(e) => patchCriterion(selected.site_id, meta.id, 'direction', e.target.value)}
-                    maxLength={1000}
-                  />
-                  <div className="row" style={{ gap: 4, alignItems: 'center' }}>
-                    <input
-                      type="number"
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={row.weight}
-                      disabled={busy}
-                      aria-label={`Tỷ trọng ${meta.label} ${selected.domain}`}
-                      data-ws-criterion-weight={meta.id}
-                      onChange={(e) => patchCriterion(selected.site_id, meta.id, 'weight', e.target.value)}
-                      style={{ width: 64 }}
-                    />
-                    <span className="muted small">%</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {selectedSum !== 100 && (
-            <div className="muted small" data-ws-sum-warning="1">
-              Tổng tỷ trọng 5 tiêu chí phải bằng 100% trước khi xác nhận (hiện tại: {selectedSum}%).
-            </div>
-          )}
-        </div>
-      )}
-
-      {items.length > 0 && (
-        <div className="row wrap">
-          <button
-            className="primary"
-            disabled={busy || !provider}
-            data-act="group-directions-generate"
-            onClick={() => act('group-directions-generate', async () => {
-              const r = await unwrap(api.industry.generateGroupDirections({ key: industryKey, provider, dataLanguage }));
-              if (!r || !r.saved || !Array.isArray(r.items) || r.items.length !== items.length) {
-                throw new Error('Server chưa xác nhận lưu kết quả Generate.');
-              }
-              return merge(r.items, { confirmed: false });
-            })}
-          >
-            {busy ? 'Đang xử lý…' : 'Generate toàn nhóm'}
-          </button>
-          <button
-            disabled={busy || !valid}
-            data-act="group-directions-confirm"
-            onClick={() => act('group-directions-confirm', async () => {
-              const r = await unwrap(api.industry.confirmDirections(industryKey, payload()));
-              if (!r || !Array.isArray(r.confirmed) || r.confirmed.length !== items.length) {
-                throw new Error('Server chưa xác nhận lưu định hướng.');
-              }
-              return merge(r.confirmed, { confirmed: true });
-            })}
-          >
-            Xác nhận định hướng
-          </button>
-          {!provider && <span className="muted small">Chọn AI Provider trên thanh công cụ để Generate.</span>}
-        </div>
-      )}
+      </details>
     </div>
   );
 }

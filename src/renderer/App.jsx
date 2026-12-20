@@ -355,7 +355,8 @@ export default function App() {
         {session.connected && session.managerApi === false && view !== 'settings' && (
           <div className="banner warn small">Backend SEO-OPS này chưa có Native Manager API: Manager-only access, Operations, Members và một số chỉ số hiển thị “không khả dụng” (capability gap). Không dùng số liệu giả.</div>
         )}
-        {session.connected && lifeSiteId && life.banner && view !== 'settings' && !isIndustryGlobal && (
+        {/* Prepare explains prerequisites next to the restricted action, never as a page-wide lock banner. */}
+        {session.connected && lifeSiteId && life.banner && view !== 'settings' && view !== 'prepare' && !isIndustryGlobal && (
           <div className={`banner ${life.banner.tone || 'warn'} lock-banner`} data-lock={life.phase}>
             <b>{life.banner.title}</b> {life.banner.body}
             {life.cta && view !== life.cta.view && (

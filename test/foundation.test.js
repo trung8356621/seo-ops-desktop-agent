@@ -1164,7 +1164,7 @@ test('KF Skill Map UI: run status and zero-count classification buckets render b
   assert.match(source, /Survey Coverage:/);
   assert.match(source, /Survey hoàn tất — chưa phải dữ liệu chính thức/);
   assert.match(source, /Skill Coverage chính thức/);
-  assert.match(source, /Skill Coverage \(Survey Preview\)/);
+  assert.match(source, /Độ phủ kỹ năng \(ước tính từ khảo sát\)/);
   assert.doesNotMatch(source, /'Coverage chính thức' : 'Partial Coverage'/);
   // Bucket labels/data live in the shared component; rendered parents are covered in classification-buckets.test.js.
   assert.ok(source.includes("import { ClassificationBuckets } from './ClassificationBuckets';"));

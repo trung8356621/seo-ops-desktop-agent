@@ -344,22 +344,22 @@ export function OrientationStep({
   return (
     <div className="card stack" data-ms="orientation-step" data-fnd="step1" data-orient-phase={phase}>
       <div className="row between">
-        <b>Bước 1 · Master Strategy — 5 Chủ đề chiến lược × 5 Ideas</b>
+        <b>Master Strategy — 5 chủ đề chiến lược × 5 ý tưởng</b>
         <span className="pill">{confirmed ? `Đã xác nhận · v${status.strategy_init.confirmed_version}` : (busy || orientLive ? 'Đang Generate…' : (dirs.length ? 'Chờ xác nhận' : 'Chưa Generate'))}</span>
       </div>
       <div className="muted small">
         Agent đề xuất 5 chủ đề chiến lược × 5 Content Ideas + Skill Nodes từ Official Site Context, Industry Context, Website Strategy và Skill Catalog.
-        Xác nhận tại đây để mở khóa Keyword Foundation (Step 2). Không tạo Article/Keyword/Topic từ Idea mẫu.
+        Xác nhận tại đây để mở Keyword Foundation. Không tạo bài viết, keyword hay chủ đề từ ý tưởng mẫu.
       </div>
       {!canStart && !confirmed && (
         <div className="banner warn small">
-          Chưa đủ điều kiện Generate chủ đề chiến lược — cần Industry Context + Skill Map ngành đã xác nhận (Step 0).
+          Chưa đủ điều kiện Generate chủ đề chiến lược — cần Industry Context và bản đồ kỹ năng ngành đã xác nhận.
           {onGo && <button className="primary" style={{ marginLeft: 8 }} onClick={() => onGo('industry')}>Mở Industry Context</button>}
         </div>
       )}
       {(busy || orientLive || phaseMsg) && (
         <div className="banner small" data-orient="progress">
-          <div><b>{PHASE_LABEL[phaseKey] || phaseMsg || 'Đang chạy Step 1'}</b>{phaseMsg && phaseMsg !== PHASE_LABEL[phaseKey] ? ` — ${phaseMsg}` : ''}</div>
+          <div><b>{PHASE_LABEL[phaseKey] || phaseMsg || 'Đang tạo chủ đề'}</b>{phaseMsg && phaseMsg !== PHASE_LABEL[phaseKey] ? ` — ${phaseMsg}` : ''}</div>
           <div className="muted small">Giữ website này; chuyển menu rồi quay lại vẫn giữ tiến trình / lỗi đã lưu.</div>
           {activity.length > 0 && (
             <details className="small">
@@ -415,7 +415,7 @@ export function OrientationStep({
           disabled={busy || orientLive || confirmed || !dirs.some((d) => d.selected !== false && d.name.trim())}
           onClick={() => act(
             () => unwrap(api.foundation.orientationConfirm(siteId, draftPayload())),
-            'Đã xác nhận Master Strategy — Keyword Foundation (Step 2) đã mở khóa.',
+            'Đã xác nhận Master Strategy — Keyword Foundation đã mở.',
           ).then(async (r) => {
             if (r && onRefresh) await onRefresh({ keepMsg: true });
             if (r && onConfirmed) onConfirmed(r);
@@ -446,7 +446,7 @@ export function OrientationStep({
       {exportMsg && <div className="banner small" data-ms="export-msg">{exportMsg}</div>}
       {confirmed && (
         <div className="banner ok small stack">
-          <div>Step 1 đã xác nhận. Keyword Foundation (Step 2) đã mở khóa cho Keyword Audit / Coverage / Alignment.</div>
+          <div>Master Strategy đã xác nhận. Keyword Foundation đã mở để khảo sát và duyệt keyword.</div>
           {onGo && (
             <button className="primary" onClick={() => onGo('foundation')} data-act="next-foundation">Tiếp theo · Keyword Foundation →</button>
           )}

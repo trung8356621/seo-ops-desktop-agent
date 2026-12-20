@@ -43,14 +43,19 @@ function compactStatus(s) {
     gate: s.gate,
     unlocked: s.unlocked,
     run_ref: s.run_ref || null,
-    strategy: s.strategy && s.strategy.topics_summary ? { active_version: num(s.strategy.active_version), topics_summary: { total: num(s.strategy.topics_summary.total), paused: num(s.strategy.topics_summary.paused), proposed_pending: num(s.strategy.topics_summary.proposed_pending) } } : null,
+    // Effective / draft versions read like the Master Strategy detail does (strategy.active_version, draft_version).
+    strategy: s.strategy ? {
+      active_version: num(s.strategy.active_version), draft_version: num(s.strategy.draft_version), active_legacy: !!s.strategy.active_legacy, draft_legacy: !!s.strategy.draft_legacy,
+      topics_summary: s.strategy.topics_summary ? { total: num(s.strategy.topics_summary.total), paused: num(s.strategy.topics_summary.paused), proposed_pending: num(s.strategy.topics_summary.proposed_pending) } : null,
+    } : null,
     industry_init: {
       step0_ready: ii.step0_ready, can_start_strategy: ii.can_start_strategy, ready: ii.ready, catalog_ready: ii.catalog_ready,
       cluster_direction_ready: ii.cluster_direction_ready, industry_context_key: ii.industry_context_key || null,
     },
     strategy_init: {
       state: si.state || null, can_start_keyword_audit: si.can_start_keyword_audit, can_start_orientations: si.can_start_orientations,
-      cluster_direction_ready: si.cluster_direction_ready, confirmed_version: num(si.confirmed_version), blocked_reason: si.blocked_reason || null,
+      cluster_direction_ready: si.cluster_direction_ready, confirmed_version: num(si.confirmed_version), confirmed_at: si.confirmed_at || null, blocked_reason: si.blocked_reason || null,
+      cluster_direction_pending_sites: Array.isArray(si.cluster_direction_pending_sites) ? si.cluster_direction_pending_sites.map((p) => ({ site_id: Number(p.site_id), domain: p.domain || null })) : null,
     },
     coverage: {
       inventory_total: num(cov.inventory_total), evaluated: num(cov.evaluated), pending: num(cov.pending),
@@ -96,6 +101,8 @@ function compactResearchCluster(c) {
     site_ids: (c.sites || []).map((s) => Number(s.site_id)),
     current_snapshot: c.current_snapshot ? { snapshot_ref: c.current_snapshot.snapshot_ref, version: c.current_snapshot.version ?? null, approved_at: c.current_snapshot.approved_at || null, research_date: c.current_snapshot.research_date || null } : null,
     open_session: c.open_session ? { session_ref: c.open_session.session_ref, status: c.open_session.status, trigger: c.open_session.trigger || null, attempt: c.open_session.attempt ?? null } : null,
+    // "No research yet" differs from "the last research was rejected" (its findings stay readable).
+    latest_session: c.latest_session ? { session_ref: c.latest_session.session_ref, status: c.latest_session.status, decided_at: c.latest_session.decided_at || null, findings: c.latest_session.findings ?? null } : null,
     next_action: c.next_action || null,
   };
 }
@@ -116,7 +123,7 @@ class PrepareWorkspace {
   /**
    * @param {{ sites: Array<{ id: number, label?: string }> }} opts  the websites the connection can access
    */
-  async workspace({ sites = [], fresh = false } = {}) {
+  async workspace({ sites = [], fresh = false, onSite = null } = {}) {
     const accessible = sites.map((s) => ({ id: Number(s.id), label: s.label || null })).filter((s) => Number.isInteger(s.id));
     const errors = {};
     const [ov, mr] = await Promise.all([
@@ -147,7 +154,11 @@ class PrepareWorkspace {
     // Per-site lifecycle (Strategy, Keyword Foundation).
     const statuses = await mapLimit(accessible, this.concurrency, async (s) => {
       if (!this.foundation) return { error: { kind: 'unsupported', message: 'Keyword Foundation không khả dụng.' } };
-      try { return { status: compactStatus(await this.foundation.status(s.id, { fresh })) }; } catch (e) { return { error: errInfo(e) }; }
+      let out;
+      try { out = { status: compactStatus(await this.foundation.status(s.id, { fresh })) }; } catch (e) { out = { error: errInfo(e) }; }
+      // Progress for the Overview: each website's state as soon as it arrives (loading is never shown as a lock).
+      if (onSite) { try { onSite({ site_id: s.id, label: s.label, ...out }); } catch { /* progress only */ } }
+      return out;
     });
 
     const research = mr ? { gate_mode: mr.gate_mode || 'advisory', clusters: rowsOf(mr.clusters).map(compactResearchCluster), unbound_site_ids: rowsOf(mr.unbound_sites).map((s) => Number(s.site_id)) } : null;
