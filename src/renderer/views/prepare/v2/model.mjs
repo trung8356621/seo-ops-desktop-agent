@@ -1,0 +1,534 @@
+/**
+ * Prepare V2 model (pure; no React, no IPC).
+ *
+ * Every screen of Prepare V2 reads its numbers through these functions, over the same payloads the Desktop already
+ * loads (prep:workspace aggregate built by buildWorkspace, mr:session, fnd:status / review / metrics, industry
+ * summary / workspace). Nothing here is a second source of state: Overview, module screens and website detail call
+ * the same functions on the same objects, so they cannot disagree.
+ *
+ * Rules kept here (Owner decisions 2026-12):
+ *   - Current preparation cycle progress is separate from assets in effect from earlier cycles.
+ *   - "Thiếu bằng chứng" counts distinct finding ids per capability for the session on screen; never requests,
+ *     audits or revisions, and never lowered because an API connection became active.
+ *   - Red (missing evidence) findings never go downstream; one approval covers the exact report version.
+ *   - Auto-approved keyword proposals are never Owner work.
+ *   - Unknown / not surveyed is null, never 0 or 0%.
+ *   - Topic expansion needs the initial strategy confirmed AND Keyword Foundation applied and verified.
+ */
+
+import sharedExpansion from '../../../../shared/strategy-expansion.js';
+
+const { expansionGate } = sharedExpansion;
+const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
+// ───────────────────────────── Market Research ─────────────────────────────
+
+export const CLAIMS = Object.freeze([
+  { key: 'verified_fact', label: 'Dữ kiện đã kiểm chứng', short: 'Dữ kiện', tone: 'fact', color: '#149a7e', downstream: 'yes', use: 'Dữ kiện' },
+  { key: 'inference', label: 'Nhận định', short: 'Nhận định', tone: 'inf', color: '#4459dd', downstream: 'yes', use: 'Kèm căn cứ' },
+  { key: 'assumption', label: 'Giả định', short: 'Giả định', tone: 'asm', color: '#d99a1b', downstream: 'conditional', use: 'Giữ nhãn giả định' },
+  { key: 'missing_evidence', label: 'Thiếu bằng chứng', short: 'Thiếu bằng chứng', tone: 'miss', color: '#d6455d', downstream: 'no', use: 'Lưu riêng để theo dõi' },
+]);
+export const CLAIM_BY = Object.freeze(Object.fromEntries(CLAIMS.map((c) => [c.key, c])));
+
+/** Capabilities in the Sources table, in order; labels as the Owner reads them. */
+export const CAPABILITY_ROWS = Object.freeze([
+  { key: 'serp_snapshot', label: 'Kết quả Google', short: 'SERP' },
+  { key: 'trend_tool', label: 'Xu hướng tìm kiếm', short: 'Xu hướng tìm kiếm' },
+  { key: 'keyword_volume_tool', label: 'Lượng tìm kiếm theo từ khóa', short: 'Volume từ khóa' },
+  { key: 'competitor_traffic_tool', label: 'Lưu lượng đối thủ', short: 'Traffic đối thủ' },
+  { key: 'gsc', label: 'Search Console', short: 'GSC' },
+  { key: 'imported_research', label: 'Dữ liệu nội bộ / nhập', short: 'Dữ liệu nội bộ' },
+  { key: 'web_search', label: 'Tìm kiếm web', short: 'Tìm kiếm web' },
+  { key: 'web_fetch', label: 'Đọc trang web', short: 'Đọc trang web' },
+]);
+export const CAPABILITY_LABEL = Object.freeze(Object.fromEntries(CAPABILITY_ROWS.map((c) => [c.key, c.short])));
+
+const capList = (v) => (Array.isArray(v) ? v : v ? [v] : []).map((x) => String(x)).filter(Boolean);
+
+/**
+ * Every finding of a session's current draft (or of the approved snapshot), flattened.
+ * uid = "section/key" (the id the backend gaps use); id = the stable finding id when the backend sends one.
+ */
+export function findingsOf(session) {
+  const r = session && session.result;
+  if (!r || !r.sections) return [];
+  const out = [];
+  for (const [section, sec] of Object.entries(r.sections)) {
+    for (const f of (sec && sec.findings) || []) {
+      if (!f || f.withdrawn) continue;
+      const key = f.key != null ? String(f.key) : String(f.id);
+      out.push({
+        uid: `${section}/${key}`,
+        id: f.id != null ? f.id : null,
+        key,
+        section,
+        statement: f.statement || '',
+        claim: CLAIM_BY[f.claim_type] ? f.claim_type : 'assumption',
+        revision: num(f.revision) || 1,
+        revisedAt: f.revised_at || null,
+        confidence: f.confidence || null,
+        basis: f.evidence_basis || null,
+        missing: f.missing || null,
+        capabilities: capList(f.missing && f.missing.capability),
+        refs: Array.isArray(f.evidence_refs) ? f.evidence_refs : [],
+        siteIds: Array.isArray(f.site_ids) ? f.site_ids.map(Number) : [],
+        raw: f,
+      });
+    }
+  }
+  return out;
+}
+
+/** Counts per claim type, recomputed from the findings themselves (so an applied re-audit updates them). */
+export function claimStats(findings) {
+  const by = Object.fromEntries(CLAIMS.map((c) => [c.key, 0]));
+  for (const f of findings) by[f.claim] = (by[f.claim] || 0) + 1;
+  return { total: findings.length, by };
+}
+
+/**
+ * Findings still missing evidence, by capability: Map capability → Set(uid).
+ * Source: the backend gaps of the session (kind missing_evidence, one or several capabilities) plus each red
+ * finding's own `missing.capability`. Only findings that are red in the version on screen count; a gap whose finding
+ * is not in the result (old backend) still counts once. Connection state is not an input.
+ */
+export function missingByCapability(session) {
+  if (!session || !session.result) return null;
+  const findings = findingsOf(session);
+  const byUid = new Map(findings.map((f) => [f.uid, f]));
+  const out = new Map();
+  const add = (cap, uid) => { if (!out.has(cap)) out.set(cap, new Set()); out.get(cap).add(uid); };
+  for (const g of session.gaps || []) {
+    if (!g || g.kind !== 'missing_evidence' || !g.id) continue;
+    const uid = String(g.id);
+    const f = byUid.get(uid);
+    if (f && f.claim !== 'missing_evidence') continue;
+    for (const cap of capList(g.capability || g.capabilities)) add(cap, uid);
+  }
+  for (const f of findings) if (f.claim === 'missing_evidence') for (const cap of f.capabilities) add(cap, f.uid);
+  return out;
+}
+
+/** Display value of a capability counter: null = not run / not loaded ("—"), else a distinct finding count. */
+export function missingCount(map, capability) {
+  if (!map) return null;
+  return map.has(capability) ? map.get(capability).size : 0;
+}
+
+/** The capability rows to show: every row with a count or a connection, red ones first, then the fixed order. */
+export function sourceRows(session, tools = null) {
+  const map = missingByCapability(session);
+  const items = new Map(((tools && tools.items) || []).map((t) => [t.key, t]));
+  const rows = CAPABILITY_ROWS.map((c, i) => {
+    const t = items.get(c.key) || null;
+    const missing = missingCount(map, c.key);
+    return { ...c, order: i, missing, tool: t, connected: !!(t && (t.connections || []).some((x) => x.active)), verified: !!(t && t.tool_verified), evidence: t && t.coverage ? t.coverage.level : null };
+  });
+  const relevant = rows.filter((r) => r.missing > 0 || r.connected || (r.tool && r.tool.required) || ['serp_snapshot', 'trend_tool', 'keyword_volume_tool', 'competitor_traffic_tool', 'imported_research'].includes(r.key));
+  return relevant.sort((a, b) => ((b.missing || 0) > 0) - ((a.missing || 0) > 0) || a.order - b.order);
+}
+
+/** Findings filtered for the list screens. */
+export function filterFindings(findings, { claim = null, capability = null, siteId = null } = {}, session = null) {
+  let list = findings;
+  if (claim) list = list.filter((f) => f.claim === claim);
+  if (capability) {
+    const map = missingByCapability(session);
+    const set = map && map.get(capability);
+    list = list.filter((f) => (set ? set.has(f.uid) : f.capabilities.includes(capability)));
+  }
+  if (siteId != null) list = list.filter((f) => !f.siteIds.length || f.siteIds.includes(Number(siteId)));
+  return list;
+}
+
+/** What one approval passes to Website Direction / Master Strategy / Planning: red findings never. */
+export function downstreamFindings(findings) {
+  return findings.filter((f) => f.claim !== 'missing_evidence');
+}
+
+/** Rows of the "Phạm vi sau khi duyệt" table (2e). */
+export function approvalScope(findings) {
+  const st = claimStats(findings);
+  return {
+    total: st.total,
+    downstream: downstreamFindings(findings).length,
+    excluded: st.by.missing_evidence,
+    rows: CLAIMS.map((c) => ({ key: c.key, label: c.label, count: st.by[c.key], downstream: c.downstream, use: c.use })),
+  };
+}
+
+/** Research session status as the Owner reads it. */
+export function sessionState(session) {
+  const s = (session && session.session) || {};
+  const a = (session && session.actions) || {};
+  const map = {
+    review: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Đã từ chối', cancelled: 'Đã hủy',
+    researching: 'Agent đang nghiên cứu', queued: 'Chờ agent', changes_requested: 'Đang chỉnh sửa',
+  };
+  return {
+    ref: s.session_ref || null,
+    status: s.status || null,
+    label: map[s.status] || s.status || null,
+    reviewable: s.status === 'review',
+    canApprove: !!a.can_approve,
+    canReopen: s.status === 'rejected' && !!a.can_reopen,
+    singleVersion: a.approval_mode === 'single_version',
+    draftHash: a.draft_hash || null,
+    draftRevision: session && session.draft ? num(session.draft.draft_revision) : null,
+    researchDate: (session && session.result && session.result.research_date) || null,
+    approvedSnapshot: s.status === 'approved' && session.snapshot ? session.snapshot : null,
+  };
+}
+
+/**
+ * Quick Audit / re-audit availability for one finding. A red finding is locked for AI re-audit until evidence for its
+ * capability is on hand (a connection that has not produced evidence does not unlock it); a finding audited without
+ * new evidence since the last audit is not offered again.
+ */
+export function reauditState(finding, { blocked = {}, lastAuditEvidence = null, evidenceNow = null } = {}) {
+  if (!finding) return { allowed: false, reason: null };
+  const b = blocked[finding.uid] || null;
+  if (finding.claim === 'missing_evidence' && b && b.blocked !== false) return { allowed: false, reason: `Cần bằng chứng ${CAPABILITY_LABEL[b.capability] || b.capability || ''} trước khi phản biện lại`.trim() };
+  if (lastAuditEvidence != null && evidenceNow != null && lastAuditEvidence === evidenceNow) return { allowed: false, reason: 'Chưa có bằng chứng mới kể từ lần phản biện trước' };
+  return { allowed: true, reason: null };
+}
+
+// ───────────────────────────── Cycle and Owner work ─────────────────────────────
+
+export const CYCLE_STEPS = Object.freeze([
+  { id: 'research', label: 'Nghiên cứu thị trường', module: 'research' },
+  { id: 'direction', label: 'Định hướng website', module: 'direction' },
+  { id: 'strategy', label: 'Chiến lược chủ đề', module: 'strategy' },
+  { id: 'keywords', label: 'Kho từ khóa', module: 'keywords' },
+]);
+
+const dirConfirmed = (row) => !!(row.assets['website-strategy'] && row.assets['website-strategy'].effective && !row.assets['website-strategy'].pending);
+const dirDraft = (row) => !!(row.assets['website-strategy'] && row.assets['website-strategy'].pending);
+const strategyEffective = (row) => !!(row.assets['master-strategy'] && row.assets['master-strategy'].effective);
+const keywordsApplied = (row) => !!(row.assets.foundation && row.assets.foundation.effective);
+
+/**
+ * Current preparation cycle of a cluster (buildWorkspace cluster). A step counts as done only when every earlier step
+ * is done: an effective strategy or applied keywords from an earlier cycle never advance the new cycle.
+ */
+export function cycleOf(cluster) {
+  const sites = (cluster && cluster.sites) || [];
+  const n = sites.length;
+  const research = cluster && cluster.research;
+  const researchDone = !!(research && research.current_snapshot);
+  const dirOk = sites.filter(dirConfirmed).length;
+  const directionDone = researchDone && n > 0 && dirOk === n;
+  const stratOk = sites.filter(strategyEffective).length;
+  const strategyDone = directionDone && stratOk === n;
+  const kwOk = sites.filter((r) => keywordsApplied(r) && r.growth).length;
+  const keywordsDone = strategyDone && kwOk === n;
+  const steps = [
+    { id: 'research', done: researchDone, count: researchDone ? 1 : 0, total: 1 },
+    { id: 'direction', done: directionDone, count: researchDone ? dirOk : 0, total: n },
+    { id: 'strategy', done: strategyDone, count: directionDone ? stratOk : 0, total: n },
+    { id: 'keywords', done: keywordsDone, count: strategyDone ? kwOk : 0, total: n },
+  ].map((s) => ({ ...s, label: CYCLE_STEPS.find((x) => x.id === s.id).label }));
+  const current = steps.find((s) => !s.done) || null;
+  return { steps, current: current ? current.id : null, currentLabel: current ? current.label : null, doneCount: steps.filter((s) => s.done).length };
+}
+
+/** Assets in effect (any cycle), as the overview bars show them. */
+export function assetBars(cluster) {
+  const sites = (cluster && cluster.sites) || [];
+  return {
+    total: sites.length,
+    direction: sites.filter(dirConfirmed).length,
+    strategy: sites.filter(strategyEffective).length,
+    keywords: sites.filter(keywordsApplied).length,
+    directionDrafts: sites.filter(dirDraft).length,
+  };
+}
+
+const researchLabel = (r) => {
+  if (!r) return null;
+  if (r.open_session) return r.open_session.status;
+  if (r.latest_session) return r.latest_session.status;
+  return null;
+};
+
+/**
+ * Work that needs the Owner, for one cluster, in cycle order. Later steps only appear once the cycle reaches them,
+ * so an old strategy or keyword set never asks for a decision that the current cycle has not prepared yet.
+ * Each task: { id, step, title, text, action, go: { module, screen, params } }.
+ */
+export function ownerTasks(cluster, extra = {}) {
+  const tasks = [];
+  if (!cluster) return tasks;
+  const r = cluster.research || null;
+  const cyc = cycleOf(cluster);
+  const reached = (id) => CYCLE_STEPS.findIndex((s) => s.id === id) <= CYCLE_STEPS.findIndex((s) => s.id === (cyc.current || 'keywords'));
+  const findings = extra.findings != null ? extra.findings : (r && r.latest_session ? num(r.latest_session.findings) : null);
+  const st = researchLabel(r);
+  if (r && r.open_session && r.open_session.status === 'review') {
+    tasks.push({ id: 'research-review', step: 'research', title: 'Duyệt nghiên cứu thị trường', text: `${findings != null ? `${findings} phát hiện` : 'Kết quả mới'} chờ bạn duyệt một lần cho cả báo cáo.`, action: 'Xem kết quả', go: { module: 'research', screen: 'main' } });
+  } else if (!r || (!r.current_snapshot && !r.open_session && !r.latest_session)) {
+    tasks.push({ id: 'research-start', step: 'research', title: 'Chạy nghiên cứu thị trường', text: 'Cụm chưa có báo cáo nghiên cứu. Định hướng website cần báo cáo đã duyệt.', action: 'Nghiên cứu mới', go: { module: 'research', screen: 'new' } });
+  } else if (!r.current_snapshot && !r.open_session && st === 'rejected') {
+    tasks.push({ id: 'research-rejected', step: 'research', title: 'Xem lại nghiên cứu thị trường', text: `Phiên${r.latest_session.decided_at ? ` ngày ${fmtDay(r.latest_session.decided_at)}` : ''} đã bị từ chối. Bạn có thể đọc ${findings != null ? `${findings} phát hiện` : 'các phát hiện'} đã lưu trước khi quyết định.`, action: 'Xem kết quả', go: { module: 'research', screen: 'main' } });
+  }
+  const drafts = cluster.sites.filter(dirDraft);
+  if (drafts.length) tasks.push({ id: 'direction-drafts', step: 'direction', title: `So sánh định hướng của ${drafts.length} website`, text: cluster.research && cluster.research.current_snapshot ? 'Các bản nháp cần xác nhận một lần cho cả cụm.' : 'Bản nháp chờ xác nhận chung. Xác nhận cần báo cáo nghiên cứu đã duyệt.', action: 'So sánh bản nháp', go: { module: 'direction', screen: 'main' } });
+  const review = cluster.sites.filter((row) => row.assets['website-strategy'] && row.assets['website-strategy'].review);
+  if (review.length && reached('direction')) tasks.push({ id: 'direction-review', step: 'direction', title: `Xem lại định hướng của ${review.length} website`, text: 'Có nghiên cứu mới hơn. Bạn có thể giữ bản đang dùng hoặc cập nhật.', action: 'Xem định hướng', go: { module: 'direction', screen: 'main' } });
+  if (reached('strategy') && cyc.current !== 'research' && cyc.current !== 'direction') {
+    for (const row of cluster.sites) {
+      const a = row.assets['master-strategy'];
+      const p = a && (a.pending || []).find((x) => x.kind === 'draft' || x.kind === 'proposal');
+      if (p) tasks.push({ id: `strategy-${row.site_id}`, step: 'strategy', title: `Chiến lược · ${row.domain}`, text: p.label, action: 'Xem chiến lược', go: { module: 'strategy', screen: p.kind === 'proposal' ? 'expand' : 'compare', siteId: row.site_id } });
+      else if (!strategyEffective(row)) tasks.push({ id: `strategy-new-${row.site_id}`, step: 'strategy', title: `Tạo chiến lược · ${row.domain}`, text: 'Định hướng đã xác nhận. Agent có thể đề xuất bộ chủ đề ban đầu.', action: 'Tạo nền ban đầu', go: { module: 'strategy', screen: 'initial', siteId: row.site_id } });
+    }
+  }
+  if (cyc.current === 'keywords') {
+    for (const row of cluster.sites) {
+      const k = kfFromStatus(row.status || (row.raw && row.raw.status));
+      if (k.ownerPending) tasks.push({ id: `keywords-${row.site_id}`, step: 'keywords', title: `Kho từ khóa · ${row.domain}`, text: k.ownerPending > 0 ? `${k.ownerPending} từ khóa cần bạn quyết định.` : 'Có từ khóa cần bạn quyết định.', action: 'Xem hàng chờ', go: { module: 'keywords', screen: 'queue', siteId: row.site_id } });
+    }
+  }
+  return tasks;
+}
+
+export function fmtDay(v) {
+  if (!v) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v).slice(0, 10);
+}
+
+/** Per website: assets in effect and the current-cycle progress (Sites table 6 and website detail 6a). */
+export function siteState(row, cluster) {
+  const cyc = cluster ? cycleOf(cluster) : null;
+  const dir = row.assets['website-strategy'];
+  const strat = row.assets['master-strategy'];
+  const kw = row.assets.foundation;
+  const k = kfFromStatus(row.status);
+  const missing = [];
+  if (cluster && !(cluster.research && cluster.research.current_snapshot)) missing.push('Nghiên cứu thị trường chưa được duyệt');
+  if (dir && !dir.effective) missing.push('Định hướng chưa xác nhận');
+  else if (dir && dir.pending) missing.push('Định hướng có bản nháp chưa xác nhận');
+  if (!strat || !strat.effective) missing.push('Chưa có chiến lược được duyệt');
+  return {
+    site_id: row.site_id,
+    domain: row.domain,
+    error: row.error ? row.error.message : null,
+    direction: dir ? { effective: !!dir.effective, label: dir.effective ? (dir.pending ? 'Đang dùng · có bản nháp' : 'Đã xác nhận') : dir.pending ? 'Bản nháp' : 'Chưa có', tone: dir.effective && !dir.pending ? 'ok' : dir.pending ? 'warn' : '' } : { effective: false, label: 'Chưa gán cụm', tone: '' },
+    strategy: strat && strat.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : strat && strat.effective ? { label: `Đang dùng v${strat.effective.version}`, tone: 'ok', version: strat.effective.version, pending: (strat.pending || []).map((p) => p.label) } : strat && strat.pending ? { label: 'Nháp tham khảo', tone: 'warn' } : { label: 'Chưa có', tone: '' },
+    keywords: kw && kw.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : k.applied > 0 ? { label: `${k.applied.toLocaleString('vi-VN')} đã áp dụng`, tone: 'ok', ...k } : k.proposals > 0 ? { label: `${k.proposals.toLocaleString('vi-VN')} đề xuất`, tone: 'warn', ...k } : { label: 'Chưa có', tone: '', ...k },
+    ownerWork: k.ownerPending ? 1 : 0,
+    missing,
+    cycle: cyc,
+  };
+}
+
+// ───────────────────────────── Keyword Foundation ─────────────────────────────
+
+/**
+ * Keyword counts from foundation.status (full or compact). Owner pending is only known as a number from the review
+ * queues; from status alone it is 0 when the backend says no decision is pending, else null (= "có", unknown count).
+ * Auto-approved proposals are state `approved` (decision_source auto) and never pending.
+ */
+export function kfFromStatus(status) {
+  const s = status || {};
+  const cov = s.coverage || {};
+  const by = cov.by_state || {};
+  const reasons = Array.isArray(s.reasons) ? s.reasons : null;
+  const proposedOpen = num(by.proposed) || 0;
+  let ownerPending;
+  if (reasons) ownerPending = reasons.includes('decisions_pending') ? (proposedOpen || null) : 0;
+  else ownerPending = proposedOpen;
+  return {
+    total: num(cov.inventory_total),
+    surveyed: num(cov.evaluated),
+    proposals: (num(by.proposed) || 0) + (num(by.approved) || 0),
+    approved: num(by.approved) || 0,
+    applied: num(s.applied) ?? num(by.applied) ?? 0,
+    ownerPending,
+    verified: !!(s.verified_at || s.unlocked === true),
+    verifiedAt: s.verified_at || null,
+    reasons: reasons || [],
+  };
+}
+
+/** Exact counts from the review queues (fnd:review().queues), split as the Owner reads them. */
+export function kfQueues(queues) {
+  if (!queues || typeof queues !== 'object') return null;
+  const sum = (field, keys = ['topic', 'quarantine', 'doubt']) => keys.reduce((a, k) => a + (num(queues[k] && queues[k][field]) || 0), 0);
+  return {
+    ownerPending: sum('pending_owner'),
+    autoApproved: sum('auto_approved', ['topic', 'quarantine', 'doubt']),
+    ownerApproved: sum('owner_approved'),
+    rejected: sum('rejected'),
+    applied: sum('applied'),
+    caseStudyAuto: num(queues.case_study && queues.case_study.auto_approved) || 0,
+    caseStudyPending: num(queues.case_study && queues.case_study.pending_owner) || 0,
+    quarantinePending: num(queues.quarantine && queues.quarantine.pending_owner) || 0,
+    quarantine: num(queues.quarantine && queues.quarantine.total) || 0,
+  };
+}
+
+const REASONS = {
+  multiple_nodes: 'Thuộc nhiều nhóm chủ đề',
+  unclear_meaning: 'Nghĩa chưa rõ',
+  brand_unconfirmed: 'Thương hiệu chưa xác nhận',
+  quarantine: 'Đề xuất cách ly',
+  topic: 'Chủ đề chưa khớp',
+  new_topic: 'Cần chủ đề mới',
+  case_study: 'Case Study',
+};
+
+/** Items waiting for the Owner only (decision_source null and open), grouped by the reason the agent gives. */
+export function ownerGroups(items) {
+  const open = (items || []).filter((it) => !it.decision_source && (it.state === 'proposed' || (it.skill && it.skill.doubt_open) || (it.agent_proposal && it.agent_proposal.doubt)));
+  const groups = new Map();
+  for (const it of open) {
+    const p = it.proposal || {};
+    const doubt = (it.agent_proposal && it.agent_proposal.doubt) || p.doubt || null;
+    const reasonKey = (doubt && doubt.reason) || p.exception_reason || (it.categories && it.categories[0]) || (p.category) || 'topic';
+    const group = p.group_ref || `${reasonKey}:${(it.agent_proposal && it.agent_proposal.topic_ref) || (it.topic && it.topic.id) || ''}`;
+    if (!groups.has(group)) groups.set(group, { key: group, reason: reasonKey, label: REASONS[reasonKey] || String(reasonKey), topic: (it.agent_proposal && it.agent_proposal.topic_name) || (it.topic && it.topic.name) || null, items: [], quarantine: false });
+    const g = groups.get(group);
+    g.items.push(it);
+    if (reasonKey === 'quarantine' || p.category === 'quarantine') g.quarantine = true;
+  }
+  const list = [...groups.values()].sort((a, b) => b.items.length - a.items.length);
+  const byReason = new Map();
+  for (const g of list) byReason.set(g.label, (byReason.get(g.label) || 0) + g.items.length);
+  return { total: open.length, groups: list, byReason: [...byReason.entries()].map(([label, count]) => ({ label, count })) };
+}
+
+/**
+ * Coverage rows per topic node: a node with no surveyed data is "chưa khảo sát" (value null), never 0%.
+ * Source: fnd:metrics().node_coverage.nodes.
+ */
+export function coverageRows(metrics) {
+  const nc = metrics && metrics.node_coverage;
+  if (!metrics || metrics.available === false || !nc || nc.available === false) return { available: false, rows: [] };
+  const rows = (nc.nodes || []).filter((n) => n.status !== 'out_of_scope').map((n) => {
+    const covered = n.status === 'ok' && num(n.coverage) != null;
+    return { id: n.node_id, name: n.name, numerator: covered ? num(n.numerator) : null, denominator: num(n.denominator), ratio: covered ? num(n.coverage) : null, keywords: num(n.keywords), surveyed: covered };
+  });
+  rows.sort((a, b) => (a.ratio == null) - (b.ratio == null) || (a.ratio ?? 0) - (b.ratio ?? 0));
+  return { available: true, rows };
+}
+
+export const pct = (ratio) => (ratio == null ? null : Math.round((ratio > 1 ? ratio : ratio * 100)));
+
+// ───────────────────────────── Master Strategy ─────────────────────────────
+
+/** Phase B (expansion) gate: one rule shared with Electron main (src/shared/strategy-expansion.js). */
+export { expansionGate };
+
+/** Phase A (initial strategy) conditions from foundation.status().strategy_init. */
+/** All websites of the cluster have a confirmed direction without a pending draft (same rows as the Overview); null = unknown. */
+function clusterDirectionsConfirmed(cluster) {
+  const rows = cluster && Array.isArray(cluster.sites) ? cluster.sites : null;
+  if (!rows || !rows.length) return null;
+  return rows.every((r) => r.assets && r.assets['website-strategy'] && r.assets['website-strategy'].effective && !r.assets['website-strategy'].pending);
+}
+
+export function initialConditions(status, cluster = null) {
+  const s = status || {};
+  const si = s.strategy_init || {};
+  const research = cluster && cluster.research;
+  const conds = [
+    { id: 'research', label: 'Nghiên cứu thị trường đã duyệt', ok: research ? !!research.current_snapshot : null },
+    { id: 'direction', label: 'Định hướng cả cụm đã xác nhận', ok: si.cluster_direction_ready === true ? true : si.cluster_direction_ready === false ? false : clusterDirectionsConfirmed(cluster) },
+    { id: 'industry', label: 'Kiến thức ngành đã sẵn sàng', ok: s.industry_init ? !!(s.industry_init.step0_ready || s.industry_init.can_start_strategy) : null },
+  ];
+  return { conds, canStart: si.can_start_orientations === true, blockedReason: si.blocked_reason || null };
+}
+
+/** Topic changes between the version in effect and a draft, by topic id (then name). */
+export function compareTopics(active, draft) {
+  const a = (active && active.body && active.body.directions) || [];
+  const d = (draft && draft.body && draft.body.directions) || [];
+  const keyOf = (x) => x.id || String(x.name || '').toLowerCase();
+  const am = new Map(a.map((x) => [keyOf(x), x]));
+  const dm = new Map(d.map((x) => [keyOf(x), x]));
+  const rows = [];
+  for (const [k, x] of am) {
+    const y = dm.get(k);
+    if (!y) rows.push({ key: k, name: x.name, from: x.goal || x.objective || '', to: null, change: 'removed' });
+    else {
+      const changed = ['name', 'goal', 'objective', 'audience', 'content_scope', 'status'].some((f) => String(x[f] ?? '') !== String(y[f] ?? ''));
+      rows.push({ key: k, name: y.name || x.name, from: x.goal || x.objective || '', to: y.goal || y.objective || '', change: changed ? 'changed' : 'same' });
+    }
+  }
+  for (const [k, y] of dm) if (!am.has(k)) rows.push({ key: k, name: y.name, from: null, to: y.goal || y.objective || '', change: 'added' });
+  return rows;
+}
+
+// ───────────────────────────── Industry Context ─────────────────────────────
+
+/** Content counts (summary.branches.*.stats); a missing stat is left out, never 0. */
+export function industryCounts(summary) {
+  const b = (summary && summary.branches) || {};
+  const st = (k) => (b[k] && b[k].stats) || {};
+  return [
+    { id: 'audiences', label: 'Nhóm khách hàng', value: num(st('core').audiences) },
+    { id: 'product_families', label: 'Dòng sản phẩm', value: num(st('core').product_families) },
+    { id: 'discovery', label: 'Chủ đề khám phá', value: num(st('discovery').items) },
+    { id: 'breakout', label: 'Hướng mở rộng', value: num(st('breakout').items) },
+    { id: 'taxonomy', label: 'Nhóm phân loại', value: num(st('match').taxonomy) },
+  ].filter((x) => x.value != null);
+}
+
+/** Active and draft revisions of a branch from industry.workspace(). */
+export function branchRevisions(workspace, type) {
+  const br = workspace && workspace.branches && workspace.branches[type];
+  const revs = (br && br.revisions) || [];
+  const isActive = (r) => r.is_active === true || (r.is_active == null && r.status === 'active');
+  const active = revs.find(isActive) || null;
+  const draft = revs.filter((r) => !isActive(r) && (!active || String(r.updated_at || '') >= String(active.updated_at || ''))).sort((x, y) => String(y.updated_at || '').localeCompare(String(x.updated_at || '')))[0] || null;
+  return { active, draft, all: revs };
+}
+
+export function productFamilies(ctx) {
+  return ((ctx && ctx.offerings && ctx.offerings.product_families) || []).map((p, i) => ({ id: p.id || `pf_${i}`, name: p.name || p.label || `Dòng ${i + 1}`, importance: p.importance || null, audiences: Array.isArray(p.audiences) ? p.audiences : [], raw: p }));
+}
+
+const labelOf = (x) => (x == null ? '' : typeof x === 'string' ? x : x.name || x.label || x.title || x.canonical || x.id || JSON.stringify(x));
+
+/**
+ * Differences between two Industry Context revisions, item by item for the lists the Owner knows
+ * (customer groups, product lines); anything else is summarised per field. Unchanged items are counted, not listed.
+ */
+export function industryDiff(activeCtx, draftCtx) {
+  if (!draftCtx) return { changes: [], same: 0 };
+  const lists = [
+    { path: ['audiences'], label: 'Nhóm khách hàng' },
+    { path: ['offerings', 'product_families'], label: 'Dòng sản phẩm' },
+  ];
+  const get = (o, p) => p.reduce((a, k) => (a && a[k] != null ? a[k] : null), o);
+  const changes = [];
+  let same = 0;
+  for (const l of lists) {
+    const a = (get(activeCtx, l.path) || []).map(labelOf);
+    const d = (get(draftCtx, l.path) || []).map(labelOf);
+    const as = new Set(a.map((x) => x.toLowerCase()));
+    const ds = new Set(d.map((x) => x.toLowerCase()));
+    for (const x of d) if (!as.has(x.toLowerCase())) changes.push({ kind: 'added', area: l.label, text: x });
+    for (const x of a) if (!ds.has(x.toLowerCase())) changes.push({ kind: 'removed', area: l.label, text: x });
+    same += d.filter((x) => as.has(x.toLowerCase())).length;
+  }
+  const keys = new Set([...Object.keys(activeCtx || {}), ...Object.keys(draftCtx || {})]);
+  for (const k of keys) {
+    if (k === 'audiences' || k === 'offerings') continue;
+    if (JSON.stringify((activeCtx || {})[k] ?? null) !== JSON.stringify((draftCtx || {})[k] ?? null)) changes.push({ kind: 'changed', area: k, text: 'Nội dung thay đổi' });
+  }
+  return { changes, same };
+}
+
+// ───────────────────────────── Website Direction ─────────────────────────────
+
+/** Change kind of one website in the cluster confirmation preview. */
+export function directionChange(row) {
+  if (!row.confirmed_direction) return 'Xác nhận lần đầu';
+  if (String(row.direction || '').trim() !== String(row.confirmed_direction || '').trim()) return 'Thay định hướng (phiên bản mới)';
+  if (row.confirmed) return 'Giữ nguyên';
+  return 'Xác nhận lại tỷ trọng';
+}

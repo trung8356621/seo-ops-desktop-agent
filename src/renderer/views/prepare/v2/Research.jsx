@@ -1,0 +1,403 @@
+import React, { useMemo, useState } from 'react';
+import { api, unwrap, useAction, useResource, useStore } from './data';
+import { ActionPanel, Advanced, Badge, Card, KV, LoadState, Rows, Table, Title, day } from './ui';
+import { CAPABILITY_LABEL, CLAIMS, CLAIM_BY, approvalScope, claimStats, filterFindings, findingsOf, missingByCapability, sessionState, sourceRows } from './model.mjs';
+import { researchRef, useSession } from './PrepareShell';
+import { MarketResearchView } from '../../MarketResearchView';
+import { useTools, toolActions, QuickAudit } from '../../market-research/ToolReadiness';
+import { useAudit, FindingTools, AuditQueue, useContexts } from '../../market-research/ReviewTools';
+
+/**
+ * 2 · Nghiên cứu thị trường (cluster scope).
+ * main (2) · list · finding (2d) · sources (2b) · audit (2c) · approve (2e) · new (2a) · history.
+ * Statistics are recomputed from the findings of the version on screen; nothing is expanded by default.
+ */
+
+const SECTION = { market_demand: 'Nhu cầu thị trường', customer_segments: 'Phân khúc khách hàng', search_intent: 'Ý định tìm kiếm', competitors: 'Đối thủ cạnh tranh', products_pricing: 'Sản phẩm & giá', opportunities: 'Cơ hội', seasonality: 'Tính mùa vụ', market_trends: 'Xu hướng thị trường', content_gaps: 'Khoảng trống nội dung', business_implications: 'Hàm ý kinh doanh' };
+const CLAIM_TONE = { verified_fact: { label: 'Dữ kiện đã kiểm chứng', tone: 'mr-c-fact' }, inference: { label: 'Nhận định', tone: 'mr-c-inf' }, assumption: { label: 'Giả định', tone: 'mr-c-asm' }, missing_evidence: { label: 'Thiếu bằng chứng', tone: 'mr-c-miss' } };
+const DOWN = { yes: ['Có', 'ok'], conditional: ['Có điều kiện', 'warn'], no: ['Loại khỏi đầu vào', 'err'] };
+
+function ClaimTabs({ stats, active, onPick, testId = 'claims', right = null }) {
+  return (
+    <div className="p2-claims" data-p2-claims={testId}>
+      {CLAIMS.map((c) => (
+        <button key={c.key} type="button" className={`p2-claim ${c.tone}${active === c.key ? ' on' : ''}`} onClick={() => onPick(c.key)} data-p2-claim={c.key} data-p2-claim-count={stats.by[c.key]}>
+          <b>{stats.by[c.key]}</b>{c.short}
+        </button>
+      ))}
+      <span style={{ marginLeft: 'auto' }}>{right}</span>
+    </div>
+  );
+}
+
+const sideOf = (f) => (f.claim === 'missing_evidence' ? (f.capabilities.map((c) => CAPABILITY_LABEL[c] || c).join(', ') || (f.missing && f.missing.what) || 'Thiếu bằng chứng') : (SECTION[f.section] || f.section));
+
+function findingRows(list, open) {
+  return list.map((f) => ({ key: f.uid, main: f.statement, side: <>{sideOf(f)}{f.revision > 1 && <> <Badge tone="info">bản {f.revision}</Badge></>}</>, onClick: () => open(f) }));
+}
+
+export function ResearchModule({ ctx }) {
+  const { cluster, nav, go } = ctx;
+  const ref = nav.params.ref || researchRef(cluster);
+  const sess = useSession(ref);
+  const screen = nav.screen;
+  const open = (screenId, params = {}) => go('market-research', screenId, { ...(nav.params.ref ? { ref: nav.params.ref } : {}), ...params });
+  if (!cluster) return <Card><div className="p2-empty">Chưa có cụm ngành. Gán cụm ở Kiến thức ngành trước.</div></Card>;
+  const common = { ctx, ref, sess, open };
+  if (screen === 'new') return <NewResearch {...common} />;
+  if (screen === 'history') return <ResearchHistory {...common} />;
+  if (!ref) return <NoResearch {...common} />;
+  if (!sess.data) return <><Title crumbs={[{ label: 'Nghiên cứu thị trường' }]} /><LoadState state={sess.status === 'error' ? sess : { status: 'loading' }} what="kết quả nghiên cứu" onRetry={sess.reload} testId="research-session" /></>;
+  if (screen === 'list') return <FindingList {...common} />;
+  if (screen === 'finding') return <FindingDetail {...common} />;
+  if (screen === 'sources') return <Sources {...common} />;
+  if (screen === 'audit') return <AuditScreen {...common} />;
+  if (screen === 'approve') return <Approve {...common} />;
+  return <ResearchMain {...common} />;
+}
+
+function NoResearch({ ctx, open }) {
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường' }]} sub={[`${ctx.cluster.name}`, `${ctx.cluster.sites.length} website`]} />
+      <ActionPanel title="Cụm chưa có nghiên cứu thị trường" text="Định hướng website cần một báo cáo nghiên cứu đã duyệt." primary={{ label: 'Nghiên cứu mới', onClick: () => open('new'), testId: 'research-new' }} testId="research-none" />
+      <LegacyResearch ctx={ctx} />
+    </>
+  );
+}
+
+function LegacyResearch({ ctx }) {
+  return (
+    <Advanced label="Công cụ nghiên cứu đầy đủ (phản biện, dữ liệu nhập, xuất file, JSON)" testId="research-legacy">
+      {() => <MarketResearchView siteId={null} clusterKey={ctx.cluster.key} siteLabel={ctx.siteLabel} provider={ctx.provider} providers={ctx.providers} onGo={(t) => ctx.go(t)} />}
+    </Advanced>
+  );
+}
+
+function ResearchMain({ ctx, sess, open }) {
+  const session = sess.data;
+  const st = sessionState(session);
+  const findings = useMemo(() => findingsOf(session), [session]);
+  const stats = claimStats(findings);
+  const [claim, setClaim] = useState(stats.by.missing_evidence > 0 ? 'missing_evidence' : (CLAIMS.find((c) => stats.by[c.key] > 0) || CLAIMS[0]).key);
+  const act = useAction();
+  const store = useStore();
+  const scope = approvalScope(findings);
+  const snap = ctx.cluster.research && ctx.cluster.research.current_snapshot;
+  const list = filterFindings(findings, { claim });
+  const shown = list.slice(0, 8);
+  const reopen = () => act.run('reopen', async () => {
+    await unwrap(api.marketResearch.reopen(st.ref, null));
+    store.invalidate('mr:', 'ws:');
+  }, 'Đã mở lại báo cáo để xem xét. Phát hiện và lịch sử giữ nguyên; agent không chạy lại.');
+
+  let panel;
+  if (st.reviewable) panel = <ActionPanel title="Báo cáo đang chờ bạn duyệt" text={`${scope.downstream} phát hiện sẽ được dùng cho định hướng. ${scope.excluded} mục thiếu bằng chứng được lưu riêng.`} secondary={{ label: 'Lịch sử nghiên cứu', onClick: () => open('history') }} primary={{ label: 'Xem phạm vi duyệt', onClick: () => open('approve'), testId: 'research-approve' }} testId="research-review" />;
+  else if (st.status === 'rejected') panel = <ActionPanel tone="warn" title="Bạn có muốn xem xét lại báo cáo này?" text={`Mở lại để chỉnh sửa và duyệt ${stats.total} phát hiện đã lưu. Agent sẽ không chạy lại nghiên cứu.`} secondary={{ label: 'Lịch sử nghiên cứu', onClick: () => open('history') }} primary={st.canReopen ? { label: act.busy === 'reopen' ? 'Đang mở lại…' : 'Mở lại để xem xét', onClick: reopen, disabled: !!act.busy, testId: 'research-reopen' } : null} testId="research-rejected" />;
+  else if (st.status === 'approved') panel = <ActionPanel title="Báo cáo đang có hiệu lực" text="Định hướng, chiến lược và kế hoạch dùng các phát hiện đủ điều kiện của bản này." secondary={{ label: 'Lịch sử nghiên cứu', onClick: () => open('history') }} primary={{ label: 'Nghiên cứu mới', onClick: () => open('new'), testId: 'research-new' }} testId="research-approved" />;
+  else if (['researching', 'queued', 'awaiting_agent'].includes(st.status)) panel = <ActionPanel title="Agent đang nghiên cứu" text="Kết quả sẽ xuất hiện ở đây khi phiên hoàn tất." secondary={{ label: 'Lịch sử nghiên cứu', onClick: () => open('history') }} testId="research-running" />;
+  else panel = <ActionPanel title={`Phiên ${st.label || ''}`} text={snap ? 'Báo cáo đã duyệt trước đó vẫn có hiệu lực.' : 'Chưa có báo cáo được duyệt.'} secondary={{ label: 'Lịch sử nghiên cứu', onClick: () => open('history') }} primary={{ label: 'Nghiên cứu mới', onClick: () => open('new') }} testId="research-other" />;
+
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường' }]} sub={[st.researchDate ? `Báo cáo ngày ${day(st.researchDate)}` : null, st.label, st.status === 'approved' ? 'Đang dùng cho định hướng website' : 'Chưa dùng cho định hướng website', st.draftRevision ? `Bản nháp ${st.draftRevision}` : null]} testId="research" />
+      {panel}
+      {act.error && <div className="p2-inline-err" data-p2-error="research-act">{act.error}</div>}
+      {act.notice && <div className="p2-note" data-p2-notice="research-act">{act.notice}</div>}
+      <Card title={`${stats.total} phát hiện`} testId="research-findings" link={{ label: 'Nguồn & công cụ', onClick: () => open('sources'), testId: 'sources' }}>
+        <ClaimTabs stats={stats} active={claim} onPick={setClaim} right={<button type="button" className="p2-link" onClick={() => open('list', { claim: null })} data-p2-go="findings-all">Xem tất cả ›</button>} />
+        <Rows items={findingRows(shown, (f) => open('finding', { uid: f.uid }))} testId={`claim-${claim}`} empty="Không có phát hiện loại này." />
+        {list.length > shown.length && <button type="button" className="p2-link" style={{ marginTop: 10 }} onClick={() => open('list', { claim })} data-p2-go="findings-more">Xem {list.length - shown.length} phát hiện còn lại →</button>}
+      </Card>
+      <LegacyResearch ctx={ctx} />
+    </>
+  );
+}
+
+function FindingList({ ctx, sess, open }) {
+  const { nav } = ctx;
+  const session = sess.data;
+  const findings = useMemo(() => findingsOf(session), [session]);
+  const stats = claimStats(findings);
+  const [claim, setClaim] = useState(nav.params.claim || null);
+  const capability = nav.params.capability || null;
+  const list = filterFindings(findings, { claim, capability }, session);
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: capability ? `Thiếu ${CAPABILITY_LABEL[capability] || capability}` : 'Phát hiện' }]} sub={[`${list.length} phát hiện`, capability ? 'Phát hiện thiếu bằng chứng cần công cụ này' : null]} testId="research-list" />
+      <Card testId="research-list">
+        {!capability && <ClaimTabs stats={stats} active={claim} onPick={(k) => setClaim(claim === k ? null : k)} />}
+        <Rows items={findingRows(list, (f) => open('finding', { uid: f.uid }))} testId={`list-${claim || capability || 'all'}`} empty="Không có phát hiện." />
+      </Card>
+    </>
+  );
+}
+
+function FindingDetail({ ctx, sess, open }) {
+  const session = sess.data;
+  const st = sessionState(session);
+  const findings = useMemo(() => findingsOf(session), [session]);
+  const f = findings.find((x) => x.uid === ctx.nav.params.uid) || null;
+  const audit = useAudit(st.ref);
+  const tools = useTools(ctx.cluster.sites[0] && ctx.cluster.sites[0].site_id, st.ref, ctx.provider);
+  const contexts = useContexts(ctx.cluster.sites[0] && ctx.cluster.sites[0].site_id);
+  const store = useStore();
+  const [hist, setHist] = useState(null);
+  if (!f) return <><Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Chi tiết phát hiện' }]} /><Card><div className="p2-empty">Phát hiện không còn trong phiên bản đang xem.</div></Card></>;
+  const sources = new Map(((session.result && session.result.sources) || []).map((s) => [s.ref, s]));
+  const claim = CLAIM_BY[f.claim];
+  const review = { ...audit, blocked: tools.blocked, sufficiency: tools.sufficiency, toolActions: toolActions({ tools, onGo: (t) => ctx.go(t), setQa: () => open('audit') }), canApply: !!(session.actions && session.actions.can_apply_audit), onApplied: () => { store.invalidate('mr:'); } };
+  const loadHist = async () => { if (hist || f.id == null) return; try { const r = await unwrap(api.marketResearch.findingHistory(st.ref, f.id)); setHist(r.revisions || []); } catch (e) { setHist({ error: e.message }); } };
+  const blocked = tools.blocked[f.uid];
+  const red = f.claim === 'missing_evidence';
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Chi tiết phát hiện' }]} sub={[SECTION[f.section] || f.section, st.draftRevision ? `Bản nháp ${st.draftRevision}` : null, f.revision > 1 ? 'Đã áp dụng phản biện' : null]} testId="finding" />
+      <ActionPanel tone={red ? 'err' : ''} testId={`finding-${f.claim}`}
+        title={red ? `Vẫn thiếu ${(f.missing && f.missing.what) || 'bằng chứng'}` : `${claim.label}`}
+        text={red ? 'Phát hiện này được giữ lại để theo dõi và sẽ được loại khi chuyển sang định hướng.' : claim.downstream === 'conditional' ? 'Được chuyển xuống bước sau kèm nhãn giả định.' : 'Được chuyển xuống bước sau khi báo cáo được duyệt.'}
+        secondary={{ label: 'Lịch sử phản biện', onClick: () => { const el = document.querySelector('[data-p2-finding-history]'); if (el) { el.open = true; loadHist(); el.scrollIntoView({ block: 'nearest' }); } } }}
+        primary={red && f.capabilities[0] ? { label: 'Xem bằng chứng', onClick: () => open('sources', { capability: f.capabilities[0] }), testId: 'finding-evidence' } : null} />
+      <div className="p2-grid-wide">
+        <Card title="Kết luận hiện tại" testId="finding-current">
+          <KV items={[
+            { label: 'Quan sát', value: f.statement, plain: true, testId: 'statement' },
+            { label: 'Loại', value: <Badge tone={red ? 'err' : f.claim === 'assumption' ? 'warn' : f.claim === 'verified_fact' ? 'ok' : 'info'}>{claim.label}</Badge> },
+            red ? { label: 'Điểm chưa xác định', value: f.missing && f.missing.what, plain: true } : null,
+            red ? { label: 'Điều kiện cần bổ sung', value: f.missing && f.missing.how_to_obtain, plain: true } : null,
+            f.confidence ? { label: 'Độ tin cậy', value: f.confidence, plain: true } : null,
+          ]} />
+        </Card>
+        <Card title="Bằng chứng và lịch sử" testId="finding-evidence">
+          <KV items={[
+            ...f.refs.slice(0, 6).map((r) => { const s = sources.get(r); return { label: s ? s.source_type : 'Nguồn', value: s ? (s.title || s.url || r) : r, plain: true, testId: `ref-${r}` }; }),
+            !f.refs.length ? { label: 'Nguồn', value: null, empty: 'Chưa có bằng chứng gắn với phát hiện' } : null,
+            blocked && blocked.blocked !== false ? { label: 'Phản biện lại', value: <Badge tone="warn">Cần bằng chứng {CAPABILITY_LABEL[blocked.capability] || ''} trước</Badge>, testId: 'reaudit-locked' } : null,
+            { label: `Bản ${f.revision}`, value: f.revision > 1 ? 'Đã áp dụng kết luận mới' : 'Kết luận ban đầu', plain: true, testId: 'revision' },
+          ]} />
+          <details className="p2-advanced" style={{ marginTop: 10 }} data-p2-finding-history={f.uid} onToggle={(e) => { if (e.currentTarget.open) loadHist(); }}>
+            <summary>Các bản trước ({Math.max(0, f.revision - 1)})</summary>
+            {f.id == null && <div className="p2-note">Máy chủ chưa gửi mã phát hiện nên chưa đọc được lịch sử.</div>}
+            {hist && hist.error && <div className="p2-inline-err">{hist.error}</div>}
+            {Array.isArray(hist) && (hist.filter((x) => x.revision < f.revision).length === 0 ? <div className="p2-note">Chưa có bản trước.</div> : (
+              <div className="p2-history">{hist.filter((x) => x.revision < f.revision).slice().reverse().map((x, i) => (
+                <div key={i} className="p2-history-item" data-p2-history-rev={x.revision}><div className="p2-note">Bản {x.revision}{x.at ? ` · ${day(x.at)}` : ''} · {(CLAIM_BY[x.claim_type] || {}).label || x.claim_type}</div><div className="p2-diff-old">{x.statement}</div>{x.audit && x.audit.objection && <div className="p2-note">Phản biện: {x.audit.objection}</div>}</div>
+              ))}</div>
+            ))}
+          </details>
+        </Card>
+      </div>
+      <Advanced label="Phản biện phát hiện này" testId="finding-tools">
+        {() => <div className="stack"><FindingTools fkey={f.uid} review={review} contexts={contexts} /><AuditQueue review={review} contexts={contexts} provider={ctx.provider} providers={ctx.providers} /></div>}
+      </Advanced>
+    </>
+  );
+}
+
+function MissBadge({ value, onClick, testId }) {
+  if (value == null) return <span className="p2-miss none" data-p2-miss={testId} data-p2-miss-value="">—</span>;
+  if (value === 0) return <span className="p2-miss zero" data-p2-miss={testId} data-p2-miss-value="0">0</span>;
+  return <button type="button" className="p2-miss hot" onClick={onClick} title="Xem các phát hiện thiếu bằng chứng cần nguồn này" data-p2-miss={testId} data-p2-miss-value={value}>{value}</button>;
+}
+
+const TOOL_LABEL = { serp_search: 'Kết quả Google (SerpApi)', trend_search: 'Xu hướng tìm kiếm' };
+const GL = { vn: 'Việt Nam', us: 'Hoa Kỳ' };
+const HL = { vi: 'tiếng Việt', en: 'tiếng Anh' };
+const DEVICE = { desktop: 'máy tính', mobile: 'điện thoại' };
+const EVIDENCE = { sample: ['Có mẫu, chưa đủ', 'warn'], none: ['Chưa có', ''], full: ['Đủ', 'ok'] };
+
+function Sources({ ctx, sess, open }) {
+  const session = sess.data;
+  const st = sessionState(session);
+  const anchor = ctx.cluster.sites[0] && ctx.cluster.sites[0].site_id;
+  const tools = useTools(anchor, st.ref, ctx.provider);
+  const ta = toolActions({ tools, onGo: (t) => ctx.go(t), setQa: () => open('audit') });
+  const map = missingByCapability(session);
+  const rows = sourceRows(session, tools.data);
+  const redFindings = new Set(); if (map) for (const set of map.values()) for (const u of set) redFindings.add(u);
+  const qa = tools.data && tools.data.quick_audit && tools.data.quick_audit.agent;
+  const serp = rows.find((r) => r.key === 'serp_snapshot');
+  const hi = ctx.nav.params.capability || null;
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Nguồn bằng chứng' }]} sub={[`${redFindings.size} phát hiện thiếu bằng chứng`, 'Một nguồn có thể phục vụ nhiều phát hiện']} testId="sources" />
+      {serp && serp.missing > 0
+        ? <ActionPanel title="Agent có thể bổ sung mẫu kết quả Google" text={`Ưu tiên dữ liệu đã lưu. Tối đa ${(qa && qa.max_requests) || 3} lượt tìm kiếm mới cho các phát hiện liên quan.`} secondary={{ label: 'Nhập báo cáo', onClick: ta.importData, testId: 'import' }} primary={{ label: 'Xem phạm vi kiểm tra', onClick: () => open('audit'), testId: 'audit' }} testId="sources-qa" />
+        : <ActionPanel title={redFindings.size ? 'Bổ sung nguồn cho các phát hiện còn thiếu' : 'Không có phát hiện nào thiếu bằng chứng'} text={redFindings.size ? 'Kết nối công cụ hoặc nhập báo cáo; agent chỉ dùng bằng chứng có thật.' : null} secondary={{ label: 'Nhập báo cáo', onClick: ta.importData, testId: 'import' }} testId="sources-plain" />}
+      <Card title="Nguồn dữ liệu" testId="sources-table" link={{ label: 'Cài đặt kết nối', onClick: () => ta.configure(), testId: 'configure' }}>
+        {!tools.data && tools.error && <div className="p2-inline-err" data-p2-error="tools">Không đọc được trạng thái công cụ: {tools.error} <button type="button" className="p2-link" onClick={() => tools.reload()}>Thử lại</button></div>}
+        <Table testId="sources" rowKey={(r) => r.key} rows={rows} columns={[
+          { key: 'label', label: 'Khả năng', strong: true, render: (r) => <span data-p2-cap={r.key} style={hi === r.key ? { color: 'var(--p2-brand)' } : null}>{r.label}</span> },
+          { key: 'conn', label: 'Kết nối', render: (r) => (!tools.data ? <span className="p2-note">—</span> : r.connected ? <Badge tone={r.verified ? 'ok' : 'warn'}>{r.verified ? 'Đã xác minh' : 'Đã kết nối'}</Badge> : <span className="p2-note">Chưa kết nối</span>) },
+          { key: 'ev', label: 'Bằng chứng', render: (r) => { const e = EVIDENCE[r.evidence] || null; return e ? <Badge tone={e[1]}>{e[0]}</Badge> : <span className="p2-note">—</span>; } },
+          { key: 'miss', label: 'Thiếu bằng chứng', render: (r) => <MissBadge value={r.missing} testId={r.key} onClick={() => open('list', { capability: r.key })} /> },
+          { key: 'act', label: 'Thao tác', render: (r) => (r.key === 'serp_snapshot' || r.key === 'trend_tool') && r.connected ? <button type="button" className="p2-link" onClick={() => open('audit')} data-p2-cap-act={r.key}>Quick Audit ›</button> : r.key === 'imported_research' ? <button type="button" className="p2-link" onClick={ta.importData} data-p2-cap-act={r.key}>Nhập dữ liệu ›</button> : !r.connected && r.key !== 'web_search' && r.key !== 'web_fetch' ? <button type="button" className="p2-link" onClick={() => ta.configure()} data-p2-cap-act={r.key}>Kết nối API ›</button> : <span className="p2-note">—</span> },
+        ]} />
+      </Card>
+    </>
+  );
+}
+
+function AuditScreen({ ctx, sess, open }) {
+  const session = sess.data;
+  const st = sessionState(session);
+  const anchor = ctx.cluster.sites[0] && ctx.cluster.sites[0].site_id;
+  const tools = useTools(anchor, st.ref, ctx.provider);
+  const act = useAction();
+  const qa = (tools.data && tools.data.quick_audit) || null;
+  const ag = (qa && qa.agent) || null;
+  const sb = ag && ag.server_budget;
+  const sel = ctx.provider ? (ctx.providers.find((p) => p.id === ctx.provider) || { id: ctx.provider, label: ctx.provider }) : null;
+  const expected = ag ? Math.min(ag.max_requests, sb && sb.remaining_today != null ? sb.remaining_today : ag.max_requests) : null;
+  const why = !ag ? null : !sel ? 'Chưa chọn Agent Provider ở thanh trên cùng.' : !ag.findings.length && !(ag.trend_findings || []).length ? 'Không có phát hiện nào cần dữ liệu SERP hoặc xu hướng.' : sb && sb.remaining_today === 0 && !ag.stored_evidence ? 'Đã hết giới hạn tìm kiếm trong ngày.' : null;
+  const run = () => act.run('run', async () => { await unwrap(api.marketResearch.serpAgentAudit(st.ref, { providerId: sel ? sel.id : null })); tools.reload(); }, 'Đã bắt đầu Quick Audit. Kết quả là tư vấn, không tự sửa hay duyệt phát hiện.');
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Quick Audit' }]} sub={['Agent tự chọn truy vấn', 'Ưu tiên bằng chứng đã lưu']} testId="audit" />
+      {!tools.data && <LoadState state={tools.error ? { status: 'error', message: tools.error } : { status: 'loading' }} what="phạm vi kiểm tra" onRetry={() => tools.reload()} testId="audit-tools" />}
+      {ag && <ActionPanel title={expected != null ? `Tối đa ${expected} lượt tìm kiếm mới` : 'Quick Audit'} text={why || 'Bằng chứng còn hạn được dùng lại miễn phí. Kết quả không tự thay đổi phát hiện.'} tone={why ? 'warn' : ''} secondary={{ label: 'Hủy', onClick: () => open('sources') }} primary={ag.running ? null : { label: act.busy === 'run' ? 'Đang khởi động…' : 'Chạy Quick Audit', onClick: run, disabled: !!why || !!act.busy, title: why, testId: 'qa-run' }} testId="audit-run" />}
+      {act.error && <div className="p2-inline-err">{act.error}</div>}
+      {act.notice && <div className="p2-note">{act.notice}</div>}
+      {ag && (
+        <div className="p2-grid-wide">
+          <Card title="Phạm vi kiểm tra" testId="audit-scope">
+            <KV items={[
+              { label: 'Phát hiện agent sẽ kiểm tra', value: `${ag.findings.length} cần kết quả Google${(ag.trend_findings || []).length ? ` · ${ag.trend_findings.length} cần xu hướng` : ''}` },
+              { label: 'Cách chọn mẫu', value: 'Agent chọn truy vấn từ phát hiện, kiến thức ngành và Search Console của cụm', plain: true },
+              { label: 'Thị trường', value: [GL[(qa.defaults && qa.defaults.gl) || 'vn'] || (qa.defaults && qa.defaults.gl), HL[(qa.defaults && qa.defaults.hl) || 'vi'] || (qa.defaults && qa.defaults.hl), DEVICE[(qa.defaults && qa.defaults.device) || 'desktop'] || (qa.defaults && qa.defaults.device)].join(' · '), plain: true },
+              { label: 'Giới hạn kết luận', value: 'Bằng chứng mẫu, không đại diện toàn thị trường', plain: true },
+            ]} />
+          </Card>
+          <Card title="Ngân sách lần này" testId="audit-budget">
+            <KV items={[
+              { label: 'Công cụ', value: (ag.tools || ['serp_search']).map((t) => TOOL_LABEL[t] || t).join(', ') },
+              { label: 'Agent', value: sel ? sel.label : '—' },
+              { label: 'Mẫu còn hạn', value: `${ag.stored_evidence || 0} bằng chứng đã lưu` },
+              { label: 'Giới hạn trong ngày', value: sb && sb.daily_cap != null ? `Đã dùng ${sb.used_today}/${sb.daily_cap}` : null, empty: 'Không có thông tin' },
+            ]} />
+          </Card>
+        </div>
+      )}
+      {tools.data && <Advanced label="Kiểm tra thủ công và kết quả lần trước" testId="audit-manual">{() => <QuickAudit tools={tools} sessionRef={st.ref} onClose={() => open('sources')} provider={ctx.provider} providers={ctx.providers} />}</Advanced>}
+    </>
+  );
+}
+
+function Approve({ ctx, sess, open }) {
+  const session = sess.data;
+  const st = sessionState(session);
+  const findings = useMemo(() => findingsOf(session), [session]);
+  const scope = approvalScope(findings);
+  const act = useAction();
+  const store = useStore();
+  const [note, setNote] = useState('');
+  const approve = () => act.run('approve', async () => {
+    await unwrap(api.marketResearch.approve(st.ref, [], null, st.draftHash));
+    store.invalidate('mr:', 'ws:');
+    open('main');
+  }, 'Đã duyệt báo cáo.');
+  const changes = () => act.run('changes', async () => { await unwrap(api.marketResearch.requestChanges(st.ref, note.trim())); store.invalidate('mr:', 'ws:'); open('main'); }, 'Đã gửi yêu cầu chỉnh sửa.');
+  const reject = () => act.run('reject', async () => { await unwrap(api.marketResearch.reject(st.ref, note.trim())); store.invalidate('mr:', 'ws:'); open('main'); }, 'Đã từ chối. Phát hiện vẫn được lưu và có thể mở lại.');
+  const canApprove = st.reviewable && st.canApprove && st.singleVersion;
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Duyệt báo cáo' }]} sub={[st.researchDate ? `Báo cáo ngày ${day(st.researchDate)}` : null, st.draftRevision ? `Bản nháp ${st.draftRevision}` : null, st.label]} testId="approve" />
+      <ActionPanel title={`${scope.downstream} phát hiện sẽ được dùng cho định hướng`} text={`${scope.excluded} mục thiếu bằng chứng được lưu riêng. Bạn không cần xác nhận lần lượt từng mục.${!st.reviewable ? ' Báo cáo chưa ở trạng thái chờ duyệt.' : !st.singleVersion ? ' Máy chủ cũ yêu cầu xác nhận từng mục: dùng công cụ đầy đủ.' : ''}`}
+        secondary={{ label: 'Quay lại', onClick: () => open('main') }} primary={{ label: act.busy === 'approve' ? 'Đang duyệt…' : 'Duyệt báo cáo', onClick: approve, disabled: !canApprove || !!act.busy, testId: 'approve' }} testId="approve" />
+      {act.error && <div className="p2-inline-err" data-p2-error="approve">{act.error}</div>}
+      <Card title="Phạm vi sau khi duyệt" testId="approve-scope" link={{ label: `Xem ${scope.total} phát hiện`, onClick: () => open('list', { claim: null }) }}>
+        <Table testId="approve-scope" rows={scope.rows} columns={[
+          { key: 'label', label: 'Loại', strong: true },
+          { key: 'count', label: 'Số lượng', render: (r) => <span data-p2-scope-count={r.key}>{r.count}</span> },
+          { key: 'down', label: 'Chuyển sang bước sau', render: (r) => <Badge tone={DOWN[r.downstream][1]}>{DOWN[r.downstream][0]}</Badge> },
+          { key: 'use', label: 'Cách sử dụng', render: (r) => <span className="p2-note">{r.use}</span> },
+        ]} />
+      </Card>
+      {st.reviewable && (
+        <Advanced label="Yêu cầu chỉnh sửa hoặc từ chối" testId="approve-other">
+          <div style={{ display: 'grid', gap: 10 }}>
+            <textarea className="p2-textarea" rows={2} placeholder="Lý do (bắt buộc)" value={note} onChange={(e) => setNote(e.target.value)} data-p2-note="approve" />
+            <div style={{ display: 'flex', gap: 12 }}>
+              <button type="button" className="p2-btn ghost" disabled={!note.trim() || !!act.busy} onClick={changes} data-p2-act="request-changes">Yêu cầu chỉnh sửa</button>
+              <button type="button" className="p2-btn ghost" disabled={!note.trim() || !!act.busy} onClick={reject} data-p2-act="reject">Từ chối</button>
+            </div>
+          </div>
+        </Advanced>
+      )}
+    </>
+  );
+}
+
+function ResearchHistory({ ctx, open }) {
+  const anchor = ctx.cluster.sites[0] && ctx.cluster.sites[0].site_id;
+  const h = useResource(anchor != null ? `mr:history:${ctx.cluster.key}` : null, () => unwrap(api.marketResearch.history(anchor)));
+  const list = (h.data && (h.data.sessions || h.data.items || (Array.isArray(h.data) ? h.data : []))) || [];
+  const snaps = (h.data && h.data.snapshots) || [];
+  const rows = list.map((r) => ({ key: r.session_ref, date: r.research_date || r.created_at, status: r.status, findings: r.findings ?? r.finding_count ?? null, attempt: r.attempt }));
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main', { ref: null }) }, { label: 'Lịch sử nghiên cứu' }]} sub={[ctx.cluster.name]} testId="history" />
+      <LoadState state={h.status === 'ready' ? null : h} what="lịch sử nghiên cứu" onRetry={h.reload} testId="history" />
+      {h.data && (
+        <Card title="Các phiên nghiên cứu" testId="history">
+          <Table testId="history" rows={rows} onRow={(r) => open('main', { ref: r.key })} columns={[
+            { key: 'date', label: 'Ngày', strong: true, render: (r) => day(r.date) || '—' },
+            { key: 'status', label: 'Trạng thái', render: (r) => <Badge tone={r.status === 'approved' ? 'ok' : r.status === 'rejected' ? 'err' : r.status === 'review' ? 'warn' : ''}>{sessionState({ session: { status: r.status } }).label}</Badge> },
+            { key: 'findings', label: 'Phát hiện', render: (r) => (r.findings == null ? '—' : r.findings) },
+          ]} empty="Chưa có phiên nào." />
+          {snaps.length > 0 && <div className="p2-note" style={{ marginTop: 10 }}>Báo cáo đã duyệt: {snaps.map((s) => `v${s.version}${s.approved_at ? ` (${day(s.approved_at)})` : ''}`).join(' · ')}</div>}
+        </Card>
+      )}
+    </>
+  );
+}
+
+function NewResearch({ ctx, open }) {
+  const { cluster } = ctx;
+  const ov = useResource(`mr:ov:${cluster.key}:${ctx.provider || ''}`, () => unwrap(api.marketResearch.overview(null, { providerId: ctx.provider || null, clusterKey: cluster.key })));
+  const act = useAction();
+  const store = useStore();
+  const [notes, setNotes] = useState('');
+  const o = ov.data;
+  const disc = (o && o.discovery) || {};
+  const datasets = (disc.datasets || []).filter((d) => d.selected);
+  const snap = o && o.cluster && o.cluster.current_snapshot;
+  const openSession = o && o.cluster && o.cluster.open_session;
+  const dp = disc.provider;
+  const why = !ctx.provider ? 'Chưa chọn Agent Provider ở thanh trên cùng.' : dp && dp.id === ctx.provider && dp.supported === false ? dp.message : openSession ? 'Cụm đang có một phiên nghiên cứu mở.' : null;
+  const start = () => act.run('start', async () => {
+    const anchor = o.anchor_site_id ?? (cluster.sites[0] && cluster.sites[0].site_id);
+    await unwrap(api.marketResearch.start(anchor, { web: true, skill: true, skillId: (disc.skills && disc.skills.selected && disc.skills.selected.id) || null, market: 'VN', notes, datasetIds: datasets.map((d) => d.id), refresh: !!snap, providerId: ctx.provider || null, industryName: cluster.name }));
+    store.invalidate('ws:', 'mr:');
+    open('main');
+  }, 'Agent bắt đầu nghiên cứu.');
+  const sel = ctx.provider ? (ctx.providers.find((p) => p.id === ctx.provider) || { label: ctx.provider }) : null;
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Nghiên cứu mới' }]} sub={[cluster.name, `${cluster.sites.length} website`]} testId="new" />
+      <LoadState state={ov.status === 'ready' ? null : ov} what="phạm vi nghiên cứu" onRetry={ov.reload} testId="new" />
+      {o && <ActionPanel title="Kiểm tra phạm vi trước khi chạy" text={why || 'Agent nghiên cứu cho cả cụm. Phát hiện thiếu nguồn sẽ được ghi là thiếu bằng chứng, không bịa số.'} tone={why ? 'warn' : ''} secondary={{ label: 'Hủy', onClick: () => open('main') }} primary={{ label: act.busy ? 'Đang bắt đầu…' : snap ? 'Làm mới nghiên cứu' : 'Bắt đầu nghiên cứu', onClick: start, disabled: !!why || !!act.busy, testId: 'research-start' }} testId="new" />}
+      {act.error && <div className="p2-inline-err">{act.error}</div>}
+      {o && (
+        <div className="p2-grid-wide">
+          <Card title="Nội dung nghiên cứu" testId="new-scope">
+            <KV items={[
+              { label: 'Phạm vi', value: `Việt Nam · Tiếng Việt · ${cluster.sites.length} website` },
+              { label: 'Ngành', value: cluster.name },
+              { label: 'So với', value: snap ? `Báo cáo đã duyệt v${snap.version}` : 'Lần nghiên cứu đầu tiên', plain: true },
+              { label: 'Ghi chú cho agent', value: <textarea className="p2-textarea" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Câu hỏi hoặc trọng tâm (không bắt buộc)" data-p2-note="research" />, plain: true },
+            ]} />
+          </Card>
+          <Card title="Nguồn và giới hạn" testId="new-limits">
+            <KV items={[
+              { label: 'Agent thực hiện', value: sel ? sel.label : null, empty: 'Chưa chọn' },
+              { label: 'Nguồn được chọn', value: `Tìm kiếm web${datasets.length ? ` · ${datasets.length} bộ dữ liệu nhập` : ''}` },
+              { label: 'Tìm kiếm trả phí', value: 'Không dùng trong lúc nghiên cứu', plain: true },
+              { label: 'Chi phí AI', value: 'Theo Agent Provider đang chọn', plain: true },
+            ]} />
+          </Card>
+        </div>
+      )}
+    </>
+  );
+}

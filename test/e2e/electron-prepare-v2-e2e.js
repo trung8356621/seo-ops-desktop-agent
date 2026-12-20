@@ -1,0 +1,293 @@
+'use strict';
+/*
+ * Prepare UX Redesign V2 — real Electron against the local fake SEO-OPS server. SYNTHETIC data only; 0 Provider calls,
+ * 0 production calls, 0 SerpApi quota. Walks the 24 approved mockup screens, checks the Owner rules on the rendered
+ * app and saves one screenshot per screen at 1366x768 and 1920x1080.
+ *
+ * Usage: node test/e2e/electron-prepare-v2-e2e.js <outDir>
+ */
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { _electron: electron } = require('playwright-core');
+const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
+
+// ── Synthetic fixtures ─────────────────────────────────────────────────────────────────────────────────────────────
+// Website 5: initial strategy confirmed (v1 in effect), keyword foundation applied but NOT verified, 4 auto-approved
+// proposals and 0 waiting for the Owner. Website 7: strategy confirmed, verified (expansion open), 3 keywords waiting.
+const topics = [{ id: 'd1', name: 'Balo laptop doanh nghiệp', goal: 'Lead B2B', status: 'active' }, { id: 'd2', name: 'Balo học sinh', goal: 'Traffic', status: 'active' }];
+const kfStatus = (siteId) => {
+  const s7 = Number(siteId) === 7;
+  return {
+    site_id: Number(siteId), state: s7 ? 'review' : 'ready', run_ref: `fnd_runsite${siteId}`, gate: true,
+    unlocked: s7, unlocked_at: s7 ? '2026-12-01T00:00:00Z' : null, verified_at: s7 ? '2026-12-01T00:00:00Z' : null,
+    industry_init: { step0_ready: true, ready: true, catalog_ready: true, can_start_strategy: true, state: 'confirmed' },
+    strategy_init: { state: s7 ? 'confirmed' : 'draft', confirmed_version: s7 ? 1 : null, can_start_keyword_audit: true,
+      ...(s7 ? {} : { draft: { directions: [
+        { name: 'Balo laptop doanh nghiệp', goal: 'Lead B2B', audience: 'Doanh nghiệp', reason: 'Nhu cầu B2B ổn định', content_ideas: ['a'] },
+        { name: 'Balo học sinh', goal: 'Traffic mùa tựu trường', audience: 'Phụ huynh', content_ideas: ['a'] },
+        { name: 'Balo quà tặng in logo', goal: 'Đơn số lượng', audience: 'Phòng mua hàng', content_ideas: ['a'] }] } }),
+      ...(s7 ? { proposed_additions: { new: [{ name: 'Balo du lịch', goal: 'Mùa hè', reason: 'Nhu cầu du lịch tăng theo mùa', keywords_hint: ['balo du lịch', 'balo phượt'] }], already_in_registry: [] } } : {}) },
+    strategy: { active_version: 1, draft_version: s7 ? null : 2, topics_summary: { total: 2, active: 2, paused: 0 } },
+    coverage: { inventory_total: 300, evaluated: 300, proposed: s7 ? 23 : 4, by_state: s7 ? { applied: 200, approved: 20, proposed: 3 } : { applied: 120, approved: 4, proposed: 0 } },
+    applied: s7 ? 200 : 120, reasons: s7 ? ['decisions_pending'] : [],
+    apply_report: { checked_at: '2026-12-01T00:00:00Z', checks: { skill_mapping_recorded: true } },
+  };
+};
+const kfStrategy = (siteId) => ({
+  active: { version: 1, status: 'active', approved_at: '2026-11-20T00:00:00Z', body: { directions: topics } },
+  draft: Number(siteId) === 7 ? null : { version: 2, status: 'draft', body: { directions: [{ ...topics[0], goal: 'Lead B2B + GEO' }, topics[1], { id: 'n3', name: 'Balo quà tặng' }] } },
+  history: [{ version: 1, status: 'active', approved_at: '2026-11-20T00:00:00Z', change_note: 'Bản đầu' }],
+});
+const reviewItems = (siteId) => (Number(siteId) === 7 ? [
+  { ledger_id: 71, phrase: 'balo laptop 17 inch', state: 'proposed', decision_source: null, proposal: { doubt: { reason: 'multiple_nodes' } }, agent_proposal: { topic_name: 'Balo laptop doanh nghiệp' } },
+  { ledger_id: 72, phrase: 'balo laptop chống sốc', state: 'proposed', decision_source: null, proposal: { doubt: { reason: 'multiple_nodes' } }, agent_proposal: { topic_name: 'Balo laptop doanh nghiệp' } },
+  { ledger_id: 73, phrase: 'balo giá sỉ', state: 'proposed', decision_source: null, proposal: { decision: 'quarantine' }, categories: ['quarantine'] },
+] : []);
+const reviewQueues = (siteId) => (Number(siteId) === 7
+  ? { topic: { total: 22, auto_approved: 18, pending_owner: 2, owner_approved: 2 }, quarantine: { total: 1, pending_owner: 1 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 2 } }
+  : { topic: { total: 4, auto_approved: 4, pending_owner: 0, owner_approved: 0 }, quarantine: { total: 0, pending_owner: 0 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 0 } });
+// industry/workspace in the production shape (IndustryContextNativeService::workspace): revisions with is_active +
+// context; core has a newer draft revision that adds one product line and one customer group.
+const coreCtx = (extra = false) => ({
+  audiences: ['Doanh nghiệp', 'Phụ huynh', 'Học sinh', ...(extra ? ['Khách du lịch'] : [])],
+  offerings: { product_families: [
+    { id: 'pf1', name: 'Balo laptop', importance: 'Chủ lực', audiences: ['Doanh nghiệp'], description: 'Balo chống sốc cho laptop 14–17 inch, dùng làm quà tặng doanh nghiệp.' },
+    { id: 'pf2', name: 'Balo học sinh', importance: 'Theo mùa', audiences: ['Phụ huynh', 'Học sinh'] },
+    { id: 'pf3', name: 'Túi canvas', importance: 'Bổ trợ', audiences: ['Doanh nghiệp'] },
+    ...(extra ? [{ id: 'pf4', name: 'Balo du lịch', importance: 'Mới', audiences: ['Khách du lịch'] }] : [])] },
+});
+const industryWorkspace = () => ({ key: 'balo', name: 'Balo túi xách', branches: {
+  core: { revisions: [{ id: 11, is_active: true, updated_at: '2026-12-01T00:00:00Z', context: coreCtx() }, { id: 12, is_active: false, updated_at: '2026-12-15T00:00:00Z', context: coreCtx(true) }] },
+  discovery: { revisions: [{ id: 21, is_active: true, updated_at: '2026-12-01T00:00:00Z', context: {} }] },
+  match: { revisions: [{ id: 41, is_active: true, updated_at: '2026-12-01T00:00:00Z', context: { aliases: [{ canonical: 'Balo laptop', aliases: ['ba lô máy tính', 'balo notebook'] }] } }] },
+} });
+const metrics = (siteId) => ({ available: true, node_coverage: { available: true, nodes: [
+  { node_id: 'n1', name: 'Chuyên môn ngành', status: 'ok', coverage: Number(siteId) === 7 ? 0.62 : 0.4, numerator: Number(siteId) === 7 ? 62 : 40, denominator: 100 },
+  { node_id: 'n2', name: 'Quà tặng', status: 'unavailable', coverage: null, numerator: null, denominator: 0 },
+] } });
+
+// A research session in review (single-version server) with every claim type and red findings needing tools.
+function researchOutput() {
+  const f = (key, statement, claim_type, extra = {}) => ({ key, statement, claim_type, confidence: 'medium', evidence_refs: claim_type === 'missing_evidence' ? [] : ['SYS-INDUSTRY'], ...extra });
+  return {
+    research_date: '2026-12-18', language: 'vi', summary: 'Tổng hợp thị trường balo (SYNTHETIC).',
+    sources: [],
+    sections: {
+      market_demand: { summary: 'Nhu cầu', findings: [f('d1', 'Nhu cầu balo laptop tăng ổn định', 'verified_fact'), f('d2', 'Mùa cao điểm là quý 3', 'inference'), f('d3', 'Volume “balo laptop” khoảng 40k/tháng', 'missing_evidence', { missing: { what: 'Volume tìm kiếm', capability: 'keyword_volume_tool' } })] },
+      competitors: { summary: 'Đối thủ', findings: [f('c1', 'Đối thủ X dẫn đầu top 3 Google', 'missing_evidence', { missing: { what: 'SERP + traffic', capability: ['serp_snapshot', 'competitor_traffic_tool'] } }), f('c2', 'Giá trung bình phân khúc 300–500k', 'assumption')] },
+      market_trends: { summary: 'Xu hướng', findings: [f('t1', 'Xu hướng tìm “balo chống nước” tăng', 'missing_evidence', { missing: { what: 'Xu hướng', capability: 'trend_tool' } }), f('t2', 'Khách B2B ưu tiên in logo', 'inference')] },
+    },
+    capabilities_used: [], capabilities_missing: [],
+  };
+}
+function seedResearch(mr) {
+  const now = new Date().toISOString();
+  const s = { ref: `mrs_${crypto.randomBytes(6).toString('hex')}`, status: 'review', trigger: 'manual', attempt: 1, language: 'vi', market: 'VN', notes: null, created_at: now, submitted_at: now,
+    capabilities: { statuses: {}, verified: [], declared: [], missing: [], available: [], drive: { available: false }, required: [] }, decisions: [], exports: [], parent: null,
+    output: researchOutput(), validated: { sources: new Map(), warnings: [], stats: {} }, validation: { ok: true, issues: [], warnings: [] } };
+  mr.state.sessions.push(s);
+  return s;
+}
+
+const SCREENS = [
+  ['00-Tong-quan', { module: 'overview' }],
+  ['1-Kien-thuc-nganh', { module: 'industry' }],
+  ['1a-Ho-so-san-pham', { module: 'industry', screen: 'product', params: { id: 'pf1' } }],
+  ['1b-So-sanh', { module: 'industry', screen: 'diff' }],
+  ['2-Phat-hien', { module: 'market-research' }],
+  ['2a-Nghien-cuu-moi', { module: 'market-research', screen: 'new' }],
+  ['2b-Nguon', { module: 'market-research', screen: 'sources' }],
+  ['2c-Quick-Audit', { module: 'market-research', screen: 'audit' }],
+  ['2d-Phat-hien', { module: 'market-research', screen: 'finding', params: { uid: 'competitors/c1' } }],
+  ['2e-Duyet', { module: 'market-research', screen: 'approve' }],
+  ['3-Dinh-huong', { module: 'website-strategy' }],
+  ['3a-Chinh-dinh-huong', { module: 'website-strategy', screen: 'edit', params: { siteId: 5 } }],
+  ['3b-Xac-nhan-ca-cum', { module: 'website-strategy', screen: 'preview' }],
+  ['4-Chien-luoc', { module: 'master-strategy', params: { siteId: 5 } }],
+  ['4a-So-sanh-phien-ban', { module: 'master-strategy', screen: 'compare', params: { siteId: 5 } }],
+  ['4b-Chien-luoc-ban-dau', { module: 'master-strategy', screen: 'initial', params: { siteId: 5 } }],
+  ['4c-Mo-rong', { module: 'master-strategy', screen: 'expand', params: { siteId: 7 } }],
+  ['5-Kho-tu-khoa', { module: 'foundation', params: { siteId: 5 } }],
+  ['5a-Nhom-can-duyet', { module: 'foundation', screen: 'queue', params: { siteId: 7 } }],
+  ['5b-Duyet-theo-nhom', { module: 'foundation', screen: 'group', params: { siteId: 7, group: null } }],
+  ['5c-Ap-dung', { module: 'foundation', screen: 'apply', params: { siteId: 7 } }],
+  ['5d-Do-phu', { module: 'foundation', screen: 'coverage', params: { siteId: 7 } }],
+  ['6-Sau-website', { module: 'sites' }],
+  ['6a-Chi-tiet-website', { module: 'sites', screen: 'site', params: { siteId: 7 } }],
+];
+
+(async () => {
+  const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'prepare-v2-e2e'));
+  fs.mkdirSync(outDir, { recursive: true });
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-p2-'));
+  const server = await start(0, { log: [], marketResearch: { singleVersion: true } });
+  const calls = [];
+  server.workflowFixtures = {
+    'foundation/status': (i) => { calls.push(`status:${i.site_id}`); return kfStatus(i.site_id); },
+    'foundation/strategy': (i) => kfStrategy(i.site_id),
+    'foundation/review': (i) => ({ items: i.decision_source === 'pending' || i.decisionSource === 'pending' || i.queue_only ? reviewItems(i.site_id) : reviewItems(i.site_id), queues: reviewQueues(i.site_id), total: reviewItems(i.site_id).length }),
+    'foundation/metrics': (i) => metrics(i.site_id),
+    'industry/workspace': () => industryWorkspace(),
+  };
+  const session = seedResearch(server.marketResearch);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const app = await electron.launch({
+    args: [path.join(__dirname, '..', '..')],
+    env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData },
+  });
+  const R = { started_at: new Date().toISOString(), data: 'SYNTHETIC (fake server)', scenarios: {}, screens: [] };
+  const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 500)); };
+  const errors = [];
+  let page;
+  const go = async (nav) => {
+    await page.evaluate((d) => window.dispatchEvent(new CustomEvent('prepare:go', { detail: d })), nav);
+    await page.waitForTimeout(250);
+    await page.waitForFunction(() => !document.querySelector('[data-p2-loading]'), null, { timeout: 20000 }).catch(() => {});
+    await page.waitForTimeout(250);
+  };
+  const text = () => page.locator('.p2').innerText();
+  const attr = async (sel, a) => (await page.locator(sel).count() ? page.locator(sel).first().getAttribute(a) : null);
+  try {
+    page = await app.firstWindow();
+    page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    page.on('pageerror', (e) => errors.push(String(e && e.message)));
+    await page.setViewportSize({ width: 1366, height: 768 }).catch(() => {});
+    await page.locator('[data-nav="settings"]').click({ timeout: 30000 });
+    await page.locator('.settings input').nth(0).fill(base);
+    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
+    await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
+    await page.locator('[data-nav="prepare"]').click();
+    await page.locator('[data-prepare-v2="1"]').waitFor({ timeout: 30000 });
+    await page.locator('[data-p2-overview]').waitFor({ timeout: 30000 });
+
+    // ── 9 + 1 · Overview: current cycle vs assets in effect; same numbers as the website detail ─────────────────
+    const cycle = await page.locator('[data-p2-cycle]').innerText();
+    const taskSteps = await page.locator('[data-p2-task]').evaluateAll((els) => els.map((e) => e.getAttribute('data-p2-task-step')));
+    pass('9_old_assets_do_not_advance_cycle', /nghiên cứu thị trường \(0\/4/i.test(cycle) && taskSteps[0] === 'research' && !taskSteps.includes('strategy') && !taskSteps.includes('keywords'), { cycle, taskSteps });
+    const strategyBar = await attr('[data-p2-stat="bar-strategy"]', 'data-p2-stat-value');
+    await page.locator('[data-p2-stat="bar-strategy"]').click();
+    await page.waitForTimeout(400);
+    const effectiveRows = await page.locator('[data-p2-table="sites"] tr[data-p2-tr]').count();
+    pass('1_overview_and_detail_same_state', String(effectiveRows) === String(strategyBar), { overview: strategyBar, detail_rows: effectiveRows });
+
+    // ── 15 · clickable stats open the matching list ────────────────────────────────────────────────────────────
+    await go({ module: 'overview' });
+    await page.locator('[data-p2-stat="claim-missing_evidence"]').click();
+    await page.waitForTimeout(500);
+    const listScreen = await attr('[data-p2-module]', 'data-p2-screen');
+    const listRows = await page.locator('[data-p2-rows] [data-p2-row]').count();
+    pass('15_stats_open_detail', listScreen === 'list' && listRows === 3, { screen: listScreen, rows: listRows });
+
+    // ── 2 · all findings shown; 6 · missing-evidence counters; 7 · tool Active does not lower them ─────────────
+    await go({ module: 'market-research' });
+    const claimCounts = await page.locator('[data-p2-claim]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-claim'), Number(e.getAttribute('data-p2-claim-count'))])));
+    const total = Object.values(claimCounts).filter((n) => !Number.isNaN(n)).reduce((a, n) => a + n, 0);
+    pass('2_all_findings', total === 7 && claimCounts.missing_evidence === 3, { claimCounts });
+    await go({ module: 'market-research', screen: 'sources' });
+    await page.locator('[data-p2-miss="serp_snapshot"]').waitFor({ timeout: 20000 });
+    const miss = await page.locator('[data-p2-miss]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-miss'), e.getAttribute('data-p2-miss-value')])));
+    const hotStyle = await page.locator('[data-p2-miss="serp_snapshot"]').evaluate((e) => { const s = getComputedStyle(e); return { weight: s.fontWeight, bg: s.backgroundColor, tag: e.tagName }; });
+    pass('6_missing_counter_per_capability', miss.serp_snapshot === '1' && miss.competitor_traffic_tool === '1' && miss.keyword_volume_tool === '1' && miss.trend_tool === '1' && miss.gsc === '0' && Number(hotStyle.weight) >= 700 && hotStyle.tag === 'BUTTON', { miss, hotStyle });
+    server.marketResearch.state.tools.serpapi = { configured: true, active: true, connection_id: 1 };
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('prepare:go', { detail: { module: 'market-research', screen: 'main' } })));
+    await go({ module: 'market-research', screen: 'sources' });
+    const miss2 = await attr('[data-p2-miss="serp_snapshot"]', 'data-p2-miss-value');
+    pass('7_api_active_keeps_red_findings', miss2 === '1', { serp_after_active: miss2 });
+    await page.locator('[data-p2-miss="serp_snapshot"]').click();
+    await page.waitForTimeout(400);
+    pass('6b_badge_opens_filtered_list', (await attr('[data-p2-module]', 'data-p2-screen')) === 'list' && (await page.locator('[data-p2-rows] [data-p2-row]').count()) === 1);
+
+    // ── 4 · red findings excluded downstream; 5 · one approval of this version (done last, fake server only) ───
+    await go({ module: 'market-research', screen: 'approve' });
+    const redCount = await page.locator('[data-p2-scope-count="missing_evidence"]').innerText();
+    const panel = await page.locator('[data-p2-action="approve"]').innerText();
+    pass('4_red_excluded_downstream', redCount === '3' && /4 phát hiện sẽ được dùng/.test(panel) && /3 mục thiếu bằng chứng được lưu riêng/.test(panel), { redCount, panel });
+
+    // ── 8 · cluster confirmation preview lists every website; confirm is not under a single-site form ───────────
+    await go({ module: 'website-strategy', screen: 'preview' });
+    const previewSites = await page.locator('[data-p2-preview-site]').count();
+    await go({ module: 'website-strategy', screen: 'edit', params: { siteId: 5 } });
+    const editHasConfirm = await page.locator('[data-p2-primary="preview-confirm"], [data-p2-primary="confirm-cluster"]').count();
+    pass('8_cluster_preview', previewSites === 2 && editHasConfirm === 0, { previewSites, editHasConfirm });
+
+    // ── 10 · no topic expansion before KF Apply + Verify ───────────────────────────────────────────────────────
+    await go({ module: 'master-strategy', screen: 'expand', params: { siteId: 5 } });
+    const locked5 = await page.locator('[data-p2-action="expand-locked"]').count();
+    await go({ module: 'master-strategy', screen: 'expand', params: { siteId: 7 } });
+    const open7 = await page.locator('[data-p2-action="expand-ready"]').count();
+    pass('10_expansion_gate', locked5 === 1 && open7 === 1, { locked5, open7 });
+
+    // ── 11 · auto-approved never shown as Owner work; 12 · coverage unavailable is not 0% ──────────────────────
+    await go({ module: 'foundation', params: { siteId: 5 } });
+    await page.locator('[data-p2-stat="kw-owner"]').waitFor({ timeout: 20000 });
+    const owner5 = await attr('[data-p2-stat="kw-owner"]', 'data-p2-stat-value');
+    const auto5 = await attr('[data-p2-stat="kw-auto"]', 'data-p2-stat-value');
+    pass('11_auto_approved_not_owner_queue', owner5 === '0' && auto5 === '4' && (await page.locator('[data-p2-action="keywords-pending"]').count()) === 0, { owner5, auto5 });
+    await go({ module: 'foundation', screen: 'coverage', params: { siteId: 7 } });
+    const cov = await page.locator('[data-p2-stat="cov-n2"]').innerText();
+    pass('12_coverage_unavailable_not_zero', /Chưa khảo sát/.test(cov) && !/0%/.test(cov), { cov });
+
+    // ── 14 · switching website keeps cluster data, no re-read of the cluster workspace ─────────────────────────
+    const wsReads = () => server.industry.state.calls.filter((c) => /overview|summary/.test(String(c))).length;
+    const before = wsReads();
+    await go({ module: 'foundation', params: { siteId: 5 } });
+    await go({ module: 'foundation', params: { siteId: 7 } });
+    await go({ module: 'overview' });
+    const tasksAfter = await page.locator('[data-p2-task]').count();
+    pass('14_site_switch_keeps_cluster', wsReads() === before && tasksAfter === taskSteps.length, { cluster_reads_delta: wsReads() - before, tasksAfter });
+
+    // ── 13 · HTTP 429 ends loading with retry ──────────────────────────────────────────────────────────────────
+    server.force429 = new Set(['foundation/metrics']);
+    await go({ module: 'foundation', screen: 'coverage', params: { siteId: 5 } });
+    await page.locator('[data-p2-error="coverage"]').waitFor({ timeout: 30000 });
+    const kind = await attr('[data-p2-error="coverage"]', 'data-p2-error-kind');
+    server.force429 = null;
+    await page.locator('[data-p2-error="coverage"] [data-p2-retry]').click();
+    await page.locator('[data-p2-stat="cov-n1"]').waitFor({ timeout: 20000 });
+    pass('13_429_retry', kind === 'rate_limited', { kind });
+
+    // ── Screens: 24 mockups at 1366x768 and 1920x1080 ──────────────────────────────────────────────────────────
+    for (const [w, h] of [[1366, 768], [1920, 1080]]) {
+      await page.setViewportSize({ width: w, height: h }).catch(() => {});
+      for (const [name, nav0] of SCREENS) {
+        const nav = JSON.parse(JSON.stringify(nav0));
+        if (nav.module === 'overview') { await page.locator('[data-prepare-tab="overview"]').click(); await page.waitForTimeout(400); } else await go(nav);
+        if (name === '5b-Duyet-theo-nhom') {
+          await go({ module: 'foundation', screen: 'queue', params: { siteId: 7 } });
+          const first = page.locator('[data-p2-primary="queue-first"]');
+          if (await first.count()) { await first.click(); await page.waitForTimeout(500); }
+        }
+        const file = `${name}-${w}x${h}.png`;
+        await page.screenshot({ path: path.join(outDir, file), fullPage: false });
+        const screen = await attr('[data-p2-module]', 'data-p2-screen');
+        const overflow = await page.evaluate(() => { const b = document.querySelector('.p2'); return b ? b.scrollWidth > b.clientWidth + 2 : false; });
+        R.screens.push({ name, viewport: `${w}x${h}`, file, module: await attr('[data-p2-module]', 'data-p2-module'), screen, horizontal_overflow: overflow });
+      }
+    }
+    pass('screens_no_horizontal_overflow', R.screens.every((s) => !s.horizontal_overflow), { overflow: R.screens.filter((s) => s.horizontal_overflow).map((s) => `${s.name}@${s.viewport}`) });
+
+    // ── 5 · single approval (fake server): one call with the draft hash, no acknowledgements ───────────────────
+    await page.setViewportSize({ width: 1366, height: 768 }).catch(() => {});
+    await go({ module: 'market-research', screen: 'approve' });
+    await page.locator('[data-p2-primary="approve"]').click();
+    await page.waitForTimeout(1500);
+    const approves = server.marketResearch.state.calls.filter((c) => c.action === 'approve');
+    const acks = server.marketResearch.state.calls.filter((c) => c.action === 'acknowledge-gaps');
+    pass('5_single_approval', approves.length === 1 && acks.length === 0 && server.marketResearch.state.snapshots.length === 1, { approves: approves.length, acks: acks.length, session: session.status });
+    pass('no_console_errors', errors.filter((e) => !/Failed to load resource|429|^planning\./.test(e)).length === 0, { errors: errors.slice(0, 5) });
+  } catch (e) {
+    pass('run', false, { error: String(e && e.stack || e).slice(0, 1500) });
+    if (page) await page.screenshot({ path: path.join(outDir, 'error.png') }).catch(() => {});
+  } finally {
+    R.finished_at = new Date().toISOString();
+    fs.writeFileSync(path.join(outDir, 'e2e-result.json'), JSON.stringify(R, null, 2));
+    await app.close().catch(() => {});
+    server.close();
+  }
+  const failed = Object.entries(R.scenarios).filter(([, v]) => v.result !== 'PASS');
+  console.log(failed.length ? `FAILED: ${failed.map(([k]) => k).join(', ')}` : 'ALL PASS');
+  process.exit(failed.length ? 1 : 0);
+})();

@@ -260,11 +260,17 @@ function BranchStepBody({
         </>
       )}
 
-      {(mode === 'review' || mode === 'active') && !ctx && (
+      {(mode === 'review' || mode === 'active') && !ctx && (hydrating ? (
         <div className="card skeleton" data-wiz-skeleton={`${type}-hydrate`}>
           Đang đồng bộ nội dung bước này…
         </div>
-      )}
+      ) : (
+        // The revision came without its content (older backend or a partial read): say so instead of a skeleton
+        // that never ends. Refresh re-reads the workspace.
+        <div className="card muted small" data-wiz-no-content={type}>
+          Bản này chưa có nội dung chi tiết để hiển thị. Bấm "Làm mới" để đọc lại.
+        </div>
+      ))}
     </div>
   );
 }

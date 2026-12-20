@@ -189,13 +189,12 @@ test('mapLimit keeps order', async () => {
 });
 
 test('Prepare overview is the Owner workspace, independent of the website selector; steps keep their own views', () => {
-  const view = read('src/renderer/views/PrepareView.jsx');
-  assert.match(view, /<OwnerWorkspace sites=\{allSites\}/);
-  assert.doesNotMatch(view, /OwnerWorkspace[^>]*siteId=/, 'the workspace does not take the selected website');
-  const ws = read('src/renderer/views/prepare/OwnerWorkspace.jsx');
-  assert.match(ws, /api\.prepare\.workspace/);
-  assert.match(ws, /deriveLifecycle/);
-  assert.doesNotMatch(ws, /api\.marketResearch\.(approve|start|cancel|reject)|api\.industry\.(confirm|save)/, 'read only: actions open the existing steps');
+  // Redesign V2: the cluster workspace is read once for all websites (keyed by the site list, not the selected site).
+  const shell = read('src/renderer/views/prepare/v2/PrepareShell.jsx');
+  assert.match(shell, /useResource\(`ws:\$\{siteKey\}`, \(\) => unwrap\(api\.prepare\.workspace\(/);
+  assert.match(shell, /deriveLifecycle/);
+  const ov = read('src/renderer/views/prepare/v2/Overview.jsx');
+  assert.doesNotMatch(ov, /api\.marketResearch\.(approve|start|cancel|reject)|api\.industry\.(confirm|save)/, 'read only: actions open the modules');
   const app = read('src/renderer/App.jsx');
   assert.match(app, /sites=\{resources\} onSelectSite=\{setSiteId\}/);
   const mr = read('src/renderer/views/MarketResearchView.jsx');

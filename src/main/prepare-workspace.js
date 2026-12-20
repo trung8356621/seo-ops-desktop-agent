@@ -43,6 +43,11 @@ function compactStatus(s) {
     gate: s.gate,
     unlocked: s.unlocked,
     run_ref: s.run_ref || null,
+    // Apply + Verify outcome (Topic expansion gate) and the backend's own "decision pending" signal (auto-approved
+    // proposals are never Owner work: only `decisions_pending` means the Owner has something to decide).
+    unlocked_at: s.unlocked_at || null,
+    verified_at: s.verified_at || null,
+    reasons: Array.isArray(s.reasons) ? s.reasons.map(String).slice(0, 20) : null,
     // Effective / draft versions read like the Master Strategy detail does (strategy.active_version, draft_version).
     strategy: s.strategy ? {
       active_version: num(s.strategy.active_version), draft_version: num(s.strategy.draft_version), active_legacy: !!s.strategy.active_legacy, draft_legacy: !!s.strategy.draft_legacy,
@@ -55,6 +60,7 @@ function compactStatus(s) {
     strategy_init: {
       state: si.state || null, can_start_keyword_audit: si.can_start_keyword_audit, can_start_orientations: si.can_start_orientations,
       cluster_direction_ready: si.cluster_direction_ready, confirmed_version: num(si.confirmed_version), confirmed_at: si.confirmed_at || null, blocked_reason: si.blocked_reason || null,
+      proposed_additions: si.proposed_additions && Array.isArray(si.proposed_additions.new) ? { new: si.proposed_additions.new.length } : null,
       cluster_direction_pending_sites: Array.isArray(si.cluster_direction_pending_sites) ? si.cluster_direction_pending_sites.map((p) => ({ site_id: Number(p.site_id), domain: p.domain || null })) : null,
     },
     coverage: {
@@ -69,7 +75,7 @@ function compactSummary(sum) {
   if (!sum || sum.available === false) return { available: false, reason: (sum && sum.reason) || 'summary_unavailable' };
   const cat = sum.skill_catalog || {};
   const branches = {};
-  for (const [k, b] of Object.entries(sum.branches || {})) branches[k] = { active: b && b.active_id != null, updated_at: (b && b.updated_at) || null, stale: !!(b && b.stale), expiry_status: (b && b.expiry_status) || null };
+  for (const [k, b] of Object.entries(sum.branches || {})) branches[k] = { active: b && b.active_id != null, updated_at: (b && b.updated_at) || null, stale: !!(b && b.stale), expiry_status: (b && b.expiry_status) || null, stats: b && b.stats && typeof b.stats === 'object' ? Object.fromEntries(Object.entries(b.stats).map(([sk, sv]) => [sk, num(sv)])) : null };
   const cd = sum.cluster_direction || null;
   return {
     available: true,

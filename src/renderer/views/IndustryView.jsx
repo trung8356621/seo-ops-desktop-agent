@@ -260,9 +260,10 @@ export function IndustryView({ siteId, dataLanguage, provider, providers = [], s
     setWorkspaceLoadError(null);
     try {
       if (!detailRef.current) {
+        // Bounded like every other read here: a call that never settles must not keep "Đang tải…" forever.
         const [sum, run] = await Promise.all([
-          unwrap(api.industry.summary()).catch(() => null),
-          unwrap(api.industry.runner()).catch(() => null),
+          withReadTimeout(unwrap(api.industry.summary()), 'Tải Industry Context').catch(() => null),
+          withReadTimeout(unwrap(api.industry.runner()), 'Tải trạng thái runner').catch(() => null),
         ]);
         if (token !== hydrateGen.current) return;
         if (run) applyRunner(run);

@@ -19,17 +19,22 @@ test('navigation exposes one Prepare entry and preserves legacy four-step deep l
 });
 
 test('Prepare has exactly two main tabs and mounts one workflow detail at a time', () => {
+  // Redesign V2 (2026-12-21): PrepareView renders the V2 shell; Tổng quan + one module at a time.
   const view = read('src/renderer/views/PrepareView.jsx');
-  const settings = read('src/renderer/views/PrepareSettings.jsx');
-  assert.equal((view.match(/data-prepare-tab=/g) || []).length, 2);
-  assert.match(view, />Tổng quan</);
-  assert.match(view, />Cài đặt</);
-  assert.match(view, /tab === 'overview'/);
-  assert.match(settings, /activeStep === 'industry'/);
-  assert.match(settings, /activeStep === 'website-strategy'/);
-  assert.match(settings, /activeStep === 'master-strategy'/);
-  assert.match(settings, /activeStep === 'foundation'/);
-  assert.doesNotMatch(settings, /<IndustryView[\s\S]*<WebsiteStrategyView[\s\S]*<MasterStrategyView[\s\S]*<FoundationView[^}]*$/);
+  assert.match(view, /<PrepareShell \{\.\.\.props\} \/>/);
+  const shell = read('src/renderer/views/prepare/v2/PrepareShell.jsx');
+  assert.equal((shell.match(/data-prepare-tab=/g) || []).length, 2);
+  assert.match(shell, />Tổng quan</);
+  assert.match(shell, />Phân hệ</);
+  assert.match(shell, /tab === 'overview'/);
+  for (const id of ['industry', 'market-research', 'website-strategy', 'master-strategy', 'foundation', 'sites']) {
+    assert.match(shell, new RegExp(`module === '${id}' && <`), id);
+  }
+  // The older full screens stay reachable, lazily, inside their module ("Công cụ đầy đủ").
+  assert.match(read('src/renderer/views/prepare/v2/Strategy.jsx'), /<MasterStrategyView /);
+  assert.match(read('src/renderer/views/prepare/v2/Keywords.jsx'), /<FoundationView /);
+  assert.match(read('src/renderer/views/prepare/v2/Direction.jsx'), /<WebsiteStrategyView /);
+  assert.match(read('src/renderer/views/prepare/v2/Industry.jsx'), /<IndustryView /);
 });
 
 test('Prepare reuses lifecycle and read models without a duplicate state machine', () => {

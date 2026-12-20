@@ -133,6 +133,7 @@ export function buildWorkspace(raw, derive) {
       domain: site.domain || site.label || `website ${site.site_id}`,
       industry_key: assigned ? site.industry_key : null,
       binding: site.binding,
+      status: site.status || null,
       life,
       cells,
       passCount,

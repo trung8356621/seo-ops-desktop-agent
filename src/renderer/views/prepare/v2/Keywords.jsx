@@ -1,0 +1,249 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { api, unwrap, useAction, useResource, useStore } from './data';
+import { ActionPanel, Advanced, Bar, Badge, Card, KV, LoadState, Rows, SiteSelect, Stat, Table, Title, day, fmt } from './ui';
+import { coverageRows, kfFromStatus, kfQueues, ownerGroups, pct } from './model.mjs';
+import { applyFoundationUntilDone, withApplyLock } from '../../../foundation-apply';
+import { FoundationView } from '../../FoundationView';
+
+/**
+ * 5 · Kho từ khóa (per website): survey, classification, review, apply, verify and coverage.
+ * 5a · Cần bạn quyết định (grouped exceptions) · 5b · Duyệt theo nhóm · 5c · Áp dụng và xác minh · 5d · Độ phủ.
+ * Only real exceptions reach the Owner: auto-approved proposals are never counted as waiting. Coverage that was
+ * not surveyed is "Chưa khảo sát", never 0%.
+ */
+
+export function KeywordsModule({ ctx }) {
+  const { nav, cluster, ws } = ctx;
+  const rows = cluster ? cluster.sites : ws.rows;
+  const siteId = nav.params.siteId ?? ctx.siteId ?? (rows[0] && rows[0].site_id);
+  const row = rows.find((r) => r.site_id === Number(siteId)) || null;
+  const st = useResource(siteId != null ? `fnd:status:${siteId}` : null, () => unwrap(api.foundation.status(siteId)));
+  const runRef = st.data && st.data.run_ref;
+  const queues = useResource(siteId != null && runRef ? `fnd:queues:${siteId}:${runRef}` : null, () => unwrap(api.foundation.review(siteId, runRef, { category: 'all' })));
+  const sites = rows.map((r) => ({ site_id: r.site_id, domain: r.domain }));
+  const pick = (id) => { ctx.selectSite(id); ctx.go('foundation', nav.screen === 'group' ? 'queue' : nav.screen, { siteId: id }); };
+  const right = <SiteSelect sites={sites} value={row ? row.site_id : null} onChange={pick} testId="keywords" />;
+  const crumbs = [{ label: 'Kho từ khóa', onClick: nav.screen !== 'main' ? () => ctx.go('foundation', 'main', { siteId }) : null }];
+  if (!row) return <><Title crumbs={crumbs} right={right} /><Card><div className="p2-empty">Chọn website.</div></Card></>;
+  if (!st.data) return <><Title crumbs={crumbs} right={right} testId="keywords" /><LoadState state={st.status === 'error' ? st : { status: 'loading' }} what="kho từ khóa" onRetry={st.reload} testId="keywords" /></>;
+  const k = kfFromStatus(st.data);
+  const q = queues.data ? kfQueues(queues.data.queues) : null;
+  const p = { ctx, row, st, queues, k, q, crumbs, right, siteId: row.site_id, runRef };
+  if (nav.screen === 'queue') return <Queue {...p} />;
+  if (nav.screen === 'group') return <Group {...p} />;
+  if (nav.screen === 'apply') return <Apply {...p} />;
+  if (nav.screen === 'coverage') return <Coverage {...p} />;
+  return <KeywordsMain {...p} />;
+}
+
+function Legacy({ ctx, siteId, label = 'Công cụ đầy đủ (khảo sát, phân loại chi tiết, từng từ khóa, cách ly)', open = false }) {
+  return (
+    <Advanced label={label} testId="keywords-legacy" open={open}>
+      {() => <FoundationView siteId={siteId} dataLanguage={ctx.dataLanguage} provider={ctx.provider} providers={ctx.providers} siteLabel={ctx.siteLabel} onGo={(t) => ctx.go(t)} onUnlocked={ctx.onLifecycleChanged} />}
+    </Advanced>
+  );
+}
+
+/** Owner pending: exact from the queues once read, else the status signal (0 when nothing is pending). */
+const ownerPendingOf = (k, q) => (q ? q.ownerPending : k.ownerPending);
+
+function KeywordsMain({ ctx, st, queues, k, q, crumbs, right, siteId }) {
+  const { go } = ctx;
+  const s = st.data;
+  const unlocked = !!(s.strategy_init && (s.strategy_init.state === 'confirmed' || s.strategy_init.can_start_keyword_audit));
+  const pending = ownerPendingOf(k, q);
+  const auto = q ? q.autoApproved + q.caseStudyAuto : null;
+  const readyToApply = k.approved > 0;
+  let panel;
+  if (!unlocked && !k.applied) panel = <ActionPanel tone="warn" title="Cần chiến lược đã xác nhận" text="Kho từ khóa khảo sát và phân loại theo chiến lược chủ đề của website." primary={{ label: 'Mở chiến lược', onClick: () => go('master-strategy', 'main', { siteId }) }} testId="keywords-locked" />;
+  else if (pending == null || pending > 0) panel = <ActionPanel title={pending ? `${fmt(pending)} từ khóa cần bạn quyết định` : 'Có từ khóa cần bạn quyết định'} text="Agent đã gom các trường hợp cần bạn thành nhóm." primary={{ label: 'Xem nhóm cần duyệt', onClick: () => go('foundation', 'queue', { siteId }), testId: 'keywords-queue' }} testId="keywords-pending" />;
+  else if (readyToApply) panel = <ActionPanel title={`Sẵn sàng áp dụng ${fmt(k.approved)} từ khóa`} text={auto ? `Agent đã tự duyệt ${fmt(auto)} đề xuất hợp lệ.` : null} primary={{ label: 'Xem trước khi áp dụng', onClick: () => go('foundation', 'apply', { siteId }), testId: 'keywords-apply' }} testId="keywords-ready" />;
+  else panel = <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text={auto ? `Agent đã tự duyệt ${fmt(auto)} đề xuất hợp lệ.` : k.verified ? 'Kho từ khóa đã áp dụng và xác minh.' : null} testId="keywords-clear" />;
+  return (
+    <>
+      <Title crumbs={crumbs} right={right} sub={[`Đã áp dụng ${fmt(k.applied)} từ khóa`, k.total != null ? `Khảo sát ${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : 'Chưa khảo sát', k.verified ? `Đã xác minh${k.verifiedAt ? ` ${day(k.verifiedAt)}` : ''}` : 'Chưa xác minh']} testId="keywords" />
+      {panel}
+      <div className="p2-grid2">
+        <Card title="Kết quả khảo sát" testId="keywords-survey" link={{ label: 'Xem chi tiết', onClick: () => go('foundation', 'coverage', { siteId }) }}>
+          <div className="p2-stats">
+            <Stat label="Đã khảo sát" value={k.surveyed} display={k.total != null ? `${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : 'Chưa khảo sát'} bar={k.total ? <Bar value={k.surveyed || 0} total={k.total} /> : null} testId="kw-surveyed" />
+            <Stat label="Đã áp dụng" value={k.applied} display={k.total ? `${fmt(k.applied)}/${fmt(k.total)}` : fmt(k.applied)} bar={k.total ? <Bar value={k.applied} total={k.total} tone="green" /> : null} onClick={() => go('foundation', 'apply', { siteId })} testId="kw-applied" />
+            <Stat label="Độ phủ theo chủ đề" value={null} display="" onClick={() => go('foundation', 'coverage', { siteId })} testId="kw-coverage" />
+          </div>
+        </Card>
+        <Card title="Kết quả xét duyệt" testId="keywords-review">
+          {!q && queues.status !== 'idle' && <LoadState state={queues.status === 'error' ? queues : { status: 'loading' }} what="hàng chờ xét duyệt" onRetry={queues.reload} testId="keywords-queues" />}
+          {!s.run_ref && <div className="p2-empty">Chưa có lượt khảo sát.</div>}
+          {q && (
+            <div className="p2-stats">
+              <Stat label="Cần bạn quyết định" value={q.ownerPending} display={<Badge tone={q.ownerPending ? 'warn' : ''}>{fmt(q.ownerPending)} mục</Badge>} onClick={q.ownerPending ? () => go('foundation', 'queue', { siteId }) : null} testId="kw-owner" />
+              <Stat label="Agent tự duyệt" value={q.autoApproved} display={<Badge tone="ok">{fmt(q.autoApproved)} mục</Badge>} testId="kw-auto" />
+              {(q.caseStudyAuto > 0 || q.caseStudyPending > 0) && <Stat label="Case Study tự duyệt" value={q.caseStudyAuto} display={<Badge tone="ok">{fmt(q.caseStudyAuto)} mục</Badge>} testId="kw-case" />}
+              <Stat label="Bạn đã duyệt" value={q.ownerApproved} display={`${fmt(q.ownerApproved)} mục`} testId="kw-owner-approved" />
+              <Stat label="Đề xuất cách ly" value={q.quarantine} display={`${fmt(q.quarantine)} mục`} testId="kw-quarantine" />
+            </div>
+          )}
+        </Card>
+      </div>
+      <Legacy ctx={ctx} siteId={siteId} />
+    </>
+  );
+}
+
+function usePendingItems(siteId, runRef) {
+  return useResource(siteId != null && runRef ? `fnd:pending:${siteId}:${runRef}` : null, () => unwrap(api.foundation.review(siteId, runRef, { category: 'all', decisionSource: 'pending', queueOnly: true })));
+}
+
+function Queue({ ctx, k, q, crumbs, right, siteId, runRef }) {
+  const { go } = ctx;
+  const items = usePendingItems(siteId, runRef);
+  const groups = useMemo(() => ownerGroups(items.data && items.data.items), [items.data]);
+  const total = q ? q.ownerPending : groups.total;
+  const max = Math.max(1, ...groups.byReason.map((r) => r.count));
+  return (
+    <>
+      <Title crumbs={[...crumbs, { label: 'Cần bạn quyết định' }]} right={right} testId="keywords-queue" />
+      <LoadState state={items.status === 'ready' || items.status === 'idle' ? null : items} what="hàng chờ" onRetry={items.reload} testId="keywords-pending" />
+      {items.status === 'idle' && <Card><div className="p2-empty">Chưa có lượt khảo sát.</div></Card>}
+      {items.data && (groups.groups.length === 0
+        ? <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text="Các đề xuất hợp lệ đã được agent tự duyệt." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="queue-empty" />
+        : <ActionPanel title={`${fmt(total)} từ khóa được gom thành ${groups.groups.length} nhóm`} text={groups.total < total ? `Đang hiển thị ${groups.total} từ khóa đầu tiên.` : 'Các đề xuất hợp lệ khác đã được agent tự duyệt.'} secondary={{ label: 'Lịch sử', onClick: () => { const el = document.querySelector('[data-p2-advanced="keywords-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } } }} primary={{ label: 'Xem nhóm đầu tiên', onClick: () => go('foundation', 'group', { siteId, group: groups.groups[0].key }), testId: 'queue-first' }} testId="queue" />)}
+      {items.data && groups.groups.length > 0 && (
+        <div className="p2-grid2">
+          <Card title={`Tỷ trọng trong ${fmt(groups.total)} từ khóa chờ duyệt`} testId="queue-reasons">
+            <div className="p2-stats">{groups.byReason.map((r) => <Stat key={r.label} label={r.label} value={r.count} bar={<Bar value={r.count} total={max} />} testId={`reason-${r.label}`} />)}</div>
+          </Card>
+          <Card title="Agent cần bạn quyết định gì?" testId="queue-groups">
+            <Rows items={groups.groups.map((g) => ({ key: g.key, main: `${g.label}${g.topic ? ` · ${g.topic}` : ''}`, side: `${g.items.length} từ khóa`, onClick: () => go('foundation', 'group', { siteId, group: g.key }) }))} testId="groups" />
+          </Card>
+        </div>
+      )}
+      <Legacy ctx={ctx} siteId={siteId} label="Duyệt từng từ khóa (giao diện đầy đủ)" />
+    </>
+  );
+}
+
+function Group({ ctx, crumbs, right, siteId, runRef }) {
+  const { go, nav } = ctx;
+  const items = usePendingItems(siteId, runRef);
+  const groups = useMemo(() => ownerGroups(items.data && items.data.items), [items.data]);
+  const g = groups.groups.find((x) => x.key === nav.params.group) || null;
+  const [excluded, setExcluded] = useState(() => new Set());
+  const act = useAction();
+  const store = useStore();
+  const done = () => { store.invalidate('fnd:', 'ws:'); };
+  const ids = g ? g.items.filter((it) => !excluded.has(it.ledger_id)).map((it) => it.ledger_id) : [];
+  const decide = (approve, list = ids) => act.run(approve ? 'approve' : 'reject', async () => {
+    await unwrap(api.foundation.decide(siteId, runRef, list.length === 1 ? { ledgerId: list[0] } : { ledgerIds: list }, approve));
+    done();
+  }, approve ? `Đã duyệt ${list.length} từ khóa.` : `Đã từ chối ${list.length} từ khóa.`);
+  const title = [...crumbs, { label: 'Duyệt theo nhóm', onClick: () => go('foundation', 'queue', { siteId }) }];
+  if (!items.data) return <><Title crumbs={title} right={right} /><LoadState state={items.status === 'error' ? items : { status: 'loading' }} what="nhóm từ khóa" onRetry={items.reload} testId="group" /></>;
+  if (!g) return <><Title crumbs={title} right={right} /><ActionPanel title="Nhóm này đã được xử lý" secondary={{ label: 'Quay lại hàng chờ', onClick: () => go('foundation', 'queue', { siteId }) }} testId="group-gone" />{act.notice && <div className="p2-note">{act.notice}</div>}</>;
+  return (
+    <>
+      <Title crumbs={[...crumbs, { label: g.label }]} right={right} sub={[`${g.items.length} từ khóa`, g.topic ? `Chủ đề agent đề xuất: ${g.topic}` : null]} testId="keywords-group" />
+      {g.quarantine
+        ? <ActionPanel tone="warn" title="Đề xuất cách ly: duyệt từng từ khóa" text="Cách ly loại từ khóa khỏi kho; mỗi từ khóa cần quyết định riêng." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'queue', { siteId }) }} testId="group-quarantine" />
+        : <ActionPanel title={g.topic ? `Agent đề xuất giữ nhóm này tại ${g.topic}` : `Agent đề xuất duyệt nhóm ${g.label.toLowerCase()}`} secondary={{ label: act.busy === 'reject' ? 'Đang từ chối…' : 'Từ chối nhóm', onClick: () => decide(false), disabled: !ids.length || !!act.busy, testId: 'group-reject' }} text="Có thể tách từ khóa khỏi nhóm trước khi duyệt." primary={{ label: act.busy === 'approve' ? 'Đang duyệt…' : `Duyệt ${ids.length} từ khóa`, onClick: () => decide(true), disabled: !ids.length || !!act.busy, testId: 'group-approve' }} testId="group" />}
+      {act.error && <div className="p2-inline-err" data-p2-error="group">{act.error}</div>}
+      {act.notice && <div className="p2-note" data-p2-notice="group">{act.notice}</div>}
+      <Card title="Từ khóa trong nhóm" testId="group-items">
+        <Table testId="group-items" rowKey={(r) => r.ledger_id} rows={g.items} columns={[
+          { key: 'phrase', label: 'Từ khóa', strong: true, render: (r) => <span className={excluded.has(r.ledger_id) ? 'p2-diff-old' : ''}>{r.phrase}</span> },
+          { key: 'topic', label: 'Chủ đề', render: (r) => (r.agent_proposal && r.agent_proposal.topic_name) || (r.topic && r.topic.name) || '—' },
+          { key: 'intent', label: 'Ý định', render: (r) => r.article_type || r.page_type || '—' },
+          { key: 'act', label: 'Thao tác', render: (r) => (g.quarantine
+            ? <span style={{ display: 'flex', gap: 12 }}><button type="button" className="p2-link" disabled={!!act.busy} onClick={() => decide(true, [r.ledger_id])} data-p2-q-approve={r.ledger_id}>Cách ly</button><button type="button" className="p2-link" disabled={!!act.busy} onClick={() => decide(false, [r.ledger_id])} data-p2-q-reject={r.ledger_id}>Giữ lại</button></span>
+            : <button type="button" className="p2-link" onClick={() => setExcluded((cur) => { const n = new Set(cur); if (n.has(r.ledger_id)) n.delete(r.ledger_id); else n.add(r.ledger_id); return n; })} data-p2-split={r.ledger_id}>{excluded.has(r.ledger_id) ? 'Đưa lại vào nhóm' : 'Tách khỏi nhóm ›'}</button>) },
+        ]} />
+      </Card>
+    </>
+  );
+}
+
+function Apply({ ctx, st, k, q, crumbs, right, siteId, runRef }) {
+  const { go } = ctx;
+  const s = st.data;
+  const act = useAction();
+  const store = useStore();
+  const lock = useRef(false);
+  const [progress, setProgress] = useState(null);
+  const report = s.apply_report || null;
+  const checks = (report && report.checks) || null;
+  const pending = ownerPendingOf(k, q);
+  const activeV = s.strategy && s.strategy.active_version;
+  const apply = () => withApplyLock(lock, () => act.run('apply', async () => {
+    const r = await applyFoundationUntilDone({ apply: () => unwrap(api.foundation.apply(siteId, runRef)), refresh: () => unwrap(api.foundation.status(siteId)), initialStatus: s, onProgress: setProgress });
+    store.invalidate('fnd:', 'ws:');
+    return r;
+  }, 'Đã áp dụng. Xác minh chạy tự động khi áp dụng xong.'));
+  const verify = () => act.run('verify', async () => { await unwrap(api.foundation.verify(siteId, runRef)); store.invalidate('fnd:', 'ws:'); }, 'Đã chạy xác minh.');
+  const n = k.approved;
+  return (
+    <>
+      <Title crumbs={[...crumbs, { label: 'Áp dụng và xác minh' }]} right={right} testId="keywords-apply" />
+      {n > 0
+        ? <ActionPanel title={`Sẵn sàng áp dụng ${fmt(n)} từ khóa`} text={pending ? 'Vẫn còn từ khóa chờ bạn quyết định; chúng không được áp dụng lần này.' : null} tone={pending ? 'warn' : ''} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} primary={{ label: act.busy === 'apply' ? `Đang áp dụng ${progress ? `${progress.processed}/${progress.total}` : ''}…` : `Áp dụng ${fmt(n)} từ khóa`, onClick: apply, disabled: !!act.busy || !runRef, arrow: false, testId: 'apply' }} testId="apply-ready" />
+        : <ActionPanel title={k.verified ? 'Kho từ khóa đã áp dụng và xác minh' : k.applied ? 'Đã áp dụng, chưa xác minh' : 'Chưa có từ khóa để áp dụng'} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} primary={k.applied && runRef ? { label: act.busy === 'verify' ? 'Đang xác minh…' : 'Chạy xác minh', onClick: verify, disabled: !!act.busy, testId: 'verify' } : null} testId="apply-none" />}
+      {act.error && <div className="p2-inline-err" data-p2-error="apply">{act.error}</div>}
+      {act.notice && <div className="p2-note">{act.notice}</div>}
+      <div className="p2-grid-wide">
+        <Card title="Kết quả phân loại" testId="apply-classification">
+          <KV items={[
+            { label: 'Tổng số khảo sát', value: k.total != null ? `${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : null, empty: 'Chưa khảo sát' },
+            { label: 'Đủ điều kiện áp dụng', value: q ? `${fmt(q.autoApproved + q.ownerApproved)} (${fmt(q.autoApproved)} tự duyệt + ${fmt(q.ownerApproved)} Owner đã duyệt)` : fmt(k.approved) },
+            { label: 'Đề xuất cách ly', value: q ? fmt(q.quarantine) : null, empty: '—' },
+            { label: 'Chờ Owner quyết định', value: pending == null ? 'Có' : fmt(pending), testId: 'apply-pending' },
+            { label: 'Đã áp dụng', value: fmt(k.applied) },
+          ]} />
+        </Card>
+        <Card title="Kiểm tra trước khi áp dụng" testId="apply-checks">
+          <KV items={[
+            { label: 'Chiến lược tham chiếu', value: activeV != null ? `Bản đã duyệt v${activeV}` : null, empty: 'Chưa có chiến lược đã duyệt' },
+            { label: 'Chiến lược khớp lượt khảo sát', value: (k.reasons || []).includes('strategy_revision_mismatch') ? <Badge tone="warn">Không khớp</Badge> : <Badge tone="ok">Khớp</Badge> },
+            { label: 'Ánh xạ chủ đề', value: checks ? <Badge tone={checks.skill_mapping_recorded ? 'ok' : 'warn'}>{checks.skill_mapping_recorded ? 'Đã ghi nhận' : 'Chưa đủ'}</Badge> : null, empty: 'Chưa chạy' },
+            { label: 'Xác minh sau khi áp dụng', value: report && report.checked_at ? `${Object.values(checks || {}).every(Boolean) ? 'Đạt' : 'Chưa đạt'} · ${day(report.checked_at)}` : null, empty: 'Chưa chạy', testId: 'apply-verify' },
+          ]} />
+        </Card>
+      </div>
+    </>
+  );
+}
+
+function Coverage({ ctx, k, crumbs, right, siteId }) {
+  const { go } = ctx;
+  const metrics = useResource(`fnd:metrics:${siteId}`, () => unwrap(api.foundation.metrics(siteId)));
+  const cov = metrics.data ? coverageRows(metrics.data) : null;
+  const surveyed = cov ? cov.rows.filter((r) => r.surveyed) : [];
+  const lowest = surveyed[0] || null;
+  return (
+    <>
+      <Title crumbs={[...crumbs, { label: 'Độ phủ theo chủ đề' }]} right={right} testId="keywords-coverage" />
+      <LoadState state={metrics.status === 'ready' ? null : metrics} what="độ phủ" onRetry={metrics.reload} testId="coverage" />
+      {cov && (!cov.available
+        ? <ActionPanel title="Độ phủ chưa khảo sát" text="Cần kho từ khóa đã khảo sát và chiến lược có chủ đề để tính độ phủ." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="coverage-unavailable" />
+        : lowest
+          ? <ActionPanel title={`${lowest.name} có độ phủ thấp nhất`} text={`${pct(lowest.ratio)}% từ khóa của nhóm đã được áp dụng.`} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="coverage-lowest" />
+          : <ActionPanel title="Chưa có nhóm chủ đề nào được khảo sát" secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="coverage-none" />)}
+      {cov && cov.available && (
+        <div className="p2-grid-wide">
+          <Card title="Độ phủ đã xác minh" testId="coverage-rows">
+            <div className="p2-stats">{cov.rows.map((r) => (
+              <Stat key={r.id} label={r.name} value={r.ratio} display={r.surveyed ? `${fmt(r.numerator)}/${fmt(r.denominator)} · ${pct(r.ratio)}%` : 'Chưa khảo sát'} muted={!r.surveyed} bar={r.surveyed ? <Bar value={r.numerator} total={r.denominator || 1} tone="green" /> : null} testId={`cov-${r.id}`} />
+            ))}</div>
+          </Card>
+          <Card title="Chi tiết kho từ khóa" testId="coverage-detail">
+            <KV items={[
+              { label: 'Đã áp dụng', value: fmt(k.applied) },
+              { label: 'Chưa áp dụng', value: k.total != null ? fmt(Math.max(0, k.total - k.applied)) : null, empty: '—' },
+              { label: 'Nhóm chưa khảo sát', value: `${cov.rows.filter((r) => !r.surveyed).length} nhóm` },
+              { label: 'Phương pháp tính', value: 'Từ khóa đã áp dụng / từ khóa thuộc nhóm chủ đề; nhóm chưa có dữ liệu không tính là 0%', plain: true },
+              { label: 'Lịch sử xác minh', value: k.verifiedAt ? day(k.verifiedAt) : null, empty: 'Chưa xác minh' },
+            ]} />
+          </Card>
+        </div>
+      )}
+    </>
+  );
+}
