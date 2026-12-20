@@ -1,3 +1,4 @@
+import { expansionGate } from '../../shared/strategy-expansion.js';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
@@ -557,7 +558,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
             <div className="stack">
               <div className="banner small ok">Đang hiệu lực · revision v{currentActive.version}</div>
               <StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} confirmed />
-              <ActiveStrategy key={`active-${siteId}`} s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
+              <ActiveStrategy key={`active-${siteId}`} expansion={fndStatus ? expansionGate(fndStatus) : null} s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { setTab('draft'); setEditDraft(true); }} />
             </div>
           )}
         </div>
@@ -565,7 +566,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
 
       {tab === 'active' && !loading && (currentActive
         ? <div className="stack" data-ms="active-first">
-          <ActiveStrategy key={`active-tab-${siteId}`} s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { pickTab('draft'); setEditDraft(true); }} />
+          <ActiveStrategy key={`active-tab-${siteId}`} expansion={fndStatus ? expansionGate(fndStatus) : null} s={currentActive} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} hasDraft={!!currentDraft} onEdit={() => { pickTab('draft'); setEditDraft(true); }} />
           <StrategyScopeRadar body={currentActive.body} metrics={skillMetrics} catalogNodes={catalogNodes} confirmed />
           {fndStatus && (
             <div className="card stack" data-ms="active-proposals">
@@ -594,8 +595,10 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
   );
 }
 
-function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft, onEdit }) {
+function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft, onEdit, expansion = null }) {
   const b = s.body;
+  // Topic expansion needs Keyword Foundation applied + verified (shared rule; Electron main enforces it too).
+  const locked = expansion && !expansion.allowed ? `Chưa thể thêm chủ đề: ${expansion.missing.join('; ')}.` : null;
   const [editing, setEditing] = useState(null);
   return (
     <div className="stack">
@@ -609,7 +612,7 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
       </div>
       <Ratio s={s} siteId={siteId} busy={busy} act={act} />
       <div className="card stack" data-ms="directions">
-        <div className="row between"><b>Chủ đề chiến lược ({b.directions.filter((d) => d.status === 'active').length} đang hoạt động)</b><button disabled={busy} onClick={() => setEditing('new')} data-act="add-direction">+ Thêm chủ đề</button></div>
+        <div className="row between"><b>Chủ đề chiến lược ({b.directions.filter((d) => d.status === 'active').length} đang hoạt động)</b><button disabled={busy || !!locked} title={locked || undefined} onClick={() => setEditing('new')} data-act="add-direction" data-ms-expansion-locked={locked ? '1' : undefined}>+ Thêm chủ đề</button></div>
         {editing === 'new' && <DirectionForm d={emptyDir()} busy={busy} onCancel={() => setEditing(null)} onSave={(d) => act(() => unwrap(api.foundation.direction(siteId, 'add', d)), 'Đã thêm chủ đề chiến lược.').then((r) => r && setEditing(null))} />}
         <table className="rt-table">
           <thead><tr><th>Chủ đề chiến lược</th><th>Mục tiêu</th><th>Nguồn</th><th>Trạng thái</th><th /></tr></thead>
@@ -632,7 +635,7 @@ function ActiveStrategy({ s, siteId, dataLanguage, provider, busy, act, hasDraft
           ))}{b.directions.length === 0 && <tr><td colSpan={5} className="empty">Chưa có chủ đề chiến lược.</td></tr>}</tbody>
         </table>
       </div>
-      <GenDirections key={`gen-dir-${siteId}`} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} />
+      {locked ? <div className="muted small" data-ms="expansion-locked">{locked}</div> : <GenDirections key={`gen-dir-${siteId}`} siteId={siteId} dataLanguage={dataLanguage} provider={provider} busy={busy} act={act} />}
     </div>
   );
 }

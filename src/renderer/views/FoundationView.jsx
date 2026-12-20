@@ -253,7 +253,7 @@ export function WebsiteOverview({ overview, status, runner, loading, skillMetric
         <Stat label="Synced" value={runner && runner.progress ? (runner.progress.synced ?? '—') : '—'} />
         <Stat label="Pending sync" value={runner && runner.progress ? (runner.progress.pending_sync ?? 0) : 0} />
         <Stat label="Remaining" value={runner && runner.progress && runner.progress.remaining != null ? runner.progress.remaining : (cov.pending ?? '—')} />
-        <Stat label="Đề xuất chờ duyệt" value={(cov.by_state && cov.by_state.proposed) || cov.proposed || 0} />
+        <Stat label="Đề xuất chờ duyệt" value={Array.isArray(status && status.reasons) && !status.reasons.includes('decisions_pending') ? 0 : ((cov.by_state && cov.by_state.proposed) || 0)} />
         <Stat label="Pha hiện tại" value={phase || (status && STATE[status.state] ? STATE[status.state][0] : '—')} />
         <Stat label="Batch / model" value={runner && runner.lastBatch != null ? `#${runner.lastBatch}` : '—'} hint={runner && runner.modelPin ? (runner.modelPin.modelName || runner.modelPin.model || 'default') : null} />
       </div>
@@ -461,7 +461,7 @@ export function FoundationView({ siteId, dataLanguage, provider, providers = [],
               <span>Tổng: <b>{cov.inventory_total ?? '—'}</b></span>
               <span>Đã lấy: <b>{cov.retrieved ?? 0}</b></span>
               <span data-fnd="cov-done">Đã có kết quả: <b>{cov.evaluated ?? 0}</b>{cov.inventory_total ? `/${cov.inventory_total}` : ''}{cov.by_state ? ` (evaluated ${cov.by_state.evaluated || 0} · proposed ${cov.by_state.proposed || 0})` : ''}</span>
-              <span>Đề xuất: <b>{cov.proposed ?? 0}</b></span>
+              <span>Đề xuất (tích lũy, gồm đã tự duyệt và đã áp dụng): <b>{cov.proposed ?? 0}</b></span>
               <span>Đã duyệt: <b>{cov.approved ?? 0}</b></span>
               <span>Đã áp dụng: <b>{cov.applied ?? 0}</b></span>
               <span>Còn lại: <b>{cov.pending ?? '—'}</b></span>

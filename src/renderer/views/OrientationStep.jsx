@@ -1,3 +1,4 @@
+import { expansionGate } from '../../shared/strategy-expansion.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap } from '../api';
 import { RadarChart } from './industry/charts/RadarChart';
@@ -152,7 +153,7 @@ function DirectionCard({
  * Accumulated topic registry: once confirmed, research and Generate only PROPOSE additions. Approved topics keep
  * their ids, content and status; nothing is replaced or paused. The Owner adds the new ones explicitly.
  */
-function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAdd, onDismiss }) {
+function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAdd, onDismiss, locked = null }) {
   const fresh = (proposal && proposal.new) || [];
   const rejectedRefs = (proposal && proposal.gap_refs_rejected) || [];
   const existing = (proposal && proposal.already_in_registry) || [];
@@ -160,8 +161,9 @@ function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAd
     <div className="card stack small" data-ms="proposed-additions" data-ms-proposed={fresh.length}>
       <div className="row between wrap">
         <b>Chủ đề đã duyệt: {topics ? topics.total : '—'}{topics && topics.paused ? ` (${topics.paused} tạm dừng)` : ''}</b>
-        <button type="button" disabled={busy || !canPropose} onClick={onPropose} data-act="propose-additions">Đề xuất chủ đề bổ sung</button>
+        <button type="button" disabled={busy || !canPropose || !!locked} title={locked || undefined} onClick={onPropose} data-act="propose-additions">Đề xuất chủ đề bổ sung</button>
       </div>
+      {locked && <div className="muted" data-ms="expansion-locked">{locked}</div>}
       <div className="muted">Đề xuất mới không thay thế hay tạm dừng chủ đề đã duyệt; Keyword Foundation và Planning giữ nguyên liên kết.</div>
       {proposal && (
         <div className="stack">
@@ -171,7 +173,7 @@ function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAd
           {fresh.map((d, i) => (d.depends_on_gaps || []).length > 0 && <div key={`g-${i}`} className="banner warn small" data-ms-proposed-gaps={d.name}>{d.name} dựa trên khoảng trống bằng chứng: {d.depends_on_gaps.join(', ')}</div>)}
           {rejectedRefs.length > 0 && <div className="muted" data-ms-gap-refs-rejected={rejectedRefs.length}>Bỏ tham chiếu không hợp lệ: {rejectedRefs.map((r) => `${r.topic} → ${r.ref} (${r.reason === 'no_approved_research' ? 'chưa có nghiên cứu được duyệt' : 'không phải khoảng trống của snapshot hiện hành'})`).join('; ')}</div>}
           <div className="row">
-            {fresh.length > 0 && <button type="button" className="primary" disabled={busy} onClick={onAdd} data-act="add-proposed">Thêm {fresh.length} chủ đề mới vào Master Strategy</button>}
+            {fresh.length > 0 && <button type="button" className="primary" disabled={busy || !!locked} title={locked || undefined} onClick={onAdd} data-act="add-proposed">Thêm {fresh.length} chủ đề mới vào Master Strategy</button>}
             {onDismiss && <button type="button" disabled={busy} onClick={onDismiss} data-act="dismiss-proposed">Bỏ đề xuất này</button>}
           </div>
         </div>
@@ -190,9 +192,11 @@ export function StrategyAdditions({ siteId, status, dataLanguage, provider, prov
   const orientLive = !!(orientRunner && (orientRunner.live || orientRunner.status === 'running'));
   const refresh = (r) => { if (r && onRefresh) onRefresh({ keepMsg: true }); return r; };
   const current = ((status.strategy_init.draft && status.strategy_init.draft.directions) || []).filter((d) => d && d.name && d.selected !== false);
+  const gate = expansionGate(status);
   return (
     <div data-ms="strategy-additions">
       <ProposedAdditions
+        locked={gate.allowed ? null : `Chưa thể mở rộng chủ đề: ${gate.missing.join('; ')}.`}
         proposal={status.strategy_init.proposed_additions}
         topics={status.strategy && status.strategy.topics_summary}
         busy={busy || orientLive}
@@ -454,6 +458,7 @@ export function OrientationStep({
       )}
       {confirmed && (
         <ProposedAdditions
+          locked={(() => { const g = expansionGate(status); return g.allowed ? null : `Chưa thể mở rộng chủ đề: ${g.missing.join('; ')}.`; })()}
           proposal={status.strategy_init && status.strategy_init.proposed_additions}
           topics={status.strategy && status.strategy.topics_summary}
           busy={busy || orientLive}

@@ -937,6 +937,7 @@ test('WP6: generated directions are duplicate-checked; trend sources without url
   const call = async (wf, action, method, data) => (action === 'scope' ? { growth: {} } : be.call(wf, action, method, data));
   const runTask = async () => ({ conversationId: 'c', text: '```manager-task\n{"proposals":[{"name":"Mua sỉ balo","goal":"B2B","trend_sources":[{"title":"x","url":"https://a.test","date":"2026-11-02"},{"title":"no date","url":"https://b.test"}]},{"name":"Balo học sinh","goal":"mùa tựu trường","trend_sources":[{"title":"made up","url":"","date":"2026-01-01"}]}]}\n```' });
   const f = new Foundation({ call, runTask, store: () => null });
+  f.assertExpansionAllowed = async () => null; // prompt test; the expansion gate has its own tests (prepare-v2-model)
   const r = await f.proposeDirections({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
   assert.equal(r.proposals[0].duplicate_of.name, 'Mua sỉ');
   assert.equal(r.proposals[0].trend_sources.length, 1);

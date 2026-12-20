@@ -65,7 +65,8 @@ export function strategyAsset(status, direction = null) {
   const activeV = num(s.active_version) ?? (si.state === 'confirmed' ? num(si.confirmed_version) : null);
   const draftV = num(s.draft_version);
   const topics = s.topics_summary || null;
-  const proposals = num(topics && topics.proposed_pending) || ((si.proposed_additions && si.proposed_additions.new) || []).length || 0;
+  const addNew = si.proposed_additions && si.proposed_additions.new;
+  const proposals = num(topics && topics.proposed_pending) || (Array.isArray(addNew) ? addNew.length : num(addNew)) || 0;
   const effective = activeV != null ? {
     version: activeV,
     legacy: !!s.active_legacy,
@@ -96,7 +97,11 @@ export function keywordAsset(status, life = null) {
   const total = num(cov.inventory_total);
   const evaluated = num(cov.evaluated);
   const applied = num(status.applied) ?? num(by.applied) ?? 0;
-  const proposed = num(by.proposed) ?? num(cov.proposed) ?? 0;
+  // Open proposals only: `coverage.proposed` is cumulative (approved / applied included) and auto-approved rows are
+  // state `approved`, so neither may be shown as waiting. When the backend reports reasons, `decisions_pending` is
+  // the authority for "the Owner has something to decide".
+  const reasons = Array.isArray(status.reasons) ? status.reasons : null;
+  const proposed = reasons && !reasons.includes('decisions_pending') ? 0 : (num(by.proposed) ?? 0);
   const growth = !!(life ? life.growthReady : (status.gate === false || status.unlocked));
   const unlocked = life ? !!life.foundationUnlocked : !!(status.strategy_init && (status.strategy_init.state === 'confirmed' || status.strategy_init.can_start_keyword_audit));
   const effective = applied > 0 || growth ? {

@@ -12,6 +12,7 @@
  *     (the ledger on the server is authoritative; the checkpoint only says where the loop was).
  */
 
+const { expansionGate, registryConfirmed } = require('../../../shared/strategy-expansion');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
@@ -1127,8 +1128,30 @@ class Foundation {
       return null;
     }
   }
-  orientationSave(siteId, draft) { return this.call('orientation-save', 'POST', { site_id: siteId, ...draft }); }
-  orientationConfirm(siteId, draft = null) { return this.call('orientation-confirm', 'POST', { site_id: siteId, ...(draft || {}) }); }
+  /**
+   * Topic expansion gate (Owner rule 2026-12-21): once the registry is confirmed, every path that adds or proposes
+   * topics needs Keyword Foundation applied and verified. Checked here so the Owner screens, the older screens and
+   * any IPC caller go through the same rule (the backend enforces it as well).
+   * @param {object|null} status a status already read (fresh), else read now
+   */
+  async assertExpansionAllowed(siteId, status = null) {
+    const st = status || await this.status(siteId, { fresh: true });
+    const g = expansionGate(st);
+    if (!g.allowed) throw tagged('expansion_locked', `Chưa thể mở rộng chủ đề: ${g.missing.join('; ')}. Chủ đề đã duyệt giữ nguyên.`);
+    return st;
+  }
+  /** Saving a draft after the registry is confirmed stores proposed additions: an expansion. */
+  async orientationSave(siteId, draft) {
+    const st = await this.status(siteId, { fresh: true });
+    if (registryConfirmed(st)) await this.assertExpansionAllowed(siteId, st);
+    return this.call('orientation-save', 'POST', { site_id: siteId, ...draft });
+  }
+  /** Confirming against a confirmed registry adds the proposed topics: an expansion. The initial confirm is not. */
+  async orientationConfirm(siteId, draft = null) {
+    const st = await this.status(siteId, { fresh: true });
+    if (registryConfirmed(st)) await this.assertExpansionAllowed(siteId, st);
+    return this.call('orientation-confirm', 'POST', { site_id: siteId, ...(draft || {}) });
+  }
   /** Owner dismisses pending proposed topic additions; the confirmed registry is untouched. */
   orientationDismissAdditions(siteId, note = null) { return this.call('orientation-dismiss-additions', 'POST', { site_id: siteId, ...(note ? { note: String(note).slice(0, 500) } : {}) }); }
   topicProposals(siteId, runRef) { return this.call('topic-proposals', 'GET', { site_id: siteId, run_ref: runRef }); }
@@ -1255,8 +1278,24 @@ class Foundation {
   strategySave(siteId, { body, newArticleRatio, changeNote = '', provenance = null }) {
     return this.call('strategy-save', 'POST', { site_id: siteId, body, change_note: changeNote, ...(newArticleRatio !== undefined ? { new_article_ratio: newArticleRatio } : {}), ...(provenance ? { provenance } : {}) });
   }
-  async strategyActivate(siteId, version) { const r = await this.call('strategy-activate', 'POST', { site_id: siteId, version }); this.forget(siteId); return r; }
-  direction(siteId, op, direction, provenance = null) { return this.call('direction', 'POST', { site_id: siteId, op, direction, ...(provenance ? { provenance } : {}) }); }
+  async strategyActivate(siteId, version) {
+    // A draft that brings topics the version in effect does not have is an expansion of a confirmed registry.
+    const st = await this.status(siteId, { fresh: true }).catch(() => null);
+    if (st && registryConfirmed(st)) {
+      const strat = await this.strategy(siteId).catch(() => null);
+      const dirs = (rev) => ((rev && rev.body && rev.body.directions) || []);
+      if (strat && strat.active && strat.draft) {
+        const have = new Set(dirs(strat.active).map((d) => d.id || String(d.name || '').toLowerCase()));
+        if (dirs(strat.draft).some((d) => !have.has(d.id || String(d.name || '').toLowerCase()))) await this.assertExpansionAllowed(siteId, st);
+      }
+    }
+    const r = await this.call('strategy-activate', 'POST', { site_id: siteId, version }); this.forget(siteId); return r;
+  }
+  async direction(siteId, op, direction, provenance = null) {
+    // Adding a topic is an expansion; update / pause / resume of an existing topic is not.
+    if (op === 'add') await this.assertExpansionAllowed(siteId);
+    return this.call('direction', 'POST', { site_id: siteId, op, direction, ...(provenance ? { provenance } : {}) });
+  }
   ratio(siteId, value) { return this.call('ratio', 'POST', { site_id: siteId, new_article_ratio: value }); }
   linkApply(siteId, input) { return this.call('link-apply', 'POST', { site_id: siteId, ...input }); }
   linkSync(siteId, input) { return this.call('link-sync', 'POST', { site_id: siteId, ...input }); }
@@ -3192,6 +3231,12 @@ class Foundation {
   }) {
     if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
     if (this.orientBusy.has(siteId)) throw tagged('busy', 'Step 1 Orientation đang chạy cho website này — không Generate trùng.');
+    // Once the registry is confirmed, any generation (additions, extra, a new set) proposes an expansion. Before that
+    // it only drafts the initial set (Phase A) and is not gated here.
+    {
+      const st = await this.status(siteId, { fresh: true });
+      if (registryConfirmed(st)) await this.assertExpansionAllowed(siteId, st);
+    }
     const kind = this.providerKind(provider, providerKind);
     const want = (replaceIndex != null || extra) ? 1 : 5;
     this.orientBusy.add(siteId);
@@ -3545,6 +3590,7 @@ class Foundation {
    */
   async proposeDirections({ siteId, dataLanguage, provider, providerKind = null, goal = '' }) {
     if (!provider) throw tagged('unavailable', 'Chưa chọn Agent Provider.');
+    await this.assertExpansionAllowed(siteId);
     const kind = this.providerKind(provider, providerKind);
     const strat = await this.strategy(siteId);
     const s = strat.active;

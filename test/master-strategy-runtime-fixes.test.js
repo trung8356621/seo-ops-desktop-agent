@@ -111,6 +111,7 @@ describe('Master Strategy & Foundation Runtime Fixes (MS-01..07, KF-01)', () => 
       }),
     });
 
+    f.assertExpansionAllowed = async () => null; // prompt test; the expansion gate has its own tests (prepare-v2-model)
     const p = f.runTracked('directions', 2, { provider: 'mock-acp', goal: 'test' }, () => f.proposeDirections({ siteId: 2, dataLanguage: 'vi', provider: 'mock-acp', goal: 'test' }));
     await new Promise((r) => setTimeout(r, 20));
     const res = f.cancelTrackedTask({ siteId: 2, kind: 'directions' });
@@ -199,6 +200,7 @@ describe('Master Strategy & Foundation Runtime Fixes (MS-01..07, KF-01)', () => 
       },
     });
 
+    f.assertExpansionAllowed = async () => null; // prompt test; the expansion gate has its own tests (prepare-v2-model)
     const out = await f.proposeDirections({ siteId: 2, dataLanguage: 'vi', provider: 'mock-acp' });
     assert.equal(captured.length, 1);
     assert.match(captured[0].prompt, /"website_type":"production"/);

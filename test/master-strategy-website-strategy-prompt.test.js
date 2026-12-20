@@ -153,6 +153,7 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
   it('proposeDirections (Generate chủ đề mới) compiled prompt includes overall direction, 5 criteria and weights', async () => {
     const captured = [];
     const f = makeFoundation(captured);
+    f.assertExpansionAllowed = async () => null; // prompt test; the expansion gate has its own tests (prepare-v2-model)
     await f.proposeDirections({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', goal: 'Mở rộng GEO' });
     assert.equal(captured.length, 1);
     assert.equal(captured[0].workspaceScope, 'ms-directions');
@@ -182,6 +183,7 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     };
 
     await f.proposeOrientations({ siteId: 3, dataLanguage: 'vi', provider: 'google-antigravity', providerKind: 'acp' });
+    f.assertExpansionAllowed = async () => null; // prompt test; the expansion gate has its own tests (prepare-v2-model)
     await f.proposeDirections({ siteId: 3, dataLanguage: 'vi', provider: 'google-antigravity', providerKind: 'acp' });
     assert.equal(captured.length, 2);
     assert.equal(captured[0].workspaceScope, 'ms-orientations');
@@ -238,6 +240,7 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     const captured = [];
     const f = makeFoundation(captured);
     await f.proposeOrientations({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', providerKind: 'api' });
+    f.assertExpansionAllowed = async () => null; // prompt test; the expansion gate has its own tests (prepare-v2-model)
     await f.proposeDirections({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', goal: 'Mở rộng' });
     await f.draftStrategy({
       siteId: 3,
