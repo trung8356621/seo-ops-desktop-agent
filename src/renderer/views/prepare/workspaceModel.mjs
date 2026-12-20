@@ -107,6 +107,11 @@ export function buildWorkspace(raw, derive) {
       else if (life.foundationUnlocked) cells.foundation = { state: 'pending', detail: kw || 'Đang chuẩn bị nền từ khóa' };
       else cells.foundation = { state: 'blocked', detail: 'Cần Master Strategy đã xác nhận' };
     }
+    // Review suggestions never change a cell's state (new research or a new direction invalidates nothing).
+    const dl = site.direction && site.direction.direction_lifecycle;
+    if (dl && dl.review === 'review_suggested') cells['website-strategy'] = { ...cells['website-strategy'], review: 'review_suggested', detail: `${cells['website-strategy'].detail} · có Market Research mới hơn, nên xem lại` };
+    const topics = st.strategy && st.strategy.topics_summary;
+    if (topics && topics.proposed_pending > 0 && cells['master-strategy']) cells['master-strategy'] = { ...cells['master-strategy'], review: 'proposal_pending', detail: `${cells['master-strategy'].detail} · ${topics.proposed_pending} chủ đề mới được đề xuất` };
     const passCount = STEP_IDS.filter((id) => cells[id].state === 'pass').length;
     return {
       site_id: site.site_id,

@@ -7,6 +7,55 @@ import { directionRows, isRowValid, rowWeightSum } from './groupDirectionRows';
  * §12 Website Strategy (Định hướng website): overview stacked bar chart + per-website 5-criteria editor.
  * Reads and mutations are numbered so a slow read never overwrites a newer Generate/Confirm/edit.
  */
+const REVIEW_LABEL = {
+  review_suggested: 'Có Market Research mới hơn: nên xem lại. Định hướng hiện tại vẫn có hiệu lực.',
+  kept: 'Đã giữ định hướng trên Market Research hiện hành.',
+  current: 'Đã xác nhận trên Market Research hiện hành.',
+};
+
+/**
+ * Impact review of one website's confirmed direction. New research never changes or invalidates it: the Owner
+ * keeps it (provenance only, no new version) or edits and confirms a change (new version). History is collapsed.
+ */
+function DirectionReview({ row, industryKey, busy, onKept }) {
+  const [hist, setHist] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const [working, setWorking] = useState(false);
+  const lc = row && row.lifecycle;
+  const review = lc && lc.review ? lc.review : null;
+  const state = review ? review.state : 'none';
+  if (!lc || (!lc.active && state === 'none')) return null;
+  const keep = async () => {
+    setWorking(true); setMsg(null);
+    try { await unwrap(api.industry.keepDirections(industryKey, [row.site_id])); setMsg('Đã giữ định hướng hiện tại trên Market Research mới.'); if (onKept) onKept(); } catch (e) { setMsg(e.message || String(e)); } finally { setWorking(false); }
+  };
+  const loadHist = async (e) => {
+    if (!e.currentTarget.open || hist) return;
+    try { setHist((await unwrap(api.industry.directionHistory(industryKey, row.site_id))).versions || []); } catch (x) { setMsg(x.message || String(x)); }
+  };
+  const gaps = (lc.active && lc.active.depends_on_gaps) || [];
+  const priorities = (lc.active && lc.active.period_priorities) || [];
+  return (
+    <div className="stack small" data-ws-direction-review={state}>
+      {state !== 'none' && REVIEW_LABEL[state] && (
+        <div className={`banner small ${state === 'review_suggested' ? 'warn' : 'ok'} row between wrap`}>
+          <span>{REVIEW_LABEL[state]}{review.reviewed_snapshot_ref ? ` (đã xem trên ${review.reviewed_snapshot_ref}${review.current_snapshot_ref && review.current_snapshot_ref !== review.reviewed_snapshot_ref ? `, hiện hành ${review.current_snapshot_ref}` : ''})` : ''}</span>
+          {state === 'review_suggested' && <button type="button" disabled={busy || working} onClick={keep} data-act={`direction-keep-${row.site_id}`}>Giữ định hướng hiện tại</button>}
+        </div>
+      )}
+      {priorities.length > 0 && <div data-ws-period-priorities={priorities.length}><b>Ưu tiên giai đoạn này:</b> {priorities.join(' · ')}</div>}
+      {gaps.length > 0 && <div className="banner warn small" data-ws-depends-on-gaps={gaps.length}>Định hướng này dựa trực tiếp vào khoảng trống bằng chứng: {gaps.join(', ')}</div>}
+      {lc.active && lc.active.version > 1 && (
+        <details onToggle={loadHist} data-ws-direction-history={row.site_id}>
+          <summary className="muted">Lịch sử định hướng ({lc.active.version - 1} phiên bản trước)</summary>
+          {(hist || []).filter((v) => v.status !== 'active').map((v) => <div key={v.version} className="muted" data-ws-direction-version={v.version}>v{v.version} · {String(v.confirmed_at || '').slice(0, 10)}{v.based_on_snapshot_ref ? ` · ${v.based_on_snapshot_ref}` : ''}: {v.direction}{v.change_note ? ` — ${v.change_note}` : ''}</div>)}
+        </details>
+      )}
+      {msg && <div className="muted" data-ws-direction-review-msg="1">{msg}</div>}
+    </div>
+  );
+}
+
 export function GroupDirections({
   industryKey, provider, dataLanguage, enabled, hydrating = false, busy, runAction,
   initialSites = null, loadSites = null,
@@ -85,9 +134,11 @@ export function GroupDirections({
     });
   };
 
-  const payload = () => items.map(({ site_id, direction, criteria }) => ({
+  const payload = () => items.map(({ site_id, direction, criteria, period_priorities: pp, depends_on_gaps: dg }) => ({
     site_id,
     direction: String(direction || '').trim(),
+    ...(Array.isArray(pp) && pp.length ? { period_priorities: pp } : {}),
+    ...(Array.isArray(dg) && dg.length ? { depends_on_gaps: dg } : {}),
     criteria: criteria.map((c) => ({
       id: c.id,
       direction: String(c.direction || '').trim(),
@@ -117,6 +168,9 @@ export function GroupDirections({
         direction: String(s.direction || ''),
         criteria: Array.isArray(s.criteria) ? s.criteria : x.criteria,
         has_criteria: Array.isArray(s.criteria) ? true : x.has_criteria,
+        ...(Array.isArray(s.period_priorities) ? { period_priorities: s.period_priorities } : {}),
+        ...(Array.isArray(s.depends_on_gaps) ? { depends_on_gaps: s.depends_on_gaps } : {}),
+        ...(s.version != null ? { lifecycle: { ...(x.lifecycle || {}), active: { ...((x.lifecycle && x.lifecycle.active) || {}), version: s.version } } } : {}),
         ...extra,
       };
     });
@@ -251,12 +305,14 @@ export function GroupDirections({
               <b>{selected.domain}</b>
               {selected.is_primary_domain && <span className="pill" style={{ marginLeft: 6 }}>Domain chính</span>}
               {selected.confirmed && <span className="pill pill-ok" style={{ marginLeft: 6 }}>Đã xác nhận</span>}
+              {selected.lifecycle && selected.lifecycle.active && <span className="pill" style={{ marginLeft: 6 }} data-ws-version={selected.lifecycle.active.version}>Phiên bản {selected.lifecycle.active.version}</span>}
             </div>
             <span className={`pill ${selectedSum === 100 ? 'pill-ok' : 'pill-partial'}`} data-ws-weight-sum="1">
               Tổng tỷ trọng: {selectedSum}%
             </span>
           </div>
 
+          <DirectionReview row={selected} industryKey={industryKey} busy={busy} onKept={load} />
           <div className="stack small">
             <label className="small"><b>Định hướng tổng thể</b></label>
             <textarea

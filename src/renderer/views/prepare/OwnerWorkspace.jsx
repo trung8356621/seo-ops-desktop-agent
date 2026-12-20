@@ -20,6 +20,7 @@ function Cell({ cell, onClick, title }) {
   return (
     <button type="button" className={`pw-cell pw-${cell.state}`} onClick={onClick} title={title || cell.detail} data-pw-state={cell.state}>
       {STATE_LABELS[cell.state] || cell.state}
+      {cell.review && <span className="pw-review" data-pw-review={cell.review}>{cell.review === 'review_suggested' ? ' · nên xem lại' : ' · có đề xuất'}</span>}
     </button>
   );
 }

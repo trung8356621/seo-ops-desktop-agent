@@ -43,6 +43,7 @@ function compactStatus(s) {
     gate: s.gate,
     unlocked: s.unlocked,
     run_ref: s.run_ref || null,
+    strategy: s.strategy && s.strategy.topics_summary ? { active_version: num(s.strategy.active_version), topics_summary: { total: num(s.strategy.topics_summary.total), paused: num(s.strategy.topics_summary.paused), proposed_pending: num(s.strategy.topics_summary.proposed_pending) } } : null,
     industry_init: {
       step0_ready: ii.step0_ready, can_start_strategy: ii.can_start_strategy, ready: ii.ready, catalog_ready: ii.catalog_ready,
       cluster_direction_ready: ii.cluster_direction_ready, industry_context_key: ii.industry_context_key || null,
@@ -79,6 +80,11 @@ function compactSummary(sum) {
       direction_status: x.direction_status || null, criteria_status: x.criteria_status || null,
       criteria: Array.isArray(x.criteria) ? x.criteria.map((c) => ({ id: c.id, direction: c.direction, weight: num(c.weight) })) : null,
       criteria_draft: Array.isArray(x.criteria_draft) ? x.criteria_draft.length : null,
+      direction_lifecycle: x.direction_lifecycle ? {
+        version: num(x.direction_lifecycle.active && x.direction_lifecycle.active.version),
+        review: (x.direction_lifecycle.review && x.direction_lifecycle.review.state) || 'none',
+        depends_on_gaps: ((x.direction_lifecycle.active && x.direction_lifecycle.active.depends_on_gaps) || []).length,
+      } : null,
     })),
   };
 }

@@ -28,6 +28,10 @@ export function directionRows(sites) {
       criteria,
       has_criteria: hasCriteria,
       confirmed: dirConfirmed && critConfirmed && isCriteriaComplete(criteria),
+      // Version in effect + impact review against the current approved research (never an invalidation).
+      lifecycle: s.direction_lifecycle || null,
+      period_priorities: Array.isArray(s.period_priorities) ? s.period_priorities : ((s.direction_lifecycle && s.direction_lifecycle.active && s.direction_lifecycle.active.period_priorities) || []),
+      depends_on_gaps: Array.isArray(s.depends_on_gaps) ? s.depends_on_gaps : ((s.direction_lifecycle && s.direction_lifecycle.active && s.direction_lifecycle.active.depends_on_gaps) || []),
       order: i,
     };
   });

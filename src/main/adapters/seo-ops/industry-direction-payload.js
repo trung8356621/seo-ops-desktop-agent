@@ -430,7 +430,30 @@ function approvedMarketResearch(ctx) {
   const mr = ctx && ctx.market_research;
   if (!mr || typeof mr !== 'object' || mr.available !== true || mr.superseded === true || !mr.snapshot_ref) return null;
   const { available: _a, readiness: _r, ...compact } = mr;
-  return compact;
+  return analyticalMarketResearch(compact);
+}
+
+const ANALYTICAL_CLAIM_TYPES = ['verified_fact', 'inference', 'assumption'];
+
+/**
+ * Owner decision O1/O4: Website Direction, Master Strategy and Planning take only verified facts (evidence),
+ * inferences (interpretation) and assumptions (conditional). Missing-evidence findings are not analytical input:
+ * they are kept apart under evidence_gaps (ids usable in depends_on_gaps). The backend already filters; this
+ * guards older backends that still sent every finding.
+ */
+function analyticalMarketResearch(mr) {
+  if (!mr || typeof mr !== 'object' || !mr.sections || typeof mr.sections !== 'object') return mr;
+  const gaps = [];
+  const sections = {};
+  for (const [key, sec] of Object.entries(mr.sections)) {
+    const findings = Array.isArray(sec && sec.findings) ? sec.findings : [];
+    for (const f of findings) {
+      if (f && f.claim_type === 'missing_evidence') gaps.push({ id: `${key}/${f.key}`, section: key, key: f.key, statement: f.statement || null, what: (f.missing && f.missing.what) || null });
+    }
+    sections[key] = { ...sec, findings: findings.filter((f) => f && ANALYTICAL_CLAIM_TYPES.includes(f.claim_type) && (f.status == null || f.status === 'active')) };
+  }
+  const evidenceGaps = mr.evidence_gaps && typeof mr.evidence_gaps === 'object' ? mr.evidence_gaps : { note: 'Not findings; not analytical input.', count: gaps.length, items: gaps };
+  return { ...mr, sections, evidence_gaps: evidenceGaps };
 }
 
 function compileGroupDirectionsPayload(ctx, { criteria, marketResearch = null, marketResearchRules = null } = {}) {
@@ -446,6 +469,10 @@ function compileGroupDirectionsPayload(ctx, { criteria, marketResearch = null, m
         site_id: s.site_id,
         direction: '',
         criteria: criteriaTemplate,
+        // Current-period priorities from the research (the direction + criteria are the durable positioning).
+        period_priorities: [],
+        // evidence_gaps ids this direction directly relies on (normally none).
+        depends_on_gaps: [],
       })),
     },
   };
@@ -488,6 +515,8 @@ function prepareGroupDirectionsRuntimePrompt({ payload, rules, inlinePrompt }) {
 }
 
 module.exports = {
+  analyticalMarketResearch,
+  ANALYTICAL_CLAIM_TYPES,
   compactDirectionContext,
   compileGroupDirectionsPayload,
   approvedMarketResearch,

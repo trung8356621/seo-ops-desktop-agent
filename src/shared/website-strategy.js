@@ -104,10 +104,17 @@ function validateAgentStrategyOutput(parsed, sites) {
       return { ok: false, error: `Website #${siteId} có tổng tỷ trọng ${sum}% (bắt buộc đúng 100%).` };
     }
     seenSites.add(siteId);
+    // Optional: current-period priorities and the evidence-gap ids the direction directly relies on (backend
+    // keeps only gap ids of the snapshot the direction is confirmed on).
+    const strings = (v, max, len) => (Array.isArray(v) ? v : []).map((x) => String(x == null ? '' : x).trim().slice(0, len)).filter(Boolean).slice(0, max);
+    const periodPriorities = strings(raw && raw.period_priorities, 10, 300);
+    const dependsOnGaps = strings(raw && raw.depends_on_gaps, 20, 130).filter((x) => /^[a-z0-9_]{1,40}\/[A-Za-z0-9_.-]{1,80}$/.test(x));
     items.push({
       site_id: siteId,
       direction,
       criteria: CRITERION_IDS.map((id) => byId.get(id)),
+      ...(periodPriorities.length ? { period_priorities: periodPriorities } : {}),
+      ...(dependsOnGaps.length ? { depends_on_gaps: dependsOnGaps } : {}),
     });
   }
 

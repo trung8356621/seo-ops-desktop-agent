@@ -1217,7 +1217,7 @@ class Foundation {
     try {
       const r = await this.callWf('market-research', 'snapshot', 'GET', { site_id: siteId, format: 'compact' });
       const snap = r && r.snapshot;
-      value = snap && snap.snapshot_ref && snap.superseded !== true ? snap : null;
+      value = snap && snap.snapshot_ref && snap.superseded !== true ? require('./industry-direction-payload').analyticalMarketResearch(snap) : null;
     } catch { value = null; }
     if (!this._mrCache) this._mrCache = new Map();
     this._mrCache.set(siteId, { at: Date.now(), value });
@@ -3186,7 +3186,7 @@ class Foundation {
   /** Step 1 — Agent proposes Directions × Content Ideas (does not start Keyword Audit). */
   async proposeOrientations({
     siteId, dataLanguage, provider, providerKind = null,
-    replaceIndex = null, current = null, extra = false,
+    replaceIndex = null, current = null, extra = false, additions = false,
   }) {
     if (!provider) throw tagged('unavailable', 'Chưa chọn AI Provider khả dụng.');
     if (this.orientBusy.has(siteId)) throw tagged('busy', 'Step 1 Orientation đang chạy cho website này — không Generate trùng.');
@@ -3246,7 +3246,7 @@ class Foundation {
         confirmed_website_strategy: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_website_strategy) || null,
         cluster_website_directions: (siteContext && siteContext.industry_context && siteContext.industry_context.cluster_website_directions) || null,
         existing_directions: Array.isArray(current) ? current.map((d) => ({ name: d.name, goal: d.goal, objective: d.objective })) : null,
-        mode: replaceIndex != null ? 'replace_one' : (extra ? 'add_one' : 'initial_five'),
+        mode: replaceIndex != null ? 'replace_one' : (extra ? 'add_one' : (additions ? 'propose_additions' : 'initial_five')),
         overview: {
           inventory_total: overview.inventory_total,
           inventory_roles: overview.inventory_roles,
@@ -3274,6 +3274,10 @@ class Foundation {
         'Do not create Articles, Keywords, or Topics. Write in Vietnamese. Unknown facts stay empty.',
       ];
       if (marketResearch) rules.push(...marketResearchRules(marketResearch));
+      if (additions) {
+        // Accumulated registry: approved topics keep their ids and content; research only proposes additions.
+        rules.push('mode propose_additions: existing_directions is the Owner-approved topic registry. Propose only NEW topics that it does not cover; never rename, merge, replace or pause an existing topic. Return an empty list when nothing new is justified.');
+      }
       let prompt = taskPrompt('foundation.orientations', payload, rules);
       let workspaceFiles = null;
       const promptBytes = Buffer.byteLength(prompt, 'utf8');

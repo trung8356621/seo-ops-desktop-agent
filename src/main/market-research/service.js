@@ -294,9 +294,25 @@ class MarketResearchService {
     return this.call('acknowledge-gaps', 'POST', { session_ref: refArg(ref), gap_ids: gapIds === 'all' ? 'all' : (Array.isArray(gapIds) ? gapIds.map(String).slice(0, 500) : []), gaps_hash: gapsHash || null, ...(note ? { note: String(note).slice(0, 2000) } : {}) });
   }
 
-  async approve(ref, { acknowledgeGaps = [], note = null } = {}) {
-    return this.call('approve', 'POST', { session_ref: refArg(ref), acknowledge_gaps: acknowledgeGaps.map(String).slice(0, 500), ...(note ? { note: String(note).slice(0, 2000) } : {}) });
+  /**
+   * One explicit Owner approval of the exact draft version shown (draft_hash) and its unresolved-gap summary.
+   * acknowledgeGaps is only sent for old backends that still require per-gap acknowledgement.
+   */
+  async approve(ref, { acknowledgeGaps = [], note = null, draftHash = null } = {}) {
+    return this.call('approve', 'POST', { session_ref: refArg(ref), acknowledge_gaps: acknowledgeGaps.map(String).slice(0, 500), ...(draftHash ? { draft_hash: String(draftHash).slice(0, 80) } : {}), ...(note ? { note: String(note).slice(0, 2000) } : {}) });
   }
+
+  /** Accepted re-audit → updates the current draft finding (backend authority; stale or weak evidence is refused). */
+  async applyAudit(ref, body) { return this.call('apply-audit', 'POST', { ...body, session_ref: refArg(ref) }); }
+
+  async findingHistory(ref, findingId) {
+    const id = Number(findingId);
+    if (!Number.isInteger(id) || id <= 0) throw tagged('invalid', 'Mã phát hiện không hợp lệ.');
+    return this.call('finding-history', 'GET', { session_ref: refArg(ref), finding_id: id });
+  }
+
+  /** New draft revision from the current approved snapshot (the snapshot itself is never edited). */
+  async openRevision(snapshotRef, note = null) { return this.call('revise', 'POST', { snapshot_ref: refArg(snapshotRef), ...(note ? { note: String(note).slice(0, 2000) } : {}) }); }
 
   async requestChanges(ref, note) {
     if (!String(note || '').trim()) throw tagged('invalid', 'Nhập yêu cầu chỉnh sửa cho agent.');

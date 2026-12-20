@@ -444,7 +444,7 @@ function findingEvidence(session, idx, key) {
     for (const id of siteIds) if (idx.sites.has(id)) evidence.push({ ref: `input:site:${id}`, kind: 'input_site', site_id: id, domain: idx.sites.get(id).domain || null, gsc: compactGsc(idx.sites.get(id)) });
   }
   const sec = (session.result.sections || {})[f.section] || {};
-  return { key, section: f.section, section_label: sec.label || C.SECTIONS[f.section] || f.section, section_summary: sec.summary || null, finding: { key: f.key, statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, evidence_basis: f.evidence_basis || null, site_ids: siteIds, evidence_refs: f.evidence_refs || [], missing: f.missing || null, data: f.data || null }, evidence };
+  return { key, section: f.section, section_label: sec.label || C.SECTIONS[f.section] || f.section, section_summary: sec.summary || null, finding: { key: f.key, id: f.id != null ? Number(f.id) : null, revision: f.revision != null ? Number(f.revision) : null, statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, evidence_basis: f.evidence_basis || null, site_ids: siteIds, evidence_refs: f.evidence_refs || [], missing: f.missing || null, data: f.data || null }, evidence };
 }
 
 /** Websites whose GSC a finding needs: its own (any number), or every cluster website when it is market-wide. */
@@ -1352,6 +1352,53 @@ class MarketResearchReview {
     return { batch_id: batchId, items: s.queue.length, provider: { id: provider.id, label: provider.label, model: provider.model } };
   }
 
+  /**
+   * Owner accepts one audit result: the backend updates the CURRENT finding of the unapproved draft in place
+   * (same id, revision+1, history kept). Approved snapshots are never edited; the backend refuses stale or
+   * insufficiently evidenced changes. Locally the audit is marked applied; the report shows the current finding.
+   */
+  async applyAudit(ref, auditId) {
+    const s = this.auditState(ref);
+    const a = s.audits.find((x) => x.id === auditId);
+    if (!a) throw tagged('not_found', 'Không tìm thấy kết quả audit này.');
+    if (a.superseded_by) throw tagged('invalid', 'Kết quả audit này đã có bản mới hơn.');
+    if (a.applied) throw tagged('invalid', 'Kết quả audit này đã được áp dụng.');
+    if (a.verdict === 'needs_evidence') throw tagged('invalid', 'Kết quả "cần thêm bằng chứng" không thay đổi phát hiện. Bổ sung bằng chứng rồi audit lại.');
+    let base = a.base && a.base.revision != null ? a.base : null;
+    if (!base) {
+      // Audits made before revisions existed: apply against the current finding only if its content is unchanged.
+      const session = await this.research.session(sessionRefArg(ref));
+      const f = findingsOf(session && session.result).get(a.finding);
+      if (!f || f.id == null) throw tagged('not_found', 'Phát hiện không còn trong bản nháp.');
+      if (String(f.statement) !== String(a.original && a.original.statement) || f.claim_type !== (a.original && a.original.claim_type)) throw tagged('stale', 'Phát hiện đã đổi sau lần audit này. Audit lại trên nội dung hiện tại.');
+      base = { finding_id: Number(f.id), revision: Number(f.revision || 1) };
+    }
+    const body = {
+      session_ref: sessionRefArg(ref), finding: a.finding, ...(base.finding_id != null ? { finding_id: base.finding_id } : {}), expected_revision: base.revision,
+      verdict: a.verdict, audit_ref: a.id, objection: clip(a.objection, 4000), reasoning: clip(a.reasoning, 4000), provider: a.provider ? clip(String(a.provider), 64) : null, model: a.model ? clip(String(a.model), 120) : null, audited_at: a.at,
+      untraced_numbers: a.untraced_numbers || [],
+      evidence: (a.evidence || []).filter((e) => e && e.ref).map((e) => ({ ref: e.ref, title: e.title || null, url: e.url || null, date: e.date || null, excerpt: e.excerpt || null, ...(e.unverified ? { unverified: true } : {}) })).slice(0, 30),
+      ...(a.verdict === 'revised' && a.revised ? { revised: { statement: a.revised.statement, claim_type: a.revised.claim_type, confidence: a.revised.confidence, evidence_refs: a.revised.evidence_refs || (a.evidence || []).map((e) => e.ref) } } : {}),
+    };
+    let res;
+    try {
+      res = await this.research.applyAudit(ref, body);
+    } catch (e) {
+      const fresh = this.auditState(ref);
+      const x = fresh.audits.find((y) => y.id === auditId);
+      if (x) { x.apply_error = { code: e.code || e.kind || 'error', message: clip(e.message, 300), at: this.iso() }; this.saveAudit(ref, fresh); }
+      throw e;
+    }
+    const fresh = this.auditState(ref);
+    const x = fresh.audits.find((y) => y.id === auditId);
+    if (x) { Object.assign(x, { applied: true, applied_at: this.iso(), applied_revision: res && res.applied ? res.applied.revision : null, applied_status: res && res.applied ? res.applied.status : null }); delete x.apply_error; }
+    this.saveAudit(ref, fresh);
+    this.emit({ type: 'marketResearch.audit', sessionRef: ref, status: 'applied', auditId, revision: x ? x.applied_revision : null });
+    return res;
+  }
+
+  async findingHistory(ref, findingId) { return this.research.findingHistory(ref, findingId); }
+
   async waitAudit(ref) { const e = this.running.get(ref); if (e && e.promise) await e.promise; return this.auditState(ref); }
 
   stopAudit(ref) { const e = this.running.get(ref); if (!e) return false; e.controller.abort(); if (e.session && e.session.cancel) e.session.cancel().catch(() => {}); return true; }
@@ -1436,6 +1483,8 @@ class MarketResearchReview {
         fresh.audits.push({
           id, batch_id: batchId, finding: a.finding, section: w.fe.section, at: this.iso(), session_attempt: session.session.attempt,
           original: { statement: w.original.statement, claim_type: w.original.claim_type, confidence: w.original.confidence, evidence_refs: w.original.evidence_refs, site_ids: w.original.site_ids },
+          // The draft finding version this audit read; applying it later is refused by the backend if it changed.
+          base: { finding_id: w.original.id != null ? w.original.id : null, revision: w.original.revision != null ? w.original.revision : null },
           objection: w.q.objection, context: w.ctxItems.map((c) => ({ ref: c.ref, doc_id: c.doc_id, doc_name: c.doc_name, date: c.date || c.collected_at })).slice(0, 40),
           verdict: a.verdict, revised: a.revised, reasoning: a.reasoning,
           report: w.report ? { ref: w.report.ref, rev: w.report.rev, sha: w.report.sha, at: w.report.at, status: 'unverified' } : null,

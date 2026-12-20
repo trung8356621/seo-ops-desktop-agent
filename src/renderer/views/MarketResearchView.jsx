@@ -7,7 +7,7 @@ import { QuickAudit, ToolBar, toolActions, useTools } from './market-research/To
 /**
  * Prepare Step 1.5 — Market Research.
  * One click starts research; Desktop discovers skills, capabilities and imported datasets dynamically, runs the
- * agent and shows progress. The Owner reviews findings, sources and missing evidence, acknowledges gaps, approves,
+ * agent and shows progress. The Owner reviews findings, sources and missing evidence, approves the version shown once,
  * requests changes, refreshes, compares versions and exports. Approved snapshots feed Direction and Strategy.
  */
 
@@ -245,14 +245,25 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
   const gaps = session.gaps || [];
   const pending = gaps.filter((g) => !(a.acknowledged_gaps || []).includes(g.id));
   const ackSave = () => act('ack', async () => { const res = await unwrap(api.marketResearch.acknowledgeGaps(s.session_ref, [...ack], a.gaps_hash)); setSession(res); }, 'Đã ghi nhận các mục thiếu bằng chứng.');
-  const approve = () => act('approve', async () => { const res = await unwrap(api.marketResearch.approve(s.session_ref, [...ack])); setSession(res); onDone(); }, 'Đã duyệt. Snapshot mới được dùng cho Định hướng website và Master Strategy.');
+  // Single approval (backend approval_mode single_version): one explicit Owner decision on the exact draft version
+  // shown (draft_hash) and its unresolved-gap summary. Older backends keep the per-gap acknowledgement.
+  const single = a.approval_mode === 'single_version';
+  const unresolved = session.unresolved_gaps || { count: gaps.length, by_section: {}, capabilities: [], items: [] };
+  const [seen, setSeen] = useState(false);
+  useEffect(() => { setSeen(false); }, [s.session_ref, a.draft_hash]);
+  const approve = () => act('approve', async () => {
+    const res = await unwrap(api.marketResearch.approve(s.session_ref, single ? [] : [...ack], null, single ? a.draft_hash : null));
+    setSession(res); onDone();
+  }, 'Đã duyệt. Snapshot mới được dùng cho Định hướng website và Master Strategy (chỉ các phát hiện phân tích; khoảng trống bằng chứng được liệt kê riêng).');
+  const reload = async () => { const res = await unwrap(api.marketResearch.session(s.session_ref)); setSession(res); };
+  const openRevision = () => act('revise', async () => { const res = await unwrap(api.marketResearch.openRevision(session.snapshot.snapshot_ref, note || null)); setSession(res); onDone(); }, 'Đã mở bản nháp mới từ snapshot. Snapshot đã duyệt giữ nguyên.');
   const changes = () => act('changes', async () => { const res = await unwrap(api.marketResearch.requestChanges(s.session_ref, note)); setSession(res); setNote(''); onDone(); }, 'Đã gửi yêu cầu chỉnh sửa. Bấm "Chạy agent cho phiên này" ở tab Nghiên cứu.');
   const reject = () => act('reject', async () => { const res = await unwrap(api.marketResearch.reject(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã từ chối kết quả.');
   const cancel = () => act('cancel', async () => { const res = await unwrap(api.marketResearch.cancel(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã hủy phiên.');
   const reviewable = s.status === 'review';
   const audit = useAudit(s.session_ref);
   // Blocked findings (missing a tool's data) and the actions to configure / import / Quick Audit travel with the review.
-  const review = { ...audit, blocked: (tools && tools.blocked) || {}, sufficiency: (tools && tools.sufficiency) || {}, toolActions: toolActs || {} };
+  const review = { ...audit, blocked: (tools && tools.blocked) || {}, sufficiency: (tools && tools.sufficiency) || {}, toolActions: toolActs || {}, canApply: !!a.can_apply_audit, onApplied: () => reload().catch(() => {}) };
   return (
     <div className="stack" data-mr-review={s.status}>
       <div className="row between wrap">
@@ -269,7 +280,8 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
       {(session.imports || []).length > 0 && <div className="small muted" data-mr-imports="1">Dữ liệu nhập đã gắn: {session.imports.map((i) => `${i.source_ref} ${i.label} (${i.rows_stored}/${i.row_count} dòng, thu thập ${i.collected_at})`).join(' · ')}</div>}
       <div className="small muted">Chức năng đã dùng: {(r.capabilities_used || []).join(', ') || '—'} · Còn thiếu: {(r.capabilities_missing || []).join(', ') || '—'}</div>
 
-      {gaps.length > 0 && (
+      {single && reviewable && <UnresolvedGaps unresolved={unresolved} draft={session.draft} />}
+      {!single && gaps.length > 0 && (
         <div className="card mr-gaps" data-mr-gaps={gaps.length}>
           <div className="row between"><b>Thiếu bằng chứng ({gaps.length}) — Owner cần xác nhận trước khi duyệt</b>
             {reviewable && <span className="row"><button type="button" onClick={() => setAck(new Set(gaps.map((g) => g.id)))} data-mr-act="ack-all-select">Chọn tất cả</button><button type="button" disabled={busy === 'ack' || !ack.size} onClick={ackSave} data-mr-act="ack">Xác nhận đã biết</button></span>}</div>
@@ -281,16 +293,37 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
         <div className="stack mr-gap8" data-mr-decision="1">
           <textarea rows={2} placeholder="Ghi chú cho agent (bắt buộc khi yêu cầu chỉnh sửa)" value={note} onChange={(e) => setNote(e.target.value)} data-mr-note="1" />
           <div className="row">
-            <button className="primary" disabled={!a.can_approve || busy === 'approve' || pending.some((g) => !ack.has(g.id))} onClick={approve} data-mr-act="approve">Duyệt nghiên cứu</button>
+            {single && <label className="row small mr-check" data-mr-approve-confirm="1"><input type="checkbox" checked={seen} onChange={() => setSeen((v) => !v)} />Tôi duyệt phiên bản này{session.draft ? ` (bản nháp ${session.draft.draft_revision})` : ''} cùng {unresolved.count} khoảng trống chưa giải quyết.</label>}
+            <button className="primary" disabled={!a.can_approve || busy === 'approve' || (single ? !seen : pending.some((g) => !ack.has(g.id)))} onClick={approve} data-mr-act="approve">Duyệt phiên bản này</button>
             <button disabled={busy === 'changes' || !note.trim()} onClick={changes} data-mr-act="request-changes">Yêu cầu chỉnh sửa</button>
             <button disabled={busy === 'reject'} onClick={reject} data-mr-act="reject">Từ chối</button>
             <button disabled={busy === 'cancel'} onClick={cancel} data-mr-act="cancel">Hủy phiên</button>
-            {pending.some((g) => !ack.has(g.id)) && <span className="muted small">Chọn và xác nhận hết các mục thiếu bằng chứng để duyệt.</span>}
+            {!single && pending.some((g) => !ack.has(g.id)) && <span className="muted small">Chọn và xác nhận hết các mục thiếu bằng chứng để duyệt.</span>}
+            <button type="button" className="link" onClick={() => reload().catch(() => {})} data-mr-act="reload">Tải lại bản nháp</button>
           </div>
         </div>
       )}
-      {s.status === 'approved' && session.snapshot && <div className="banner ok small" data-mr-approved={session.snapshot.snapshot_ref}>Đã duyệt thành snapshot v{session.snapshot.version} ({session.snapshot.snapshot_ref}). <button type="button" onClick={() => onGo && onGo('website-strategy')}>Mở Định hướng website →</button></div>}
+      {s.status === 'approved' && session.snapshot && <div className="banner ok small" data-mr-approved={session.snapshot.snapshot_ref}>Đã duyệt thành snapshot v{session.snapshot.version} ({session.snapshot.snapshot_ref}). <button type="button" onClick={() => onGo && onGo('website-strategy')}>Mở Định hướng website →</button>{a.can_open_revision && <button type="button" disabled={busy === 'revise'} onClick={openRevision} data-mr-act="open-revision">Mở bản nháp mới để audit lại</button>}</div>}
       <Exports target={s.status === 'approved' && session.snapshot ? { snapshotRef: session.snapshot.snapshot_ref } : { sessionRef: s.session_ref }} act={act} busy={busy} />
+    </div>
+  );
+}
+
+/** Unresolved evidence gaps of the current draft: a summary the Owner approves with, not a checklist. */
+function UnresolvedGaps({ unresolved, draft }) {
+  const bySection = Object.entries(unresolved.by_section || {});
+  return (
+    <div className="card mr-gaps" data-mr-unresolved={unresolved.count}>
+      <div className="row between wrap"><b>Khoảng trống bằng chứng chưa giải quyết: {unresolved.count}</b>
+        {draft && <span className="muted small" data-mr-draft-revision={draft.draft_revision}>Bản nháp {draft.draft_revision}{draft.revised_findings ? ` · ${draft.revised_findings} phát hiện đã cập nhật` : ''}{draft.withdrawn_findings ? ` · ${draft.withdrawn_findings} đã rút` : ''}</span>}</div>
+      <div className="small muted">Các mục này không được dùng làm đầu vào phân tích cho Định hướng website, Master Strategy và Planning; chúng được lưu riêng trong snapshot. Không cần xác nhận từng mục.</div>
+      {bySection.length > 0 && <div className="row wrap small">{bySection.map(([k, v]) => <span key={k} className="se-badge se-bad" data-mr-gap-section={k}>{SECTION_LABEL[k] || k}: {v}</span>)}</div>}
+      {(unresolved.capabilities || []).length > 0 && <div className="small">Thiếu chức năng: {unresolved.capabilities.join(', ')}</div>}
+      {(unresolved.items || []).length > 0 && (
+        <details className="small"><summary>Xem danh sách</summary>
+          {unresolved.items.map((g) => <div key={g.id} className="muted" data-mr-gap={g.id}>{g.kind === 'capability_missing' ? `Thiếu chức năng: ${g.label || g.capability}` : `${SECTION_LABEL[g.section] || g.section}: ${g.what || g.statement}`}</div>)}
+        </details>
+      )}
     </div>
   );
 }

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
 import { KnowledgeStructureChart } from './industry/IndustryReport';
+import { AXIS_LABEL, axisTone, groupSteps, prepareSteps, reviewItems } from './prepare/lifecycleModel.mjs';
+import './prepare/workspace.css';
 
 const n = (value) => (Number.isFinite(Number(value)) ? Number(value) : null);
 
@@ -39,16 +41,38 @@ function DistributionBars({ roles }) {
   );
 }
 
-function stepStatus(life, directionReady, research) {
-  const unknown = life.phase === 'unknown';
-  return [
-    { id: 'industry', number: '1', label: 'Industry Context', ready: life.industryReady, open: true },
-    // Prepare Step 1.5: advisory until acceptance (never blocks the steps after it).
-    { id: 'market-research', number: '1.5', label: 'Market Research', ready: !!(research && research.cluster && research.cluster.current_snapshot), open: true, advisory: !research || research.gate_mode !== 'enforce' },
-    { id: 'website-strategy', number: '2', label: 'Định hướng website', ready: directionReady === true, open: true },
-    { id: 'master-strategy', number: '3', label: 'Master Strategy', ready: life.strategyReady && directionReady, legacy: life.strategyReady && !directionReady, open: unknown || life.access?.['master-strategy'] },
-    { id: 'foundation', number: '4', label: 'Keyword Foundation', ready: life.growthReady, open: unknown || life.foundationUnlocked },
-  ];
+/** Four separate axes for one step: approval, effect, data freshness, review (never folded into one PASS flag). */
+function AxisChips({ step }) {
+  const chips = [
+    ['approval', step.approval],
+    ['effect', step.effect],
+    ['freshness', step.freshness],
+    ['review', step.review],
+  ].filter(([axis, v]) => v && AXIS_LABEL[axis][v]);
+  return (
+    <span className="prepare-axes" data-prepare-axes={step.id}>
+      {chips.map(([axis, v]) => <span key={axis} className={`pill prepare-axis ${axisTone(v) ? `pill-${axisTone(v)}` : ''}`} data-prepare-axis={axis} data-prepare-axis-value={v}>{AXIS_LABEL[axis][v]}</span>)}
+    </span>
+  );
+}
+
+function PrepareGroups({ steps, onOpenStep }) {
+  return (
+    <div className="prepare-groups" aria-label="Tiến độ Prepare" data-prepare-groups="1">
+      {groupSteps(steps).map((g) => (
+        <div key={g.id} className="card stack prepare-group" data-prepare-group={g.id}>
+          <div><b>{g.label}</b> <span className="muted small">{g.hint}</span></div>
+          {g.steps.map((step) => (
+            <button key={step.id} type="button" className={`prepare-group-step ${step.ready ? 'done' : (step.open ? 'current' : 'blocked')}`} onClick={() => onOpenStep(step.id)} data-prepare-step={step.id}>
+              <span className="prepare-step-no">{step.number}</span>
+              <span className="stack"><b>{step.label}</b>{step.detail && <small className="muted">{step.detail}</small>}</span>
+              <AxisChips step={step} />
+            </button>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
@@ -87,7 +111,8 @@ export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
   const directionTotal = n(clusterDirection.total_sites) ?? sites.length;
   const directionConfirmed = n(clusterDirection.confirmed_count) ?? Math.max(0, directionTotal - pendingDirectionSites.length);
   const blockedReason = data.status?.strategy_init?.blocked_reason || null;
-  const steps = stepStatus(life, directionReady, data.research);
+  const steps = prepareSteps({ life, status: data.status, site: selectedSite, research: data.research, directionReady });
+  const reviews = reviewItems(steps);
   const coverage = data.status?.coverage || {};
   const roles = data.overview?.inventory_roles || data.overview?.role_breakdown || {};
   const nodes = Array.isArray(data.industry?.skill_catalog?.nodes) ? data.industry.skill_catalog.nodes : [];
@@ -113,13 +138,13 @@ export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
 
   return (
     <div className="prepare-overview stack" data-prepare-overview="1">
-      <div className="prepare-stepper" aria-label="Tiến độ Prepare">
-        {steps.map((step, index) => (
-          <button key={step.id} type="button" onClick={() => onOpenStep(step.id)} className={step.ready ? 'done' : (step.open ? 'current' : 'blocked')}>
-            <span>{step.ready ? '✓' : step.number || index + 1}</span><b>{step.label}</b>{step.id === 'website-strategy' && directionTotal > 0 && <small>{directionConfirmed}/{directionTotal}</small>}<StatusPill ready={step.ready} pending={step.open} advisory={step.advisory} />
-          </button>
-        ))}
-      </div>
+      <PrepareGroups steps={steps} onOpenStep={onOpenStep} />
+      {!data.loading && reviews.length > 0 && (
+        <div className="banner small stack" data-prepare-reviews={reviews.length}>
+          <b>Cần Owner xem lại (không chặn các bước khác)</b>
+          {reviews.map((step) => <div key={step.id} className="row between wrap"><span>{step.label}: {[AXIS_LABEL.review[step.review], AXIS_LABEL.freshness[step.freshness]].filter(Boolean).join(' · ')}{(step.depends_on_gaps || []).length ? ` · dựa vào ${step.depends_on_gaps.length} khoảng trống bằng chứng` : ''}</span><button type="button" onClick={() => onOpenStep(step.id)}>Mở</button></div>)}
+        </div>
+      )}
 
       {data.loading && <div className="card skeleton">Đang tổng hợp kết quả Prepare…</div>}
       {!data.loading && !directionReady && directionTotal > 0 && <div className="banner warn small" data-prepare-direction-pending="1"><b>Định hướng toàn cụm: {directionConfirmed}/{directionTotal} website đã xác nhận.</b><div>Master Strategy mới đang bị chặn ({blockedReason || 'cluster_website_direction_required'}). Còn cần xác nhận: {pendingDirectionSites.map((site) => `${site.domain || site.site_id} (${site.direction_status || 'pending'} / ${site.criteria_status || 'pending'})`).join(', ')}.</div></div>}
@@ -159,7 +184,7 @@ export function PrepareOverview({ siteId, life, onOpenStep, onGo }) {
             <b>Trạng thái Prepare</b><strong>{completed ? 'HOÀN THÀNH' : 'ĐANG THỰC HIỆN'}</strong>
             <div className="prepare-progress"><i style={{ width: `${Math.round((steps.filter((step) => step.ready).length / steps.length) * 100)}%` }} /></div>
             {completed && !directionReady && <div className="muted small">Website Ready và dữ liệu đã Apply được giữ nguyên; cần hoàn tất Direction toàn cụm trước khi Generate Master Strategy mới.</div>}
-            {steps.map((step) => <div className="row between small" key={step.id}><span>{step.ready ? '✓' : step.open ? '◔' : '🔒'} {step.label}</span>{step.legacy ? <span className="pill pill-partial">CẦN CẬP NHẬT</span> : <StatusPill ready={step.ready} pending={step.open} advisory={step.advisory} />}</div>)}
+            {steps.map((step) => <div className="row between small" key={step.id}><span>{step.ready ? '✓' : step.open ? '◔' : '🔒'} {step.label}{step.id === 'website-strategy' && directionTotal > 0 ? ` (${directionConfirmed}/${directionTotal})` : ''}</span>{step.legacy ? <span className="pill pill-partial">CẦN CẬP NHẬT</span> : <span>{AXIS_LABEL.approval[step.approval]}{step.review && AXIS_LABEL.review[step.review] ? ` · ${AXIS_LABEL.review[step.review]}` : ''}</span>}</div>)}
           </div>
           <div className="card stack"><b>Tóm tắt định hướng & chiến lược</b><div><b>Website:</b> {selectedSite?.domain || data.overview?.site_ref || '—'}</div><div><b>Định hướng:</b> {selectedSite?.direction || 'Chưa xác nhận'}</div><div><b>Strategy:</b> {data.strategy?.active ? `v${data.strategy.active.version || data.strategy.active.revision || 'hiệu lực'}` : 'Chưa có bản hiệu lực'}</div><div><b>Chủ đề chiến lược:</b> {directions.length || 0}</div></div>
           <div className="card stack prepare-next"><b>{guidance.title}</b><span className="muted small">{guidance.body}</span><button className="primary" type="button" onClick={guidance.go}>{guidance.action} →</button></div>

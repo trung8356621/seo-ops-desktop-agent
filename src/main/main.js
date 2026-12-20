@@ -523,9 +523,14 @@ app.whenReady().then(() => {
         weight: int(c && c.weight),
       })),
     } : {}),
+    ...(Array.isArray(x.period_priorities) ? { period_priorities: x.period_priorities.slice(0, 10).map((p) => str(p, 300)) } : {}),
+    ...(Array.isArray(x.depends_on_gaps) ? { depends_on_gaps: x.depends_on_gaps.slice(0, 20).map((g) => str(g, 130)) } : {}),
+    ...(x.change_note ? { change_note: str(x.change_note, 1000) } : {}),
   })) : []);
   handle('ind:saveDirectionDrafts', (key, items) => I().saveDirectionDrafts(str(key, 120), directionItems(items)));
   handle('ind:confirmDirections', (key, items) => I().confirmDirections(str(key, 120), directionItems(items)));
+  handle('ind:keepDirections', (key, siteIds) => I().keepDirections(str(key, 120), Array.isArray(siteIds) ? siteIds.slice(0, 50).map((x) => int(x)) : []));
+  handle('ind:directionHistory', (key, siteId) => I().directionHistory(str(key, 120), int(siteId)));
   handle('ind:generateSemanticCatalog', (r) => I().generateSemanticCatalog({
     key: str(r && r.key, 120),
     provider: str(r && r.provider, 64),
@@ -649,6 +654,7 @@ app.whenReady().then(() => {
     replaceIndex: r && Number.isFinite(r.replaceIndex) ? r.replaceIndex : null,
     current: Array.isArray(r && r.current) ? r.current : null,
     extra: !!(r && r.extra),
+    additions: !!(r && r.additions),
   }).then(after(int(r && r.siteId))));
   handle('fnd:hydrateOrientations', (r) => F().hydrateOrientations({
     siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64),
@@ -864,7 +870,9 @@ app.whenReady().then(() => {
   handle('mr:snapshot', (ref, format) => marketResearch.snapshot(mrRef(ref), format === 'compact' ? 'compact' : 'full'));
   handle('mr:compare', (target, base) => marketResearch.compare(mrRef(target), base ? mrRef(base) : null));
   handle('mr:acknowledgeGaps', (ref, gapIds, gapsHash, note) => marketResearch.acknowledgeGaps(mrRef(ref), { gapIds: gapIds === 'all' ? 'all' : (Array.isArray(gapIds) ? gapIds.slice(0, 500).map((g) => str(g, 200)) : []), gapsHash: gapsHash ? str(gapsHash, 80) : null, note: noteArg(note) }));
-  handle('mr:approve', (ref, ack, note) => marketResearch.approve(mrRef(ref), { acknowledgeGaps: Array.isArray(ack) ? ack.slice(0, 500).map((g) => str(g, 200)) : [], note: noteArg(note) }));
+  handle('mr:approve', (ref, ack, note, draftHash) => marketResearch.approve(mrRef(ref), { acknowledgeGaps: Array.isArray(ack) ? ack.slice(0, 500).map((g) => str(g, 200)) : [], note: noteArg(note), draftHash: draftHash ? str(draftHash, 80) : null }));
+  handle('mr:findingHistory', (ref, findingId) => marketResearch.findingHistory(mrRef(ref), Number(findingId)));
+  handle('mr:openRevision', (snapshotRef, note) => marketResearch.openRevision(mrRef(snapshotRef), noteArg(note)));
   handle('mr:requestChanges', (ref, note) => marketResearch.requestChanges(mrRef(ref), str(note || '', 2000)));
   handle('mr:reject', (ref, note) => marketResearch.reject(mrRef(ref), noteArg(note)));
   handle('mr:cancel', (ref, note) => marketResearch.cancel(mrRef(ref), noteArg(note)));
@@ -951,6 +959,7 @@ app.whenReady().then(() => {
   handle('mr:linkEvidence', (ref, finding, ids) => mrReview.linkEvidence(mrRef(ref), str(finding, 130), (Array.isArray(ids) ? ids : []).slice(0, 10).map((x) => str(x, 40))));
   handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
+  handle('mr:auditApply', (ref, id) => mrReview.applyAudit(mrRef(ref), str(id, 20)));
   handle('mr:serpConnectionCheck', (ref) => mrReview.serpConnectionCheck(mrRef(ref)));
   handle('mr:serpAgentAudit', (ref, o) => mrReview.serpAgentAudit(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:capabilityDiscovery', (cref, o) => mrReview.capabilityDiscovery(str(cref, 40), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));

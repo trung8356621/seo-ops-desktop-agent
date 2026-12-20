@@ -22,6 +22,30 @@ function ScopeChip({ scope, onPick }) {
   return <button type="button" className={`pw-scope pw-scope-${scope} mr-pick`} title="Lọc theo phạm vi này" onClick={() => onPick(scope)} data-mr-pick-scope={scope}>{SCOPE_LABELS[scope]}</button>;
 }
 
+/** Earlier versions of one finding (collapsed; loaded on open). The report itself only shows the current version. */
+function FindingHistory({ sessionRef, findingId, revision, CLAIM }) {
+  const [rows, setRows] = useState(null);
+  const [err, setErr] = useState(null);
+  const load = async (e) => {
+    if (!e.currentTarget.open || rows) return;
+    try { const r = await unwrap(api.marketResearch.findingHistory(sessionRef, findingId)); setRows(r.revisions || []); } catch (x) { setErr(x.message); }
+  };
+  useEffect(() => { setRows(null); }, [sessionRef, findingId, revision]);
+  return (
+    <details className="small mr-fhistory" onToggle={load} data-mr-fhistory={findingId}>
+      <summary className="muted">Các phiên bản trước ({Number(revision) - 1})</summary>
+      {err && <div className="muted">{err}</div>}
+      {(rows || []).filter((x) => x.revision < revision || !x.changed).slice().reverse().map((x, i) => (
+        <div key={`${x.revision}-${i}`} className="mr-fhistory-row" data-mr-fhistory-rev={x.revision}>
+          <span className="muted">bản {x.revision} · {x.event}{x.at ? ` · ${String(x.at).slice(0, 16)}` : ''}</span> <span className={`se-badge ${CLAIM[x.claim_type]?.tone || ''}`}>{CLAIM[x.claim_type]?.label || x.claim_type}</span>{x.confidence ? <span className="muted"> · tin cậy {x.confidence}</span> : null}
+          <div>{x.statement}</div>
+          {x.audit && x.audit.objection ? <div className="muted mr-prewrap">Phản biện: {x.audit.objection}</div> : null}
+        </div>
+      ))}
+    </details>
+  );
+}
+
 export function FindingRow({ item, sectionKey, CLAIM, BASIS, domainOf, sourceBy, flagged, hideScope, review = null, contexts = null, onPickScope = null, onPickClaim = null }) {
   const f = item.finding;
   const doms = item.siteIds.map((id) => domainOf(id));
@@ -34,8 +58,10 @@ export function FindingRow({ item, sectionKey, CLAIM, BASIS, domainOf, sourceBy,
         {f.evidence_basis && <span className="muted small">· {BASIS[f.evidence_basis] || f.evidence_basis}</span>}
         {item.scope !== 'shared' && item.scope !== 'cluster' && doms.length > 0 && <span className="muted small" data-mr-sites={doms.join(',')}>· {doms.join(', ')}</span>}
         {flagged.has(`${sectionKey}/${f.key}`) && <span className="se-badge se-err" data-mr-untraced="1">số {flagged.get(`${sectionKey}/${f.key}`)} chưa truy được</span>}
+        {Number(f.revision) > 1 && <span className="se-badge se-info" data-mr-revision={f.revision} title={f.revised_at ? `Cập nhật ${f.revised_at}` : undefined}>Đã cập nhật · bản {f.revision}</span>}
       </div>
       <div>{f.statement}</div>
+      {Number(f.revision) > 1 && f.id != null && review && <FindingHistory sessionRef={review.sessionRef} findingId={f.id} revision={f.revision} CLAIM={CLAIM} />}
       {f.missing && <div className="muted small">Thiếu: {f.missing.what}{f.missing.capability ? ` · cần ${f.missing.capability}` : ''}{f.missing.how_to_obtain ? ` · cách lấy: ${f.missing.how_to_obtain}` : ''}</div>}
       {f.evidence_refs?.length > 0 && <div className="small mr-refs">Bằng chứng: {f.evidence_refs.map((x) => { const src = sourceBy.get(x); return <span key={x} className="mr-ref" title={src ? `${src.title || ''} ${src.url || ''}` : x}>{x}{src ? ` (${src.source_type})` : ''}</span>; })}</div>}
       {review && contexts && <FindingTools fkey={`${sectionKey}/${f.key}`} review={review} contexts={contexts} />}

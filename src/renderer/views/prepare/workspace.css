@@ -68,3 +68,15 @@
 .mrv-months i { display: block; width: 100%; background: var(--brand); border-radius: 3px 3px 0 0; min-height: 1px; }
 .mrv-chg-up { color: var(--ok); } .mrv-chg-down { color: var(--err); }
 @media (max-width: 1100px) { .pw-cluster-grid, .pw-detail-grid, .mrv-grid { grid-template-columns: 1fr; } }
+
+/* Prepare decision lifecycle: grouped steps, four axes per step (approval · effect · freshness · review). */
+.prepare-groups { display: grid; grid-template-columns: repeat(3, minmax(220px, 1fr)); gap: 8px; }
+.prepare-group { gap: 6px; }
+.prepare-group-step { display: grid; grid-template-columns: 28px 1fr; gap: 4px 8px; align-items: start; text-align: left; padding: 8px; background: var(--panel, #fff); }
+.prepare-group-step .prepare-step-no { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: #e8edff; color: var(--brand); font-weight: 800; }
+.prepare-group-step.done .prepare-step-no { background: #e3f6ea; color: #1f7a45; }
+.prepare-group-step .prepare-axes { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
+.prepare-axis { font-size: 11px; }
+.prepare-axis.pill-warn { background: #fff4dc; color: #8a5a00; }
+.prepare-axis.pill-info { background: #e8f1ff; color: #1d4f9c; }
+@media (max-width: 900px) { .prepare-groups { grid-template-columns: 1fr; } }

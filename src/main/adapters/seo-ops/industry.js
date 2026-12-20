@@ -287,6 +287,9 @@ class Industry {
     }
   }
   directionContext(key) { return this.call('direction-context', 'GET', { key }); }
+  /** Impact review outcome "keep": the direction in effect stays, recorded against the current research. */
+  keepDirections(key, siteIds) { return this.call('direction-keep', 'POST', { key, site_ids: siteIds }); }
+  directionHistory(key, siteId) { return this.call('direction-history', 'GET', { key, site_id: siteId }); }
   saveDirectionDrafts(key, items) { return this.call('direction-draft-save', 'POST', { key, items }); }
   async confirmDirections(key, items) {
     try {
@@ -355,6 +358,8 @@ class Industry {
         is_primary_domain: s.is_primary_domain === true,
         direction: x.direction,
         criteria: x.criteria,
+        ...(x.period_priorities ? { period_priorities: x.period_priorities } : {}),
+        ...(x.depends_on_gaps ? { depends_on_gaps: x.depends_on_gaps } : {}),
         confirmed: false,
       };
     });

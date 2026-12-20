@@ -164,7 +164,7 @@ export function FindingTools({ fkey, review, contexts }) {
           <div className="row"><button type="button" className="primary" disabled={text.trim().length < 10 || review.busy === 'queue'} onClick={confirm} data-mr-act="counter-confirm">Xác nhận phản biện</button><span className="muted small">Chưa chạy AI: phản biện vào hàng đợi, bấm "Audit lại" khi sẵn sàng.</span></div>
         </div>
       )}
-      {hist.length > 0 && <AuditHistory list={hist} block={block} />}
+      {hist.length > 0 && <AuditHistory list={hist} block={block} review={review} />}
     </div>
   );
 }
@@ -178,8 +178,24 @@ const newEvidence = (a) => (a.evidence || []).filter((e) => !(a.original.evidenc
  * provider and status. Original conclusion, full counterargument, reasoning, citations and revisions stay complete
  * in collapsed sections (nothing stored is shortened).
  */
-function AuditHistory({ list, block = null }) {
+function AuditHistory({ list, block = null, review = null }) {
   const [a, ...older] = list;
+  const canApply = !!(review && review.canApply) && !a.applied && ['revised', 'withdrawn', 'upheld'].includes(a.verdict);
+  const apply = async () => {
+    const r = await review.act('apply', () => unwrap(api.marketResearch.applyAudit(review.sessionRef, a.id)), (x) => (x && x.applied ? `Đã cập nhật phát hiện trong bản nháp (bản ${x.applied.revision}${x.applied.status === 'withdrawn' ? ', đã rút khỏi báo cáo' : ''}).` : 'Đã áp dụng.'));
+    await review.reload();
+    if (r && review.onApplied) review.onApplied(r);
+  };
+  if (a.applied) {
+    // Applied: the finding itself now shows the current version; the audit collapses to one line + full detail.
+    return (
+      <details className="mr-audit mr-audit-applied small" data-mr-audit={a.finding} data-mr-verdict={a.verdict} data-mr-applied={a.applied_revision || 1}>
+        <summary><span className="se-badge se-ok">Đã áp dụng · bản {a.applied_revision || '?'}</span> <span className="muted">{VERDICT[a.verdict]?.[0] || a.verdict} · {a.provider_label || a.provider} · {when(a.applied_at || a.at)}</span></summary>
+        <div className="mr-prewrap">Phản biện: {a.objection}</div>
+        <div className="muted mr-prewrap">{a.reasoning || ''}</div>
+      </details>
+    );
+  }
   const rev = a.revised;
   const latest = rev && rev.statement ? rev.statement : a.original.statement;
   const claim = rev ? rev.claim_type : a.original.claim_type;
@@ -198,9 +214,11 @@ function AuditHistory({ list, block = null }) {
         <b>Audit lại</b>
         <span className={`se-badge ${VERDICT[a.verdict]?.[1] || ''}`}>{VERDICT[a.verdict]?.[0] || a.verdict}</span>
         <span className="se-badge" data-mr-audit-claim={claim}>{CLAIM_SHORT[claim] || claim}{conf ? ` · tin cậy ${CONF[conf] || conf}` : ''}</span>
-        <span className="se-badge se-warn" data-mr-advisory="1" title="Kết quả lưu trên Desktop; không sửa nghiên cứu trên SEO-OPS, không tự duyệt.">Tư vấn · chưa áp dụng</span>
+        <span className="se-badge se-warn" data-mr-advisory="1" title="Kết quả lưu trên Desktop; chỉ cập nhật bản nháp khi Owner bấm Áp dụng. Không tự duyệt.">Tư vấn · chưa áp dụng</span>
+        {canApply && <button type="button" className="mini primary" disabled={review.busy === 'apply'} onClick={apply} title="Cập nhật phát hiện hiện tại của bản nháp (giữ ID và lịch sử). SEO-OPS từ chối nếu bằng chứng chưa đủ hoặc phát hiện đã đổi." data-mr-act="apply-audit">Áp dụng vào bản nháp</button>}
         <span className="muted" data-mr-audit-by={a.provider}>{a.provider_label || a.provider}{a.model ? ` / ${a.model}` : ''} · {when(a.at)}</span>
       </div>
+      {a.apply_error && <div className="banner warn small" data-mr-apply-error={a.apply_error.code}>Không áp dụng được: {a.apply_error.message}</div>}
       <div className={`mr-audit-latest${long ? ' clamp' : ''}`} data-mr-audit-latest="1" title={long ? latest : undefined}>{latest}</div>
       {fresh.length > 0 && <div className="row wrap small" data-mr-audit-new-evidence={fresh.length}><span className="muted">Bằng chứng mới:</span>{fresh.slice(0, 4).map((e) => <span key={e.ref} className={`mr-ref${e.unverified ? ' mr-ref-unverified' : ''}`} title={[e.title, e.url, e.date, e.excerpt].filter(Boolean).join('\n')}>{e.ref}{e.title ? ` · ${String(e.title).slice(0, 40)}` : ''}</span>)}{fresh.length > 4 && <span className="muted">+{fresh.length - 4}</span>}</div>}
       {unresolved.length > 0 && <div className="small mr-audit-open" data-mr-audit-unresolved={unresolved.length}><span className="muted">Chưa giải quyết:</span> {unresolved.join(' · ')}</div>}

@@ -148,6 +148,32 @@ function DirectionCard({
  * Step 1 — Generate / review / confirm 5 Directions × 5 Ideas + Skill Nodes.
  * Owned by Master Strategy. Reuses foundation.proposeOrientations / orientationSave / orientationConfirm.
  */
+/**
+ * Accumulated topic registry: once confirmed, research and Generate only PROPOSE additions. Approved topics keep
+ * their ids, content and status; nothing is replaced or paused. The Owner adds the new ones explicitly.
+ */
+function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAdd }) {
+  const fresh = (proposal && proposal.new) || [];
+  const existing = (proposal && proposal.already_in_registry) || [];
+  return (
+    <div className="card stack small" data-ms="proposed-additions" data-ms-proposed={fresh.length}>
+      <div className="row between wrap">
+        <b>Chủ đề đã duyệt: {topics ? topics.total : '—'}{topics && topics.paused ? ` (${topics.paused} tạm dừng)` : ''}</b>
+        <button type="button" disabled={busy || !canPropose} onClick={onPropose} data-act="propose-additions">Đề xuất chủ đề bổ sung</button>
+      </div>
+      <div className="muted">Đề xuất mới không thay thế hay tạm dừng chủ đề đã duyệt; Keyword Foundation và Planning giữ nguyên liên kết.</div>
+      {proposal && (
+        <div className="stack">
+          {fresh.length === 0 && <div className="muted" data-ms-proposed-empty="1">Đề xuất gần nhất không có chủ đề mới.</div>}
+          {fresh.map((d, i) => <div key={`${d.name}-${i}`} className="row wrap" data-ms-proposed-new={d.name}><span className="pill pill-partial">Mới</span><b>{d.name}</b>{d.goal ? <span className="muted">· {d.goal}</span> : null}</div>)}
+          {existing.length > 0 && <div className="muted" data-ms-proposed-existing={existing.length}>Đã có trong Master Strategy (bỏ qua): {existing.map((e) => e.name).join(', ')}</div>}
+          {fresh.length > 0 && <div className="row"><button type="button" className="primary" disabled={busy} onClick={onAdd} data-act="add-proposed">Thêm {fresh.length} chủ đề mới vào Master Strategy</button></div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function OrientationStep({
   siteId,
   siteLabel = null,
@@ -391,6 +417,16 @@ export function OrientationStep({
             <button className="primary" onClick={() => onGo('foundation')} data-act="next-foundation">Tiếp theo · Keyword Foundation →</button>
           )}
         </div>
+      )}
+      {confirmed && (
+        <ProposedAdditions
+          proposal={status.strategy_init && status.strategy_init.proposed_additions}
+          topics={status.strategy && status.strategy.topics_summary}
+          busy={busy || orientLive}
+          canPropose={!!provider && canStart}
+          onPropose={() => runGenerate({ additions: true, current: dirs.filter((d) => d.selected !== false && d.name) }, 'Đã đề xuất chủ đề bổ sung (chưa thêm vào Master Strategy).')}
+          onAdd={() => act(() => unwrap(api.foundation.orientationConfirm(siteId)), 'Đã thêm chủ đề mới. Chủ đề đã duyệt giữ nguyên ID và nội dung.').then((r) => r && onRefresh && onRefresh({ keepMsg: true }))}
+        />
       )}
       {(status.strategy_init && status.strategy_init.draft && status.strategy_init.draft.legacy_run_ref) && (
         <div className="banner warn small">Run Keyword cũ ({status.strategy_init.draft.legacy_run_ref}) được giữ để đối chiếu — không dùng làm kết quả phương pháp mới.</div>
