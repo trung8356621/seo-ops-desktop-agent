@@ -3,7 +3,7 @@ import { api, unwrap } from '../api';
 import { PlanningApp } from '../planning/PlanningApp';
 
 /** Desktop host: transport goes through preload adapter only. */
-export function PlanningView({ siteId, provider, providers, dataLanguage, onOpenProjects }) {
+export function PlanningView({ siteId, provider, providers, setProvider, dataLanguage, onOpenProjects, onGoPrepare }) {
   const transport = useMemo(() => ({
     bootstrap: (filter) => unwrap(api.planning.bootstrap(filter)),
     overview: (filter, month) => unwrap(api.planning.overview(filter, month)),
@@ -48,7 +48,28 @@ export function PlanningView({ siteId, provider, providers, dataLanguage, onOpen
     compare: (left, right) => unwrap(api.planning.compare(left, right)),
     addItems: (planRef, items) => unwrap(api.planning.addItems(planRef, items)),
     approveItem: (planRef, itemRef) => unwrap(api.planning.approveItem(planRef, itemRef)),
+    sessionStart: (body) => unwrap(api.planning.sessionStart(body)),
+    sessionBoard: (ref) => unwrap(api.planning.sessionBoard(ref)),
+    sessionAdvance: (ref) => unwrap(api.planning.sessionAdvance(ref)),
+    sessionRetry: (ref) => unwrap(api.planning.sessionRetry(ref)),
+    sessionAnalyze: (req) => unwrap(api.planning.sessionAnalyze(req)),
+    sessionAdjust: (ref, body) => unwrap(api.planning.sessionAdjust(ref, body)),
+    sessionReanalyze: (ref) => unwrap(api.planning.sessionReanalyze(ref)),
+    sessionDeploy: (ref) => unwrap(api.planning.sessionDeploy(ref)),
+    sessionApprovePlan: (ref) => unwrap(api.planning.sessionApprovePlan(ref)),
+    sessionWorkPlan: (ref, month) => unwrap(api.planning.sessionWorkPlan(ref, month)),
+    sessionWorkPlanDecide: (ref, month, decisions) => unwrap(api.planning.sessionWorkPlanDecide(ref, month, decisions)),
+    sessionWorkPlanAssess: (req) => unwrap(api.planning.sessionWorkPlanAssess(req)),
+    schedule: (month) => unwrap(api.planning.schedule(month)),
+    scheduleDeploy: (ref, month) => unwrap(api.planning.scheduleDeploy(ref, month)),
+    standaloneDeploy: (planRef) => unwrap(api.planning.standaloneDeploy(planRef)),
+    historySessions: () => unwrap(api.planning.historySessions()),
+    prepareReadiness: () => unwrap(api.planning.prepareReadiness()),
+    sessionExport: (ref) => unwrap(api.planning.sessionExport(ref)),
+    plansScoped: (scope, filter) => unwrap(api.planning.plansScoped(scope, filter)),
+    sessionShow: (ref) => unwrap(api.planning.sessionShow(ref)),
+    planShow: (planRef) => unwrap(api.planning.planShow(planRef)),
   }), []);
 
-  return <PlanningApp transport={transport} siteId={siteId} provider={provider} providers={providers} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} />;
+  return <PlanningApp transport={transport} siteId={siteId} provider={provider} providers={providers} setProvider={setProvider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onGoPrepare={onGoPrepare} />;
 }

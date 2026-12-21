@@ -305,6 +305,18 @@ app.whenReady().then(() => {
   handle('cp:matchLinks', (r) => P().matchPlanLinks({ ...scopeOf(r), planRef: ref(r.planRef), provider: str(r.provider, 64) }));
   handle('cp:publish', (planRef, m, writerIds) => P().publish(ref(planRef), month(m), ids(writerIds)));
   const PV2 = () => { if (!manager.planningV2) throw Object.assign(new Error('Sản phẩm này không có Planning V2.'), { kind: 'unsupported' }); return manager.planningV2; };
+  // Planning Agent runs with the Planning Context tool: Native Agent Core, restricted profile, ONE allow rule
+  // (capability planning.context). DESKTOP_AGENT_PLANNING_MOCK_AGENT (tests/E2E only) runs the Desktop mock agent
+  // on the `mock-acp` provider: no real AI.
+  if (manager.planningV2 && typeof manager.planningV2.setAgentRuntime === 'function') {
+    const { planningAgentFactory } = require('./planning/context-tool');
+    const plMock = process.env.DESKTOP_AGENT_PLANNING_MOCK_AGENT && /\.js$/.test(process.env.DESKTOP_AGENT_PLANNING_MOCK_AGENT) && require('node:fs').existsSync(process.env.DESKTOP_AGENT_PLANNING_MOCK_AGENT) ? process.env.DESKTOP_AGENT_PLANNING_MOCK_AGENT : null;
+    manager.planningV2.setAgentRuntime({
+      createAgent: planningAgentFactory({ baseDir: path.join(userData, 'planning', 'agent'), mockAgentPath: plMock }),
+      model: async (providerId) => { try { return providerAuth ? ((await providerAuth.preferences()).models || {})[providerId] || null : null; } catch { return null; } },
+      mockProvider: !!plMock,
+    });
+  }
   const siteOrEmpty = (siteId) => (siteId ? { site_id: int(siteId) } : {});
   handle('planning:bootstrap', (siteId) => PV2().call('bootstrap', 'GET', siteOrEmpty(siteId)));
   handle('planning:overview', (siteId, m) => PV2().call('overview', 'GET', { ...siteOrEmpty(siteId), month: m ? month(m) : undefined }));
@@ -369,6 +381,47 @@ app.whenReady().then(() => {
   handle('planning:gscRetry', (siteId) => PV2().call('gsc-retry', 'POST', { site_id: int(siteId) }));
   handle('planning:linkAttach', (body) => PV2().call('link-attach', 'POST', obj(body, 20000)));
   handle('planning:execCancel', (projectId) => PV2().call('execution-cancel', 'POST', { project_id: int(projectId) }));
+  // Owner-wide automation: short requests only; the backend owns state, the Desktop only polls and runs the Agent step.
+  const sref = (v) => (v ? ref(v) : '');
+  const pct = (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error('invalid percent'); return n; };
+  handle('planning:sessionStart', (body) => PV2().call('session-start', 'POST', { duration_months: int(body && body.duration_months), new_percent: pct(body && body.new_percent) }));
+  handle('planning:sessionBoard', (sessionRef) => PV2().call('session-board', 'GET', sessionRef ? { session_ref: ref(sessionRef) } : {}));
+  handle('planning:sessionAdvance', (sessionRef) => PV2().call('session-advance', 'POST', { session_ref: sref(sessionRef) }));
+  handle('planning:sessionRetry', (sessionRef) => PV2().call('session-retry', 'POST', { session_ref: sref(sessionRef) }));
+  handle('planning:sessionAnalyze', (req) => PV2().analyzeSession({ provider: req && req.provider ? str(req.provider, 64) : '', sessionRef: req && req.sessionRef ? ref(req.sessionRef) : '', dataLanguage: req && req.dataLanguage ? str(req.dataLanguage, 16) : null }));
+  handle('planning:sessionAdjust', (sessionRef, body) => PV2().call('session-adjust', 'POST', { session_ref: sref(sessionRef), ...obj(body, 20000) }));
+  handle('planning:sessionReanalyze', (sessionRef) => PV2().call('session-reanalyze', 'POST', { session_ref: sref(sessionRef), confirm: true }));
+  handle('planning:sessionDeploy', (sessionRef) => PV2().call('session-deploy', 'POST', { session_ref: sref(sessionRef) }));
+  // Draft staff plan (read only) + Owner decisions on exceptions + approval without assigning staff.
+  handle('planning:sessionApprovePlan', (sessionRef) => PV2().call('session-approve-plan', 'POST', { session_ref: sref(sessionRef) }));
+  handle('planning:sessionWorkPlan', (sessionRef, m) => PV2().call('session-work-plan', 'GET', { session_ref: sref(sessionRef), ...(m ? { month: month(m) } : {}) }));
+  handle('planning:sessionWorkPlanDecide', (sessionRef, m, decisions) => {
+    const clean = {};
+    for (const [k, v] of Object.entries(obj(decisions, 20000))) {
+      if (!/^dup:[a-f0-9]{12}$/.test(k)) throw new Error('invalid exception key');
+      if (v !== null && !['recommended', 'keep_all', 'hold_all'].includes(v) && !/^keep_site:[1-9]\d{0,9}$/.test(String(v))) throw new Error('invalid decision');
+      clean[k] = v;
+    }
+    return PV2().call('session-work-plan-decide', 'POST', { session_ref: sref(sessionRef), ...(m ? { month: month(m) } : {}), decisions: clean });
+  });
+  // Agent assessment of duplicates without evidence (planning_context tool through Native Agent Core). Assigns nothing.
+  handle('planning:sessionWorkPlanAssess', (req) => PV2().assessDuplicates({ provider: req && req.provider ? str(req.provider, 64) : '', sessionRef: req && req.sessionRef ? sref(req.sessionRef) : '', month: req && req.month ? month(req.month) : null }));
+  handle('planning:schedule', (m) => PV2().call('schedule', 'GET', { month: month(m) }));
+  handle('planning:scheduleDeploy', (sessionRef, m) => PV2().call('schedule-deploy', 'POST', { session_ref: sref(sessionRef), month: month(m) }));
+  handle('planning:standaloneDeploy', (planRef) => PV2().call('standalone-deploy', 'POST', { plan_ref: ref(planRef) }));
+  handle('planning:historySessions', () => PV2().call('history-sessions', 'GET', {}));
+  handle('planning:prepareReadiness', () => PV2().call('prepare-readiness', 'GET', {}));
+  // Owner review export: read only on the backend; ZIP of UTF-8 Markdown/JSON saved where the Owner chooses.
+  handle('planning:sessionExport', async (sessionRef) => {
+    const out = await PV2().exportSession(sref(sessionRef));
+    const { zip } = require('./core/backup');
+    const buffer = zip(out.files.map((f) => ({ name: String(f.name).replace(/[^A-Za-z0-9._-]/g, '_'), data: Buffer.from(String(f.content ?? ''), 'utf8') })));
+    const { canceled, filePath } = await dialog.showSaveDialog(win, { title: 'Lưu báo cáo phiên kế hoạch', defaultPath: out.filename, filters: [{ name: 'ZIP', extensions: ['zip'] }] });
+    if (canceled || !filePath) return { saved: false };
+    require('node:fs').writeFileSync(filePath, buffer);
+    return { saved: true, path: filePath, files: out.files.map((f) => f.name), bytes: buffer.length, missing: (out.manifest && out.manifest.missing) || [] };
+  });
+  handle('planning:plansScoped', (scope, siteId) => PV2().call('plans', 'GET', { ...siteOrEmpty(siteId), scope: scope === 'child' ? 'child' : 'standalone' }));
 
   handle('quarantine:list', (siteId, type, page) => P().quarantineList(siteId ? int(siteId) : null, type ? str(type, 16) : null, page ? int(page) : 1));
   handle('quarantine:restore', (siteId, type, list) => P().quarantineRestore(int(siteId), str(type, 16), ids(list)));

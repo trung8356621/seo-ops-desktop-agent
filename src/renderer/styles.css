@@ -640,6 +640,42 @@ button.link { background: none; border: none; color: #2563eb; padding: 0 4px; cu
   .prepare-stepper,.prepare-workflow,.prepare-grid-two { grid-template-columns: 1fr; }.prepare-kpis { grid-template-columns: repeat(2, minmax(100px, 1fr)); }
 }
 
+/* Planning · SEO Intelligence dashboard */
+.si .card { margin-bottom: 0; }
+.si-head h2 { margin-right: 4px; }
+.si-head .row.between { align-items: flex-start; gap: 12px; }
+.si-config { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line2); gap: 8px; }
+.si-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.si-kpi { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; }
+.si-kpi-val { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1.25; }
+.si-charts { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 12px; }
+.si-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.si-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.si-toggle button { border: 0; border-radius: 0; padding: 3px 10px; font-size: 12px; background: var(--panel); color: var(--muted); }
+.si-toggle button.on { background: var(--brand-soft); color: #2c3fae; font-weight: 600; }
+.si-pill-gap { margin-left: 4px; }
+.si-progress { height: 8px; background: #eef0f6; border-radius: 4px; overflow: hidden; }
+.si-progress > div { height: 100%; background: var(--brand); }
+.si-sync summary { cursor: pointer; font-weight: 600; font-size: 13px; }
+.si-sync-body { margin-top: 10px; gap: 8px; }
+/* Planning automation (same tokens as the SEO Intelligence dashboard) */
+.pill-danger { background: var(--err-soft); color: var(--err); }
+.pl-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.pl-facts > div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--line2); border-radius: 8px; }
+.pl-facts b { font-size: 16px; font-variant-numeric: tabular-nums; color: var(--ink); }
+.pl-create input[type=range] { width: 100%; accent-color: var(--brand); }
+.pl-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pl-step { padding: 8px 10px; border: 1px solid var(--line2); border-left: 3px solid var(--line); border-radius: 6px; }
+.pl-step-done { border-left-color: var(--ok); }
+.pl-step-running, .pl-step-waiting { border-left-color: var(--brand); background: var(--brand-soft); }
+.pl-step-attention { border-left-color: var(--warn); }
+.pl-step-failed { border-left-color: var(--err); background: var(--err-soft); }
+.pl-child { padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; margin-top: 8px; }
+.pl-items { margin: 0; padding-left: 18px; }
+label.chip { display: inline-flex; gap: 4px; align-items: center; padding: 2px 10px; border-radius: 999px; background: var(--brand-soft); color: #2c3fae; }
+.dt tr.on td { background: var(--brand-soft); }
+@media (max-width: 1100px) { .si-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .si-charts, .si-grid { grid-template-columns: 1fr; } }
+
 /* Skills & Knowledge ecosystem (se-*) */
 .se { display: flex; flex-direction: column; gap: 12px; max-width: 1240px; }
 .se-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }

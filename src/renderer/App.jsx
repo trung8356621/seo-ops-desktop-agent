@@ -400,7 +400,7 @@ export default function App() {
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
-          {view === 'planning' && session.connected && <PlanningView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers} onOpenProjects={() => setView('content-projects')} />}
+          {view === 'planning' && session.connected && <PlanningView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers} setProvider={setProvider} onOpenProjects={() => setView('content-projects')} onGoPrepare={(step, targetSite) => { goLifecycle(PREPARE_STEP_BY_VIEW[step] ? step : 'prepare'); if (targetSite) setSiteId(targetSite); }} />}
           {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={goLifecycle} />}
           {view === 'prepare' && session.connected && <PrepareView
             tab={prepareTab} onTabChange={setPrepareTab} step={prepareStep} onStepChange={setPrepareStep}
