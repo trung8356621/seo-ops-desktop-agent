@@ -286,8 +286,8 @@ export function ownerTasks(cluster, extra = {}) {
   }
   if (cyc.current === 'keywords') {
     for (const row of cluster.sites) {
-      const k = kfFromStatus(row.status || (row.raw && row.raw.status));
-      if (k.ownerPending) tasks.push({ id: `keywords-${row.site_id}`, step: 'keywords', title: `Kho từ khóa · ${row.domain}`, text: k.ownerPending > 0 ? `${k.ownerPending} từ khóa cần bạn quyết định.` : 'Có từ khóa cần bạn quyết định.', action: 'Xem hàng chờ', go: { module: 'keywords', screen: 'queue', siteId: row.site_id } });
+      const t = keywordOwnerTask(row);
+      if (t) tasks.push(t);
     }
   }
   return tasks;
@@ -318,7 +318,7 @@ export function siteState(row, cluster) {
     direction: dir ? { effective: !!dir.effective, label: dir.effective ? (dir.pending ? 'Đang dùng · có bản nháp' : 'Đã xác nhận') : dir.pending ? 'Bản nháp' : 'Chưa có', tone: dir.effective && !dir.pending ? 'ok' : dir.pending ? 'warn' : '' } : { effective: false, label: 'Chưa gán cụm', tone: '' },
     strategy: strat && strat.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : strat && strat.effective ? { label: `Đang dùng v${strat.effective.version}`, tone: 'ok', version: strat.effective.version, pending: (strat.pending || []).map((p) => p.label) } : strat && strat.pending ? { label: 'Nháp tham khảo', tone: 'warn' } : { label: 'Chưa có', tone: '' },
     keywords: kw && kw.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : k.applied > 0 ? { label: `${k.applied.toLocaleString('vi-VN')} đã áp dụng`, tone: 'ok', ...k } : k.unappliedProposals > 0 ? { label: `${k.unappliedProposals.toLocaleString('vi-VN')} đề xuất chưa áp dụng`, tone: 'warn', ...k } : { label: 'Chưa có', tone: '', ...k },
-    ownerWork: k.ownerPending ? 1 : 0,
+    ownerWork: k.ownerPending > 0 || (k.ownerPending == null && k.ownerSignal) ? 1 : 0,
     missing,
     cycle: cyc,
     // Assets in effect only (6a "Tài sản đang dùng"); drafts and proposals are listed apart, never as in effect.
@@ -338,19 +338,44 @@ export function siteState(row, cluster) {
 // ───────────────────────────── Keyword Foundation ─────────────────────────────
 
 /**
- * Keyword counts from foundation.status (full or compact). Owner pending is only known as a number from the review
- * queues; from status alone it is 0 when the backend says no decision is pending, else null (= "có", unknown count).
- * Auto-approved proposals are state `approved` (decision_source auto) and never pending.
+ * "Cần Owner quyết định" of one website for the Overview, from the workspace row (one aggregate per website, the
+ * keyword list is never loaded here):
+ *   loading  the website state has not arrived yet          error  it could not be read
+ *   ready    the backend aggregate (0 is a real zero)        unknown  older backend without the aggregate
+ */
+export function ownerPendingOfRow(row) {
+  if (!row) return { state: 'loading', total: null, signal: false };
+  const status = row.status || (row.raw && row.raw.status) || null;
+  if (!status) return row.error ? { state: 'error', total: null, signal: false, message: row.error.message || null } : { state: 'loading', total: null, signal: false };
+  const k = kfFromStatus(status);
+  if (k.ownerPending != null) return { state: 'ready', total: k.ownerPending, signal: k.ownerPending > 0 };
+  return { state: 'unknown', total: null, signal: k.ownerSignal };
+}
+
+/** Overview task for the Keyword Foundation Owner queue of one website, or null when there is nothing to show. */
+export function keywordOwnerTask(row) {
+  const o = ownerPendingOfRow(row);
+  const base = { id: `keywords-${row.site_id}`, step: 'keywords', title: `Kho từ khóa · ${row.domain}`, go: { module: 'keywords', screen: 'queue', siteId: row.site_id } };
+  if (o.state === 'ready') return o.total > 0 ? { ...base, text: `${o.total.toLocaleString('vi-VN')} từ khóa cần bạn quyết định.`, count: o.total, action: 'Xem hàng chờ' } : null;
+  if (o.state === 'error') return { ...base, text: 'Không đọc được số từ khóa cần bạn quyết định.', count: null, action: 'Mở kho từ khóa', go: { ...base.go, screen: 'main' } };
+  if (o.state === 'loading') return { ...base, text: 'Đang tải…', count: null, action: 'Mở kho từ khóa', go: { ...base.go, screen: 'main' } };
+  // Older backend: the same set as a yes/no only; the number is read in the queue itself.
+  return o.signal ? { ...base, text: 'Có từ khóa cần bạn quyết định.', count: null, action: 'Xem hàng chờ' } : null;
+}
+
+/**
+ * Keyword counts from foundation.status (full or compact). Owner pending is the backend aggregate `owner_pending`
+ * (open proposals = the review queue = what blocks Verify); null when the backend does not report it, never a count
+ * with another definition (by_state.proposed or bucket sums). `ownerSignal` is the backend's own yes/no of the same
+ * set (reason decisions_pending, only reported while the gate is on). Auto-approved proposals are never pending.
  */
 export function kfFromStatus(status) {
   const s = status || {};
   const cov = s.coverage || {};
   const by = cov.by_state || {};
   const reasons = Array.isArray(s.reasons) ? s.reasons : null;
-  const proposedOpen = num(by.proposed) || 0;
-  let ownerPending;
-  if (reasons) ownerPending = reasons.includes('decisions_pending') ? (proposedOpen || null) : 0;
-  else ownerPending = proposedOpen;
+  const ownerPending = num(s.owner_pending);
+  const ownerSignal = !!(reasons && reasons.includes('decisions_pending'));
   return {
     total: num(cov.inventory_total),
     surveyed: num(cov.evaluated),
@@ -359,6 +384,7 @@ export function kfFromStatus(status) {
     approved: num(by.approved) || 0,
     applied: num(s.applied) ?? num(by.applied) ?? 0,
     ownerPending,
+    ownerSignal,
     // Business completion (Verify marker), not the gate permission `unlocked` (true whenever the gate is off).
     verified: !!s.verified_at,
     verifiedAt: s.verified_at || null,

@@ -251,11 +251,11 @@ test('10 · no topic expansion before Keyword Foundation Apply + Verify (rendere
 test('11 · auto-approved proposals never appear as Owner work (4 auto + 0 manual = 0)', async () => {
   const { kfFromStatus, kfCounts, ownerGroups } = await load('model.mjs');
   const { keywordAsset } = await loadPrep('assetModel.mjs');
-  const st = { coverage: { inventory_total: 985, evaluated: 985, proposed: 248, by_state: { applied: 244, approved: 4, proposed: 0 } }, applied: 244, reasons: [] };
+  const st = { coverage: { inventory_total: 985, evaluated: 985, proposed: 248, by_state: { applied: 244, approved: 4, proposed: 0 } }, applied: 244, reasons: [], owner_pending: 0 };
   assert.equal(kfFromStatus(st).ownerPending, 0);
   assert.equal(keywordAsset(st).inventory.proposed, 0, 'cumulative coverage.proposed no longer leaks in');
   assert.equal(keywordAsset(st).pending, null);
-  // Legacy rows still in `proposed` while the backend says nothing is pending: still 0.
+  // Rows still in `proposed` while the backend aggregate says nothing is pending: still 0 (by_state is not the queue).
   assert.equal(kfFromStatus({ ...st, coverage: { ...st.coverage, by_state: { proposed: 3 } } }).ownerPending, 0);
   const q = kfCounts(st, { topic: { total: 4, auto_approved: 4, pending_owner: 0 }, quarantine: { total: 0, pending_owner: 0 }, doubt: { total: 0, pending_owner: 0 }, case_study: { total: 4, auto_approved: 4 } }, { total: 0, items: [] });
   assert.equal(q.ownerPending, 0);
@@ -585,4 +585,50 @@ test('P1-3b · Owner queue loading state: no stale or fallback number, same coun
   assert.match(kw, /!runRef \|\| !oq\.usable/);
   assert.match(kw, /testId: 'group-approve'/);
   assert.match(kw, /!!act\.busy \|\| !oq\.usable, testId: 'group-approve'/);
+});
+
+test('P1-3c · Overview "Cần Owner quyết định" uses the backend aggregate of the queue, never another counter', async () => {
+  const { kfFromStatus, ownerPendingOfRow, keywordOwnerTask, kfCounts, siteState } = await load('model.mjs');
+  const { compactStatus } = require('../src/main/prepare-workspace');
+  const row = (status, extra = {}) => ({ site_id: 2, domain: 'congtybalo.com', status, assets: {}, ...extra });
+  // by_state.proposed (222) has another definition than the queue (223): the aggregate wins, by_state is never used.
+  const full = { ...STATUS[2], owner_pending: 223 };
+  const compact = compactStatus(full);
+  assert.equal(compact.owner_pending, 223, 'the workspace summary carries the aggregate');
+  assert.equal(kfFromStatus(compact).ownerPending, 223);
+  const t = keywordOwnerTask(row(compact));
+  assert.match(t.text, /^223 từ khóa cần bạn quyết định/);
+  assert.equal(t.count, 223);
+  // Same number as the queue screen and Apply (whole queue read): one definition.
+  assert.equal(kfCounts(full, null, { total: 223, items: [] }).ownerPending, t.count);
+  // Real zero: no task, and auto-approved proposals are not Owner work.
+  const zero = compactStatus({ ...STATUS[2], owner_pending: 0, reasons: [], coverage: { by_state: { approved: 4, proposed: 0 } } });
+  assert.deepEqual(ownerPendingOfRow(row(zero)), { state: 'ready', total: 0, signal: false });
+  assert.equal(keywordOwnerTask(row(zero)), null);
+  // Gate off: no decisions_pending reason, but the aggregate still shows the Owner work.
+  const gateOff = compactStatus({ ...STATUS[2], gate: false, unlocked: true, reasons: [], owner_pending: 5 });
+  assert.equal(keywordOwnerTask(row(gateOff)).count, 5);
+  // Older backend without the aggregate: no number from by_state; the yes/no signal of the same set only.
+  const old = compactStatus({ ...STATUS[2] });
+  assert.equal(old.owner_pending, null);
+  assert.deepEqual(ownerPendingOfRow(row(old)), { state: 'unknown', total: null, signal: true });
+  const oldTask = keywordOwnerTask(row(old));
+  assert.equal(oldTask.count, null);
+  assert.doesNotMatch(oldTask.text, /\d/, 'no 222 from by_state.proposed');
+  assert.equal(keywordOwnerTask(row(compactStatus({ ...STATUS[2], reasons: [] }))), null);
+  // Not loaded yet vs failed: distinct, no number, never 0.
+  assert.equal(ownerPendingOfRow(row(null)).state, 'loading');
+  assert.equal(keywordOwnerTask(row(null)).text, 'Đang tải…');
+  const failed = row(null, { error: { message: 'HTTP 429' } });
+  assert.equal(ownerPendingOfRow(failed).state, 'error');
+  assert.match(keywordOwnerTask(failed).text, /Không đọc được/);
+  assert.equal(keywordOwnerTask(failed).count, null);
+  // Website table: Owner work from the same source.
+  assert.equal(siteState(row(compact)).ownerWork, 1);
+  assert.equal(siteState(row(zero)).ownerWork, 0);
+  // The Overview never pages the queue: ownerTasks reads only the workspace rows.
+  const m = src('model.mjs');
+  const body = m.slice(m.indexOf('export function ownerTasks'), m.indexOf('export function fmtDay'));
+  assert.doesNotMatch(body, /reviewQueue|foundation\.review/);
+  assert.match(body, /keywordOwnerTask\(row\)/);
 });

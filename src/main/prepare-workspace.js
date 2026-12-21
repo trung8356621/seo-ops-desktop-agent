@@ -48,6 +48,9 @@ function compactStatus(s) {
     unlocked_at: s.unlocked_at || null,
     verified_at: s.verified_at || null,
     reasons: Array.isArray(s.reasons) ? s.reasons.map(String).slice(0, 20) : null,
+    // Cần Owner quyết định: the backend's aggregate of the Owner queue (same set as review queue_only / Verify);
+    // null when the backend does not report it (older SEO-OPS) — never replaced by another counter.
+    owner_pending: num(s.owner_pending),
     // Effective / draft versions read like the Master Strategy detail does (strategy.active_version, draft_version).
     strategy: s.strategy ? {
       active_version: num(s.strategy.active_version), draft_version: num(s.strategy.draft_version), active_legacy: !!s.strategy.active_legacy, draft_legacy: !!s.strategy.draft_legacy,
