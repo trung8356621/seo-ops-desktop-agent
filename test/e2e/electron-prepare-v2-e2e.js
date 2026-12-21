@@ -426,6 +426,77 @@ const SCREENS = [
     pass('RA1_completed_quick_audit_points_to_reaudit_not_rerun', /2 phát hiện có bằng chứng mới/.test(mainPanel) && pendingBadges === 2 && newSerp === '1' && newTrend === '1' && sourcesPanel === 1 && qaRunButtons === 0 && /không tốn lượt tìm kiếm/.test(auditPanel),
       { mainPanel: mainPanel.slice(0, 160), pendingBadges, newSerp, newTrend, sourcesPanel, qaRunButtons, auditPanel: auditPanel.slice(0, 200) });
 
+    // ── RA3 · re-audit without changes (production aub_3bca34159c35 shape: every verdict upheld, gaps named) ──────
+    const upheld = { ...evState, batches: [{ id: 'aub_e2e_up', kind: 'evidence', status: 'completed', started_at: at, ended_at: at, items: ['competitors/c1', 'market_trends/t1'], outcomes: ['completed'] }],
+      audits: ['competitors/c1', 'market_trends/t1'].map((k, i) => ({ id: `aud_e2e_up${i}`, batch_id: 'aub_e2e_up', kind: 'evidence', finding: k, section: k.split('/')[0], at,
+        original: { statement: i ? 'Xu hướng tìm “balo chống nước” tăng' : 'Đối thủ X dẫn đầu top 3 Google', claim_type: 'missing_evidence' }, base: { finding_id: null, revision: 1 },
+        verdict: 'upheld', revised: null, reasoning: 'Bằng chứng mới là mẫu nhỏ, chưa đủ để đổi kết luận.', evidence: [{ ref: i ? 'TRD-e2e00002' : 'SERP-e2e00001' }], evidence_basis: [i ? 'TRD-e2e00002' : 'SERP-e2e00001'],
+        remaining_gaps: Array.from({ length: 6 }, (_, j) => `Dữ liệu còn thiếu số ${j + 1} cho phát hiện này (nhóm từ khóa, khu vực, thời kỳ).`), promotion: false, untraced_numbers: [], report_numbers: [], dependents: [], advisory: true, applied: false, provider: 'opencode' })) };
+    await reopenPrepare(upheld);
+    await go({ module: 'market-research' });
+    const claimsBeforeSkip = await page.locator('[data-p2-claim]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-claim'), Number(e.getAttribute('data-p2-claim-count'))])));
+    const keptPanel = await page.locator('[data-p2-action="research-reaudit-unchanged"]').innerText().catch(() => '');
+    await go({ module: 'market-research', screen: 'reaudit' });
+    await page.locator('[data-p2-stickybar="reaudit"]').waitFor({ timeout: 20000 });
+    const stats3 = await page.locator('[data-p2-stickybar="reaudit"]').innerText();
+    const applyButtons = await page.locator('[data-p2-primary="reaudit-apply"], [data-p2-sticky-apply]').count();
+    const skipAll = await page.locator('[data-p2-primary="reaudit-skip-all"]').innerText();
+    const acts = await page.locator('[data-p2-proposal="competitors/c1"] [data-p2-finding-acts]').evaluate((el) => ({ label: el.querySelector('[data-p2-finding-act]').getAttribute('data-p2-finding-act-label'), allowed: el.querySelector('[data-p2-finding-act]').getAttribute('data-p2-finding-act-allowed'), skip: !!el.querySelector('[data-p2-finding-skip]'), sameRow: (() => { const a = el.querySelector('[data-p2-finding-act]').getBoundingClientRect(); const b = el.querySelector('[data-p2-finding-skip]').getBoundingClientRect(); return Math.abs(a.top - b.top) < 4; })() }));
+    // Sticky action bar: scroll the content area; the bar stays at its top, below the app header, at both sizes.
+    const sticky = {};
+    for (const [w, h] of [[1366, 768], [1920, 1080]]) {
+      await page.setViewportSize({ width: w, height: h }).catch(() => {});
+      await page.waitForTimeout(300);
+      sticky[`${w}x${h}`] = await page.evaluate(() => {
+        const bar = document.querySelector('[data-p2-stickybar="reaudit"]');
+        let sc = bar.parentElement;
+        while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement;
+        if (!sc) return { scrollable: false };
+        sc.scrollTop = sc.scrollHeight;
+        const r = bar.getBoundingClientRect(); const c = sc.getBoundingClientRect();
+        const header = document.querySelector('header, .topbar, .app-header');
+        const hb = header ? header.getBoundingClientRect().bottom : 0;
+        const btn = bar.querySelector('[data-p2-primary]');
+        return { scrollable: true, scrolled: sc.scrollTop > 0, barTop: Math.round(r.top), containerTop: Math.round(c.top), headerBottom: Math.round(hb), visible: r.top >= c.top - 1 && r.top <= c.top + 2 && r.bottom <= c.bottom && r.top >= hb - 1, primaryVisible: !!btn && btn.getBoundingClientRect().bottom <= window.innerHeight };
+      });
+      await page.screenshot({ path: path.join(outDir, `reaudit-7-unchanged-sticky-${w}x${h}.png`) });
+      await page.evaluate(() => { const bar = document.querySelector('[data-p2-stickybar="reaudit"]'); let sc = bar.parentElement; while (sc && !(/(auto|scroll)/.test(getComputedStyle(sc).overflowY) && sc.scrollHeight > sc.clientHeight)) sc = sc.parentElement; if (sc) sc.scrollTop = 0; });
+    }
+    await page.setViewportSize({ width: 1366, height: 768 }).catch(() => {});
+    // Skip one inline, then "Bỏ qua tất cả và tiếp tục"; restart (reload: the state file is read again).
+    await page.locator('[data-p2-finding-skip="competitors/c1"]').click();
+    await page.locator('[data-p2-card="reaudit-skipped"] [data-p2-proposal="competitors/c1"]').waitFor({ timeout: 20000 });
+    const reopenLabel = await attr('[data-p2-proposal="competitors/c1"] [data-p2-finding-act]', 'data-p2-finding-act-label');
+    await page.screenshot({ path: path.join(outDir, 'reaudit-8-skip-one-1366x768.png') });
+    await page.locator('[data-p2-primary="reaudit-skip-all"]').click();
+    await page.locator('[data-p2-module="market-research"][data-p2-screen="main"]').waitFor({ timeout: 20000 }).catch(() => {});
+    const fileAfterSkip = JSON.parse(fs.readFileSync(qaFile, 'utf8'));
+    await page.reload();
+    await page.locator('[data-nav="prepare"]').click({ timeout: 30000 });
+    await page.locator('[data-p2-overview]').waitFor({ timeout: 30000 });
+    await go({ module: 'market-research', screen: 'reaudit' });
+    await page.locator('[data-p2-card="reaudit-skipped"]').waitFor({ timeout: 20000 });
+    const skippedAfterRestart = await page.locator('[data-p2-card="reaudit-skipped"] [data-p2-proposal]').count();
+    await page.screenshot({ path: path.join(outDir, 'reaudit-9-skipped-after-restart-1366x768.png') });
+    await go({ module: 'market-research', screen: 'finding', params: { uid: 'market_trends/t1' } });
+    await page.locator('[data-p2-finding-bar]').waitFor({ timeout: 20000 });
+    const detailBar = await page.locator('[data-p2-finding-bar]').innerText();
+    const detailLabel = await attr('[data-p2-finding-acts="detail"] [data-p2-finding-act]', 'data-p2-finding-act-label');
+    await page.screenshot({ path: path.join(outDir, 'reaudit-10-finding-skipped-1366x768.png') });
+    await go({ module: 'market-research' });
+    const claimsAfterSkip = await page.locator('[data-p2-claim]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-claim'), Number(e.getAttribute('data-p2-claim-count'))])));
+    await go({ module: 'market-research', screen: 'audit' });
+    const qaOffer = await page.locator('[data-p2-primary="qa-run"]').innerText().catch(() => '');
+    const skipWrites = server.marketResearch.state.calls.filter((c) => c.method !== 'GET' && /audit|finding/.test(c.action)).length;
+    pass('RA3_unchanged_reaudit_skip_sticky_restart', /2 phát hiện đã đánh giá, giữ nguyên kết luận/.test(keptPanel)
+      && /2\s*đã đánh giá[\s\S]*0\s*có đề xuất thay đổi[\s\S]*2\s*giữ nguyên[\s\S]*0\s*thất bại/.test(stats3) && applyButtons === 0 && /Bỏ qua tất cả và tiếp tục/.test(skipAll)
+      && acts.label === 'Audit lại' && acts.allowed === '0' && acts.skip && acts.sameRow
+      && Object.values(sticky).every((x) => x.scrollable && x.scrolled && x.visible && x.primaryVisible)
+      && reopenLabel === 'Mở lại' && Object.keys(fileAfterSkip.skips || {}).length === 2 && fileAfterSkip.skip_log.length === 2 && skippedAfterRestart === 2
+      && /Đã bỏ qua trong chu kỳ này/.test(detailBar) && detailLabel === 'Mở lại'
+      && claimsAfterSkip.missing_evidence === claimsBeforeSkip.missing_evidence && !/Chạy Quick Audit/.test(qaOffer) && skipWrites === 0,
+    { keptPanel: keptPanel.slice(0, 120), stats3, applyButtons, skipAll, acts, sticky, reopenLabel, skips: Object.keys(fileAfterSkip.skips || {}), log: (fileAfterSkip.skip_log || []).length, skippedAfterRestart, detailBar, detailLabel, claimsBeforeSkip, claimsAfterSkip, qaOffer, skipWrites });
+
     // The agent's group re-audit (verified in the node suite with the ACP mock agent through Core) left one proposal
     // and one finding that still lacks data.
     const proposed = { ...evState, batches: [{ id: 'aub_e2e', kind: 'evidence', status: 'completed', started_at: at, ended_at: at, items: ['competitors/c1', 'market_trends/t1'], outcomes: ['completed'] }],
@@ -440,7 +511,8 @@ const SCREENS = [
     await go({ module: 'market-research', screen: 'reaudit' });
     await page.locator('[data-p2-card="reaudit-proposals"]').waitFor({ timeout: 20000 });
     const proposal = await page.locator('[data-p2-proposal="competitors/c1"]').innerText();
-    const missingRows = await page.locator('[data-p2-rows="reaudit-missing"] [data-p2-row]').count();
+    const missingRows = await page.locator('[data-p2-card="reaudit-unchanged"] [data-p2-proposal]').count();
+    const rstats = await page.locator('[data-p2-stickybar="reaudit"]').innerText();
     const applyLabel = await page.locator('[data-p2-primary="reaudit-apply"]').innerText();
     await page.screenshot({ path: path.join(outDir, 'reaudit-4-proposals-1366x768.png'), fullPage: true });
     const missingBefore = Number(await attr('[data-p2-claim="missing_evidence"]', 'data-p2-claim-count').catch(() => null));
@@ -449,7 +521,7 @@ const SCREENS = [
     const applied = await attr('[data-p2-notice="reaudit-applied"]', 'data-p2-applied');
     await page.waitForTimeout(600);
     const applyCalls = server.marketResearch.state.calls.filter((c) => c.action === 'apply-audit').length;
-    await page.locator('[data-p2-rows="reaudit-updated"] [data-p2-row="competitors/c1"]').waitFor({ timeout: 20000 });
+    await page.locator('[data-p2-card="reaudit-updated"] [data-p2-proposal="competitors/c1"]').waitFor({ timeout: 20000 });
     await page.screenshot({ path: path.join(outDir, 'reaudit-5-applied-1366x768.png'), fullPage: true });
     await go({ module: 'market-research' });
     const claimsAfter = await page.locator('[data-p2-claim]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-claim'), Number(e.getAttribute('data-p2-claim-count'))])));
@@ -461,11 +533,11 @@ const SCREENS = [
     const gapsCard = await page.locator('[data-p2-card="qa-gaps"]').count();
     await page.screenshot({ path: path.join(outDir, 'reaudit-6-audit-gaps-1366x768.png') });
     await go({ module: 'market-research', screen: 'reaudit' });
-    const remount = await page.locator('[data-p2-rows="reaudit-updated"] [data-p2-row]').count();
-    pass('RA2_owner_applies_group_and_counters_refresh', /Sửa kết luận/.test(proposal) && /Đề xuất nâng loại khẳng định/.test(proposal) && /Vẫn thiếu dữ liệu[\s\S]*traffic/.test(proposal) && /SERP-e2e00001/.test(proposal)
-      && missingRows === 1 && /Áp dụng 1 đề xuất/.test(applyLabel) && applied === '1' && applyCalls === 1 && claimsAfter.missing_evidence === 2 && claimsAfter.inference >= 1
+    const remount = await page.locator('[data-p2-card="reaudit-updated"] [data-p2-proposal]').count();
+    pass('RA2_owner_applies_group_and_counters_refresh', /Sửa kết luận/.test(proposal) && /Nâng loại khẳng định/.test(proposal) && /2\s*đã đánh giá[\s\S]*1\s*có đề xuất thay đổi[\s\S]*1\s*giữ nguyên[\s\S]*0\s*thất bại/.test(rstats) && /Vẫn thiếu dữ liệu[\s\S]*traffic/.test(proposal) && /SERP-e2e00001/.test(proposal)
+      && missingRows === 1 && /Áp dụng 1 thay đổi/.test(applyLabel) && applied === '1' && applyCalls === 1 && claimsAfter.missing_evidence === 2 && claimsAfter.inference >= 1
       && /mẫu nhỏ, chưa đại diện toàn thị trường/.test(findingAfter) && /Đã cập nhật kết luận/.test(findingReview) && /Tìm bằng chứng cho phần còn thiếu/.test(nextQa) && gapsCard === 1 && remount === 1,
-    { proposal: proposal.slice(0, 300), missingRows, applyLabel, applied, applyCalls, missingBefore, claimsAfter, findingAfter: findingAfter.slice(0, 160), findingReview, nextQa, gapsCard, remount });
+    { proposal: proposal.slice(0, 300), rstats, missingRows, applyLabel, applied, applyCalls, missingBefore, claimsAfter, findingAfter: findingAfter.slice(0, 160), findingReview, nextQa, gapsCard, remount });
 
     // ── 5 · single approval (fake server): one call with the draft hash, no acknowledgements ───────────────────
     await page.setViewportSize({ width: 1366, height: 768 }).catch(() => {});

@@ -23,7 +23,6 @@
  */
 
 const CAPABILITY_OF = Object.freeze({ serp: 'serp_snapshot', trends: 'trend_tool' });
-const APPLICABLE = new Set(['revised', 'withdrawn', 'upheld']);
 const RUN_OK = new Set(['completed', 'partial']);
 
 const time = (v) => { const t = Date.parse(v || ''); return Number.isNaN(t) ? null : t; };
@@ -74,63 +73,114 @@ function basisOf(audit) {
   return new Set((audit.evidence || []).map((e) => e && e.ref).filter(Boolean).map(String));
 }
 
+const SEARCH_CAPS = new Set(['serp_snapshot', 'trend_tool']);
+const CHANGES = new Set(['revised', 'withdrawn']);
+const KEPT = new Set(['upheld', 'needs_evidence']);
+const CAP_LABEL = { serp_snapshot: 'Kết quả Google', trend_tool: 'Xu hướng tìm kiếm', keyword_volume_tool: 'Volume từ khóa', keyword_volume: 'Volume từ khóa', competitor_traffic_tool: 'Traffic đối thủ', competitor_traffic: 'Traffic đối thủ', imported_research: 'Dữ liệu nội bộ / nhập', gsc: 'Search Console' };
+const NOT_AGAIN = 'Đã đánh giá với bộ bằng chứng này. Chỉ mở lại khi có bằng chứng mới.';
+
 /**
+ * Per-finding action, from what already happened (Audit → Audit lại; failed → Thử lại; skipped → Mở lại). The label
+ * says what was done before; `allowed` says whether it may run now (anti-loop: a label never means "allowed").
+ */
+function actionOf(row) {
+  const caps = row.needs.map((c) => CAP_LABEL[c] || c).join(', ');
+  const label = row.audited ? 'Audit lại' : 'Audit';
+  switch (row.state) {
+    case 'skipped': return { kind: 'reopen', label: 'Mở lại', allowed: true };
+    case 'failed': return { kind: 'reaudit', label: 'Thử lại', allowed: true };
+    case 'pending': case 'stale': return { kind: 'reaudit', label, allowed: true };
+    case 'unchanged': case 'proposed': case 'updated': return { kind: 'reaudit', label: 'Audit lại', allowed: false, reason: NOT_AGAIN };
+    case 'untouched': return { kind: 'reaudit', label, allowed: false, reason: 'Chưa có bằng chứng mới. Thu thập bằng Quick Audit trước.' };
+    default: return { kind: 'reaudit', label, allowed: false, reason: row.needs.some((c) => SEARCH_CAPS.has(c)) ? 'Quick Audit chưa thu được bằng chứng phù hợp cho phát hiện này.' : `Chưa có công cụ hoặc nguồn dữ liệu phù hợp${caps ? ` (${caps})` : ''}.` };
+  }
+}
+
+/**
+ * Work state of each finding, separate from the quality of its evidence (claim type). A missing-evidence finding
+ * stays red whatever its work state:
+ *
+ *   untouched          not handled yet (no evidence; a search tool could collect it)
+ *   awaiting_evidence  waiting for evidence (no suitable tool / source, or nothing found yet)
+ *   pending            new evidence to evaluate            stale   finding changed after its re-audit
+ *   failed             the last re-audit of it failed      proposed  a change awaits the Owner's decision
+ *   unchanged          evaluated on this evidence, conclusion kept (upheld / needs_evidence)
+ *   skipped            the Owner skipped it in this cycle  updated   the Owner applied a change
+ *
+ * Skip (state.skips[finding]) holds until evidence the skip did not cover arrives.
+ *
  * @param {object} o
  * @param {Array<{key:string, claim_type:string, revision?:number|null, capabilities?:string[]}>} o.findings current findings of the session
- * @param {object} o.state local audit state (serp, trends, serp_audits, audits)
+ * @param {object} o.state local audit state (serp, trends, serp_audits, audits, batches, skips)
  * @param {number} [o.now]
  */
 function evidenceReview({ findings = [], state = {}, now = Date.now() } = {}) {
   const items = evidenceItems(state, now);
   const explicit = explicitLinks(state, items);
-  const byKey = new Map(findings.map((f) => [String(f.key), f]));
+  const skips = (state && state.skips && typeof state.skips === 'object') ? state.skips : {};
   const latest = new Map();
   for (const a of (state && state.audits) || []) if (a && !a.superseded_by) latest.set(a.finding, a);
+  const audited = new Set(((state && state.audits) || []).map((a) => a && a.finding));
+  const evBatches = ((state && state.batches) || []).filter((b) => b && b.kind === 'evidence');
+  const targeted = new Set(((state && state.serp_audits) || []).flatMap((r) => (r && r.findings) || []));
 
   const rows = [];
   for (const f of findings) {
     const key = String(f.key);
+    const red = f.claim_type === 'missing_evidence';
     let refs = explicit.get(key);
     if (!refs || !refs.size) {
       const caps = new Set(f.capabilities || []);
       refs = new Set([...items.values()].filter((e) => caps.has(e.capability)).map((e) => e.ref));
     }
-    if (!refs.size) continue;
     const a = latest.get(key) || null;
+    const ea = a && a.kind === 'evidence' ? a : null;
+    if (!red && !refs.size && !(ea && ea.applied)) continue;
+    if (!red && !ea && !refs.size) continue;
     const basis = basisOf(a);
     // Expired evidence is not "new to evaluate": it is to be refreshed (next_search.reason = expired).
     const fresh = [...refs].filter((r) => !basis.has(r) && !items.get(r).expired);
-    if (!a && !fresh.length) continue; // only expired evidence, never read: to refresh, not to evaluate
-    const evidenceRun = a && a.kind === 'evidence';
+    const skip = skips[key] || null;
+    const skipped = new Set(((skip && skip.evidence_refs) || []).map(String));
+    const afterSkip = fresh.filter((r) => !skipped.has(r));
+    const lastBatch = evBatches.find((b) => (b.items || []).includes(key)) || null;
+    const failedRun = !!(lastBatch && (lastBatch.status === 'failed' || lastBatch.status === 'cancelled') && (!a || (time(lastBatch.started_at) || 0) > (time(a.at) || 0)));
     const sameRevision = !a || !a.base || a.base.revision == null || f.revision == null || Number(a.base.revision) === Number(f.revision);
+    const live = [...refs].filter((r) => !items.get(r).expired);
     let st;
-    if (a && a.applied && !fresh.length) st = 'updated';
-    else if (fresh.length) st = 'pending';
-    else if (!sameRevision) st = 'stale';
-    else if (a.verdict === 'needs_evidence') st = 'needs_evidence';
-    else if (APPLICABLE.has(a.verdict)) st = 'proposed';
-    else st = 'pending';
-    rows.push({
-      finding: key, state: st, claim_type: f.claim_type || null, revision: f.revision != null ? Number(f.revision) : null,
-      refs: [...refs], new_refs: fresh, linked_by: explicit.has(key) ? 'quick_audit' : 'capability',
-      capabilities: [...new Set([...refs].map((r) => items.get(r).capability))],
-      audit: a ? { id: a.id, verdict: a.verdict, kind: a.kind || 'objection', at: a.at, applied: !!a.applied, evidence_run: evidenceRun,
+    if (skip && !afterSkip.length) st = 'skipped';
+    else if (ea && ea.applied && !fresh.length) st = 'updated';
+    else if (fresh.length) st = failedRun ? 'failed' : 'pending';
+    else if (a && live.length && !sameRevision) st = 'stale';
+    else if (ea && live.length && CHANGES.has(ea.verdict)) st = 'proposed';
+    else if (a && live.length && KEPT.has(a.verdict)) st = 'unchanged';
+    else st = (f.capabilities || []).some((c) => SEARCH_CAPS.has(c)) && !targeted.has(key) && !live.length ? 'untouched' : 'awaiting_evidence';
+    const row = {
+      finding: key, state: st, claim_type: f.claim_type || null, red, revision: f.revision != null ? Number(f.revision) : null,
+      refs: [...refs], new_refs: st === 'skipped' ? [] : fresh, linked_by: explicit.has(key) ? 'quick_audit' : refs.size ? 'capability' : null,
+      capabilities: [...new Set([...refs].map((r) => items.get(r).capability))], needs: (f.capabilities || []).slice(),
+      audited: audited.has(key),
+      audit: a ? { id: a.id, verdict: a.verdict, kind: a.kind || 'objection', at: a.at, applied: !!a.applied, evidence_run: !!ea,
         current: a.original ? { statement: a.original.statement, claim_type: a.original.claim_type } : null,
         proposed: a.revised ? { statement: a.revised.statement, claim_type: a.revised.claim_type, confidence: a.revised.confidence || null } : null,
-        promotion: !!a.promotion, remaining_gaps: a.remaining_gaps || [], apply_error: a.apply_error || null } : null,
+        reasoning: a.reasoning || null, promotion: !!a.promotion, remaining_gaps: a.remaining_gaps || [], apply_error: a.apply_error || null } : null,
       gaps: a && !fresh.length ? (a.remaining_gaps || []) : [],
-    });
-  }
-  // A finding the Owner already updated keeps that state even when it left the "missing evidence" list.
-  for (const [key, a] of latest) {
-    if (rows.some((r) => r.finding === key) || !a.applied || a.kind !== 'evidence') continue;
-    const f = byKey.get(key);
-    if (!f) continue;
-    rows.push({ finding: key, state: 'updated', claim_type: f.claim_type || null, revision: f.revision != null ? Number(f.revision) : null, refs: [...basisOf(a)], new_refs: [], linked_by: 'quick_audit', capabilities: [], audit: { id: a.id, verdict: a.verdict, kind: a.kind, at: a.at, applied: true, evidence_run: true, current: null, proposed: a.revised || null, promotion: !!a.promotion, remaining_gaps: a.remaining_gaps || [], apply_error: null }, gaps: a.remaining_gaps || [] });
+      skip: skip ? { at: skip.at || null, reason: skip.reason || null, evidence_refs: [...skipped], audit_id: skip.audit_id || null, verdict: skip.verdict || null } : null,
+      failed_run: failedRun ? { batch_id: lastBatch.id, status: lastBatch.status, error: lastBatch.error || null } : null,
+    };
+    row.action = actionOf(row);
+    row.can_skip = !['skipped', 'updated'].includes(st);
+    rows.push(row);
   }
 
-  const count = (s) => rows.filter((r) => r.state === s).length;
-  const counts = { pending: count('pending'), proposed: count('proposed'), needs_evidence: count('needs_evidence'), stale: count('stale'), updated: count('updated') };
+  const STATES = ['untouched', 'awaiting_evidence', 'pending', 'stale', 'failed', 'proposed', 'unchanged', 'skipped', 'updated'];
+  const counts = Object.fromEntries(STATES.map((s) => [s, rows.filter((r) => r.state === s).length]));
+  counts.red = rows.filter((r) => r.red).length;
+
+  // Re-audit results (evidence re-audits on screen): evaluated, with a change, conclusion kept, failed.
+  const evaluated = rows.filter((r) => r.audit && r.audit.evidence_run);
+  const results = { evaluated: evaluated.length, changes: evaluated.filter((r) => CHANGES.has(r.audit.verdict) && !r.audit.applied).length,
+    kept: evaluated.filter((r) => KEPT.has(r.audit.verdict)).length, failed: counts.failed, applied: evaluated.filter((r) => r.audit.applied).length };
 
   const byCapability = {};
   for (const e of items.values()) {
@@ -141,21 +191,23 @@ function evidenceReview({ findings = [], state = {}, now = Date.now() } = {}) {
   const newRefs = new Set(rows.flatMap((r) => r.new_refs));
   for (const r of newRefs) { const e = items.get(r); if (e) byCapability[e.capability].new += 1; }
 
-  // Anti-loop: what would justify another (paid) evidence search, and for which findings.
-  const gapRows = rows.filter((r) => (r.state === 'needs_evidence' || r.state === 'updated' || r.state === 'proposed') && r.gaps.length);
-  const neededCaps = new Set(findings.flatMap((f) => f.capabilities || []));
-  const expired = [...items.values()].filter((e) => e.expired && neededCaps.has(e.capability));
+  // Anti-loop: what would justify another (paid) evidence search, and for which findings. Skipped findings and
+  // findings already evaluated on their evidence never reopen a search by themselves.
+  const open = rows.filter((r) => r.state !== 'skipped');
+  const gapRows = open.filter((r) => r.state === 'unchanged' && r.audit && r.audit.verdict === 'needs_evidence' && r.gaps.length && r.needs.some((c) => SEARCH_CAPS.has(c)));
+  const expired = [...items.values()].filter((e) => e.expired && open.some((r) => r.needs.includes(e.capability) && r.refs.includes(e.ref)));
+  const untouched = open.filter((r) => r.state === 'untouched');
   // A Quick Audit that failed or was stopped may be retried: it reuses what it already stored (no duplicate request).
   const last = ((state && state.serp_audits) || [])[0] || null;
   let next;
   if (last && (last.status === 'failed' || last.status === 'cancelled')) next = { allowed: true, reason: 'retry', run_id: last.id, findings: [] };
-  else if (counts.pending || counts.stale) next = { allowed: false, reason: 'evidence_pending', findings: rows.filter((r) => r.state === 'pending' || r.state === 'stale').map((r) => r.finding) };
+  else if (counts.pending || counts.stale || counts.failed) next = { allowed: false, reason: 'evidence_pending', findings: rows.filter((r) => ['pending', 'stale', 'failed'].includes(r.state)).map((r) => r.finding) };
   else if (gapRows.length) next = { allowed: true, reason: 'gaps', findings: gapRows.map((r) => r.finding), gaps: gapRows.map((r) => ({ finding: r.finding, gaps: r.gaps })) };
-  else if (expired.length) next = { allowed: true, reason: 'expired', findings: findings.filter((f) => (f.capabilities || []).some((c) => expired.some((e) => e.capability === c))).map((f) => String(f.key)), refs: expired.map((e) => e.ref) };
-  else if (!items.size) next = { allowed: true, reason: 'no_evidence', findings: findings.filter((f) => (f.capabilities || []).length).map((f) => String(f.key)) };
+  else if (expired.length) next = { allowed: true, reason: 'expired', findings: open.filter((r) => r.needs.some((c) => expired.some((e) => e.capability === c))).map((r) => r.finding), refs: expired.map((e) => e.ref) };
+  else if (untouched.length) next = { allowed: true, reason: 'no_evidence', findings: untouched.map((r) => r.finding) };
   else next = { allowed: false, reason: 'evaluated', expand: true, findings: [] };
 
-  return { rows, counts, by_capability: byCapability, new_evidence: newRefs.size, next_search: next };
+  return { rows, counts, results, by_capability: byCapability, new_evidence: newRefs.size, next_search: next };
 }
 
 /**

@@ -232,3 +232,19 @@
 .p2-proposal .p2-check { margin-bottom: 6px; align-items: center; justify-content: flex-start; }
 .p2-proposal .p2-check input { width: auto; flex: 0 0 auto; margin: 0; }
 .p2-proposal .p2-check .p2-badge { margin-left: 6px; }
+.p2-proposal-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+.p2-proposal-head input[type=checkbox] { width: auto; margin: 0; flex: 0 0 auto; }
+.p2-finding-acts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.p2-btn.p2-btn-sm { min-width: 0; padding: 5px 12px; font-size: 13px; border-radius: 8px; }
+.p2-finding-acts .p2-note { font-size: 12px; max-width: 360px; }
+.p2-finding-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--p2-card); border: 1px solid var(--p2-line); border-radius: 12px; padding: 10px 14px; }
+.p2-gaps { margin: 0; padding-left: 18px; font-weight: 400; }
+/* Re-audit action bar: sticks to the top edge of the content area (.content scrolls with an 18px top padding, so
+   top: -18px puts it flush below the app header with nothing showing above it), above the cards. */
+.p2-stickybar { position: sticky; top: -18px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; background: var(--p2-card); border: 1px solid var(--p2-line); border-radius: 12px; padding: 10px 14px; box-shadow: 0 4px 12px rgba(29, 33, 64, .06); }
+.p2-stickybar-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--p2-muted); }
+.p2-stickybar-stats b { color: var(--p2-ink); margin-right: 4px; }
+.p2-stickybar-stats .on b { color: var(--p2-brand); }
+.p2-stickybar-stats .bad b { color: var(--p2-red-ink); }
+.p2-stickybar-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.p2-stickybar-acts .p2-btn { min-width: 0; }

@@ -689,7 +689,7 @@ test('re-audit lifecycle in the screens: same shared rule as main; Quick Audit b
   assert.equal(researchReview(session, null), null, 'not loaded yet: no state, never a fake 0');
   let rv = researchReview(session, state);
   assert.equal(reviewByFinding(rv).get('search_intent/serp').state, 'pending');
-  assert.equal(REVIEW_STATE.pending.label, 'Bằng chứng mới · chờ đánh giá lại');
+  assert.equal(REVIEW_STATE.pending.label, 'Bằng chứng mới · chờ đánh giá');
   let n = nextSearchView(rv);
   assert.equal(n.mode, 'reaudit_first');
   assert.equal(n.allowed, false);

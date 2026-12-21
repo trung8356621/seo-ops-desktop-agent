@@ -1,0 +1,394 @@
+{
+ "source": "Production session mr_01ma56p9…, Quick Audit sqa_4657f2c7325c and evidence re-audit aub_3bca34159c35 (OpenCode), 2026-12-21. Read-only copy of the Owner audit state: no credentials; provider prompts and raw SERP rows left out.",
+ "findings": [
+  {
+   "key": "search_intent/missing_full_serp_snapshot_and_features",
+   "claim_type": "missing_evidence",
+   "revision": 1,
+   "capabilities": [
+    "serp_snapshot"
+   ],
+   "id": 58
+  },
+  {
+   "key": "seasonality/missing_multiyear_market_seasonality_trends",
+   "claim_type": "missing_evidence",
+   "revision": 1,
+   "capabilities": [
+    "trend_tool"
+   ],
+   "id": 77
+  },
+  {
+   "key": "market_trends/missing_quantitative_trend_growth_index",
+   "claim_type": "missing_evidence",
+   "revision": 1,
+   "capabilities": [
+    "trend_tool"
+   ],
+   "id": 82
+  },
+  {
+   "key": "market_demand/missing_external_keyword_search_volume",
+   "claim_type": "missing_evidence",
+   "revision": 1,
+   "capabilities": [
+    "keyword_volume_tool"
+   ],
+   "id": null
+  },
+  {
+   "key": "competitors/missing_competitor_traffic_and_authority_metrics",
+   "claim_type": "missing_evidence",
+   "revision": 1,
+   "capabilities": [
+    "competitor_traffic_tool"
+   ],
+   "id": null
+  },
+  {
+   "key": "products_pricing/missing_custom_backpack_unit_price_and_owner_pricing",
+   "claim_type": "missing_evidence",
+   "revision": 1,
+   "capabilities": [
+    "imported_research"
+   ],
+   "id": null
+  }
+ ],
+ "state": {
+  "serp": [
+   {
+    "ref": "SERP-a75c4c0b",
+    "query": "công ty sản xuất túi vải không dệt",
+    "retrieved_at": "2026-12-21T03:24:51+00:00",
+    "fresh_until": "2026-12-28T03:24:51+00:00",
+    "quick_audit_id": "sqa_4657f2c7325c"
+   }
+  ],
+  "trends": [
+   {
+    "ref": "TRD-23ecfab3",
+    "query": "túi giữ nhiệt giao hàng",
+    "retrieved_at": "2026-12-21T03:25:01+00:00",
+    "fresh_until": "2026-12-28T03:25:01+00:00",
+    "quick_audit_id": "sqa_4657f2c7325c",
+    "data_type": "TIMESERIES"
+   },
+   {
+    "ref": "TRD-fd0450e5",
+    "query": "túi vải không dệt",
+    "retrieved_at": "2026-12-21T03:24:57+00:00",
+    "fresh_until": "2026-12-28T03:24:57+00:00",
+    "quick_audit_id": "sqa_4657f2c7325c",
+    "data_type": "TIMESERIES"
+   }
+  ],
+  "serp_audits": [
+   {
+    "id": "sqa_4657f2c7325c",
+    "status": "completed",
+    "started_at": "2026-12-21T03:23:59.021Z",
+    "ended_at": "2026-12-21T03:26:03.704Z",
+    "findings": [
+     "search_intent/missing_full_serp_snapshot_and_features",
+     "seasonality/missing_multiyear_market_seasonality_trends",
+     "market_trends/missing_quantitative_trend_growth_index"
+    ],
+    "budget": {
+     "max_requests": 3,
+     "used": 3,
+     "reused": 0,
+     "refused": 0,
+     "failed": 0,
+     "credits_before": 249,
+     "credits_after": 247,
+     "daily_cap": 30,
+     "used_today_before": 0
+    },
+    "unlocked": [
+     "search_intent/missing_full_serp_snapshot_and_features",
+     "seasonality/missing_multiyear_market_seasonality_trends",
+     "market_trends/missing_quantitative_trend_growth_index"
+    ],
+    "still_missing": [],
+    "result": {
+     "contract": "seo-ops.market-research-serp-audit.v1",
+     "queries": [
+      {
+       "query": "công ty sản xuất túi vải không dệt",
+       "findings": [
+        "search_intent/missing_full_serp_snapshot_and_features"
+       ],
+       "reason": "Kiểm chứng SERP VN cho truy vấn thương mại đại diện cụm túi vải không dệt: xem tính năng SERP và loại trang organic.",
+       "source_ref": "SERP-a75c4c0b"
+      },
+      {
+       "query": "túi vải không dệt",
+       "findings": [
+        "seasonality/missing_multiyear_market_seasonality_trends",
+        "market_trends/missing_quantitative_trend_growth_index"
+       ],
+       "reason": "Xem xu hướng quan tâm tương đối 5 năm tại VN cho nhóm túi vải không dệt (mùa vụ/đỉnh đáy, hướng thay đổi tương đối).",
+       "source_ref": "TRD-fd0450e5"
+      },
+      {
+       "query": "túi giữ nhiệt giao hàng",
+       "findings": [
+        "seasonality/missing_multiyear_market_seasonality_trends",
+        "market_trends/missing_quantitative_trend_growth_index"
+       ],
+       "reason": "Xem xu hướng quan tâm tương đối 5 năm tại VN cho nhóm túi giữ nhiệt giao hàng (mùa vụ/đỉnh đáy, hướng thay đổi tương đối).",
+       "source_ref": "TRD-23ecfab3"
+      }
+     ],
+     "findings": [
+      {
+       "finding": "search_intent/missing_full_serp_snapshot_and_features",
+       "observations": [
+        {
+         "text": "Ảnh chụp 1 truy vấn (gl=vn, desktop, 2026-12-21) cho \"công ty sản xuất túi vải không dệt\": tính năng có mặt gồm Local Pack/bản đồ (1, content_fetched=false), Knowledge Graph (1, content_fetched=false), AI Overview (1, content_fetched=false), hình ảnh và tìm kiếm liên quan. Không quan sát thấy (not_observed, không đồng nghĩa không tồn tại) PAA, Shopping, Ads, Top stories, video, thảo luận/diễn đàn.",
+         "evidence_refs": [
+          "SERP-a75c4c0b"
+         ]
+        },
+        {
+         "text": "Mẫu organic top 8 của cùng truy vấn chủ yếu là trang xưởng/công ty sản xuất trực tiếp và trang danh bạ (yellowpages.vn, trangvangvietnam.com); không thấy domain sàn TMĐT hay trang báo trong top 8 mẫu này.",
+         "evidence_refs": [
+          "SERP-a75c4c0b"
+         ]
+        }
+       ],
+       "sufficiency": "sample",
+       "remaining_gaps": [
+        "Chưa có ảnh chụp SERP đầy đủ top 10–20 ổn định cho toàn bộ bộ từ khóa mục tiêu của cụm 6 website (chỉ 1 truy vấn mẫu).",
+        "Chưa có tỷ lệ/tần suất AI Overview, Local Pack/Maps, PAA, Shopping trên toàn bộ nhóm từ khóa; các khối có mặt nhưng content_fetched=false nên chưa đọc được nội dung.",
+        "Chưa định lượng tỷ trọng loại trang (xưởng trực tiếp vs sàn TMĐT vs báo chí) trên Google.com.vn cho các nhóm từ khóa còn lại (balo, túi canvas, túi giữ nhiệt, OEM/ODM...)."
+       ]
+      },
+      {
+       "finding": "seasonality/missing_multiyear_market_seasonality_trends",
+       "observations": [
+        {
+         "text": "Google Trends VN (5 năm, TIMESERIES, chỉ số tương đối 0–100 trong cùng yêu cầu) cho \"túi vải không dệt\": mẫu tuần cho thấy giá trị rất thấp (0–1) trong 2021–2025, tăng tương đối trong 2026 với đỉnh 100 tại tuần 31/05–06/06/2026 (điểm cuối 20–26/12/2026 = 0, partial). Không thấy mẫu lặp lại rõ ràng qua nhiều năm trong chuỗi này; đây là chỉ số tương đối, không phải volume.",
+         "evidence_refs": [
+          "TRD-fd0450e5"
+         ]
+        },
+        {
+         "text": "Google Trends VN (5 năm, TIMESERIES, chỉ số tương đối 0–100 trong cùng yêu cầu) cho \"túi giữ nhiệt giao hàng\": hầu hết mẫu tuần 2021–đầu 2026 ở mức 0, đỉnh 100 tại tuần 13–19/12/2026 (điểm cuối partial). Không đủ bằng chứng cho mùa vụ lặp lại nhiều năm từ mẫu này; không dùng để suy ra nhu cầu mua B2B hay nguyên nhân sụt tăng thứ hạng site.",
+         "evidence_refs": [
+          "TRD-23ecfab3"
+         ]
+        }
+       ],
+       "sufficiency": "sample",
+       "remaining_gaps": [
+        "Chưa có chuỗi 3–5 năm cho các nhóm từ khóa còn lại: balo quà tặng, balo học sinh, túi canvas (và các biến thể quan trọng khác của cụm).",
+        "Không thể xác nhận mùa vụ toàn thị trường VN hay tách biệt khỏi biến động thứ hạng SEO của website Owner (đặc biệt tháng 10–11/2026 trên mayhopphat.com, xuongmaytuikhongdet.com) từ 2 truy vấn mẫu.",
+        "Cần thêm chuỗi Trends cho các truy vấn đại diện khác và dữ liệu ngoài Trends để giải thích nguyên nhân; không suy ra từ chỉ số tương đối."
+       ]
+      },
+      {
+       "finding": "market_trends/missing_quantitative_trend_growth_index",
+       "observations": [
+        {
+         "text": "Chuỗi Trends VN 5 năm cho \"túi vải không dệt\" cho thấy mức quan tâm tương đối thấp (0–1 trong nhiều mẫu 2021–2025) và mức tương đối cao hơn trong 2026 (ví dụ mẫu 15 tuần 08–14/03/2026, 20 tuần 09–15/08/2026, đỉnh 100 tuần 31/05–06/06/2026). Đây là chỉ số tương đối 0–100 trong cùng yêu cầu, không phải volume và không quy đổi thành % YoY.",
+         "evidence_refs": [
+          "TRD-fd0450e5"
+         ]
+        },
+        {
+         "text": "Chuỗi Trends VN 5 năm cho \"túi giữ nhiệt giao hàng\" cho thấy hầu hết mẫu ở 0 qua 2021–đầu 2026 và đỉnh tương đối 100 tại tuần 13–19/12/2026. Thể hiện biến động tương đối trong cùng chuỗi, nhưng không cung cấp tốc độ tăng trưởng tìm kiếm định lượng (% YoY) và không phải volume/quy mô thị trường.",
+         "evidence_refs": [
+          "TRD-23ecfab3"
+         ]
+        }
+       ],
+       "sufficiency": "sample",
+       "remaining_gaps": [
+        "Chưa có chỉ số/tốc độ tăng trưởng tương đối theo năm (% YoY) được tính chuẩn cho các cụm xu hướng; dữ liệu Trends hiện tại chỉ là mẫu chuỗi tương đối, không phải số liệu tăng trưởng định lượng.",
+        "Chưa có dữ liệu Trends cho các xu hướng nêu trong phát hiện: túi vải rPET, túi vải đay, gia công balo OEM/ODM (và các biến thể liên quan).",
+        "Không có dữ liệu volume từ khóa/traffic đối thủ trong lượt này; không suy đoán quy mô hay tốc độ tăng trưởng thị trường."
+       ]
+      }
+     ],
+     "notes": "Đã dùng 3/3 lượt thật (1 serp_search, 2 trend_search); searches_left=0 nên dừng. Không có bằng chứng SERP/Trends tái sử dụng trước đó. Mỗi truy vấn là mẫu đơn lẻ (1 vị trí/thiết bị/thời điểm hoặc 1 cấu hình Trends) nên không đại diện toàn thị trường. 'not_observed' trên SERP = không thấy trong lần lấy này. Giá trị Trends là chỉ số tương đối 0–100, không phải volume, không so sánh giữa các yêu cầu khác nhau, không suy ra nhu cầu mua B2B hay nguyên nhân biến động thứ hạng.",
+     "advisory": true,
+     "applied": false
+    }
+   }
+  ],
+  "batches": [
+   {
+    "id": "aub_3bca34159c35",
+    "kind": "evidence",
+    "status": "completed",
+    "started_at": "2026-12-21T04:20:15.282Z",
+    "ended_at": "2026-12-21T04:22:17.272Z",
+    "items": [
+     "search_intent/missing_full_serp_snapshot_and_features",
+     "seasonality/missing_multiyear_market_seasonality_trends",
+     "market_trends/missing_quantitative_trend_growth_index"
+    ],
+    "outcomes": [
+     "completed"
+    ]
+   }
+  ],
+  "audits": [
+   {
+    "id": "aud_a5d9c35059b8",
+    "batch_id": "aub_3bca34159c35",
+    "finding": "search_intent/missing_full_serp_snapshot_and_features",
+    "section": "search_intent",
+    "at": "2026-12-21T04:22:17.271Z",
+    "kind": "evidence",
+    "original": {
+     "statement": "Chưa có dữ liệu ảnh chụp SERP Google Việt Nam đầy đủ (top 10–20 ổn định, tỷ lệ AI Overview, Local Pack/Google Maps, vị trí sàn TMĐT và trang báo) cho toàn bộ bộ từ khóa mục tiêu của cụm 6 website.",
+     "claim_type": "missing_evidence",
+     "confidence": "low",
+     "evidence_refs": [],
+     "site_ids": []
+    },
+    "base": {
+     "finding_id": 58,
+     "revision": 1
+    },
+    "verdict": "upheld",
+    "revised": null,
+    "reasoning": "Bằng chứng mới chỉ là 1 mẫu SERP cho 1 truy vấn (SERP-a75c4c0b), nên không đủ để kết luận về toàn bộ bộ từ khóa mục tiêu. Nó xác nhận được tính năng có mặt/không quan sát thấy tại thời điểm lấy mẫu và thành phần top 8 của truy vấn này, nhưng không cung cấp tỷ lệ AI Overview/Local Pack/Maps hay phân bổ loại trang trên toàn bộ nhóm từ khóa; các khối có mặt chưa có nội dung (content_fetched=false). Kết luận thiếu dữ liệu toàn bộ vẫn đúng.",
+    "evidence": [
+     {
+      "ref": "SERP-a75c4c0b",
+      "title": "SERP Google \"công ty sản xuất túi vải không dệt\" · vn/vi/desktop",
+      "url": "https://www.google.com/search?q=c%C3%B4ng+ty+s%E1%BA%A3n+xu%E1%BA%A5t+t%C3%BAi+v%E1%BA%A3i+kh%C3%B4ng+d%E1%BB%87t&oq=c%C3%B4ng+ty+s%E1%BA%A3n+xu%E1%BA%A5t+t%C3%BAi+v%E1%BA%A3i+kh%C3%B4ng+d%E1%BB%87t&hl=vi&gl=vn&sourceid=chrome&ie=UTF-8",
+      "date": "2026-12-21T03:24:51+00:00",
+      "excerpt": "Mẫu SERP: 1 trong 1 truy vấn đã lấy, một vị trí/thiết bị/thời điểm; không đại diện cho toàn thị trường. Top kết quả: #1 www.yellowpages.vn — túi vải không dệt tại tp. hồ chí minh (tphcm); #2 trangvangvietnam.com — công ty sản xuất túi vải không dệt ở tại tp. hồ chí minh (tphcm); #3 tuivaitrungthanh.com — Xưởng May Túi Vải Không Dệt Giá Rẻ, Miễn Phí Thiết Kế ...; #4 vinpack.vn — Túi Vải Không Dệt …"
+     }
+    ],
+    "evidence_basis": [
+     "SERP-a75c4c0b"
+    ],
+    "remaining_gaps": [
+     "Ảnh chụp SERP đầy đủ top 10–20 ổn định cho toàn bộ bộ từ khóa mục tiêu của cụm 6 website (balo quà tặng, balo học sinh, túi canvas, túi giữ nhiệt, OEM/ODM, túi vải không dệt và biến thể).",
+     "Tỷ lệ/tần suất xuất hiện AI Overview, Local Pack/Maps, PAA, Shopping, Ads trên toàn bộ nhóm từ khóa (nhiều truy vấn, nhiều thời điểm).",
+     "Nội dung các khối SERP có mặt nhưng content_fetched=false (AI Overview, Local Pack/bản đồ, Knowledge Graph) cho truy vấn mẫu.",
+     "Định lượng tỷ trọng loại trang (xưởng trực tiếp vs sàn TMĐT vs báo chí) trên Google.com.vn cho các nhóm từ khóa còn lại."
+    ],
+    "promotion": false,
+    "untraced_numbers": [],
+    "provider": "opencode",
+    "model": null,
+    "advisory": true,
+    "applied": false
+   },
+   {
+    "id": "aud_289312c9ac5f",
+    "batch_id": "aub_3bca34159c35",
+    "finding": "seasonality/missing_multiyear_market_seasonality_trends",
+    "section": "seasonality",
+    "at": "2026-12-21T04:22:17.271Z",
+    "kind": "evidence",
+    "original": {
+     "statement": "Chưa thể xác nhận mùa vụ thuần túy của toàn thị trường Việt Nam tách biệt khỏi biến động thứ hạng SEO của website Owner (đặc biệt để giải thích phần sụt giảm tháng 10–11/2026 trên mayhopphat.com và xuongmaytuikhongdet.com).",
+     "claim_type": "missing_evidence",
+     "confidence": "low",
+     "evidence_refs": [],
+     "site_ids": []
+    },
+    "base": {
+     "finding_id": 77,
+     "revision": 1
+    },
+    "verdict": "upheld",
+    "revised": null,
+    "reasoning": "Bằng chứng mới là 2 chuỗi Google Trends tương đối (0–100, chuẩn hóa trong cùng yêu cầu/khu vực/giai đoạn, không phải volume) cho 2 truy vấn. Chúng cung cấp tín hiệu tương đối theo thời gian nhưng không lặp lại rõ qua nhiều năm trong mẫu này và không đại diện toàn bộ nhóm từ khóa/ngành. Chúng cũng không chứa dữ liệu thứ hạng/traffic của mayhopphat.com hay xuongmaytuikhongdet.com nên không thể tách mùa vụ thị trường khỏi biến động SEO. Kết luận gốc vẫn được giữ.",
+    "evidence": [
+     {
+      "ref": "TRD-fd0450e5",
+      "title": "Google Trends \"túi vải không dệt\" · TIMESERIES · VN / today 5-y",
+      "url": null,
+      "date": "2026-12-21T03:24:57+00:00",
+      "excerpt": "Google Trends: chỉ số quan tâm TƯƠNG ĐỐI 0–100, chuẩn hóa theo từng yêu cầu, khu vực và giai đoạn. Không phải volume, không phải quy mô thị trường; không so sánh giữa các yêu cầu khác nhau. Chuỗi 262 điểm; đầu 19 – 25 thg 12, 2021: 1; cuối 20 – 26 thg 12, 2026: 0 (chưa đủ kỳ); cao nhất 31 thg 5 – 6 thg 6, 2026: 100; thấp nhất 26 thg 12, 2021 – 1 thg 1, 2022: 0."
+     },
+     {
+      "ref": "TRD-23ecfab3",
+      "title": "Google Trends \"túi giữ nhiệt giao hàng\" · TIMESERIES · VN / today 5-y",
+      "url": null,
+      "date": "2026-12-21T03:25:01+00:00",
+      "excerpt": "Google Trends: chỉ số quan tâm TƯƠNG ĐỐI 0–100, chuẩn hóa theo từng yêu cầu, khu vực và giai đoạn. Không phải volume, không phải quy mô thị trường; không so sánh giữa các yêu cầu khác nhau. Chuỗi 262 điểm; đầu 19 – 25 thg 12, 2021: 0; cuối 20 – 26 thg 12, 2026: 0 (chưa đủ kỳ); cao nhất 13 – 19 thg 12, 2026: 100; thấp nhất 19 – 25 thg 12, 2021: 0."
+     }
+    ],
+    "evidence_basis": [
+     "TRD-fd0450e5",
+     "TRD-23ecfab3"
+    ],
+    "remaining_gaps": [
+     "Chuỗi Google Trends 3–5 năm cho các nhóm từ khóa còn lại: balo quà tặng, balo học sinh, túi canvas và biến thể quan trọng của cụm.",
+     "Dữ liệu bổ sung ngoài Trends (volume từ khóa, traffic/đơn hàng/lead theo tháng) để kiểm chứng mùa vụ thị trường VN.",
+     "Dữ liệu tách nguyên nhân cho tháng 10–11/2026 của mayhopphat.com và xuongmaytuikhongdet.com (thứ hạng SEO, thay đổi kỹ thuật/nội dung, traffic theo trang/truy vấn) để phân biệt với biến động nhu cầu."
+    ],
+    "promotion": false,
+    "untraced_numbers": [],
+    "provider": "opencode",
+    "model": null,
+    "advisory": true,
+    "applied": false
+   },
+   {
+    "id": "aud_62757ceaf3ed",
+    "batch_id": "aub_3bca34159c35",
+    "finding": "market_trends/missing_quantitative_trend_growth_index",
+    "section": "market_trends",
+    "at": "2026-12-21T04:22:17.272Z",
+    "kind": "evidence",
+    "original": {
+     "statement": "Chưa có dữ liệu định lượng tốc độ tăng trưởng tìm kiếm (% YoY) của các xu hướng mới như túi vải rPET, túi vải đay, túi giữ nhiệt giao hàng và gia công balo OEM/ODM trên toàn thị trường Việt Nam.",
+     "claim_type": "missing_evidence",
+     "confidence": "low",
+     "evidence_refs": [],
+     "site_ids": []
+    },
+    "base": {
+     "finding_id": 82,
+     "revision": 1
+    },
+    "verdict": "upheld",
+    "revised": null,
+    "reasoning": "Hai chuỗi Trends mới cho thấy biến động tương đối của 2 truy vấn nhưng không phải volume và không thể quy đổi thành % YoY hay quy mô thị trường. Ngoài \"túi giữ nhiệt giao hàng\" (chỉ có chỉ số tương đối), các xu hướng nêu trong phát hiện là túi vải rPET, túi vải đay, gia công balo OEM/ODM vẫn chưa có dữ liệu Trends/volume. Vì vậy bằng chứng mới không trực tiếp chứng minh tốc độ tăng trưởng định lượng; kết luận thiếu dữ liệu định lượng vẫn đúng.",
+    "evidence": [
+     {
+      "ref": "TRD-fd0450e5",
+      "title": "Google Trends \"túi vải không dệt\" · TIMESERIES · VN / today 5-y",
+      "url": null,
+      "date": "2026-12-21T03:24:57+00:00",
+      "excerpt": "Google Trends: chỉ số quan tâm TƯƠNG ĐỐI 0–100, chuẩn hóa theo từng yêu cầu, khu vực và giai đoạn. Không phải volume, không phải quy mô thị trường; không so sánh giữa các yêu cầu khác nhau. Chuỗi 262 điểm; đầu 19 – 25 thg 12, 2021: 1; cuối 20 – 26 thg 12, 2026: 0 (chưa đủ kỳ); cao nhất 31 thg 5 – 6 thg 6, 2026: 100; thấp nhất 26 thg 12, 2021 – 1 thg 1, 2022: 0."
+     },
+     {
+      "ref": "TRD-23ecfab3",
+      "title": "Google Trends \"túi giữ nhiệt giao hàng\" · TIMESERIES · VN / today 5-y",
+      "url": null,
+      "date": "2026-12-21T03:25:01+00:00",
+      "excerpt": "Google Trends: chỉ số quan tâm TƯƠNG ĐỐI 0–100, chuẩn hóa theo từng yêu cầu, khu vực và giai đoạn. Không phải volume, không phải quy mô thị trường; không so sánh giữa các yêu cầu khác nhau. Chuỗi 262 điểm; đầu 19 – 25 thg 12, 2021: 0; cuối 20 – 26 thg 12, 2026: 0 (chưa đủ kỳ); cao nhất 13 – 19 thg 12, 2026: 100; thấp nhất 19 – 25 thg 12, 2021: 0."
+     }
+    ],
+    "evidence_basis": [
+     "TRD-fd0450e5",
+     "TRD-23ecfab3"
+    ],
+    "remaining_gaps": [
+     "Dữ liệu tăng trưởng định lượng (% YoY) hoặc volume từ khóa theo năm cho túi vải rPET, túi vải đay, túi giữ nhiệt giao hàng, gia công balo OEM/ODM (VN).",
+     "Chuỗi Google Trends/volume cho các biến thể truy vấn đại diện của rPET, túi vải đay, OEM/ODM (chưa có trong lượt này).",
+     "Nguồn định lượng ngoài Trends (dữ liệu từ khóa/traffic thị trường) để ước lượng quy mô và tốc độ tăng trưởng; không suy ra từ chỉ số tương đối 0–100."
+    ],
+    "promotion": false,
+    "untraced_numbers": [],
+    "provider": "opencode",
+    "model": null,
+    "advisory": true,
+    "applied": false
+   }
+  ]
+ }
+}

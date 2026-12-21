@@ -787,10 +787,14 @@ export function researchReview(session, auditState, now = Date.now()) {
 
 /** Three separate facts: tool verified (Sources), new evidence to evaluate (pending), conclusion updated (updated). */
 export const REVIEW_STATE = Object.freeze({
-  pending: { label: 'Bằng chứng mới · chờ đánh giá lại', tone: 'warn' },
+  untouched: { label: 'Chưa xử lý', tone: '' },
+  awaiting_evidence: { label: 'Chờ bằng chứng', tone: '' },
+  pending: { label: 'Bằng chứng mới · chờ đánh giá', tone: 'warn' },
   stale: { label: 'Phát hiện đã đổi · cần đánh giá lại', tone: 'warn' },
-  proposed: { label: 'Có đề xuất cập nhật', tone: 'info' },
-  needs_evidence: { label: 'Đã đánh giá · còn thiếu dữ liệu', tone: '' },
+  failed: { label: 'Đánh giá lại thất bại', tone: 'err' },
+  proposed: { label: 'Chờ quyết định', tone: 'info' },
+  unchanged: { label: 'Đã đánh giá · không thay đổi', tone: '' },
+  skipped: { label: 'Đã bỏ qua trong chu kỳ này', tone: '' },
   updated: { label: 'Đã cập nhật kết luận', tone: 'ok' },
 });
 

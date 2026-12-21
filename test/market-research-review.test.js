@@ -1047,7 +1047,9 @@ test('re-audit lifecycle: collect evidence → group re-audit on stored evidence
     assert.ok(r.audit.remaining_gaps.length >= 1, 'what is still missing');
   }
   assert.equal(rv.by_capability.serp_snapshot.new, 0, 'evaluated evidence is no longer new');
-  assert.equal(rv.next_search.reason, 'gaps', 'a further search is offered only for the gaps the re-audit named');
+  assert.equal(rv.results.changes, proposed.length);
+  assert.ok(proposed.every((r) => !rv.next_search.findings.includes(r.finding)), 'a change awaiting the Owner never reopens a search for that finding');
+  assert.ok(proposed.every((r) => r.action.label === 'Audit lại' && r.action.allowed === false), 'evaluated on this evidence: "Audit lại" shown, not allowed');
   assert.ok(events.some((e) => e.type === 'marketResearch.audit' && e.kind === 'evidence' && e.status === 'completed'));
   // 4. Owner applies the group: same finding ids, revision + 1, history kept, counters recomputed by the server.
   const idsBefore = new Map([...R.findingsOf((await mr.session(ref)).result)].map(([k, f]) => [k, f.id]));
@@ -1083,7 +1085,10 @@ test('re-audit lifecycle: a stronger claim type without citing the new evidence 
   assert.ok(b.issues.some((i) => i.code === 'promotion_without_new_evidence'), JSON.stringify(b.issues));
   const rv = await review.evidenceReview(ref);
   assert.equal(rv.counts.proposed, 0);
-  assert.ok(rv.counts.pending >= 1, 'still awaiting a valid re-audit');
+  assert.ok(rv.counts.failed >= 1, 'the invalid output is a failed re-audit, not a silent reset');
+  const f = rv.rows.find((r) => r.state === 'failed');
+  assert.deepEqual([f.action.label, f.action.allowed], ['Thử lại', true]);
+  assert.equal(rv.next_search.reason, 'evidence_pending', 'no new search while the stored evidence still awaits a valid re-audit');
 });
 
 test('re-audit lifecycle: needs_evidence names the gap and opens a scoped search; rejected and approved reports are never changed', async () => {
@@ -1092,7 +1097,8 @@ test('re-audit lifecycle: needs_evidence names the gap and opens a scoped search
   await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_TREND_AGENT: '0' });
   await withEnv({ MOCK_EVIDENCE_AUDIT: 'needs' }, async () => { await review.evidenceReaudit(ref, { providerId: 'mock-acp' }); await review.waitAudit(ref); });
   let rv = await review.evidenceReview(ref);
-  assert.ok(rv.counts.needs_evidence >= 1);
+  assert.ok(rv.counts.unchanged >= 1, 'needs_evidence: evaluated, conclusion kept');
+  assert.ok(rv.rows.some((r) => r.state === 'unchanged' && r.audit.verdict === 'needs_evidence'));
   assert.equal(rv.next_search.reason, 'gaps');
   assert.match(rv.next_search.gaps[0].gaps[0], /nhóm từ khóa còn lại/);
   await assert.rejects(review.evidenceReaudit(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid', 'nothing new to re-audit');
@@ -1113,3 +1119,85 @@ test('re-audit lifecycle: needs_evidence names the gap and opens a scoped search
   s.status = 'review';
   assert.ok(Object.values(s.revs || {}).every((r) => r.revision === 1), 'no finding changed');
 });
+
+test('re-audit without changes (3 real upheld results): Skip one, Skip all, kept after a Desktop restart; no revision, no new search; new evidence reopens', async () => {
+  const PROD = require('./fixtures/reaudit-production-2026-12-21.json');
+  const { review, ref, fake, mr, root, events } = await serpSetup({ singleVersion: true });
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_TREND_AGENT: '0' });
+  let rv = await review.evidenceReview(ref);
+  const pending = rv.rows.filter((r) => r.state === 'pending');
+  assert.ok(pending.length >= 1);
+  // Shape of the production results: the agent kept every conclusion (upheld), named the gaps, no promotion.
+  const real = PROD.state.audits[0];
+  await review.evidenceReaudit(ref, { providerId: 'mock-acp' });
+  await review.waitAudit(ref);
+  const st = review.auditState(ref);
+  for (const a of st.audits.filter((x) => x.kind === 'evidence')) Object.assign(a, { verdict: 'upheld', revised: null, promotion: false, reasoning: real.reasoning, remaining_gaps: real.remaining_gaps });
+  review.saveAudit(ref, st);
+  const revsBefore = JSON.stringify(fake.state.sessions.find((x) => x.ref === ref).revs || {});
+  rv = await review.evidenceReview(ref);
+  assert.equal(rv.results.evaluated, pending.length);
+  assert.equal(rv.results.kept, pending.length);
+  assert.equal(rv.results.changes, 0, 'nothing to apply');
+  assert.equal(rv.counts.proposed, 0);
+  const keys = rv.rows.filter((r) => r.state === 'unchanged').map((r) => r.finding);
+  assert.equal(keys.length, pending.length);
+  assert.ok(!rv.next_search.findings.some((k) => keys.includes(k)), 'upheld gaps do not reopen a search');
+  await assert.rejects(review.evidenceReaudit(ref, { providerId: 'mock-acp', findings: [keys[0]] }), (e) => e.kind === 'invalid' && /bộ bằng chứng này/.test(e.message), 'same evidence, already evaluated: refused even through IPC');
+  const redBefore = evidenceGaps(await mr.session(ref), 'serp_snapshot');
+  // Skip one, then the rest, with a reason.
+  const one = await review.skipFindings(ref, [keys[0]], { reason: 'Mẫu nhỏ, chờ chu kỳ sau' });
+  assert.deepEqual(one.findings, [keys[0]]);
+  await review.skipFindings(ref, keys);
+  // Desktop restart: a new service reads the same state file.
+  const again = new R.MarketResearchReview({ research: mr, seoData: review.seoData, rootDir: root, emit: () => {} });
+  rv = await again.evidenceReview(ref);
+  assert.equal(rv.counts.skipped, keys.length, 'skip survives a restart');
+  const row = rv.rows.find((r) => r.finding === keys[0]);
+  assert.equal(row.skip.reason, 'Mẫu nhỏ, chờ chu kỳ sau');
+  assert.ok(row.skip.evidence_refs.length >= 1 && row.skip.verdict === 'upheld' && row.skip.audit_id);
+  assert.deepEqual([row.action.label, row.action.allowed, row.can_skip], ['Mở lại', true, false]);
+  const log = again.auditState(ref).skip_log;
+  assert.equal(log.filter((x) => x.action === 'skip').length, keys.length, 'each skip decision recorded once');
+  // No content revision, same claim type, finding kept, red counter unchanged.
+  assert.equal(JSON.stringify(fake.state.sessions.find((x) => x.ref === ref).revs || {}), revsBefore);
+  const after = await mr.session(ref);
+  assert.equal(evidenceGaps(after, 'serp_snapshot'), redBefore);
+  for (const k of keys) assert.equal(R.findingsOf(after.result).get(k).claim_type, 'missing_evidence');
+  assert.equal(after.session.status, 'review', 'session state not changed');
+  // Quick Audit does not search skipped findings without an explicit Owner expansion.
+  const gate = await again.serpAgentAudit(ref, { providerId: 'mock-acp' }).then(() => null, (e) => e);
+  if (gate) assert.ok(['evidence_evaluated', 'evidence_pending', 'invalid'].includes(gate.kind), gate.message);
+  else { const s2 = await again.waitSerpAudit(ref); assert.ok(!(s2.serp_audits[0].findings || []).some((k) => keys.includes(k)), 'skipped findings are not searched'); }
+  // Reopen: the decision stays in the log.
+  await again.reopenFinding(ref, keys[0]);
+  rv = await again.evidenceReview(ref);
+  assert.equal(rv.rows.find((r) => r.finding === keys[0]).state, 'unchanged');
+  assert.equal(again.auditState(ref).skip_log.at(-1).action, 'reopen');
+  // New evidence the skip did not cover reopens a skipped finding for a re-audit.
+  const st2 = again.auditState(ref);
+  st2.serp.unshift({ ...st2.serp[0], ref: 'SERP-after-skip', retrieved_at: new Date().toISOString(), fresh_until: new Date(Date.now() + 7 * 864e5).toISOString() });
+  st2.serp_audits.unshift({ id: 'sqa_after_skip', status: 'completed', findings: keys, result: { queries: [{ query: 'q', findings: keys, source_ref: 'SERP-after-skip' }], findings: [] } });
+  again.saveAudit(ref, st2);
+  rv = await again.evidenceReview(ref);
+  const back = rv.rows.find((r) => r.finding === keys[keys.length - 1]);
+  if (keys.length > 1) assert.equal(back.state, 'pending', 'new suitable evidence after the skip');
+  assert.ok(back.new_refs.includes('SERP-after-skip'));
+  assert.ok(events.some((e) => e.type === 'marketResearch.audit' && e.status === 'skipped'));
+});
+
+test('evidence re-audit prompt: no promotion target; keep valuable new information within the sample scope; name the real gaps', async () => {
+  const { review, ref, fake } = await serpSetup({ singleVersion: true });
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_TREND_AGENT: '0' });
+  await review.evidenceReaudit(ref, { providerId: 'mock-acp' });
+  const st = await review.waitAudit(ref);
+  const turn = JSON.parse(fs.readFileSync(path.join(review.rootDir, 'audits', 'turns', `${st.batches[0].id}.turn-1.json`), 'utf8'));
+  assert.match(turn.prompt, /Không có chỉ tiêu nâng bậc/);
+  assert.match(turn.prompt, /GIỮ NGUYÊN revised_claim_type hiện tại/);
+  assert.match(turn.prompt, /phạm vi mẫu/);
+  assert.match(turn.prompt, /không suy rộng cho toàn thị trường/i);
+  assert.match(turn.prompt, /chỉ liệt kê dữ liệu thực sự còn thiếu/);
+});
+

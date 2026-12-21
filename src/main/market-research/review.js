@@ -1231,6 +1231,10 @@ class MarketResearchReview {
     if (!s.evidence_links || typeof s.evidence_links !== 'object') s.evidence_links = {};
     if (!Array.isArray(s.serp_audits)) s.serp_audits = [];
     if (!Array.isArray(s.trends)) s.trends = [];
+    // Owner Skip decisions of the current cycle (this session) and their log: kept in this file, so they survive
+    // leaving the screen and restarting Desktop.
+    if (!s.skips || typeof s.skips !== 'object') s.skips = {};
+    if (!Array.isArray(s.skip_log)) s.skip_log = [];
     const run = this.running.get(ref);
     const view = run ? { batch_id: run.batch_id, kind: run.kind || 'objection', items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null,
       // Agent Quick Audit lifecycle: preparing → researching ⇄ collecting (a tool call in flight).
@@ -1415,6 +1419,51 @@ class MarketResearchReview {
 
   // ---- Quick Audit → re-audit lifecycle ---------------------------------------------------------
 
+  /**
+   * Owner skips findings for the current cycle (this session): no change to the finding (no revision, same claim
+   * type, never deleted, still excluded downstream when red). Kept with the audit, evidence refs and reason; a skip
+   * holds until evidence it did not cover arrives.
+   */
+  async skipFindings(ref, findings = [], { reason = null } = {}) {
+    const sessionRef = sessionRefArg(ref);
+    const keys = [...new Set((Array.isArray(findings) ? findings : [findings]).map(String))].slice(0, 200);
+    if (!keys.length) throw tagged('invalid', 'Chọn ít nhất một phát hiện.');
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Bỏ qua sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(sessionRef);
+    const state = this.auditState(sessionRef);
+    const rows = new Map(this.evidenceReviewOf(session, state).rows.map((r) => [r.finding, r]));
+    const at = this.iso();
+    const why = reason ? clip(String(reason), 500) : null;
+    const done = [];
+    const refused = [];
+    for (const k of keys) {
+      const r = rows.get(k);
+      if (!r || !r.can_skip) { refused.push({ finding: k, message: r ? 'Phát hiện đã được bỏ qua hoặc đã cập nhật.' : 'Phát hiện không thuộc danh sách cần xử lý.' }); continue; }
+      const rec = { finding: k, at, reason: why, session_attempt: session && session.session ? session.session.attempt : null, state_before: r.state,
+        evidence_refs: r.refs, audit_id: r.audit ? r.audit.id : null, verdict: r.audit ? r.audit.verdict : null, claim_type: r.claim_type, revision: r.revision };
+      state.skips[k] = rec;
+      state.skip_log.push({ action: 'skip', ...rec });
+      done.push(k);
+    }
+    this.saveAudit(sessionRef, state);
+    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'skipped', findings: done });
+    return { skipped: done.length, findings: done, refused };
+  }
+
+  /** "Mở lại": the Owner reopens a skipped finding (the decision stays in the log). */
+  async reopenFinding(ref, finding) {
+    const sessionRef = sessionRefArg(ref);
+    const k = String(finding || '');
+    const state = this.auditState(sessionRef);
+    const rec = state.skips[k];
+    if (!rec) throw tagged('invalid', 'Phát hiện này chưa được bỏ qua.');
+    delete state.skips[k];
+    state.skip_log.push({ action: 'reopen', finding: k, at: this.iso(), skipped_at: rec.at });
+    this.saveAudit(sessionRef, state);
+    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'reopened', findings: [k] });
+    return { reopened: k };
+  }
+
   /** Findings in the shape the shared lifecycle rule reads (current text, revision, capability still needed). */
   reviewFindings(session) { return ER.reviewFindingsOf(session); }
 
@@ -1432,7 +1481,7 @@ class MarketResearchReview {
    * only: the agent runs without tools and no SerpApi request is made. Results are proposals; nothing changes
    * until the Owner applies them (applyAudits).
    */
-  async evidenceReaudit(ref, { providerId = null, model = null } = {}) {
+  async evidenceReaudit(ref, { providerId = null, model = null, findings = null } = {}) {
     const sessionRef = sessionRefArg(ref);
     const provider = this.auditProvider(providerId);
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent (audit lại hoặc Quick Audit) cho phiên này.');
@@ -1440,8 +1489,13 @@ class MarketResearchReview {
     const data = await this.sessionData(sessionRef);
     const state = this.auditState(sessionRef);
     const review = this.evidenceReviewOf(data.session, state);
-    const rows = review.rows.filter((r) => r.state === 'pending' || r.state === 'stale');
-    if (!rows.length) throw tagged('invalid', 'Không có phát hiện nào có bằng chứng mới cần đánh giá lại.');
+    const only = Array.isArray(findings) && findings.length ? new Set(findings.map(String)) : null;
+    // Only findings whose action is allowed (new evidence, stale, failed run): the same rule as the per-finding button.
+    const rows = review.rows.filter((r) => r.action.kind === 'reaudit' && r.action.allowed && (!only || only.has(r.finding)));
+    if (!rows.length) {
+      const one = only && only.size === 1 ? review.rows.find((r) => only.has(r.finding)) : null;
+      throw tagged('invalid', one && one.action.reason ? one.action.reason : 'Không có phát hiện nào có bằng chứng mới cần đánh giá lại.');
+    }
     const items = rows.slice(0, LIMITS.queue).map((r) => ({ finding: r.finding, refs: r.refs, objection: `Đánh giá lại với bằng chứng mới đã lưu: ${r.refs.join(', ')}.`, notes: ER.quickAuditNotes(state, r.finding) }));
     provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
     const batchId = `aub_${crypto.randomBytes(6).toString('hex')}`;
@@ -1922,6 +1976,11 @@ class MarketResearchReview {
         : tagged('evidence_evaluated', 'Bằng chứng hiện có đã được đánh giá lại và không còn phần thiếu cụ thể. Chỉ tìm thêm khi bạn muốn mở rộng mẫu nghiên cứu.');
     }
     let targets = [...T.requirements(data.session).byFinding.values()].filter((r) => caps.has(r.capability) && data.all.has(r.finding));
+    if (!expand) {
+      // Skipped findings and findings already evaluated on their evidence are not searched again by themselves.
+      const st0 = new Map(review.rows.map((r) => [r.finding, r.state]));
+      targets = targets.filter((t) => !['skipped', 'unchanged', 'updated', 'proposed'].includes(st0.get(t.finding)));
+    }
     if (gate.reason === 'gaps') {
       // Scope = the findings whose re-audit named what is still missing, with those gaps as the brief.
       const gaps = new Map(review.next_search.gaps.map((g) => [g.finding, g.gaps]));
@@ -2242,8 +2301,11 @@ function evidenceAuditPrompt(ctx, work) {
     '- Đây là đánh giá lại nhờ bằng chứng mới, không phải phản biện của Owner.',
     '- Có bằng chứng mới KHÔNG có nghĩa là được nâng loại khẳng định. Chỉ nâng khi bằng chứng mới trực tiếp chứng minh nội dung kết luận; khi nâng phải trích ref bằng chứng mới và nêu lý do.',
     '- Mẫu SERP hoặc Google Trends là mẫu nhỏ (một truy vấn, một vị trí, một thời điểm; Trends là chỉ số tương đối 0–100, không phải volume). Không suy rộng thành kết luận cho toàn thị trường.',
-    '- Kết luận đề xuất phải ngắn, chỉ nêu điều bằng chứng cho thấy và giới hạn của nó. Nếu bằng chứng chưa đủ để đổi kết luận, dùng needs_evidence hoặc upheld.',
-    '- remaining_gaps: liệt kê cụ thể phần vẫn thiếu dữ liệu (để quyết định có cần tìm thêm hay không). Mảng rỗng nếu không còn thiếu.',
+    '- Không có chỉ tiêu nâng bậc. Giữ nguyên (upheld) hoặc needs_evidence là kết quả hợp lệ và thường đúng với mẫu nhỏ.',
+    '- Khi bằng chứng chưa đủ để nâng bậc nhưng có thông tin mới có giá trị: dùng revised, GIỮ NGUYÊN revised_claim_type hiện tại, và viết lại kết luận để ghi nhận điều mẫu cho thấy, kèm phạm vi mẫu (truy vấn, khu vực, thời điểm, chỉ số tương đối) và điều vẫn chưa biết. Ví dụ: "Mẫu SERP 1 truy vấn (VN, desktop, ngày …) cho thấy …; chưa có dữ liệu cho các nhóm từ khóa còn lại."',
+    '- Chỉ dùng upheld khi bằng chứng mới không thêm gì đáng ghi vào kết luận. Dùng needs_evidence khi cần thêm dữ liệu cụ thể mới có thể đánh giá.',
+    '- Kết luận phải ngắn, chỉ nêu điều bằng chứng cho thấy và giới hạn của nó. Không bịa số, không suy rộng cho toàn thị trường.',
+    '- remaining_gaps: chỉ liệt kê dữ liệu thực sự còn thiếu, cụ thể (loại dữ liệu, truy vấn hoặc nhóm từ khóa, khu vực, thời kỳ) và có thể thu thập được. Không lặp lại điều đã có trong bằng chứng. Mảng rỗng nếu không còn thiếu.',
   ].join('\n')}`);
   work.forEach((w, i) => {
     const f = w.fe.finding;
