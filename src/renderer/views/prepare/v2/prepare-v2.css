@@ -220,3 +220,8 @@
 /* Coverage: four indicators side by side, each with its own numerator / denominator (FlaUI P1). */
 .p2 .p2-stats.p2-stats-4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
 .p2 .p2-subhead { margin: 14px 0 4px; font-size: 12px; font-weight: 600; color: var(--p2-muted, #6b7280); text-transform: none; }
+.p2 .p2-qa-phases { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 16px; }
+.p2 .p2-qa-phase { padding: 6px 12px; border-radius: 999px; background: var(--p2-surface-2, #f1f3f7); color: var(--p2-muted, #6b7280); font-size: 13px; }
+.p2 .p2-qa-phase.done { color: var(--p2-ok, #1f7a4d); }
+.p2 .p2-qa-phase.on { background: var(--p2-brand, #4f5bd5); color: #fff; font-weight: 600; }
+.p2 .p2-qa-details { display: grid; gap: 8px; font-size: 13px; }

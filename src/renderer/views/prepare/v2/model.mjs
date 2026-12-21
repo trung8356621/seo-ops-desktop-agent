@@ -709,3 +709,64 @@ export function directionChange(row) {
   if (row.confirmed) return 'Giữ nguyên';
   return 'Xác nhận lại tỷ trọng';
 }
+
+// ───────────────────────────── Quick Audit run (agent) ─────────────────────────────
+
+export const QA_PHASES = [
+  { id: 'preparing', label: 'Đang chuẩn bị' },
+  { id: 'researching', label: 'Agent đang nghiên cứu' },
+  { id: 'collecting', label: 'Đang thu thập bằng chứng' },
+];
+const QA_STATUS = {
+  completed: { label: 'Hoàn thành', tone: 'ok' },
+  partial: { label: 'Hoàn thành một phần', tone: 'warn' },
+  failed: { label: 'Thất bại', tone: 'err' },
+  cancelled: { label: 'Đã hủy', tone: 'warn' },
+};
+const QA_CAUSE = {
+  security_violation: 'Lớp bảo mật của Agent Provider đã dừng lượt chạy khi agent gọi công cụ; kết quả của agent bị loại bỏ.',
+  invalid_output: 'Agent trả kết quả sai định dạng, kể cả sau một lượt sửa.',
+  budget_exceeded: 'Agent không trả lời trong giới hạn thời gian hoặc số bước của lượt chạy.',
+  timeout: 'Agent không trả lời trong thời gian cho phép.',
+  quota_exceeded: 'SEO-OPS đã chạm giới hạn lượt tìm kiếm.',
+  quota_exhausted: 'Đã hết lượt tìm kiếm.',
+  provider_disconnected: 'Agent Provider bị ngắt kết nối.',
+  offline: 'Agent Provider không khởi động được.',
+  provider_required: 'Chưa chọn Agent Provider.',
+  interrupted: 'Lượt chạy bị gián đoạn trước khi xong (Desktop đã đóng hoặc khởi động lại).',
+  cancelled: 'Bạn đã dừng lượt chạy.',
+};
+
+/**
+ * What the Quick Audit screen shows for the agent run: the run in progress (phase) or the last run's outcome, from
+ * toolReadiness().quick_audit.agent (main-process state, so it survives leaving and reopening the screen).
+ */
+export function quickAuditView(ag) {
+  if (!ag) return null;
+  if (ag.running) {
+    const phase = QA_PHASES.find((p) => p.id === ag.running.phase) || QA_PHASES[0];
+    const b = ag.running.budget || {};
+    return { state: 'running', phase: phase.id, label: phase.label, tone: '', provider: ag.running.provider || null, startedAt: ag.running.started_at || null, used: num(b.used) || 0, max: num(b.max_requests), reused: num(b.reused) || 0, calls: num(ag.running.calls) || 0 };
+  }
+  const r = ag.last;
+  if (!r) return null;
+  // A record still marked running with no run in this Desktop: the app closed mid-run. Never shown as running.
+  const status = r.status === 'running' ? 'failed' : (QA_STATUS[r.status] ? r.status : 'failed');
+  const err = r.status === 'running' ? { kind: 'interrupted', message: '' } : r.error || null;
+  const b = r.budget || {};
+  const calls = Array.isArray(r.calls) ? r.calls : [];
+  const res = r.result || null;
+  const improved = res ? res.findings.filter((f) => (f.observations || []).length > 0).map((f) => ({ finding: f.finding, observations: f.observations, gaps: f.remaining_gaps || [] })) : [];
+  const covered = new Set(improved.map((f) => f.finding));
+  const stillMissing = Array.isArray(r.still_missing) ? r.still_missing : (r.findings || []).filter((f) => !covered.has(f) && !(r.unlocked || []).includes(f));
+  return {
+    state: status, ...QA_STATUS[status], id: r.id, provider: r.provider || null, startedAt: r.started_at || null, endedAt: r.ended_at || null,
+    queries: calls.filter((c) => c.result === 'searched' || c.result === 'reused').length,
+    newEvidence: calls.filter((c) => c.result === 'searched').length,
+    reused: num(b.reused) || 0, used: num(b.used) || 0, max: num(b.max_requests), refused: num(b.refused) || 0, failedCalls: num(b.failed) || 0,
+    evidenceKept: (r.refs || []).length, summary: res && res.notes ? res.notes : null, improved, stillMissing,
+    error: err ? { kind: err.kind || 'error', message: err.message || '', cause: QA_CAUSE[err.kind] || 'Lỗi không xác định.' } : null,
+    issues: r.issues || [], calls, quotaStop: r.quota_stop || null,
+    canRetry: status !== 'completed',
+  };
+}

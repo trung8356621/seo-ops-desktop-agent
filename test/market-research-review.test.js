@@ -838,7 +838,8 @@ test('agent Quick Audit: hard limit of 3 real searches; reused evidence costs no
   fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
   await withEnv({ MOCK_SERP_AGENT_QUERIES: '5' }, async () => { await review.serpAgentAudit(ref, { providerId: 'mock-acp' }); await review.waitSerpAudit(ref); });
   const r1 = review.auditState(ref).serp_audits[0];
-  assert.equal(r1.status, 'completed', JSON.stringify(r1.error));
+  // Two searches refused by the budget: the run is only partly done.
+  assert.equal(r1.status, 'partial', JSON.stringify(r1.error));
   assert.equal(r1.budget.used, 3);
   assert.equal(r1.budget.refused, 2);
   assert.equal(fake.state.tools.searches, 3, 'never more than 3 real searches');
@@ -905,4 +906,89 @@ test('Kiểm tra kết nối: free account check (0 searches) marks the tool rea
   const bad = await review.serpConnectionCheck(ref);
   assert.equal(bad.ok, false);
   assert.ok(bad.error.message);
+});
+
+// ── Quick Audit lifecycle (production silent failure 2026-12-21, run sqa_af513f7d13cb) ────────────────────────────
+const qaRun = async (review, ref, env, opts = { providerId: 'mock-acp' }) => withEnv(env, async () => { await review.serpAgentAudit(ref, opts); await review.waitSerpAudit(ref); return review.auditState(ref).serp_audits[0]; });
+
+test('Quick Audit lifecycle: provider security stop (tool.unexpected) is a visible failure with 0 searches, phases reported', async () => {
+  const { review, ref, fake, mr, events } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  // Same shape as the production run: the session opens, the first turn is stopped by the provider security layer.
+  mr.createAgent = () => ({
+    async createSession() { return { async run() { throw Object.assign(new Error('Security enforcement could not be established for this turn (tool.unexpected). The output was discarded.'), { kind: 'security_violation' }); }, async close() {} }; },
+    async shutdown() {},
+  });
+  await review.serpAgentAudit(ref, { providerId: 'opencode' });
+  const mid = review.auditState(ref).serp_running;
+  assert.ok(mid && ['preparing', 'researching', 'collecting'].includes(mid.phase), 'running view carries the phase');
+  await review.waitSerpAudit(ref);
+  const st = review.auditState(ref);
+  const rec = st.serp_audits[0];
+  assert.equal(rec.status, 'failed');
+  assert.equal(rec.error.kind, 'security_violation');
+  assert.match(rec.error.message, /^OpenCode( \/ [^:]+)?: Security enforcement/);
+  assert.equal(rec.budget.used, 0);
+  assert.equal(fake.state.tools.searches, 0, 'no SerpApi request');
+  assert.equal(st.serp_running, null, 'never left running');
+  const phases = events.filter((e) => e.type === 'marketResearch.serpAudit').map((e) => e.phase || e.status);
+  assert.deepEqual([phases[0], phases[1]], ['preparing', 'researching']);
+  assert.equal(phases[phases.length - 1], 'failed', 'the end is announced');
+});
+
+test('Quick Audit lifecycle: invalid output after the repair turn fails as invalid_output and keeps the evidence', async () => {
+  const { review, ref, fake } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  const rec = await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_SERP_AGENT_BAD: '2', MOCK_TREND_AGENT: '0' });
+  assert.equal(rec.status, 'failed');
+  assert.equal(rec.error.kind, 'invalid_output');
+  assert.equal(rec.outcomes.length, 2, 'one repair turn');
+  assert.equal(rec.budget.used, 1);
+  assert.equal(rec.refs.length, 1, 'the search that succeeded is kept');
+  assert.equal(review.auditState(ref).serp.length, 1);
+});
+
+test('Quick Audit lifecycle: cancel while the agent works → cancelled, evidence kept; retry reuses it at 0 requests', async () => {
+  const { review, ref, fake, events } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await withEnv({ MOCK_SERP_AGENT_QUERIES: '1', MOCK_SERP_AGENT_HANG: '1', MOCK_TREND_AGENT: '0' }, async () => {
+    await review.serpAgentAudit(ref, { providerId: 'mock-acp' });
+    const t0 = Date.now();
+    while (!review.auditState(ref).serp.length && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(events.some((e) => e.type === 'marketResearch.serpAudit' && e.phase === 'collecting'), 'collecting phase while the search runs');
+    assert.equal(review.stopAudit(ref), true);
+    await review.waitSerpAudit(ref);
+  });
+  const rec = review.auditState(ref).serp_audits[0];
+  assert.equal(rec.status, 'cancelled');
+  assert.equal(rec.refs.length, 1);
+  assert.equal(fake.state.tools.searches, 1);
+  // Retry: the stored, fresh evidence is asked first and reused for free.
+  const again = await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_TREND_AGENT: '0' });
+  assert.ok(['completed', 'partial'].includes(again.status), JSON.stringify(again.error));
+  assert.equal(again.budget.used, 0);
+  assert.equal(again.budget.reused, 1);
+  assert.equal(fake.state.tools.searches, 1, 'no duplicate API call');
+});
+
+test('Quick Audit lifecycle: the run deadline ends a silent agent as a failure (never stuck running)', async () => {
+  const { review: base, ref, fake } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  const review = new R.MarketResearchReview({ research: base.research, seoData: base.seoData, rootDir: base.rootDir, serpAgentBudget: { maxTurns: 3, maxToolCalls: 10, maxDurationMs: 4000, maxConsecutiveErrors: 3 } });
+  const rec = await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_SERP_AGENT_HANG: '1', MOCK_TREND_AGENT: '0' });
+  assert.equal(rec.status, 'failed');
+  assert.ok(['budget_exceeded', 'timeout', 'cancelled'].includes(rec.error.kind), rec.error.kind);
+  assert.equal(rec.refs.length, 1, 'evidence collected before the deadline is kept');
+  assert.equal(review.auditState(ref).serp_running, null);
+});
+
+test('Quick Audit lifecycle: success lists still-missing findings; partial when an audited finding has no evidence', async () => {
+  const { review, ref, fake } = await serpSetup();
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  const ok = await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '2' });
+  assert.equal(ok.status, 'completed', JSON.stringify(ok.error));
+  assert.deepEqual(ok.still_missing, []);
+  const none = await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '0' });
+  // No new search, but the evidence of the first run is still there: findings already covered stay covered.
+  assert.ok(['completed', 'partial'].includes(none.status));
 });

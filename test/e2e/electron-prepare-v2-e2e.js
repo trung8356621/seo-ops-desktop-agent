@@ -148,6 +148,15 @@ const SCREENS = [
     'industry/workspace': () => industryWorkspace(),
   };
   const session = seedResearch(server.marketResearch);
+  // The production Quick Audit failure of 2026-12-21 (run sqa_af513f7d13cb), same record shape: OpenCode stopped the
+  // turn at the first tool call (tool.unexpected), 0 searches, no evidence. Synthetic ids; no agent runs here.
+  const qaDir = path.join(userData, 'market-research', 'audits');
+  fs.mkdirSync(qaDir, { recursive: true });
+  fs.writeFileSync(path.join(qaDir, `${session.ref}.json`), JSON.stringify({ contract: 'seo-ops.market-research-audit-queue.v1', session_ref: session.ref, queue: [], audits: [], batches: [], serp: [], trends: [], serp_audits: [{
+    id: 'sqa_e2e_failed', status: 'failed', started_at: '2026-12-21T02:40:13.593Z', ended_at: '2026-12-21T02:41:05.784Z',
+    provider: { id: 'opencode', label: 'OpenCode', model: null, profile: 'restricted', tools: ['serp.search', 'trends.search'] },
+    findings: ['competitors/c1', 'market_trends/t1'], budget: { max_requests: 3, used: 0, reused: 0, refused: 0, failed: 0 }, calls: [], refs: [], outcomes: [], result: null,
+    error: { kind: 'security_violation', message: 'OpenCode: Security enforcement could not be established for this turn (tool.unexpected). The output was discarded.' } }] }));
   const base = `http://127.0.0.1:${server.address().port}`;
   const app = await electron.launch({
     args: [path.join(__dirname, '..', '..')],
@@ -334,6 +343,26 @@ const SCREENS = [
     await page.locator('[data-p2-error="coverage"] [data-p2-retry]').click();
     await page.locator('[data-p2-stat="cov-n1"]').waitFor({ timeout: 20000 });
     pass('13_429_retry', kind === 'rate_limited', { kind });
+
+    // ── Quick Audit · a failed run is shown on the screen (never a silent reset) and survives leaving the screen ────
+    const qaRead = async () => {
+      await go({ module: 'market-research', screen: 'audit' });
+      await page.locator('[data-p2-card="qa-outcome"]').waitFor({ timeout: 20000 });
+      return {
+        status: await attr('[data-p2-qa-status]', 'data-p2-qa-status'), error: await attr('[data-p2-qa-error]', 'data-p2-qa-error'),
+        used: await page.locator('[data-p2-kv="qa-used"]').innerText(), outcome: await page.locator('[data-p2-card="qa-outcome"]').innerText(),
+        primary: await page.locator('[data-p2-primary="qa-run"]').innerText().catch(() => ''), missing: await page.locator('[data-p2-rows="qa-still-missing"] [data-p2-row]').count(),
+      };
+    };
+    const qa1 = await qaRead();
+    await page.locator('[data-p2-advanced-toggle="qa-details"]').click();
+    const qaDetails = await page.locator('[data-p2-qa-details]').innerText();
+    await page.screenshot({ path: path.join(outDir, 'qa-failed-1366x768.png') });
+    await go({ module: 'foundation', params: { siteId: 5 } });
+    const qa2 = await qaRead();
+    pass('QA_failed_run_visible_and_survives_remount', qa1.status === 'failed' && qa1.error === 'security_violation' && /Thất bại/.test(qa1.outcome) && /bảo mật/.test(qa1.outcome) && /^\s*Lượt API đã tiêu\s*0\/3/.test(qa1.used)
+      && /Thử lại Quick Audit/.test(qa1.primary) && qa1.missing === 2 && /tool\.unexpected/.test(qaDetails) && /security_violation/.test(qaDetails)
+      && JSON.stringify(qa2) === JSON.stringify(qa1), { qa1: { ...qa1, outcome: qa1.outcome.slice(0, 200) }, details: qaDetails.slice(0, 200), remount_same: JSON.stringify(qa2) === JSON.stringify(qa1) });
 
     // ── Screens: 24 mockups at 1366x768 and 1920x1080 ──────────────────────────────────────────────────────────
     for (const [w, h] of [[1366, 768], [1920, 1080]]) {

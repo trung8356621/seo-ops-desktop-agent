@@ -267,7 +267,9 @@ test('server-side reuse: evidence stored by another consumer is returned by the 
   const B = desktop(b);
   await agentRun(B.review, b.ref, { MOCK_TREND_AGENT: '0' });
   const rec = B.review.auditState(b.ref).serp_audits[0];
-  assert.equal(rec.status, 'completed', JSON.stringify(rec.error));
+  // Trends turned off in this run: the trend findings still lack evidence → partial, not completed.
+  assert.equal(rec.status, 'partial', JSON.stringify(rec.error));
+  assert.ok(rec.still_missing.length > 0, 'the findings left without evidence are listed');
   assert.equal(rec.calls[0].result, 'reused');
   assert.equal(rec.calls[0].where, 'server');
   assert.equal(rec.budget.used, 0);
@@ -290,7 +292,9 @@ test('server quota guard: api_quota_exceeded refuses, is never retried, keeps ev
   });
   assert.equal(started.budget.max_requests, 3);
   const rec = A.review.auditState(b.ref).serp_audits[0];
-  assert.equal(rec.status, 'completed', JSON.stringify(rec.error));
+  // Trends turned off in this run: the trend findings still lack evidence → partial, not completed.
+  assert.equal(rec.status, 'partial', JSON.stringify(rec.error));
+  assert.ok(rec.still_missing.length > 0, 'the findings left without evidence are listed');
   assert.deepEqual(rec.calls.map((c) => c.result), ['searched', 'refused_quota', 'refused_quota']);
   assert.match(rec.quota_stop, /Vượt giới hạn 3 lượt\/ngày/);
   assert.equal(b.ae.state.ledger.filter((l) => l.outcome === 'refused').length, 1, 'one refusal on the server, then no retry');

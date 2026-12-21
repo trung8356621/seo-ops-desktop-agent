@@ -118,7 +118,8 @@ async function onRequest(msg) {
       { capability: 'competitor_discovery', operation: 'derived:serp_domains', reason: 'MOCK: không được đề xuất derived.' },
     ], summary: `MOCK discovery; web_search ${searched ? 'được phép (SAI)' : 'không có'}.` });
   } else if (prompt.includes('MR_SERP_AUDIT_REPAIR')) {
-    out = JSON.stringify(s.serpGood || {});
+    // MOCK_SERP_AGENT_BAD=2 → the repair is wrong too (the run must fail as invalid output, evidence kept).
+    out = process.env.MOCK_SERP_AGENT_BAD === '2' ? JSON.stringify({ contract: 'seo-ops.market-research-serp-audit.v1', findings: [] }) : JSON.stringify(s.serpGood || {});
   } else if (prompt.includes('<<<MR_SERP_AUDIT_ITEMS')) {
     // Agent Quick Audit (serp_search only). Deterministic: reuse a stored query first, then GSC queries, then
     // synthetic ones; MOCK_SERP_AGENT_QUERIES = how many queries to try (default 1). MOCK_SERP_AGENT_BAD=1 → the
@@ -133,6 +134,8 @@ async function onRequest(msg) {
       queries.push({ query: q, findings: items.findings.map((f) => f.finding), reason: 'mock', source_ref: r ? r.source_ref : null, result: r });
     }
     const got = queries.filter((q) => q.result);
+    // MOCK_SERP_AGENT_HANG=1 → after the searches the agent never answers (cancel / deadline tests).
+    if (process.env.MOCK_SERP_AGENT_HANG === '1') await new Promise((r) => setTimeout(r, 120000));
     // trend_search (shared layer, when Desktop exposes it): one TIMESERIES request for the trend findings.
     const trendFindings = items.findings.filter((f) => f.capability === 'trend_tool');
     let trend = null;
@@ -150,7 +153,8 @@ async function onRequest(msg) {
       return { finding: f.finding, observations: obs, sufficiency: obs.length ? 'sample' : 'none', remaining_gaps: [isTrend ? 'Trends là chỉ số tương đối của một truy vấn; chưa có volume.' : 'Chỉ là mẫu vài truy vấn; chưa có volume và xu hướng.'] };
     }), notes: 'MOCK — không phải AI thật.' };
     s.serpGood = good;
-    if (process.env.MOCK_SERP_AGENT_BAD === '1' && got.length) { const bad = JSON.parse(JSON.stringify(good)); bad.findings[0].observations[0].evidence_refs = ['SERP-deadbeef']; out = JSON.stringify(bad); } else out = JSON.stringify(good);
+    if (process.env.MOCK_SERP_AGENT_BAD === '2') out = 'không phải JSON';
+    else if (process.env.MOCK_SERP_AGENT_BAD === '1' && got.length) { const bad = JSON.parse(JSON.stringify(good)); bad.findings[0].observations[0].evidence_refs = ['SERP-deadbeef']; out = JSON.stringify(bad); } else out = JSON.stringify(good);
   } else if (prompt.includes('MR_AUDIT_REPAIR')) {
     out = JSON.stringify(s.auditGood || s.last || {});
   } else if (prompt.includes('<<<MR_AUDIT_ITEMS')) {

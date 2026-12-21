@@ -632,3 +632,49 @@ test('P1-3c · Overview "Cần Owner quyết định" uses the backend aggregate
   assert.doesNotMatch(body, /reviewQueue|foundation\.review/);
   assert.match(body, /keywordOwnerTask\(row\)/);
 });
+
+test('Quick Audit run view: phases, completed / partial / failed / cancelled / interrupted, never back to idle', async () => {
+  const { quickAuditView } = await load('model.mjs');
+  const F = ['search_intent/serp', 'seasonality/trend', 'market_trends/index'];
+  const base = { id: 'sqa_x', provider: { id: 'opencode', label: 'OpenCode', model: null }, started_at: '2026-12-21T02:40:13Z', ended_at: '2026-12-21T02:41:05Z', findings: F, refs: [], calls: [], budget: { max_requests: 3, used: 0, reused: 0, refused: 0, failed: 0 } };
+  // Running: the phase from the main process.
+  const run = quickAuditView({ running: { phase: 'collecting', provider: base.provider, budget: { max_requests: 3, used: 1, reused: 0 }, calls: 1 }, last: base });
+  assert.deepEqual([run.state, run.label, run.used, run.max], ['running', 'Đang thu thập bằng chứng', 1, 3]);
+  // The production failure: security stop, 0 searches, specific cause, retry offered.
+  const sec = quickAuditView({ last: { ...base, status: 'failed', error: { kind: 'security_violation', message: 'OpenCode: Security enforcement could not be established for this turn (tool.unexpected). The output was discarded.' } } });
+  assert.deepEqual([sec.state, sec.label, sec.used, sec.queries, sec.canRetry], ['failed', 'Thất bại', 0, 0, true]);
+  assert.match(sec.error.cause, /bảo mật/);
+  assert.match(sec.error.message, /tool\.unexpected/);
+  assert.deepEqual(sec.stillMissing, F);
+  // Completed: counts, synthesis, findings with more evidence, nothing missing.
+  const calls = [{ tool: 'serp_search', query: 'a', result: 'searched', ref: 'SERP-1' }, { tool: 'trend_search', query: 'b', result: 'reused', ref: 'TRD-1' }, { tool: 'serp_search', query: 'c', result: 'refused_budget' }];
+  const result = { notes: 'Tổng hợp', findings: [
+    { finding: F[0], observations: [{ text: 'x', evidence_refs: ['SERP-1'] }], sufficiency: 'sample', remaining_gaps: ['mẫu'] },
+    { finding: F[1], observations: [{ text: 'y', evidence_refs: ['TRD-1'] }], sufficiency: 'sample', remaining_gaps: ['tương đối'] },
+    { finding: F[2], observations: [], sufficiency: 'none', remaining_gaps: ['thiếu'] }] };
+  const part = quickAuditView({ last: { ...base, status: 'partial', calls, refs: ['SERP-1', 'TRD-1'], budget: { max_requests: 3, used: 1, reused: 1, refused: 1, failed: 0 }, result, still_missing: [F[2]] } });
+  assert.deepEqual([part.state, part.label, part.queries, part.newEvidence, part.reused, part.used, part.refused], ['partial', 'Hoàn thành một phần', 2, 1, 1, 1, 1]);
+  assert.equal(part.summary, 'Tổng hợp');
+  assert.deepEqual(part.improved.map((f) => f.finding), [F[0], F[1]]);
+  assert.deepEqual(part.stillMissing, [F[2]]);
+  const done = quickAuditView({ last: { ...base, status: 'completed', calls: calls.slice(0, 2), result: { ...result, findings: result.findings.slice(0, 2) }, still_missing: [] } });
+  assert.deepEqual([done.state, done.canRetry, done.stillMissing.length], ['completed', false, 0]);
+  // Cancelled keeps the evidence count; invalid output and deadline have their own cause.
+  const can = quickAuditView({ last: { ...base, status: 'cancelled', refs: ['SERP-1'], error: { kind: 'cancelled', message: 'Đã dừng' } } });
+  assert.deepEqual([can.label, can.evidenceKept, can.canRetry], ['Đã hủy', 1, true]);
+  assert.match(quickAuditView({ last: { ...base, status: 'failed', error: { kind: 'invalid_output', message: 'x' } } }).error.cause, /định dạng/);
+  assert.match(quickAuditView({ last: { ...base, status: 'failed', error: { kind: 'budget_exceeded', message: 'x' } } }).error.cause, /thời gian/);
+  // A record left "running" with no run in this Desktop (app closed mid-run) is a failure, never a spinner.
+  const stale = quickAuditView({ last: { ...base, status: 'running' } });
+  assert.deepEqual([stale.state, stale.error.kind], ['failed', 'interrupted']);
+  // Remount: the view is derived from main-process state only (same input → same view); no run → nothing shown.
+  assert.deepEqual(quickAuditView({ last: { ...base, status: 'failed', error: { kind: 'security_violation' } } }), quickAuditView({ last: { ...base, status: 'failed', error: { kind: 'security_violation' } } }));
+  assert.equal(quickAuditView({ last: null, running: null }), null);
+  // Screen: the outcome is on the screen itself, not only in the collapsed legacy panel; no "started" notice.
+  const r = src('Research.jsx');
+  const audit = r.slice(r.indexOf('function AuditScreen'), r.indexOf('function QaPhases'));
+  assert.match(audit, /quickAuditView\(ag\)/);
+  assert.match(audit, /<QaOutcome /);
+  assert.match(audit, /stopAudit/);
+  assert.doesNotMatch(audit, /act\.notice/);
+});

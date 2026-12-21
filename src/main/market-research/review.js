@@ -999,8 +999,10 @@ class MarketResearchReview {
    * @param {string} o.rootDir userData/market-research
    * @param {(ownerId?: any) => Promise<object>} [o.driveStatus] direct Drive access for context files (null = none)
    */
-  constructor({ research, seoData = null, rootDir, emit = () => {}, now = () => Date.now(), driveStatus = null, apiEvidence = null }) {
+  constructor({ research, seoData = null, rootDir, emit = () => {}, now = () => Date.now(), driveStatus = null, apiEvidence = null, serpAgentBudget = null }) {
     this.research = research;
+    /** Core run budget of one agent Quick Audit (tests shorten maxDurationMs). */
+    this.serpAgentBudget = serpAgentBudget || SERP_AGENT_BUDGET;
     /** Shared API Capability & Evidence client (api-evidence.js); null = local evidence only. */
     this.apiEvidence = apiEvidence;
     this._sync = new Map();
@@ -1218,7 +1220,9 @@ class MarketResearchReview {
     if (!Array.isArray(s.serp_audits)) s.serp_audits = [];
     if (!Array.isArray(s.trends)) s.trends = [];
     const run = this.running.get(ref);
-    const view = run ? { batch_id: run.batch_id, items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null } : null;
+    const view = run ? { batch_id: run.batch_id, items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null,
+      // Agent Quick Audit lifecycle: preparing → researching ⇄ collecting (a tool call in flight).
+      ...(run.kind === 'serp_audit' ? { phase: run.phase || 'preparing', started_at: run.started_at || null, budget: run.counters ? { ...run.counters } : null, calls: run.calls != null ? run.calls : 0 } : {}) } : null;
     // One agent job per session: an AI re-audit (`running`) or an agent Quick Audit (`serp_running`).
     return { ...s, running: run && run.kind !== 'serp_audit' ? view : null, serp_running: run && run.kind === 'serp_audit' ? view : null };
   }
@@ -1401,7 +1405,8 @@ class MarketResearchReview {
 
   async waitAudit(ref) { const e = this.running.get(ref); if (e && e.promise) await e.promise; return this.auditState(ref); }
 
-  stopAudit(ref) { const e = this.running.get(ref); if (!e) return false; e.controller.abort(); if (e.session && e.session.cancel) e.session.cancel().catch(() => {}); return true; }
+  // Core's session.cancel() may return a value or a promise: never let it throw into the IPC call.
+  stopAudit(ref) { const e = this.running.get(ref); if (!e) return false; e.controller.abort(); if (e.session && e.session.cancel) Promise.resolve().then(() => e.session.cancel()).catch(() => {}); return true; }
 
   async runAudit(sessionRef, batchId, { session, idx, ctx, all }, selected, entry) {
     const state = this.auditState(sessionRef);
@@ -1806,7 +1811,7 @@ class MarketResearchReview {
     if (!budget && !stored) throw tagged('quota_exhausted', daily === 0 ? `Đã dùng hết giới hạn ${serverBudget.daily_cap} lượt/ngày của SEO-OPS cho SerpApi và phiên chưa có bằng chứng để dùng lại.` : 'Gói SerpApi đã hết lượt tìm kiếm và phiên chưa có bằng chứng SERP để dùng lại.');
     provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
     const runId = `sqa_${crypto.randomBytes(6).toString('hex')}`;
-    const entry = { batch_id: runId, kind: 'serp_audit', items: targets.length, provider, controller: new AbortController() };
+    const entry = { batch_id: runId, kind: 'serp_audit', items: targets.length, provider, controller: new AbortController(), phase: 'preparing', started_at: this.iso(), calls: 0 };
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này.');
     this.running.set(sessionRef, entry);
     const p = this.runSerpAudit(sessionRef, runId, data, targets, provider, entry, { budget, credits: plan ? plan.credits_remaining : null, connectionId: plan ? plan.connection_id : null, trends, serverBudget })
@@ -1834,14 +1839,19 @@ class MarketResearchReview {
     };
     const update = (fn) => { const s = this.auditState(sessionRef); if (!Array.isArray(s.serp_audits)) s.serp_audits = []; let r = s.serp_audits.find((x) => x.id === runId); if (!r) { r = rec; s.serp_audits.unshift(r); s.serp_audits = s.serp_audits.slice(0, 20); } fn(r, s); this.saveAudit(sessionRef, s); return r; };
     update((r) => Object.assign(r, rec));
-    this.emit({ type: 'marketResearch.serpAudit', sessionRef, runId, status: 'running', detail: `${findings.length} phát hiện · tối đa ${budget} lượt` });
+    this.emit({ type: 'marketResearch.serpAudit', sessionRef, runId, status: 'running', phase: 'preparing', detail: `${findings.length} phát hiện · tối đa ${budget} lượt` });
     const before = new Set(this.blockedOf(session, this.auditState(sessionRef)).keys());
     const market = String((idx.input && idx.input.research_market) || 'VN').toLowerCase();
     const defaults = { gl: /^[a-z]{2}$/.test(market) ? market : 'vn', hl: String((idx.input && idx.input.research_language) || 'vi').slice(0, 5), device: 'desktop' };
     const key = (q, c) => `${String(q || '').trim().toLowerCase()}|${(c && c.gl) || ''}|${(c && c.hl) || ''}|${(c && c.device) || 'desktop'}`;
     const tkey = (q, c) => `${String(q || '').trim().toLowerCase()}|${(c && c.data_type) || 'TIMESERIES'}|${String((c && c.geo) || '').toUpperCase()}|${(c && c.date) || 'today 12-m'}`;
     const counters = rec.budget;
+    entry.counters = counters;
     const signal = entry.controller.signal;
+    // Visible lifecycle: preparing → researching (agent turn) ⇄ collecting (a tool call in flight).
+    let toolsInFlight = 0;
+    const phase = (p) => { if (entry.phase === p) return; entry.phase = p; this.emit({ type: 'marketResearch.serpAudit', sessionRef, runId, status: 'running', phase: p }); };
+    const tracked = (fn) => async (...a) => { toolsInFlight++; entry.calls++; phase('collecting'); try { return await fn(...a); } finally { toolsInFlight--; if (!toolsInFlight && !signal.aborted) phase('researching'); } };
     const log = (call) => { rec.calls.push(call); update((r) => { r.calls = rec.calls.slice(-20); r.budget = { ...counters }; }); };
     const cancelled = () => tagged('cancelled', 'Đã dừng Quick Audit.');
     // Same request twice at once (agents may call tools in parallel): one backend call, one result.
@@ -1954,11 +1964,12 @@ class MarketResearchReview {
       const gsc = gscQueriesFor(idx, findings);
       const prompt = serpAuditPrompt({ ctx, findings, existing: st0.serp, trends: st0.trends, gsc, budget, credits, defaults, tools: { serp: true, trends: !!trendHandler }, serverBudget });
       update((r) => { r.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) }; });
-      mcp = await startResearchMcp({ serp: handler, trends: trendHandler, signal, trace: () => {} });
+      mcp = await startResearchMcp({ serp: { ...handler, search: tracked(handler.search) }, trends: trendHandler ? { ...trendHandler, search: tracked(trendHandler.search) } : null, signal, trace: () => {} });
       agent = this.research.createAgent({ providerId: selected.id, web: false, serp: true, trends: !!trendHandler, mcp });
       const externalRunId = `mrq:${sessionRef}:${runId}`;
-      agentSession = await agent.createSession({ providerId: selected.id, profile: 'restricted', background: true, externalRunId, budget: SERP_AGENT_BUDGET });
+      agentSession = await agent.createSession({ providerId: selected.id, profile: 'restricted', background: true, externalRunId, budget: this.serpAgentBudget });
       entry.session = agentSession;
+      phase('researching');
       const turn = async (p) => {
         if (signal.aborted) throw cancelled();
         const r = await agentSession.run({ prompt: p, model: mdl, signal });
@@ -1978,8 +1989,13 @@ class MarketResearchReview {
       }
       const st = this.auditState(sessionRef);
       const after = this.blockedOf(session, st);
-      update((x) => Object.assign(x, { status: 'completed', ended_at: this.iso(), result: v.result, refs: rec.refs, budget: { ...counters }, outcomes: rec.outcomes, issues: rec.issues, unlocked: [...before].filter((f) => !after.has(f)), coverage: T.coverage('serp_snapshot', { serp: st.serp, now: this.now() }), ...(trendHandler ? { trend_coverage: T.coverage('trend_tool', { trends: st.trends, now: this.now() }) } : {}), ...(quotaStop ? { quota_stop: quotaStop } : {}) }));
-      entry.result = { status: 'completed', detail: `${counters.used} lượt tìm kiếm thật, ${counters.reused} lần dùng lại bằng chứng${quotaStop ? ' · dừng vì giới hạn' : ''}` };
+      // Hoàn thành một phần: a valid answer, but a search failed or was refused, the quota stopped the run, or an
+      // audited finding still lacks evidence. Completed = every audited finding has evidence and nothing failed.
+      const stillMissing = findings.map((f) => f.finding).filter((f) => after.has(f));
+      const partial = !!(counters.failed || counters.refused || quotaStop || stillMissing.length);
+      const final = partial ? 'partial' : 'completed';
+      update((x) => Object.assign(x, { status: final, still_missing: stillMissing, ended_at: this.iso(), result: v.result, refs: rec.refs, budget: { ...counters }, outcomes: rec.outcomes, issues: rec.issues, unlocked: [...before].filter((f) => !after.has(f)), coverage: T.coverage('serp_snapshot', { serp: st.serp, now: this.now() }), ...(trendHandler ? { trend_coverage: T.coverage('trend_tool', { trends: st.trends, now: this.now() }) } : {}), ...(quotaStop ? { quota_stop: quotaStop } : {}) }));
+      entry.result = { status: final, detail: `${counters.used} lượt tìm kiếm thật, ${counters.reused} lần dùng lại bằng chứng${quotaStop ? ' · dừng vì giới hạn' : ''}${stillMissing.length ? ` · ${stillMissing.length} phát hiện vẫn thiếu bằng chứng` : ''}` };
     } catch (e) {
       const status = signal.aborted ? 'cancelled' : 'failed';
       const msg = `${selected.label}${mdl ? ` / ${mdl}` : ''}: ${e.message}`;
