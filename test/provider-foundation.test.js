@@ -310,12 +310,22 @@ test('OpenCode: discovery prefers native .exe; security opt-in; connect strips f
   assert.equal(isUsable(a.status), true);
   const detected = await oc.detect();
   assert.equal(detected.binary, exe);
+  // Chat runs as a Core SecuredConnection (restricted profile): a private OpenCode job per runtime.
   const conn = oc.connect(detected, () => ({ autoAllowSeoTools: true }));
-  assert.equal(conn.runtimeSpec.command, exe);
-  assert.deepEqual(conn.runtimeSpec.args, ['acp']);
-  assert.equal(conn.runtimeSpec.env.OPENAI_API_KEY, undefined);
-  assert.equal(conn.runtimeSpec.env.ANTHROPIC_API_KEY, undefined);
-  assert.equal(conn.runtimeSpec.env.OPENROUTER_API_KEY, undefined);
+  assert.equal(oc.securedProfile, 'restricted');
+  assert.equal(conn.profile, 'restricted');
+  assert.equal(typeof conn.hostCallback, 'function');
+  const job = await conn.security.prepareJob({ profile: 'restricted', workspace: path.join(dir, 'workspaces'), baseDir: path.join(dir, 'jobs'), appId: 'desktop-test' });
+  try {
+    assert.equal(job.runtime.command, exe);
+    assert.deepEqual(job.runtime.args, ['acp']);
+    assert.equal(job.runtime.env.OPENAI_API_KEY, undefined);
+    assert.equal(job.runtime.env.ANTHROPIC_API_KEY, undefined);
+    assert.equal(job.runtime.env.OPENROUTER_API_KEY, undefined);
+    assert.ok(job.runtime.env.HOME.startsWith(job.root), 'private HOME inside the job');
+  } finally {
+    await job.cleanup();
+  }
   const terminal = oc.terminalAuth(detected);
   assert.deepEqual(terminal.args, ['auth', 'login']);
   assert.equal(terminal.env.OPENAI_API_KEY, undefined);

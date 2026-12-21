@@ -115,7 +115,7 @@ app.whenReady().then(() => {
     settingsStore,
     conversations: localDb ? new SqliteConversationStore(localDb) : new ConversationStore(path.join(userData, 'history')),
     localDb,
-    providers: buildProviders({ settings: () => settingsStore.get(), runtimeDir: path.join(profile.physical, 'runtime') }),
+    providers: buildProviders({ settings: () => settingsStore.get(), runtimeDir: path.join(profile.physical, 'runtime'), currentUser: () => (service && service.seo ? service.seo.profileId : null) }),
     workspaceRoot: path.join(profile.physical, 'workspaces'),
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
   });
@@ -1109,7 +1109,7 @@ app.whenReady().then(() => {
     siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 16), provider: str(req && req.provider, 64), conversationId: str(req && req.conversationId, 64),
     planId: str(req && req.planId, 80), groupId: str(req && req.groupId, 60),
   }));
-  handle('perm:resolve', (provider, requestKey, allow) => service.resolvePermission(str(provider, 64), str(requestKey, 64), allow === true));
+  handle('perm:resolve', (provider, requestKey, answer) => service.resolvePermission(str(provider, 64), str(requestKey, 64), answer && typeof answer === 'object' ? { decision: answer.decision === 'allow' ? 'allow' : 'deny', scope: String(answer.scope || 'once') } : answer === true));
   handle('seoapi:login', async () => {
     const signedIn = await webSession.login({
       baseUrl: baseUrl(),

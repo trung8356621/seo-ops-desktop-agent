@@ -1199,10 +1199,21 @@ ${promptText}`;
     return true;
   }
 
-  resolvePermission(provider, requestKey, allow) {
+  /**
+   * `answer`: boolean (allow once / deny once), or `{ decision: 'allow'|'deny', scope: 'once'|'session'|'persistent' }`
+   * for secured runtimes (OpenCode). Other runtimes only take a one-time boolean.
+   */
+  resolvePermission(provider, requestKey, answer) {
     for (const t of this.activeTurns.values()) if (t.approvals) t.approvals = t.approvals.filter((a) => a.requestKey !== requestKey);
     const rt = this.runtimes.get(provider);
-    return rt ? rt.conn.resolvePermission(requestKey, allow === true) : false;
+    if (!rt) return false;
+    const scoped = answer && typeof answer === 'object';
+    const allow = scoped ? answer.decision === 'allow' : answer === true;
+    if (typeof rt.conn.hostCallback === 'function') {
+      const scope = scoped && ['once', 'session', 'persistent'].includes(answer.scope) ? answer.scope : 'once';
+      return rt.conn.resolvePermission(requestKey, { decision: allow ? 'allow' : 'deny', scope });
+    }
+    return rt.conn.resolvePermission(requestKey, allow);
   }
 
   onSessionEvent(sessionId, event) {
@@ -1236,6 +1247,11 @@ ${promptText}`;
         // Do not rewrite turn.modelPin mid-prompt — Activity keeps the pin from turn start.
       } else if (event.type === 'run.failed') {
         turn.failedEmitted = true;
+      } else if (event.type === 'security' && event.security && /^tool\./.test(event.security.type)) {
+        // Secured runtime saw a tool run without an allowed permission (or an unknown tool): the turn is untrusted.
+        const n = { kind: 'warning', text: `Kiểm soát quyền phát hiện công cụ chạy ngoài phạm vi cho phép (${event.security.name || event.security.type}); lượt này đã bị dừng, không tin cậy kết quả.` };
+        turn.notices.push(n);
+        this.emit({ type: 'turn.notice', conversationId: ref.convId, notice: n });
       }
     }
     this.emit({ ...event, conversationId: ref.convId });

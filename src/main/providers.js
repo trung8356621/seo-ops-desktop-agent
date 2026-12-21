@@ -3,10 +3,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('./acp/acp-proxy');
+const { createSecuredOpenCodeConnection } = require('./acp/secured-opencode');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
   resolveCodexBinary, resolveCodexAcpEntry, resolveBundledCodexNative,
-  resolveOpencodeBinary, opencodeAcpArgs,
+  resolveOpencodeBinary,
 } = require('./runtime/process-manager');
 const { prepareAgyEnvironment } = require('./runtime/agy-environment');
 const { filteredEnv } = require('./runtime/env');
@@ -128,7 +129,7 @@ function codexLoginBinary(detected, { resolveNative = resolveBundledCodexNative 
   return resolveNative() || configured || null;
 }
 
-function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AGENT_DEV_MOCK === '1', platform = process.platform, release, env = process.env }) {
+function buildProviders({ settings, runtimeDir, currentUser = () => null, workspaceRoot = path.join(path.dirname(runtimeDir), 'workspaces'), devMock = process.env.DESKTOP_AGENT_DEV_MOCK === '1', platform = process.platform, release, env = process.env }) {
   const providers = [];
 
   providers.push({
@@ -138,7 +139,6 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     billing: 'Không gọi model nào. Desktop hiển thị dữ liệu SEO-OPS đã định tuyến; câu cần phân tích cần một native provider.',
     async availability() { return { status: STATUS.AVAILABLE, version: 'output-layer' }; },
   });
-
 
   providers.push({
     id: 'google-antigravity',
@@ -276,7 +276,7 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
     id: 'opencode',
     kind: 'acp',
     label: 'OpenCode (ACP)',
-    billing: 'Ưu tiên model miễn phí OpenCode (không API key). Đăng nhập OpenCode chỉ khi cần model/provider khác — không tự fallback trả phí.',
+    billing: 'Chỉ model miễn phí OpenCode (không API key). Chat chạy trong job OpenCode riêng có kiểm soát quyền, không dùng phiên đăng nhập OpenCode — không tự fallback trả phí.',
     preferredAuthMethodId: OPENCODE_LOGIN_AUTH,
     authOptional: true,
     freeOnlyDefault: true,
@@ -302,21 +302,19 @@ function buildProviders({ settings, runtimeDir, devMock = process.env.DESKTOP_AG
       if (gate) return { ...gate, version: d.version, installed: true };
       return { status: STATUS.INSTALLED, version: d.version, installed: true };
     },
+    /** Chat runs in a private, verified OpenCode job under the Core restricted profile (secured-opencode.js). */
+    securedProfile: 'restricted',
     connect(detected, policy) {
-      const cwd = path.join(runtimeDir, 'opencode-home');
-      fs.mkdirSync(cwd, { recursive: true });
-      // Never hand OpenCode another provider's paid credentials from the parent process.
-      const envOut = openCodeEnvironment(env);
-      return new AcpProxyConnection({
-        clientInfo: CLIENT_INFO,
+      return createSecuredOpenCodeConnection({
+        binary: detected.binary,
+        // Never hand OpenCode another provider's paid credentials from the parent process.
+        env: openCodeEnvironment(env),
+        runtimeDir,
+        workspaceRoot,
         policy,
+        clientInfo: CLIENT_INFO,
         trace: traceTo(runtimeDir),
-        runtime: {
-          command: detected.binary,
-          args: opencodeAcpArgs(),
-          cwd,
-          env: envOut,
-        },
+        currentUser,
       });
     },
   });

@@ -391,6 +391,36 @@ function Elapsed({ since }) {
   return <span className="muted small">{s >= 60 ? `${Math.floor(s / 60)} phút ${s % 60}s` : `${s}s`}</span>;
 }
 
+const OPERATION_TEXT = {
+  'file.read': 'đọc file', 'file.write': 'ghi file', 'file.edit': 'sửa file', 'file.delete': 'xóa file',
+  'directory.list': 'liệt kê thư mục', search: 'tìm kiếm trong file', network: 'truy cập mạng',
+  subagent: 'chạy agent phụ', mcp: 'gọi công cụ MCP', app: 'dùng chức năng ứng dụng',
+};
+
+/**
+ * Secured runtime (Core permission engine) request: requests the engine rejects on its own (shell, .env,
+ * keys, credential stores...) never get here, so every button below is a real choice for the user.
+ */
+function ScopedApproval({ approval: a, onApprove }) {
+  const p = a.permission;
+  const scopes = p.scopes || ['once'];
+  const answer = (decision, scope) => onApprove(a, { decision, scope });
+  return (
+    <div className="approval scoped" data-approval-operation={p.operation}>
+      <div>Agent muốn <b>{OPERATION_TEXT[p.operation] || p.operation}</b>{a.tool ? <> qua <b>{a.tool}</b></> : null}
+        {p.resources && p.resources.length > 0 && <ul className="small">{p.resources.map((r) => <li key={`${r.type}:${r.value}`}><code>{r.value}</code></li>)}</ul>}
+      </div>
+      <div className="approval-actions">
+        <button className="primary" onClick={() => answer('allow', 'once')}>Cho phép 1 lần</button>
+        {scopes.includes('session') && <button onClick={() => answer('allow', 'session')}>Cho phép trong phiên</button>}
+        {scopes.includes('persistent') && <button onClick={() => answer('allow', 'persistent')}>Luôn cho phép tài nguyên này</button>}
+        <button onClick={() => answer('deny', 'once')}>Từ chối</button>
+        {scopes.includes('persistent') && <button onClick={() => answer('deny', 'persistent')}>Luôn từ chối</button>}
+      </div>
+    </div>
+  );
+}
+
 function LiveTurn({ live, onApprove, onOpenPlan }) {
   const { prose, structuredChars } = userFacingText(live.text);
   const modelLabel = live.model && (live.model.modelName || live.model.model)
@@ -402,12 +432,12 @@ function LiveTurn({ live, onApprove, onOpenPlan }) {
       <Notices list={live.notices} />
       <Preliminary blocks={live.preliminary} onOpenPlan={onOpenPlan} />
       <ToolActivity tools={live.tools} blocked={live.blocked} live />
-      {live.approvals.map((a) => (
+      {live.approvals.map((a) => (a.permission ? <ScopedApproval key={a.requestKey} approval={a} onApprove={onApprove} /> : (
         <div key={a.requestKey} className="approval">Agent muốn gọi <b>{a.tool || a.title}</b>
           <button className="primary" onClick={() => onApprove(a, true)}>Cho phép</button>
           <button onClick={() => onApprove(a, false)}>Từ chối</button>
         </div>
-      ))}
+      )))}
       {prose && <div className="bubble"><RichText text={prose} /></div>}
       {structuredChars > 0 && <div className="muted small structured-progress" data-structured-progress>Đang nhận kết quả có cấu trúc ({Math.round(structuredChars / 1024)} KB) — Plan sẽ hiển thị khi đã kiểm tra xong.</div>}
       {live.error && <div className="banner danger small">{ERROR_TEXT[live.error.kind] || live.error.message}</div>}
