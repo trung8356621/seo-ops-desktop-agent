@@ -384,6 +384,89 @@ const SCREENS = [
     }
     pass('screens_no_horizontal_overflow', R.screens.every((s) => !s.horizontal_overflow), { overflow: R.screens.filter((s) => s.horizontal_overflow).map((s) => `${s.name}@${s.viewport}`) });
 
+    // ── Quick Audit → re-audit lifecycle (production run sqa_4657f2c7325c shape, synthetic refs) ─────────────────
+    // A completed Quick Audit stored evidence for two findings: the next step is Re-audit (no new search), then the
+    // Owner applies the valid proposal as a group; the finding and the missing-evidence counters refresh.
+    await page.setViewportSize({ width: 1366, height: 768 }).catch(() => {});
+    const qaFile = path.join(qaDir, `${session.ref}.json`);
+    const at = new Date().toISOString();
+    const until = new Date(Date.now() + 7 * 86400000).toISOString();
+    const evState = { contract: 'seo-ops.market-research-audit-queue.v1', session_ref: session.ref, queue: [], audits: [], batches: [],
+      serp: [{ ref: 'SERP-e2e00001', query: 'đối thủ balo laptop', retrieved_at: at, fresh_until: until, quick_audit_id: 'sqa_e2e_ok', config: { gl: 'vn', hl: 'vi', device: 'desktop' }, organic: [], features: {}, provenance: { provider: 'serpapi', google_url: 'https://www.google.com/search?q=balo' } }],
+      trends: [{ ref: 'TRD-e2e00002', query: 'balo chống nước', retrieved_at: at, fresh_until: until, quick_audit_id: 'sqa_e2e_ok', data_type: 'TIMESERIES', config: { geo: 'VN', date: 'today 5-y' }, timeline: [] }],
+      serp_audits: [{ id: 'sqa_e2e_ok', status: 'completed', started_at: at, ended_at: at, provider: { id: 'opencode', label: 'OpenCode', model: null }, findings: ['competitors/c1', 'market_trends/t1'],
+        budget: { max_requests: 3, used: 2, reused: 0, refused: 0, failed: 0 }, calls: [{ tool: 'serp_search', query: 'đối thủ balo laptop', ref: 'SERP-e2e00001', result: 'ok' }, { tool: 'trend_search', query: 'balo chống nước', ref: 'TRD-e2e00002', result: 'ok' }],
+        refs: ['SERP-e2e00001', 'TRD-e2e00002'], outcomes: ['completed'], unlocked: ['competitors/c1', 'market_trends/t1'], still_missing: [],
+        result: { queries: [{ query: 'đối thủ balo laptop', findings: ['competitors/c1'], source_ref: 'SERP-e2e00001' }, { query: 'balo chống nước', findings: ['market_trends/t1'], source_ref: 'TRD-e2e00002' }],
+          findings: [{ finding: 'competitors/c1', observations: [{ text: 'Mẫu SERP cho thấy đối thủ X trong nhóm đầu.', evidence_refs: ['SERP-e2e00001'] }], sufficiency: 'sample', remaining_gaps: [] },
+            { finding: 'market_trends/t1', observations: [{ text: 'Chỉ số quan tâm tương đối tăng trong mẫu.', evidence_refs: ['TRD-e2e00002'] }], sufficiency: 'sample', remaining_gaps: [] }] } }] };
+    const reopenPrepare = async (state) => {
+      fs.writeFileSync(qaFile, JSON.stringify(state));
+      await page.reload();
+      await page.locator('[data-nav="prepare"]').click({ timeout: 30000 });
+      await page.locator('[data-p2-overview]').waitFor({ timeout: 30000 });
+    };
+    await reopenPrepare(evState);
+    await go({ module: 'market-research' });
+    await page.locator('[data-p2-action="research-reaudit-pending"]').waitFor({ timeout: 20000 });
+    const mainPanel = await page.locator('[data-p2-action="research-reaudit-pending"]').innerText();
+    const pendingBadges = await page.locator('[data-p2-badge="review-pending"]').count();
+    await page.screenshot({ path: path.join(outDir, 'reaudit-1-main-pending-1366x768.png') });
+    await go({ module: 'market-research', screen: 'sources' });
+    await page.locator('[data-p2-new-ev="serp_snapshot"]').waitFor({ timeout: 20000 });
+    const newSerp = await attr('[data-p2-new-ev="serp_snapshot"]', 'data-p2-new-ev-value');
+    const newTrend = await attr('[data-p2-new-ev="trend_tool"]', 'data-p2-new-ev-value');
+    const sourcesPanel = await page.locator('[data-p2-action="sources-reaudit"]').count();
+    await page.screenshot({ path: path.join(outDir, 'reaudit-2-sources-new-evidence-1366x768.png') });
+    await go({ module: 'market-research', screen: 'audit' });
+    await page.locator('[data-p2-action="audit-reaudit-first"]').waitFor({ timeout: 20000 });
+    const qaRunButtons = await page.locator('[data-p2-primary="qa-run"]').count();
+    const auditPanel = await page.locator('[data-p2-action="audit-reaudit-first"]').innerText();
+    await page.screenshot({ path: path.join(outDir, 'reaudit-3-audit-reaudit-first-1366x768.png') });
+    pass('RA1_completed_quick_audit_points_to_reaudit_not_rerun', /2 phát hiện có bằng chứng mới/.test(mainPanel) && pendingBadges === 2 && newSerp === '1' && newTrend === '1' && sourcesPanel === 1 && qaRunButtons === 0 && /không tốn lượt tìm kiếm/.test(auditPanel),
+      { mainPanel: mainPanel.slice(0, 160), pendingBadges, newSerp, newTrend, sourcesPanel, qaRunButtons, auditPanel: auditPanel.slice(0, 200) });
+
+    // The agent's group re-audit (verified in the node suite with the ACP mock agent through Core) left one proposal
+    // and one finding that still lacks data.
+    const proposed = { ...evState, batches: [{ id: 'aub_e2e', kind: 'evidence', status: 'completed', started_at: at, ended_at: at, items: ['competitors/c1', 'market_trends/t1'], outcomes: ['completed'] }],
+      audits: [
+        { id: 'aud_e2e_c1', batch_id: 'aub_e2e', kind: 'evidence', finding: 'competitors/c1', section: 'competitors', at, original: { statement: 'Đối thủ X dẫn đầu top 3 Google', claim_type: 'missing_evidence' }, base: { finding_id: null, revision: 1 },
+          verdict: 'revised', revised: { statement: 'Mẫu SERP đã lưu cho thấy đối thủ X trong nhóm kết quả đầu; mẫu nhỏ, chưa đại diện toàn thị trường.', claim_type: 'inference', confidence: 'low' }, reasoning: 'Bằng chứng mới cho thấy trực tiếp vị trí của đối thủ X trong mẫu.',
+          evidence: [{ ref: 'SERP-e2e00001', title: 'SERP Google', url: 'https://www.google.com/search?q=balo', date: at }], evidence_basis: ['SERP-e2e00001'], remaining_gaps: ['Chưa có dữ liệu traffic của đối thủ.'], promotion: true, untraced_numbers: [], report_numbers: [], dependents: [], advisory: true, applied: false, provider: 'opencode' },
+        { id: 'aud_e2e_t1', batch_id: 'aub_e2e', kind: 'evidence', finding: 'market_trends/t1', section: 'market_trends', at, original: { statement: 'Xu hướng tìm “balo chống nước” tăng', claim_type: 'missing_evidence' }, base: { finding_id: null, revision: 1 },
+          verdict: 'needs_evidence', revised: null, reasoning: 'Một truy vấn Trends chưa đủ.', evidence: [{ ref: 'TRD-e2e00002' }], evidence_basis: ['TRD-e2e00002'], remaining_gaps: ['Cần thêm truy vấn Trends cho nhóm balo chống nước.'], promotion: false, untraced_numbers: [], report_numbers: [], dependents: [], advisory: true, applied: false, provider: 'opencode' },
+      ] };
+    await reopenPrepare(proposed);
+    await go({ module: 'market-research', screen: 'reaudit' });
+    await page.locator('[data-p2-card="reaudit-proposals"]').waitFor({ timeout: 20000 });
+    const proposal = await page.locator('[data-p2-proposal="competitors/c1"]').innerText();
+    const missingRows = await page.locator('[data-p2-rows="reaudit-missing"] [data-p2-row]').count();
+    const applyLabel = await page.locator('[data-p2-primary="reaudit-apply"]').innerText();
+    await page.screenshot({ path: path.join(outDir, 'reaudit-4-proposals-1366x768.png'), fullPage: true });
+    const missingBefore = Number(await attr('[data-p2-claim="missing_evidence"]', 'data-p2-claim-count').catch(() => null));
+    await page.locator('[data-p2-primary="reaudit-apply"]').click();
+    await page.locator('[data-p2-notice="reaudit-applied"]').waitFor({ timeout: 20000 });
+    const applied = await attr('[data-p2-notice="reaudit-applied"]', 'data-p2-applied');
+    await page.waitForTimeout(600);
+    const applyCalls = server.marketResearch.state.calls.filter((c) => c.action === 'apply-audit').length;
+    await page.locator('[data-p2-rows="reaudit-updated"] [data-p2-row="competitors/c1"]').waitFor({ timeout: 20000 });
+    await page.screenshot({ path: path.join(outDir, 'reaudit-5-applied-1366x768.png'), fullPage: true });
+    await go({ module: 'market-research' });
+    const claimsAfter = await page.locator('[data-p2-claim]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-claim'), Number(e.getAttribute('data-p2-claim-count'))])));
+    await go({ module: 'market-research', screen: 'finding', params: { uid: 'competitors/c1' } });
+    const findingAfter = await page.locator('[data-p2-card="finding-current"]').innerText();
+    const findingReview = await page.locator('[data-p2-kv="finding-review"]').innerText().catch(() => '');
+    await go({ module: 'market-research', screen: 'audit' });
+    const nextQa = await page.locator('[data-p2-primary="qa-run"]').innerText().catch(() => '');
+    const gapsCard = await page.locator('[data-p2-card="qa-gaps"]').count();
+    await page.screenshot({ path: path.join(outDir, 'reaudit-6-audit-gaps-1366x768.png') });
+    await go({ module: 'market-research', screen: 'reaudit' });
+    const remount = await page.locator('[data-p2-rows="reaudit-updated"] [data-p2-row]').count();
+    pass('RA2_owner_applies_group_and_counters_refresh', /Sửa kết luận/.test(proposal) && /Đề xuất nâng loại khẳng định/.test(proposal) && /Vẫn thiếu dữ liệu[\s\S]*traffic/.test(proposal) && /SERP-e2e00001/.test(proposal)
+      && missingRows === 1 && /Áp dụng 1 đề xuất/.test(applyLabel) && applied === '1' && applyCalls === 1 && claimsAfter.missing_evidence === 2 && claimsAfter.inference >= 1
+      && /mẫu nhỏ, chưa đại diện toàn thị trường/.test(findingAfter) && /Đã cập nhật kết luận/.test(findingReview) && /Tìm bằng chứng cho phần còn thiếu/.test(nextQa) && gapsCard === 1 && remount === 1,
+    { proposal: proposal.slice(0, 300), missingRows, applyLabel, applied, applyCalls, missingBefore, claimsAfter, findingAfter: findingAfter.slice(0, 160), findingReview, nextQa, gapsCard, remount });
+
     // ── 5 · single approval (fake server): one call with the draft hash, no acknowledgements ───────────────────
     await page.setViewportSize({ width: 1366, height: 768 }).catch(() => {});
     await go({ module: 'market-research', screen: 'approve' });

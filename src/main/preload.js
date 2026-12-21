@@ -329,6 +329,8 @@ contextBridge.exposeInMainWorld('agent', {
     findingHistory: (ref, findingId) => call('mr:findingHistory', ref, findingId),
     openRevision: (snapshotRef, note) => call('mr:openRevision', snapshotRef, note || null),
     applyAudit: (ref, auditId) => call('mr:auditApply', ref, auditId),
+    applyAudits: (ref, auditIds) => call('mr:auditApplyMany', ref, auditIds),
+    evidenceReaudit: (ref, options) => call('mr:evidenceReaudit', ref, options || {}),
     requestChanges: (ref, note) => call('mr:requestChanges', ref, note),
     reject: (ref, note) => call('mr:reject', ref, note || null),
     reopen: (ref, note) => call('mr:reopen', ref, note || null),

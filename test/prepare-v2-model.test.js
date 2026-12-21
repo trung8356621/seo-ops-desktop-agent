@@ -678,3 +678,33 @@ test('Quick Audit run view: phases, completed / partial / failed / cancelled / i
   assert.match(audit, /stopAudit/);
   assert.doesNotMatch(audit, /act\.notice/);
 });
+
+test('re-audit lifecycle in the screens: same shared rule as main; Quick Audit button follows it (no re-run invitation while evidence is pending)', async () => {
+  const { researchReview, reviewByFinding, nextSearchView, REVIEW_STATE } = await load('model.mjs');
+  const session = { gaps: [{ kind: 'missing_evidence', id: 'search_intent/serp', capability: 'serp_snapshot' }],
+    result: { sections: { search_intent: { findings: [{ key: 'serp', claim_type: 'missing_evidence', revision: 1 }] } } } };
+  const until = new Date(Date.now() + 86400000).toISOString();
+  const state = { serp: [{ ref: 'SERP-a', retrieved_at: new Date().toISOString(), fresh_until: until }], trends: [], audits: [],
+    serp_audits: [{ id: 'sqa_1', status: 'completed', result: { queries: [{ findings: ['search_intent/serp'], source_ref: 'SERP-a' }], findings: [] } }] };
+  assert.equal(researchReview(session, null), null, 'not loaded yet: no state, never a fake 0');
+  let rv = researchReview(session, state);
+  assert.equal(reviewByFinding(rv).get('search_intent/serp').state, 'pending');
+  assert.equal(REVIEW_STATE.pending.label, 'Bằng chứng mới · chờ đánh giá lại');
+  let n = nextSearchView(rv);
+  assert.equal(n.mode, 'reaudit_first');
+  assert.equal(n.allowed, false);
+  assert.match(n.reason, /không tốn lượt tìm kiếm/);
+  state.audits = [{ id: 'aud_1', finding: 'search_intent/serp', kind: 'evidence', verdict: 'needs_evidence', base: { revision: 1 }, evidence_basis: ['SERP-a'], remaining_gaps: ['top 20'] }];
+  rv = researchReview(session, state);
+  n = nextSearchView(rv);
+  assert.equal(n.mode, 'gaps');
+  assert.equal(n.label, 'Tìm bằng chứng cho phần còn thiếu');
+  assert.deepEqual(n.gaps, [{ finding: 'search_intent/serp', gaps: ['top 20'] }]);
+  state.audits[0] = { ...state.audits[0], verdict: 'upheld', remaining_gaps: [] };
+  n = nextSearchView(researchReview(session, state));
+  assert.equal(n.mode, 'expand');
+  assert.equal(n.allowed, false);
+  assert.equal(n.expand, true);
+  state.serp_audits.unshift({ id: 'sqa_2', status: 'failed' });
+  assert.equal(nextSearchView(researchReview(session, state)).mode, 'retry');
+});

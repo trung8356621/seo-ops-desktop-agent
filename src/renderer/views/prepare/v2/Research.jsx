@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Badge, Card, KV, LoadState, Rows, Table, Title, day } from './ui';
-import { CAPABILITY_LABEL, CLAIMS, CLAIM_BY, QA_PHASES, approvalScope, claimStats, filterFindings, findingsOf, missingByCapability, quickAuditView, sessionState, sourceRows } from './model.mjs';
+import { CAPABILITY_LABEL, CLAIMS, CLAIM_BY, QA_PHASES, REVIEW_STATE, VERDICT_LABEL, approvalScope, claimStats, filterFindings, findingsOf, missingByCapability, nextSearchView, quickAuditView, researchReview, reviewByFinding, sessionState, sourceRows } from './model.mjs';
 import { researchRef, useSession } from './PrepareShell';
 import { MarketResearchView } from '../../MarketResearchView';
 import { useTools, toolActions, QuickAudit } from '../../market-research/ToolReadiness';
@@ -30,10 +30,31 @@ function ClaimTabs({ stats, active, onPick, testId = 'claims', right = null }) {
   );
 }
 
+/**
+ * Quick Audit → re-audit lifecycle of the session on screen: local audit state (one cached read, refreshed by the
+ * app's own audit / Quick Audit events) + the shared rule. Same rule as the main-process enforcement.
+ */
+function useEvidenceReview(ref, session) {
+  const store = useStore();
+  const key = ref ? `mr:audit:${ref}` : null;
+  const res = useResource(key, () => unwrap(api.marketResearch.auditState(ref)));
+  useEffect(() => api.onEvent((ev) => {
+    if (!key || ev.sessionRef !== ref) return;
+    if (ev.type === 'marketResearch.audit' || ev.type === 'marketResearch.serpAudit' || ev.type === 'marketResearch.tools') store.invalidate(key);
+  }), [key, ref, store]);
+  const review = useMemo(() => researchReview(session, res.data), [session, res.data]);
+  return { ...res, state: res.data, review, byFinding: useMemo(() => reviewByFinding(review), [review]) };
+}
+
+function ReviewBadge({ row }) {
+  const r = row && REVIEW_STATE[row.state];
+  return r ? <> <Badge tone={r.tone} testId={`review-${row.state}`}>{r.label}</Badge></> : null;
+}
+
 const sideOf = (f) => (f.claim === 'missing_evidence' ? (f.capabilities.map((c) => CAPABILITY_LABEL[c] || c).join(', ') || (f.missing && f.missing.what) || 'Thiếu bằng chứng') : (SECTION[f.section] || f.section));
 
-function findingRows(list, open) {
-  return list.map((f) => ({ key: f.uid, main: f.statement, side: <>{sideOf(f)}{f.revision > 1 && <> <Badge tone="info">bản {f.revision}</Badge></>}</>, onClick: () => open(f) }));
+function findingRows(list, open, byFinding = null) {
+  return list.map((f) => ({ key: f.uid, main: f.statement, side: <>{sideOf(f)}{f.revision > 1 && <> <Badge tone="info">bản {f.revision}</Badge></>}<ReviewBadge row={byFinding && byFinding.get(f.uid)} /></>, onClick: () => open(f) }));
 }
 
 export function ResearchModule({ ctx }) {
@@ -53,6 +74,7 @@ export function ResearchModule({ ctx }) {
   if (screen === 'sources') return <Sources {...common} />;
   if (screen === 'audit') return <AuditScreen {...common} />;
   if (screen === 'approve') return <Approve {...common} />;
+  if (screen === 'reaudit') return <ReauditScreen {...common} />;
   return <ResearchMain {...common} />;
 }
 
@@ -86,6 +108,7 @@ function ResearchMain({ ctx, sess, open }) {
   const snap = ctx.cluster.research && ctx.cluster.research.current_snapshot;
   const list = filterFindings(findings, { claim });
   const shown = list.slice(0, 8);
+  const ev = useEvidenceReview(st.ref, session);
   const reopen = () => act.run('reopen', async () => {
     await unwrap(api.marketResearch.reopen(st.ref, null));
     store.invalidate('mr:', 'ws:');
@@ -104,9 +127,10 @@ function ResearchMain({ ctx, sess, open }) {
       {panel}
       {act.error && <div className="p2-inline-err" data-p2-error="research-act">{act.error}</div>}
       {act.notice && <div className="p2-note" data-p2-notice="research-act">{act.notice}</div>}
+      <ReauditPanel ev={ev} st={st} open={open} />
       <Card title={`${stats.total} phát hiện`} testId="research-findings" link={{ label: 'Nguồn & công cụ', onClick: () => open('sources'), testId: 'sources' }}>
         <ClaimTabs stats={stats} active={claim} onPick={setClaim} right={<button type="button" className="p2-link" onClick={() => open('list', { claim: null })} data-p2-go="findings-all">Xem tất cả ›</button>} />
-        <Rows items={findingRows(shown, (f) => open('finding', { uid: f.uid }))} testId={`claim-${claim}`} empty="Không có phát hiện loại này." />
+        <Rows items={findingRows(shown, (f) => open('finding', { uid: f.uid }), ev.byFinding)} testId={`claim-${claim}`} empty="Không có phát hiện loại này." />
         {list.length > shown.length && <button type="button" className="p2-link" style={{ marginTop: 10 }} onClick={() => open('list', { claim })} data-p2-go="findings-more">Xem {list.length - shown.length} phát hiện còn lại →</button>}
       </Card>
       <LegacyResearch ctx={ctx} />
@@ -122,12 +146,13 @@ function FindingList({ ctx, sess, open }) {
   const [claim, setClaim] = useState(nav.params.claim || null);
   const capability = nav.params.capability || null;
   const list = filterFindings(findings, { claim, capability }, session);
+  const ev = useEvidenceReview(sessionState(session).ref, session);
   return (
     <>
       <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: capability ? `Thiếu ${CAPABILITY_LABEL[capability] || capability}` : 'Phát hiện' }]} sub={[`${list.length} phát hiện`, capability ? 'Phát hiện thiếu bằng chứng cần công cụ này' : null]} testId="research-list" />
       <Card testId="research-list">
         {!capability && <ClaimTabs stats={stats} active={claim} onPick={(k) => setClaim(claim === k ? null : k)} />}
-        <Rows items={findingRows(list, (f) => open('finding', { uid: f.uid }))} testId={`list-${claim || capability || 'all'}`} empty="Không có phát hiện." />
+        <Rows items={findingRows(list, (f) => open('finding', { uid: f.uid }), ev.byFinding)} testId={`list-${claim || capability || 'all'}`} empty="Không có phát hiện." />
       </Card>
     </>
   );
@@ -143,6 +168,7 @@ function FindingDetail({ ctx, sess, open }) {
   const contexts = useContexts(ctx.cluster.sites[0] && ctx.cluster.sites[0].site_id);
   const store = useStore();
   const [hist, setHist] = useState(null);
+  const ev = useEvidenceReview(st.ref, session);
   if (!f) return <><Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Chi tiết phát hiện' }]} /><Card><div className="p2-empty">Phát hiện không còn trong phiên bản đang xem.</div></Card></>;
   const sources = new Map(((session.result && session.result.sources) || []).map((s) => [s.ref, s]));
   const claim = CLAIM_BY[f.claim];
@@ -174,6 +200,7 @@ function FindingDetail({ ctx, sess, open }) {
             !f.refs.length ? { label: 'Nguồn', value: null, empty: 'Chưa có bằng chứng gắn với phát hiện' } : null,
             blocked && blocked.blocked !== false ? { label: 'Phản biện lại', value: <Badge tone="warn">Cần bằng chứng {CAPABILITY_LABEL[blocked.capability] || ''} trước</Badge>, testId: 'reaudit-locked' } : null,
             { label: `Bản ${f.revision}`, value: f.revision > 1 ? 'Đã áp dụng kết luận mới' : 'Kết luận ban đầu', plain: true, testId: 'revision' },
+            ev.byFinding.get(f.uid) ? { label: 'Bằng chứng mới', value: <><Badge tone={REVIEW_STATE[ev.byFinding.get(f.uid).state].tone}>{REVIEW_STATE[ev.byFinding.get(f.uid).state].label}</Badge> <button type="button" className="p2-link" onClick={() => open('reaudit')} data-p2-go="finding-reaudit">{ev.byFinding.get(f.uid).state === 'updated' ? 'Xem' : 'Xem đánh giá lại'} ›</button></>, testId: 'finding-review' } : null,
           ]} />
           <details className="p2-advanced" style={{ marginTop: 10 }} data-p2-finding-history={f.uid} onToggle={(e) => { if (e.currentTarget.open) loadHist(); }}>
             <summary>Các bản trước ({Math.max(0, f.revision - 1)})</summary>
@@ -218,10 +245,18 @@ function Sources({ ctx, sess, open }) {
   const qa = tools.data && tools.data.quick_audit && tools.data.quick_audit.agent;
   const serp = rows.find((r) => r.key === 'serp_snapshot');
   const hi = ctx.nav.params.capability || null;
+  const ev = useEvidenceReview(st.ref, session);
+  const rv = ev.review;
+  const next = nextSearchView(rv);
+  const byCap = (rv && rv.by_capability) || {};
   return (
     <>
       <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Nguồn bằng chứng' }]} sub={[`${redFindings.size} phát hiện thiếu bằng chứng`, 'Một nguồn có thể phục vụ nhiều phát hiện']} testId="sources" />
-      {serp && serp.missing > 0
+      {rv && (rv.counts.pending + rv.counts.stale) > 0
+        ? <ActionPanel title={`${rv.new_evidence} bằng chứng mới chưa được đánh giá`} text={`${rv.counts.pending + rv.counts.stale} phát hiện chờ agent đánh giá lại. Bước này chỉ dùng bằng chứng đã lưu, không tốn lượt tìm kiếm.`} secondary={{ label: 'Nhập báo cáo', onClick: ta.importData, testId: 'import' }} primary={{ label: 'Đánh giá lại', onClick: () => open('reaudit'), testId: 'reaudit' }} testId="sources-reaudit" />
+        : rv && rv.counts.proposed > 0
+        ? <ActionPanel title={`${rv.counts.proposed} đề xuất cập nhật chờ bạn xem`} text="Agent đã đánh giá lại các phát hiện có bằng chứng mới." primary={{ label: 'Xem đề xuất', onClick: () => open('reaudit'), testId: 'reaudit' }} testId="sources-proposals" />
+        : serp && serp.missing > 0 && next.allowed
         ? <ActionPanel title="Agent có thể bổ sung mẫu kết quả Google" text={`Ưu tiên dữ liệu đã lưu. Tối đa ${(qa && qa.max_requests) || 3} lượt tìm kiếm mới cho các phát hiện liên quan.`} secondary={{ label: 'Nhập báo cáo', onClick: ta.importData, testId: 'import' }} primary={{ label: 'Xem phạm vi kiểm tra', onClick: () => open('audit'), testId: 'audit' }} testId="sources-qa" />
         : <ActionPanel title={redFindings.size ? 'Bổ sung nguồn cho các phát hiện còn thiếu' : 'Không có phát hiện nào thiếu bằng chứng'} text={redFindings.size ? 'Kết nối công cụ hoặc nhập báo cáo; agent chỉ dùng bằng chứng có thật.' : null} secondary={{ label: 'Nhập báo cáo', onClick: ta.importData, testId: 'import' }} testId="sources-plain" />}
       <Card title="Nguồn dữ liệu" testId="sources-table" link={{ label: 'Cài đặt kết nối', onClick: () => ta.configure(), testId: 'configure' }}>
@@ -230,6 +265,7 @@ function Sources({ ctx, sess, open }) {
           { key: 'label', label: 'Khả năng', strong: true, render: (r) => <span data-p2-cap={r.key} style={hi === r.key ? { color: 'var(--p2-brand)' } : null}>{r.label}</span> },
           { key: 'conn', label: 'Kết nối', render: (r) => (!tools.data ? <span className="p2-note">—</span> : r.connected ? <Badge tone={r.verified ? 'ok' : 'warn'}>{r.verified ? 'Đã xác minh' : 'Đã kết nối'}</Badge> : <span className="p2-note">Chưa kết nối</span>) },
           { key: 'ev', label: 'Bằng chứng', render: (r) => { const e = EVIDENCE[r.evidence] || null; return e ? <Badge tone={e[1]}>{e[0]}</Badge> : <span className="p2-note">—</span>; } },
+          { key: 'new', label: 'Bằng chứng mới', render: (r) => { const c = byCap[r.key]; if (!c || !c.stored) return <span className="p2-note" data-p2-new-ev={r.key} data-p2-new-ev-value="">—</span>; return c.new > 0 ? <button type="button" className="p2-link" onClick={() => open('reaudit')} data-p2-new-ev={r.key} data-p2-new-ev-value={c.new}><Badge tone="warn">{c.new} chờ đánh giá</Badge></button> : <span className="p2-note" data-p2-new-ev={r.key} data-p2-new-ev-value="0">{c.stored} đã đánh giá{c.expired ? ` · ${c.expired} hết hạn` : ''}</span>; } },
           { key: 'miss', label: 'Thiếu bằng chứng', render: (r) => <MissBadge value={r.missing} testId={r.key} onClick={() => open('list', { capability: r.key })} /> },
           { key: 'act', label: 'Thao tác', render: (r) => (r.key === 'serp_snapshot' || r.key === 'trend_tool') && r.connected ? <button type="button" className="p2-link" onClick={() => open('audit')} data-p2-cap-act={r.key}>Quick Audit ›</button> : r.key === 'imported_research' ? <button type="button" className="p2-link" onClick={ta.importData} data-p2-cap-act={r.key}>Nhập dữ liệu ›</button> : !r.connected && r.key !== 'web_search' && r.key !== 'web_fetch' ? <button type="button" className="p2-link" onClick={() => ta.configure()} data-p2-cap-act={r.key}>Kết nối API ›</button> : <span className="p2-note">—</span> },
         ]} />
@@ -249,24 +285,40 @@ function AuditScreen({ ctx, sess, open }) {
   const sb = ag && ag.server_budget;
   const sel = ctx.provider ? (ctx.providers.find((p) => p.id === ctx.provider) || { id: ctx.provider, label: ctx.provider }) : null;
   const expected = ag ? Math.min(ag.max_requests, sb && sb.remaining_today != null ? sb.remaining_today : ag.max_requests) : null;
-  const why = !ag ? null : !sel ? 'Chưa chọn Agent Provider ở thanh trên cùng.' : !ag.findings.length && !(ag.trend_findings || []).length ? 'Không có phát hiện nào cần dữ liệu SERP hoặc xu hướng.' : sb && sb.remaining_today === 0 && !ag.stored_evidence ? 'Đã hết giới hạn tìm kiếm trong ngày.' : null;
+  const ev = useEvidenceReview(st.ref, session);
+  const next = nextSearchView(ev.review);
+  const [expand, setExpand] = useState(false);
+  // Anti-loop: the button follows the lifecycle (re-audit first, then gaps / expired evidence / Owner expansion).
+  const why = !ag ? null : !sel ? 'Chưa chọn Agent Provider ở thanh trên cùng.' : !ev.review && ev.status !== 'error' ? 'Đang đọc bằng chứng đã lưu…' : !next.allowed && !(next.expand && expand) ? next.reason : next.mode !== 'gaps' && !ag.findings.length && !(ag.trend_findings || []).length ? 'Không có phát hiện nào cần dữ liệu SERP hoặc xu hướng.' : sb && sb.remaining_today === 0 && !ag.stored_evidence ? 'Đã hết giới hạn tìm kiếm trong ngày.' : null;
   // The run itself lives in the main process (toolReadiness().quick_audit.agent): leaving and reopening the screen
   // shows the same phase or outcome; the start call only says it began.
   const view = quickAuditView(ag);
   const statements = useMemo(() => new Map(findingsOf(session).map((f) => [f.uid, f.statement])), [session]);
-  const run = () => act.run('run', async () => { await unwrap(api.marketResearch.serpAgentAudit(st.ref, { providerId: sel ? sel.id : null })); tools.reload(); });
+  const run = () => act.run('run', async () => { await unwrap(api.marketResearch.serpAgentAudit(st.ref, { providerId: sel ? sel.id : null, ...(next.expand && expand ? { expand: true } : {}) })); tools.reload(); });
   const stop = () => act.run('stop', async () => { await unwrap(api.marketResearch.stopAudit(st.ref)); tools.reload(); });
-  const retryLabel = view && view.state !== 'running' && view.canRetry ? 'Thử lại Quick Audit' : 'Chạy Quick Audit';
+  const retryLabel = next.mode === 'run' && view && view.state !== 'running' && view.canRetry ? 'Thử lại Quick Audit' : next.label;
+  const pendingN = ev.review ? ev.review.counts.pending + ev.review.counts.stale : 0;
+  const budgetText = expected != null ? `Lượt tiếp theo: tối đa ${expected} lượt tìm kiếm mới${sb && sb.daily_cap != null ? ` · hôm nay còn ${sb.remaining_today != null ? sb.remaining_today : sb.daily_cap - sb.used_today}/${sb.daily_cap}` : ''}.` : null;
   return (
     <>
       <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Quick Audit' }]} sub={['Agent tự chọn truy vấn', 'Ưu tiên bằng chứng đã lưu']} testId="audit" />
       {!tools.data && <LoadState state={tools.error ? { status: 'error', message: tools.error } : { status: 'loading' }} what="phạm vi kiểm tra" onRetry={() => tools.reload()} testId="audit-tools" />}
       {view && view.state === 'running'
         ? <ActionPanel title={`Quick Audit · ${view.label}`} text={`${view.provider ? `${view.provider.label} · ` : ''}Đã dùng ${view.used}${view.max != null ? `/${view.max}` : ''} lượt tìm kiếm · ${view.reused} lần dùng lại bằng chứng.`} secondary={{ label: act.busy === 'stop' ? 'Đang dừng…' : 'Dừng', onClick: stop, disabled: !!act.busy, testId: 'qa-stop' }} testId="audit-running" />
-        : ag && <ActionPanel title={expected != null ? `Tối đa ${expected} lượt tìm kiếm mới` : 'Quick Audit'} text={why || 'Bằng chứng còn hạn được dùng lại miễn phí. Kết quả không tự thay đổi phát hiện.'} tone={why ? 'warn' : ''} secondary={{ label: 'Hủy', onClick: () => open('sources') }} primary={{ label: act.busy === 'run' ? 'Đang khởi động…' : retryLabel, onClick: run, disabled: !!why || !!act.busy, title: why, testId: 'qa-run' }} testId="audit-run" />}
+        : next.mode === 'reaudit_first' && pendingN > 0
+        ? <ActionPanel title={`${pendingN} phát hiện có bằng chứng mới chờ đánh giá lại`} text="Đánh giá lại trước; bước này không tốn lượt tìm kiếm. Quick Audit chỉ mở lại khi đánh giá lại còn nêu phần thiếu cụ thể hoặc bằng chứng hết hạn." secondary={{ label: 'Quay lại', onClick: () => open('sources') }} primary={{ label: 'Đánh giá lại', onClick: () => open('reaudit'), testId: 'qa-reaudit' }} testId="audit-reaudit-first" />
+        : ag && <ActionPanel title={next.mode === 'expand' ? 'Bằng chứng hiện có đã được đánh giá' : expected != null ? `Tối đa ${expected} lượt tìm kiếm mới` : 'Quick Audit'} text={[why || next.reason || 'Bằng chứng còn hạn được dùng lại miễn phí. Kết quả không tự thay đổi phát hiện.', budgetText].filter(Boolean).join(' ')} tone={why ? 'warn' : ''} secondary={{ label: 'Hủy', onClick: () => open('sources') }} primary={{ label: act.busy === 'run' ? 'Đang khởi động…' : retryLabel, onClick: run, disabled: !!why || !!act.busy, title: why, testId: 'qa-run' }} testId="audit-run" />}
+      {next.mode === 'expand' && view && view.state !== 'running' && (
+        <label className="p2-check" data-p2-qa-expand="1"><input type="checkbox" checked={expand} onChange={(e) => setExpand(e.target.checked)} /> <span>Tôi muốn mở rộng mẫu nghiên cứu (tốn thêm lượt tìm kiếm).</span></label>
+      )}
+      {next.mode === 'gaps' && next.gaps.length > 0 && (
+        <Card title="Phần còn thiếu sau đánh giá lại" testId="qa-gaps">
+          <Rows items={next.gaps.map((g) => ({ key: g.finding, main: statements.get(g.finding) || g.finding, side: g.gaps.slice(0, 2).join(' · '), onClick: () => open('finding', { uid: g.finding }) }))} testId="qa-gaps" />
+        </Card>
+      )}
       {act.error && <div className="p2-inline-err" data-p2-error="qa-start">{act.error}</div>}
       {view && view.state === 'running' && <QaPhases phase={view.phase} />}
-      {view && view.state !== 'running' && <QaOutcome view={view} statements={statements} onFinding={(uid) => open('finding', { uid })} />}
+      {view && view.state !== 'running' && <QaOutcome view={view} statements={statements} byFinding={ev.byFinding} onFinding={(uid) => open('finding', { uid })} onReaudit={() => open('reaudit')} />}
       {ag && (
         <div className="p2-grid-wide">
           <Card title="Phạm vi kiểm tra" testId="audit-scope">
@@ -302,7 +354,7 @@ function QaPhases({ phase }) {
 }
 
 /** Outcome of the last agent Quick Audit: numbers, the agent's synthesis, what got evidence, what still lacks it. */
-function QaOutcome({ view: v, statements, onFinding }) {
+function QaOutcome({ view: v, statements, byFinding = new Map(), onFinding, onReaudit }) {
   const name = (uid) => statements.get(uid) || uid;
   return (
     <>
@@ -327,8 +379,8 @@ function QaOutcome({ view: v, statements, onFinding }) {
       {(v.summary || v.improved.length > 0) && (
         <Card title="Kết quả agent tổng hợp" testId="qa-summary">
           {v.summary && <div className="p2-note" data-p2-qa-notes="1">{v.summary}</div>}
-          <Rows items={v.improved.map((f) => ({ key: f.finding, main: name(f.finding), side: `${f.observations.length} nhận xét · Audit lại ›`, onClick: () => onFinding(f.finding) }))} testId="qa-improved" empty="Chưa phát hiện nào có thêm bằng chứng." />
-          {v.improved.length > 0 && <div className="p2-note">Mở phát hiện để audit lại với bằng chứng mới. Kết quả Quick Audit chỉ là tư vấn, không tự sửa hay duyệt phát hiện.</div>}
+          <Rows items={v.improved.map((f) => ({ key: f.finding, main: name(f.finding), side: <>{f.observations.length} nhận xét<ReviewBadge row={byFinding.get(f.finding)} /></>, onClick: () => onFinding(f.finding) }))} testId="qa-improved" empty="Chưa phát hiện nào có thêm bằng chứng." />
+          {v.improved.length > 0 && <div className="p2-note">Kết quả Quick Audit chỉ là tư vấn, không tự sửa hay duyệt phát hiện. <button type="button" className="p2-link" onClick={onReaudit} data-p2-go="qa-reaudit">Đánh giá lại các phát hiện này ›</button></div>}
         </Card>
       )}
       {v.stillMissing.length > 0 && (
@@ -347,6 +399,111 @@ function QaOutcome({ view: v, statements, onFinding }) {
             </div>
           )}
         </Advanced>
+      )}
+    </>
+  );
+}
+
+/** Main screen: the next step of the Quick Audit → re-audit lifecycle, only when there is one. */
+function ReauditPanel({ ev, st, open }) {
+  const rv = ev.review;
+  if (!rv) return null;
+  const running = ev.state && ev.state.running && ev.state.running.kind === 'evidence';
+  const pending = rv.counts.pending + rv.counts.stale;
+  if (running) return <ActionPanel title={`Agent đang đánh giá lại ${ev.state.running.items} phát hiện`} text="Chỉ dùng bằng chứng đã lưu." secondary={{ label: 'Xem', onClick: () => open('reaudit') }} testId="research-reaudit-running" />;
+  if (pending) return <ActionPanel title={`${pending} phát hiện có bằng chứng mới, chờ đánh giá lại`} text="Agent đánh giá lại trong một lượt, không tốn lượt tìm kiếm." primary={{ label: 'Đánh giá lại', onClick: () => open('reaudit'), testId: 'research-reaudit' }} testId="research-reaudit-pending" />;
+  if (rv.counts.proposed) return <ActionPanel title={`${rv.counts.proposed} đề xuất cập nhật kết luận chờ bạn xem`} text={st.reviewable ? 'Áp dụng theo nhóm; phát hiện giữ nguyên mã, lịch sử được lưu.' : st.status === 'rejected' ? 'Báo cáo đã bị từ chối: mở lại báo cáo trước khi áp dụng.' : 'Chỉ áp dụng được khi báo cáo đang chờ duyệt.'} primary={{ label: 'Xem đề xuất', onClick: () => open('reaudit'), testId: 'research-reaudit-proposals' }} testId="research-reaudit-proposed" />;
+  return null;
+}
+
+/** Re-audit with new evidence: run the group re-audit, then review and apply the valid proposals as a group. */
+function ReauditScreen({ ctx, sess, open }) {
+  const session = sess.data;
+  const st = sessionState(session);
+  const ev = useEvidenceReview(st.ref, session);
+  const act = useAction();
+  const store = useStore();
+  const findings = useMemo(() => new Map(findingsOf(session).map((f) => [f.uid, f])), [session]);
+  const [picked, setPicked] = useState(null);
+  const [result, setResult] = useState(null);
+  const sel = ctx.provider ? (ctx.providers.find((p) => p.id === ctx.provider) || { id: ctx.provider, label: ctx.provider }) : null;
+  const rv = ev.review;
+  if (!rv) return <><Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Đánh giá lại' }]} /><LoadState state={ev.status === 'error' ? ev : { status: 'loading' }} what="bằng chứng đã lưu" onRetry={ev.reload} testId="reaudit-state" /></>;
+  const rows = rv.rows;
+  const pending = rows.filter((r) => r.state === 'pending' || r.state === 'stale');
+  const proposed = rows.filter((r) => r.state === 'proposed');
+  const missing = rows.filter((r) => r.state === 'needs_evidence');
+  const updated = rows.filter((r) => r.state === 'updated');
+  const running = ev.state && ev.state.running && ev.state.running.kind === 'evidence' ? ev.state.running : null;
+  const lastBatch = ((ev.state && ev.state.batches) || []).find((b) => b.kind === 'evidence') || null;
+  const failed = lastBatch && !running && (lastBatch.status === 'failed' || lastBatch.status === 'cancelled') && pending.length ? lastBatch : null;
+  const chosen = picked || new Set(proposed.map((r) => r.audit.id));
+  const ids = proposed.map((r) => r.audit.id).filter((id) => chosen.has(id));
+  const canApply = st.reviewable && !!(session.actions && session.actions.can_apply_audit);
+  const name = (uid) => (findings.get(uid) || {}).statement || uid;
+  const reaudit = () => act.run('reaudit', async () => { await unwrap(api.marketResearch.evidenceReaudit(st.ref, { providerId: sel ? sel.id : null })); store.invalidate(`mr:audit:${st.ref}`); });
+  const stop = () => act.run('stop', async () => { await unwrap(api.marketResearch.stopAudit(st.ref)); store.invalidate(`mr:audit:${st.ref}`); });
+  const apply = () => act.run('apply', async () => {
+    const r = await unwrap(api.marketResearch.applyAudits(st.ref, ids));
+    setResult(r); setPicked(null);
+    // Finding text, revision and the missing-evidence counters come from the session: re-read it.
+    store.invalidate('mr:', 'ws:');
+    return r;
+  });
+  const toggle = (id) => { const n = new Set(chosen); if (n.has(id)) n.delete(id); else n.add(id); setPicked(n); };
+  const notApplicable = !canApply ? (st.status === 'rejected' ? 'Báo cáo đã bị từ chối. Mở lại báo cáo ở màn Nghiên cứu thị trường trước khi áp dụng.' : st.status === 'approved' ? 'Báo cáo đã duyệt là bản cố định; đề xuất không áp dụng vào bản này.' : 'Chỉ áp dụng được khi báo cáo đang chờ duyệt.') : null;
+
+  let panel;
+  if (running) panel = <ActionPanel title={`Agent đang đánh giá lại ${running.items} phát hiện`} text={`${running.provider ? `${running.provider.label} · ` : ''}Chỉ dùng bằng chứng đã lưu, không tìm kiếm thêm.`} secondary={{ label: act.busy === 'stop' ? 'Đang dừng…' : 'Dừng', onClick: stop, disabled: !!act.busy, testId: 'reaudit-stop' }} testId="reaudit-running" />;
+  else if (pending.length) panel = <ActionPanel title={`${pending.length} phát hiện có bằng chứng mới`} text={sel ? 'Agent đánh giá lại tất cả trong một lượt, chỉ dùng bằng chứng đã lưu. Không tốn lượt tìm kiếm.' : 'Chưa chọn Agent Provider ở thanh trên cùng.'} tone={sel ? '' : 'warn'} secondary={{ label: 'Quay lại', onClick: () => open('main') }} primary={{ label: act.busy === 'reaudit' ? 'Đang khởi động…' : failed ? `Thử lại đánh giá lại (${pending.length})` : `Đánh giá lại (${pending.length})`, onClick: reaudit, disabled: !sel || !!act.busy, testId: 'reaudit-run' }} testId="reaudit-pending" />;
+  else if (proposed.length) panel = <ActionPanel title={`${proposed.length} đề xuất chờ bạn quyết định`} text={notApplicable || 'Áp dụng các đề xuất đã chọn: phát hiện giữ nguyên mã, tăng phiên bản và lưu lịch sử.'} tone={notApplicable ? 'warn' : ''} secondary={st.status === 'rejected' ? { label: 'Mở lại báo cáo', onClick: () => open('main'), testId: 'reaudit-reopen' } : { label: 'Quay lại', onClick: () => open('main') }} primary={{ label: act.busy === 'apply' ? 'Đang áp dụng…' : `Áp dụng ${ids.length} đề xuất`, onClick: apply, disabled: !canApply || !ids.length || !!act.busy, title: notApplicable, testId: 'reaudit-apply' }} testId="reaudit-proposed" />;
+  else panel = <ActionPanel title="Không có bằng chứng mới chờ đánh giá" text={missing.length ? `${missing.length} phát hiện còn thiếu dữ liệu cụ thể: có thể tìm thêm bằng chứng cho phần này.` : 'Các bằng chứng đã lưu đều đã được đánh giá.'} secondary={{ label: 'Nguồn & công cụ', onClick: () => open('sources') }} primary={missing.length ? { label: 'Tìm bằng chứng còn thiếu', onClick: () => open('audit'), testId: 'reaudit-search-gaps' } : null} testId="reaudit-idle" />;
+
+  return (
+    <>
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Đánh giá lại với bằng chứng mới' }]} sub={[`${rv.new_evidence} bằng chứng mới`, `${proposed.length} đề xuất`, `${updated.length} đã cập nhật`]} testId="reaudit" />
+      {panel}
+      {act.error && <div className="p2-inline-err" data-p2-error="reaudit">{act.error}</div>}
+      {failed && <div className="p2-inline-err" data-p2-reaudit-error={failed.status}>Lần đánh giá lại gần nhất {failed.status === 'cancelled' ? 'đã bị dừng' : 'thất bại'}{failed.error ? `: ${failed.error.message}` : '.'} Bằng chứng đã lưu vẫn giữ nguyên.</div>}
+      {result && <div className="p2-note" data-p2-notice="reaudit-applied" data-p2-applied={result.applied}>Đã áp dụng {result.applied} đề xuất{result.failed ? ` · ${result.failed} bị máy chủ từ chối` : ''}{result.skipped ? ` · ${result.skipped} không còn hợp lệ` : ''}.{result.results.filter((x) => !x.ok && !x.skipped).map((x) => ` ${name(x.finding)}: ${x.message}`).join('')}</div>}
+      {proposed.length > 0 && (
+        <Card title={`Đề xuất cập nhật · ${proposed.length}`} testId="reaudit-proposals">
+          <div className="p2-proposals">
+            {proposed.map((r) => {
+              const a = r.audit;
+              const cur = a.current || { statement: name(r.finding), claim_type: r.claim_type };
+              const nxt = a.proposed || cur;
+              return (
+                <div key={a.id} className="p2-proposal" data-p2-proposal={r.finding} data-p2-proposal-verdict={a.verdict}>
+                  <label className="p2-check"><input type="checkbox" checked={chosen.has(a.id)} onChange={() => toggle(a.id)} disabled={!canApply} data-p2-proposal-pick={a.id} /> <b>{VERDICT_LABEL[a.verdict] || a.verdict}</b>{a.promotion && <Badge tone="warn" testId="promotion">Đề xuất nâng loại khẳng định · xem kỹ</Badge>}</label>
+                  <KV items={[
+                    { label: 'Kết luận hiện tại', value: cur.statement, plain: true, testId: 'current' },
+                    a.verdict !== 'upheld' ? { label: 'Kết luận đề xuất', value: nxt.statement, plain: true, testId: 'proposed' } : null,
+                    { label: 'Loại khẳng định', value: <><Badge>{(CLAIM_BY[cur.claim_type] || {}).label || cur.claim_type}</Badge>{nxt.claim_type !== cur.claim_type ? <> → <Badge tone={a.promotion ? 'warn' : 'info'}>{(CLAIM_BY[nxt.claim_type] || {}).label || nxt.claim_type}</Badge></> : ' · không đổi'}</>, testId: 'claim' },
+                    { label: 'Bằng chứng hỗ trợ', value: r.refs.join(', '), plain: true, testId: 'refs' },
+                    { label: 'Vẫn thiếu dữ liệu', value: (a.remaining_gaps || []).join(' · ') || null, plain: true, empty: 'Agent không nêu phần thiếu', testId: 'gaps' },
+                    a.apply_error ? { label: 'Lần áp dụng trước', value: a.apply_error.message, plain: true } : null,
+                  ]} />
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      )}
+      {pending.length > 0 && (
+        <Card title={`Chờ đánh giá lại · ${pending.length}`} testId="reaudit-pending">
+          <Rows items={pending.map((r) => ({ key: r.finding, main: name(r.finding), side: <>{r.new_refs.join(', ')}<ReviewBadge row={r} /></>, onClick: () => open('finding', { uid: r.finding }) }))} testId="reaudit-pending" />
+        </Card>
+      )}
+      {missing.length > 0 && (
+        <Card title={`Đã đánh giá · còn thiếu dữ liệu · ${missing.length}`} testId="reaudit-missing">
+          <Rows items={missing.map((r) => ({ key: r.finding, main: name(r.finding), side: r.gaps.slice(0, 2).join(' · ') || 'Cần thêm bằng chứng', onClick: () => open('finding', { uid: r.finding }) }))} testId="reaudit-missing" />
+        </Card>
+      )}
+      {updated.length > 0 && (
+        <Card title={`Đã cập nhật kết luận · ${updated.length}`} testId="reaudit-updated">
+          <Rows items={updated.map((r) => ({ key: r.finding, main: name(r.finding), side: <>bản {r.revision || '—'}<ReviewBadge row={r} /></>, onClick: () => open('finding', { uid: r.finding }) }))} testId="reaudit-updated" />
+        </Card>
       )}
     </>
   );

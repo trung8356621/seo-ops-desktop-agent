@@ -225,3 +225,10 @@
 .p2 .p2-qa-phase.done { color: var(--p2-ok, #1f7a4d); }
 .p2 .p2-qa-phase.on { background: var(--p2-brand, #4f5bd5); color: #fff; font-weight: 600; }
 .p2 .p2-qa-details { display: grid; gap: 8px; font-size: 13px; }
+
+/* Re-audit with new evidence (Quick Audit → re-audit lifecycle) */
+.p2-proposals { display: flex; flex-direction: column; gap: 12px; }
+.p2-proposal { border: 1px solid var(--p2-line, #e5e7eb); border-radius: 8px; padding: 10px 12px; }
+.p2-proposal .p2-check { margin-bottom: 6px; align-items: center; justify-content: flex-start; }
+.p2-proposal .p2-check input { width: auto; flex: 0 0 auto; margin: 0; }
+.p2-proposal .p2-check .p2-badge { margin-left: 6px; }

@@ -63,8 +63,10 @@ function desktop(b, { root = null, shared = true } = {}) {
   const review = new R.MarketResearchReview({ research: mr, seoData: b.seoData, rootDir, emit: (e) => events.push(e), apiEvidence });
   return { review, mr, apiEvidence, events, rootDir };
 }
+// These tests exercise reuse, quota and freshness across repeated runs: each repeat is an explicit Owner expansion
+// (`expand`), since the lifecycle otherwise asks for a re-audit of the stored evidence first (test/evidence-review.test.js).
 async function agentRun(review, ref, env = {}) {
-  return withEnv({ MOCK_SERP_AGENT_QUERIES: '1', ...env }, async () => { const s = await review.serpAgentAudit(ref, { providerId: 'mock-acp' }); await review.waitSerpAudit(ref); return s; });
+  return withEnv({ MOCK_SERP_AGENT_QUERIES: '1', ...env }, async () => { const s = await review.serpAgentAudit(ref, { providerId: 'mock-acp', expand: true }); await review.waitSerpAudit(ref); return s; });
 }
 
 // ---- client -------------------------------------------------------------------------------------------------

@@ -966,8 +966,10 @@ app.whenReady().then(() => {
   handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
   handle('mr:auditApply', (ref, id) => mrReview.applyAudit(mrRef(ref), str(id, 20)));
+  handle('mr:evidenceReaudit', (ref, o) => mrReview.evidenceReaudit(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
+  handle('mr:auditApplyMany', (ref, ids) => mrReview.applyAudits(mrRef(ref), (Array.isArray(ids) ? ids : []).slice(0, 40).map((id) => str(id, 20))));
   handle('mr:serpConnectionCheck', (ref) => mrReview.serpConnectionCheck(mrRef(ref)));
-  handle('mr:serpAgentAudit', (ref, o) => mrReview.serpAgentAudit(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
+  handle('mr:serpAgentAudit', (ref, o) => mrReview.serpAgentAudit(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null, expand: !!(o && o.expand === true) }));
   handle('mr:capabilityDiscovery', (cref, o) => mrReview.capabilityDiscovery(str(cref, 40), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:copyFindingPrompt', async (ref, finding, o) => {
     const v = o && typeof o === 'object' ? o : {};

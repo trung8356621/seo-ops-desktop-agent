@@ -163,6 +163,16 @@ async function onRequest(msg) {
     // MOCK_MR_AUDIT_BAD_REF=1 → first answer cites an unknown ref (tests the audit repair turn).
     const items = JSON.parse(/<<<MR_AUDIT_ITEMS\n([\s\S]*?)\nMR_AUDIT_ITEMS>>>/.exec(prompt)[1]);
     const good = { contract: 'seo-ops.market-research-audit.v1', audits: items.map((it) => {
+      // Evidence re-audit (MR_EVIDENCE_REAUDIT): judged on the new stored evidence. MOCK_EVIDENCE_AUDIT=needs → names a
+      // gap only; =nocite → raises the claim type citing old sources only (the host must refuse it).
+      if (Array.isArray(it.new_evidence)) {
+        const ne = it.new_evidence;
+        const gaps = ['Chưa có mẫu cho các nhóm từ khóa còn lại của cụm.'];
+        if (process.env.MOCK_EVIDENCE_AUDIT === 'needs') return { finding: it.finding, verdict: 'needs_evidence', reasoning: 'Mẫu mới chỉ phủ một truy vấn; chưa đủ để đổi kết luận.', evidence_refs: ne.slice(0, 1), remaining_gaps: gaps, affects: [] };
+        const old = (it.refs || []).filter((r) => !ne.includes(r) && !/^CTX/.test(r)).slice(0, 1);
+        const cite = process.env.MOCK_EVIDENCE_AUDIT === 'nocite' ? old : ne.slice(0, 2);
+        return { finding: it.finding, verdict: 'revised', revised_statement: 'Mẫu kết quả tìm kiếm đã lưu cho thấy một phần bức tranh của phát hiện này; đây là mẫu nhỏ, chưa đại diện toàn thị trường.', revised_claim_type: 'inference', revised_confidence: 'low', reasoning: 'Bằng chứng mới trực tiếp cho thấy một phần nội dung, đủ cho một nhận định có giới hạn.', evidence_refs: cite, remaining_gaps: gaps, affects: [] };
+      }
       const refs = (it.refs || []).filter((r) => !/^CTX/.test(r)).slice(0, 1).concat((it.refs || []).filter((r) => /^CTX/.test(r)).slice(0, 2));
       if (/giữ/i.test(it.objection)) return { finding: it.finding, verdict: 'upheld', reasoning: 'Bằng chứng gốc vẫn ủng hộ kết luận; phản biện không đưa nguồn mâu thuẫn.', evidence_refs: refs.slice(0, 1), affects: [] };
       return { finding: it.finding, verdict: 'revised', revised_statement: `${String(it.statement).replace(/\d[\d.,]*\s?%?/g, '').trim()} (chỉ là nhận định sau phản biện, cần kiểm chứng thêm)`, revised_claim_type: 'inference', revised_confidence: 'low', reasoning: `Phản biện hợp lý: ${String(it.objection).slice(0, 120)}`, evidence_refs: refs, affects: [] };

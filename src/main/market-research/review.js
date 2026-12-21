@@ -34,12 +34,15 @@ const T = require('./tools');
 const { startResearchMcp } = require('../research-tools/mcp-server');
 const { tagState } = require('./api-evidence');
 const { RESEARCH_PROVIDERS } = require('./service');
+const ER = require('../../shared/evidence-review');
 
 const AUDIT_CONTRACT = 'seo-ops.market-research-audit.v1';
 const PACKET_CONTRACT = 'seo-ops.market-research-evidence-packet.v1';
 const CONTEXT_CONTRACT = 'seo-ops.market-research-external-context.v1';
 const AUDIT_BUDGET = Object.freeze({ maxTurns: 2, maxToolCalls: 1, maxDurationMs: 10 * 60 * 1000, maxConsecutiveErrors: 1 });
 const VERDICTS = Object.freeze({ upheld: 'Giữ nguyên', revised: 'Sửa kết luận', withdrawn: 'Rút phát hiện', needs_evidence: 'Cần thêm bằng chứng' });
+// Same order as the backend (MarketResearchService::CLAIM_STRENGTH).
+const CLAIM_STRENGTH = Object.freeze({ missing_evidence: 0, assumption: 1, inference: 2, verified_fact: 3 });
 const LIMITS = Object.freeze({ contentBytes: 2 * 1024 * 1024, items: 400, itemChars: 1500, queue: 40, objection: 12000, promptChars: 60000, packetRows: 15 });
 const SECRET_PATTERNS = [
   /\bsk-(?:live|proj|ant)?-?[A-Za-z0-9_-]{16,}/, /\bya29\.[A-Za-z0-9_-]{10,}/, /\bAIza[0-9A-Za-z_-]{30,}/,
@@ -972,6 +975,13 @@ function validateAudit(output, items) {
     if (claim === 'verified_fact' && !refs.some((r) => !/^[a-z_]+\//.test(r))) issues.push({ path: `${p}.evidence_refs`, code: 'fact_without_source', message: 'verified_fact cần ít nhất một nguồn (không chỉ tham chiếu phát hiện khác).' });
     else if (claim === 'verified_fact' && !refs.some((r) => !/^[a-z_]+\//.test(r) && !isReportRef(r))) issues.push({ path: `${p}.evidence_refs`, code: 'fact_from_unverified_report', message: 'Báo cáo RPT do Owner dán chưa được xác minh: verified_fact cần nguồn trong snapshot hoặc bối cảnh ngoài.' });
     const known = C.traceNumbers({ sections: { x: { findings: [{ key: 'k', claim_type: claim || 'inference', statement: String(a.revised_statement || '') }] } } }, [it.evidenceText]);
+    const proposedClaim = a.verdict === 'upheld' ? it.original.claim_type : (a.revised_claim_type || (a.verdict === 'withdrawn' ? 'missing_evidence' : it.original.claim_type));
+    const promotion = (CLAIM_STRENGTH[proposedClaim] || 0) > (CLAIM_STRENGTH[it.original.claim_type] || 0);
+    // Evidence re-audit: new evidence alone never raises a claim type. A stronger type must cite the new evidence
+    // it rests on and say why; the backend still checks the sources when the Owner applies it.
+    if (it.kind === 'evidence' && promotion && !refs.some((r) => (it.newRefs || []).includes(r))) issues.push({ path: `${p}.evidence_refs`, code: 'promotion_without_new_evidence', message: `Nâng ${it.original.claim_type} → ${proposedClaim} phải trích bằng chứng mới (${(it.newRefs || []).join(', ') || '—'}).` });
+    if (it.kind === 'evidence' && promotion && String(a.reasoning || '').trim().length < 20) issues.push({ path: `${p}.reasoning`, code: 'promotion_without_reason', message: 'Nâng loại khẳng định cần nêu lý do cụ thể.' });
+    if (it.kind === 'evidence' && a.remaining_gaps != null && !Array.isArray(a.remaining_gaps)) issues.push({ path: `${p}.remaining_gaps`, code: 'type', message: 'remaining_gaps phải là mảng chuỗi.' });
     out.push({
       finding: it.finding,
       verdict: a.verdict,
@@ -981,6 +991,8 @@ function validateAudit(output, items) {
       affects: (Array.isArray(a.affects) ? a.affects : []).map(String).filter((k) => it.findingKeys.has(k) && k !== it.finding).slice(0, 20),
       untraced_numbers: known.flagged.map((x) => x.number),
       // Subset of the untraced numbers that appear only in the Owner-pasted report: still unverified.
+      remaining_gaps: (Array.isArray(a.remaining_gaps) ? a.remaining_gaps : []).map((g) => clip(String(g || ''), 500)).filter(Boolean).slice(0, 10),
+      promotion,
       report_numbers: it.reportText ? (() => { const miss = new Set(C.traceNumbers({ sections: { x: { findings: [{ key: 'k', claim_type: claim || 'inference', statement: String(a.revised_statement || '') }] } } }, [it.reportText]).flagged.map((x) => x.number)); return known.flagged.map((x) => x.number).filter((n) => !miss.has(n)); })() : [],
     });
   }
@@ -1220,7 +1232,7 @@ class MarketResearchReview {
     if (!Array.isArray(s.serp_audits)) s.serp_audits = [];
     if (!Array.isArray(s.trends)) s.trends = [];
     const run = this.running.get(ref);
-    const view = run ? { batch_id: run.batch_id, items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null,
+    const view = run ? { batch_id: run.batch_id, kind: run.kind || 'objection', items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null,
       // Agent Quick Audit lifecycle: preparing → researching ⇄ collecting (a tool call in flight).
       ...(run.kind === 'serp_audit' ? { phase: run.phase || 'preparing', started_at: run.started_at || null, budget: run.counters ? { ...run.counters } : null, calls: run.calls != null ? run.calls : 0 } : {}) } : null;
     // One agent job per session: an AI re-audit (`running`) or an agent Quick Audit (`serp_running`).
@@ -1401,6 +1413,93 @@ class MarketResearchReview {
     return res;
   }
 
+  // ---- Quick Audit → re-audit lifecycle ---------------------------------------------------------
+
+  /** Findings in the shape the shared lifecycle rule reads (current text, revision, capability still needed). */
+  reviewFindings(session) { return ER.reviewFindingsOf(session); }
+
+  /** Where each finding with stored evidence stands (pending / proposed / needs_evidence / stale / updated) and whether a new search is justified. */
+  evidenceReviewOf(session, state) { return ER.evidenceReview({ findings: this.reviewFindings(session), state, now: this.now() }); }
+
+  async evidenceReview(ref) {
+    const sessionRef = sessionRefArg(ref);
+    const session = await this.research.session(sessionRef);
+    return this.evidenceReviewOf(session, this.auditState(sessionRef));
+  }
+
+  /**
+   * Re-audit, as one agent turn, every finding whose linked stored evidence no re-audit has read yet. Stored evidence
+   * only: the agent runs without tools and no SerpApi request is made. Results are proposals; nothing changes
+   * until the Owner applies them (applyAudits).
+   */
+  async evidenceReaudit(ref, { providerId = null, model = null } = {}) {
+    const sessionRef = sessionRefArg(ref);
+    const provider = this.auditProvider(providerId);
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent (audit lại hoặc Quick Audit) cho phiên này.');
+    if (this.research.active && this.research.active.has(sessionRef)) throw tagged('conflict', 'Agent nghiên cứu đang chạy cho phiên này.');
+    const data = await this.sessionData(sessionRef);
+    const state = this.auditState(sessionRef);
+    const review = this.evidenceReviewOf(data.session, state);
+    const rows = review.rows.filter((r) => r.state === 'pending' || r.state === 'stale');
+    if (!rows.length) throw tagged('invalid', 'Không có phát hiện nào có bằng chứng mới cần đánh giá lại.');
+    const items = rows.slice(0, LIMITS.queue).map((r) => ({ finding: r.finding, refs: r.refs, objection: `Đánh giá lại với bằng chứng mới đã lưu: ${r.refs.join(', ')}.`, notes: ER.quickAuditNotes(state, r.finding) }));
+    provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
+    const batchId = `aub_${crypto.randomBytes(6).toString('hex')}`;
+    const entry = { batch_id: batchId, kind: 'evidence', items: items.length, provider, controller: new AbortController() };
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này.');
+    this.running.set(sessionRef, entry);
+    const p = this.runAudit(sessionRef, batchId, data, provider, entry, { items }).catch((e) => {
+      if (!entry.result) entry.result = { status: 'failed', detail: clip(e && e.message, 300) };
+      try {
+        const fresh = this.auditState(sessionRef);
+        const b = fresh.batches.find((x) => x.id === batchId);
+        if (b && b.status === 'running') Object.assign(b, { status: 'failed', ended_at: this.iso(), error: { kind: (e && e.kind) || 'error', message: clip(e && e.message, 400) } });
+        this.saveAudit(sessionRef, fresh);
+      } catch { /* state file unreadable */ }
+    }).finally(() => {
+      this.running.delete(sessionRef);
+      if (!entry.result) entry.result = { status: 'failed', detail: 'Đánh giá lại kết thúc không rõ kết quả.' };
+      this.emit({ type: 'marketResearch.audit', sessionRef, batchId, kind: 'evidence', provider: { id: provider.id, label: provider.label, model: provider.model }, ...entry.result });
+      this.emit({ type: 'marketResearch.tools', sessionRef, status: entry.result.status });
+    });
+    entry.promise = p;
+    return { batch_id: batchId, kind: 'evidence', items: items.length, findings: items.map((x) => x.finding), provider: { id: provider.id, label: provider.label, model: provider.model }, serp_requests: 0 };
+  }
+
+  /**
+   * Owner applies a group of re-audit proposals. Each goes through applyAudit (same finding id, revision + 1,
+   * history kept, revision guard on the server). Only proposals still valid are sent; the session must be a draft
+   * under review: an approved report is never edited, a rejected one must be reopened first (never done here).
+   */
+  async applyAudits(ref, auditIds = []) {
+    const sessionRef = sessionRefArg(ref);
+    const ids = [...new Set((Array.isArray(auditIds) ? auditIds : [auditIds]).map(String))];
+    if (!ids.length) throw tagged('invalid', 'Chọn ít nhất một đề xuất.');
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Áp dụng sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(sessionRef);
+    const status = session && session.session && session.session.status;
+    if (status !== 'review') {
+      throw tagged('not_reviewable', status === 'rejected' ? 'Báo cáo đã bị từ chối. Mở lại báo cáo để xem xét trước khi áp dụng đề xuất.'
+        : status === 'approved' ? 'Báo cáo đã duyệt là bản cố định, không áp dụng đề xuất vào bản này.'
+          : `Chỉ áp dụng đề xuất cho báo cáo đang chờ duyệt (hiện tại: ${status || 'không rõ'}).`, { status: status || null });
+    }
+    const review = this.evidenceReviewOf(session, this.auditState(sessionRef));
+    const valid = new Map(review.rows.filter((r) => r.state === 'proposed' && r.audit).map((r) => [r.audit.id, r]));
+    const results = [];
+    for (const id of ids) {
+      if (!valid.has(id)) { results.push({ audit_id: id, ok: false, skipped: true, message: 'Đề xuất không còn hợp lệ (đã áp dụng, đã có bản mới, cần thêm bằng chứng hoặc phát hiện đã đổi).' }); continue; }
+      const r = valid.get(id);
+      try {
+        const res = await this.applyAudit(sessionRef, id);
+        results.push({ audit_id: id, finding: r.finding, ok: true, revision: res && res.applied ? res.applied.revision : null, status: res && res.applied ? res.applied.status : null });
+      } catch (e) {
+        results.push({ audit_id: id, finding: r.finding, ok: false, code: e.code || e.kind || 'error', message: clip(e.message, 300) });
+      }
+    }
+    this.emit({ type: 'marketResearch.tools', sessionRef, status: 'applied' });
+    return { applied: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok && !x.skipped).length, skipped: results.filter((x) => x.skipped).length, results };
+  }
+
   async findingHistory(ref, findingId) { return this.research.findingHistory(ref, findingId); }
 
   async waitAudit(ref) { const e = this.running.get(ref); if (e && e.promise) await e.promise; return this.auditState(ref); }
@@ -1408,20 +1507,28 @@ class MarketResearchReview {
   // Core's session.cancel() may return a value or a promise: never let it throw into the IPC call.
   stopAudit(ref) { const e = this.running.get(ref); if (!e) return false; e.controller.abort(); if (e.session && e.session.cancel) Promise.resolve().then(() => e.session.cancel()).catch(() => {}); return true; }
 
-  async runAudit(sessionRef, batchId, { session, idx, ctx, all }, selected, entry) {
+  /**
+   * One background agent turn over a list of findings, no tools. Two kinds:
+   * - objection (default): the Owner's counterargument queue;
+   * - evidence (`opts.items`): findings with new stored evidence (Quick Audit), re-audited on that evidence only;
+   *   the queue is never touched and no new search is made.
+   */
+  async runAudit(sessionRef, batchId, { session, idx, ctx, all }, selected, entry, opts = {}) {
     const state = this.auditState(sessionRef);
+    const evidenceMode = Array.isArray(opts.items);
+    const list = evidenceMode ? opts.items : state.queue;
     const provider = selected.id;
     const mdl = selected.model || null;
-    const batch = { id: batchId, started_at: this.iso(), status: 'running', provider: { id: provider, label: selected.label, model: mdl, profile: 'skill-porting', tools: 'none', selected_by: 'agent_provider' }, session_attempt: session.session.attempt, items: state.queue.map((q) => q.finding), outcomes: [], budget: null, error: null, issues: [] };
+    const batch = { id: batchId, kind: evidenceMode ? 'evidence' : 'objection', started_at: this.iso(), status: 'running', provider: { id: provider, label: selected.label, model: mdl, profile: 'skill-porting', tools: 'none', selected_by: 'agent_provider' }, session_attempt: session.session.attempt, items: list.map((q) => q.finding), outcomes: [], budget: null, error: null, issues: [] };
     state.batches.unshift(batch);
-    for (const q of state.queue) q.status = 'processing';
+    if (!evidenceMode) for (const q of state.queue) q.status = 'processing';
     this.saveAudit(sessionRef, state);
-    const emit = (status, detail = null) => this.emit({ type: 'marketResearch.audit', sessionRef, batchId, status, detail, provider: { id: provider, label: selected.label, model: mdl } });
-    emit('running', `${state.queue.length} phát hiện`);
+    const emit = (status, detail = null) => this.emit({ type: 'marketResearch.audit', sessionRef, batchId, kind: batch.kind, status, detail, provider: { id: provider, label: selected.label, model: mdl } });
+    emit('running', `${list.length} phát hiện`);
     let agent = null;
     let agentSession = null;
     try {
-      const deps = dependentsOf(session.result, state.queue.map((q) => q.finding));
+      const deps = dependentsOf(session.result, list.map((q) => q.finding));
       const work = [];
       const stale = [];
       const waiting = [];
@@ -1430,30 +1537,34 @@ class MarketResearchReview {
       const serpN = new Set((state.serp || []).map((e) => String(e.query || '').toLowerCase())).size;
       const serpSources = (state.serp || []).slice(0, 6).map((e) => serpSource(e, serpN));
       const trendSources = (state.trends || []).slice(0, 4).map(trendSource);
-      for (const q of state.queue) {
+      const stored = new Map([...(state.serp || []).map((e) => [e.ref, serpSource(e, serpN)]), ...(state.trends || []).map((e) => [e.ref, trendSource(e)])]);
+      for (const q of list) {
         if (!all.has(q.finding)) { stale.push(q); continue; }
         // Evidence-gated: a finding missing a tool's data is not re-audited until that data exists.
         if (blocked.has(q.finding)) { q.last_error = `Đang chờ bằng chứng: ${blocked.get(q.finding).label}. Chưa audit lại.`; waiting.push(q); continue; }
         const fe0 = findingEvidence(session, idx, q.finding);
         const req = reqs.get(q.finding);
-        const withSerp = serpSources.length && ((req && req.capability === 'serp_snapshot') || ['search_intent', 'competitors'].includes(fe0.section));
-        const withTrend = trendSources.length && req && req.capability === 'trend_tool';
-        const fe = withSerp || withTrend ? { ...fe0, evidence: [...fe0.evidence, ...(withSerp ? serpSources : []), ...(withTrend ? trendSources : [])] } : fe0;
+        const withSerp = !evidenceMode && serpSources.length && ((req && req.capability === 'serp_snapshot') || ['search_intent', 'competitors'].includes(fe0.section));
+        const withTrend = !evidenceMode && trendSources.length && req && req.capability === 'trend_tool';
+        // Evidence re-audit: exactly the stored evidence linked to this finding (what the Quick Audit collected for it).
+        const linkedEvidence = evidenceMode ? (q.refs || []).map((r) => stored.get(r)).filter(Boolean) : [];
+        const fe = withSerp || withTrend || linkedEvidence.length ? { ...fe0, evidence: [...fe0.evidence, ...(withSerp ? serpSources : []), ...(withTrend ? trendSources : []), ...linkedEvidence] } : fe0;
         const linked = (state.evidence_links || {})[q.finding] || [];
         const ctxItems = this.contextItems([...new Set([...(q.context_ids || []), ...linked])], { siteIds: fe.finding.site_ids.length ? fe.finding.site_ids : null, max: 40 });
         // Queued before reports existed: register the objection now (same stable ref, revision 1).
-        if (!q.report_ref) { const r0 = this.registerReport(state, sessionRef, q.finding, q.objection); Object.assign(q, { report_ref: r0.ref, report_rev: r0.revisions[r0.revisions.length - 1].rev }); }
-        const report = this.reportItem(state, q.finding, q.report_rev);
+        if (!evidenceMode && !q.report_ref) { const r0 = this.registerReport(state, sessionRef, q.finding, q.objection); Object.assign(q, { report_ref: r0.ref, report_rev: r0.revisions[r0.revisions.length - 1].rev }); }
+        const report = evidenceMode ? null : this.reportItem(state, q.finding, q.report_rev);
         const allowed = new Set([...fe.evidence.map((e) => e.ref), ...ctxItems.map((c) => c.ref), ...(report ? [report.ref] : []), ...all.keys()]);
         for (const e of fe.evidence) if (e.kind === 'source') allowed.add(e.ref.replace(/#\d+$/, ''));
         // The report is citable but not a trace source: its numbers stay untraced (and are listed as report_numbers).
-        work.push({ q, fe, ctxItems, report, allowed, deps: deps.get(q.finding) || [], finding: q.finding, original: fe.finding, findingKeys: new Set(all.keys()), evidenceText: [fe.evidence, ctxItems.map((c) => c.text), fe.finding.statement], reportText: report ? report.text : null });
+        work.push({ q, fe, ctxItems, report, allowed, deps: deps.get(q.finding) || [], finding: q.finding, original: fe.finding, findingKeys: new Set(all.keys()), evidenceText: [fe.evidence, ctxItems.map((c) => c.text), fe.finding.statement], reportText: report ? report.text : null,
+          ...(evidenceMode ? { kind: 'evidence', newRefs: linkedEvidence.map((e) => e.ref), notes: q.notes || null } : {}) });
       }
       for (const q of stale) q.last_error = 'Phát hiện không còn trong kết quả hiện tại (phiên đã chạy lại).';
       batch.waiting = waiting.map((q) => q.finding);
       this.saveAudit(sessionRef, state);
       if (!work.length) throw tagged(waiting.length ? 'blocked' : 'stale', waiting.length ? 'Các phát hiện trong hàng đợi đang chờ bằng chứng.' : 'Các phát hiện trong hàng đợi không còn trong kết quả hiện tại.');
-      const prompt = auditPrompt(ctx, work);
+      const prompt = evidenceMode ? evidenceAuditPrompt(ctx, work) : auditPrompt(ctx, work);
       batch.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) };
       agent = this.research.createAgent({ providerId: provider, web: false, mcp: null });
       const externalRunId = `mra:${sessionRef}:${batchId}`;
@@ -1490,7 +1601,7 @@ class MarketResearchReview {
           original: { statement: w.original.statement, claim_type: w.original.claim_type, confidence: w.original.confidence, evidence_refs: w.original.evidence_refs, site_ids: w.original.site_ids },
           // The draft finding version this audit read; applying it later is refused by the backend if it changed.
           base: { finding_id: w.original.id != null ? w.original.id : null, revision: w.original.revision != null ? w.original.revision : null },
-          objection: w.q.objection, context: w.ctxItems.map((c) => ({ ref: c.ref, doc_id: c.doc_id, doc_name: c.doc_name, date: c.date || c.collected_at })).slice(0, 40),
+          kind: batch.kind, objection: w.q.objection || null, context: w.ctxItems.map((c) => ({ ref: c.ref, doc_id: c.doc_id, doc_name: c.doc_name, date: c.date || c.collected_at })).slice(0, 40),
           verdict: a.verdict, revised: a.revised, reasoning: a.reasoning,
           report: w.report ? { ref: w.report.ref, rev: w.report.rev, sha: w.report.sha, at: w.report.at, status: 'unverified' } : null,
           evidence: a.evidence_refs.map((ref) => {
@@ -1499,21 +1610,23 @@ class MarketResearchReview {
             return e ? { ref, title: e.title || e.doc_name || e.statement || null, url: e.url || null, date: e.retrieved_at || e.date || null, excerpt: clip(e.excerpt || e.text || e.statement || '', 400) } : { ref };
           }),
           untraced_numbers: a.untraced_numbers, report_numbers: a.report_numbers, dependents, previous_audit_id: prev ? prev.id : null,
+          // What this re-audit was given (all linked evidence), what is still missing, and whether it proposes a stronger claim type.
+          evidence_basis: evidenceMode ? w.newRefs : undefined, remaining_gaps: a.remaining_gaps, promotion: a.promotion,
           provider: provider, provider_label: selected.label, model: mdl, advisory: true, applied: false,
         });
         done.add(a.finding);
       }
-      fresh.queue = fresh.queue.filter((q) => !done.has(q.finding)).map((q) => ({ ...q, status: 'queued', ...(batch.waiting.includes(q.finding) ? { last_error: (state.queue.find((x) => x.finding === q.finding) || {}).last_error || null } : {}) }));
+      if (!evidenceMode) fresh.queue = fresh.queue.filter((q) => !done.has(q.finding)).map((q) => ({ ...q, status: 'queued', ...(batch.waiting.includes(q.finding) ? { last_error: (state.queue.find((x) => x.finding === q.finding) || {}).last_error || null } : {}) }));
       const b = fresh.batches.find((x) => x.id === batchId);
       Object.assign(b, batch, { status: 'completed', ended_at: this.iso(), audited: [...done], stale: stale.map((q) => q.finding) });
       this.saveAudit(sessionRef, fresh);
-      entry.result = { status: 'completed', detail: `${done.size} phát hiện đã audit lại` };
+      entry.result = { status: 'completed', detail: `${done.size} phát hiện đã ${evidenceMode ? 'được đánh giá lại với bằng chứng mới' : 'audit lại'}` };
     } catch (e) {
       // Failure or stop: the queue (objections, context, reports) stays as it was, ready for another run.
       const who = `${selected.label}${mdl ? ` / ${mdl}` : ''}`;
       const msg = `${who}: ${e.message}`;
       const fresh = this.auditState(sessionRef);
-      fresh.queue = fresh.queue.map((q) => ({ ...q, status: 'queued', last_error: /không còn trong kết quả|Đang chờ bằng chứng/.test(q.last_error || '') ? q.last_error : clip(msg, 300) }));
+      if (!evidenceMode) fresh.queue = fresh.queue.map((q) => ({ ...q, status: 'queued', last_error: /không còn trong kết quả|Đang chờ bằng chứng/.test(q.last_error || '') ? q.last_error : clip(msg, 300) }));
       const b = fresh.batches.find((x) => x.id === batchId);
       if (b) Object.assign(b, batch, { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', ended_at: this.iso(), error: { kind: e.kind || 'error', message: clip(msg, 400) } });
       this.saveAudit(sessionRef, fresh);
@@ -1786,7 +1899,7 @@ class MarketResearchReview {
    * at most `maxRequests` real searches. Evidence is stored as it arrives; the result (observations + remaining gaps)
    * is an advisory record: findings are never rewritten, nothing is approved, research is not rerun.
    */
-  async serpAgentAudit(ref, { providerId = null, model = null, maxRequests = SERP_AGENT_MAX } = {}) {
+  async serpAgentAudit(ref, { providerId = null, model = null, maxRequests = SERP_AGENT_MAX, expand = false } = {}) {
     const sessionRef = sessionRefArg(ref);
     const provider = this.auditProvider(providerId);
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent (audit lại hoặc Quick Audit) cho phiên này.');
@@ -1799,7 +1912,26 @@ class MarketResearchReview {
     await this.syncServerEvidence(sessionRef);
     const trends = this.trendsOn(tools);
     const caps = new Set(['serp_snapshot', ...(trends ? ['trend_tool'] : [])]);
-    const targets = [...T.requirements(data.session).byFinding.values()].filter((r) => caps.has(r.capability) && data.all.has(r.finding));
+    // Anti-loop: no new search while stored evidence awaits a re-audit; afterwards only for gaps a re-audit named,
+    // expired evidence, or an explicit Owner expansion of the sample.
+    const review = this.evidenceReviewOf(data.session, this.auditState(sessionRef));
+    const gate = ER.searchAllowed(review, { expand });
+    if (!gate.allowed) {
+      throw gate.reason === 'evidence_pending'
+        ? tagged('evidence_pending', `${review.next_search.findings.length} phát hiện có bằng chứng mới chưa được đánh giá lại. Chạy đánh giá lại (không tốn lượt tìm kiếm) trước khi tìm thêm.`, { findings: review.next_search.findings })
+        : tagged('evidence_evaluated', 'Bằng chứng hiện có đã được đánh giá lại và không còn phần thiếu cụ thể. Chỉ tìm thêm khi bạn muốn mở rộng mẫu nghiên cứu.');
+    }
+    let targets = [...T.requirements(data.session).byFinding.values()].filter((r) => caps.has(r.capability) && data.all.has(r.finding));
+    if (gate.reason === 'gaps') {
+      // Scope = the findings whose re-audit named what is still missing, with those gaps as the brief.
+      const gaps = new Map(review.next_search.gaps.map((g) => [g.finding, g.gaps]));
+      const rows = new Map(review.rows.map((r) => [r.finding, r]));
+      targets = [...gaps.keys()].filter((k) => data.all.has(k)).map((k) => {
+        const req = targets.find((t) => t.finding === k);
+        const cap = (req && req.capability) || ((rows.get(k) || {}).capabilities || []).find((c) => caps.has(c)) || null;
+        return cap && caps.has(cap) ? { finding: k, capability: cap, gap_id: req ? req.gap_id : null, what: gaps.get(k).join('; ') } : null;
+      }).filter(Boolean);
+    }
     if (!targets.length) throw tagged('invalid', trends ? 'Phiên này không có phát hiện nào cần dữ liệu SERP hoặc xu hướng.' : 'Phiên này không có phát hiện nào cần dữ liệu SERP.');
     const plan = (await this.research.serpQuickAudit({ session_ref: sessionRef, queries: ['kiểm tra kết nối'], dry_run: true })).plan;
     // Server quota guard (shared layer): what is left of the daily cap today. Older backend: no budget block.
@@ -2099,6 +2231,39 @@ class MarketResearchReview {
   }
 }
 
+const EVIDENCE_OUTPUT_SHAPE = OUTPUT_SHAPE.replace('"affects":[', '"remaining_gaps":["<phần vẫn thiếu dữ liệu, cụ thể: truy vấn, khu vực, thời kỳ hoặc loại dữ liệu>"],"affects":[');
+
+/** Evidence re-audit: findings that gained stored evidence (Quick Audit), judged on that evidence only. No tools. */
+function evidenceAuditPrompt(ctx, work) {
+  const parts = [];
+  parts.push('MR_EVIDENCE_REAUDIT — đánh giá lại các phát hiện Market Research của SEO-OPS dựa trên bằng chứng mới đã lưu (Quick Audit). Chỉ xem xét các phát hiện được liệt kê. Không tìm kiếm thêm, không dùng công cụ.');
+  parts.push(`## Bối cảnh ngành\n- Cụm: ${ctx.cluster || '—'} · website: ${ctx.sites.map((s) => s.domain || s.site_id).join(', ') || '—'} · thị trường ${ctx.market || '—'} · ngày nghiên cứu ${ctx.research_date || '—'}${ctx.industry_context ? `\n- Industry Context (phần liên quan):\n${industryText(ctx, termsOf(...work.map((w) => w.fe.finding.statement)), 2500).text}` : ''}`);
+  parts.push(`## Quy tắc\n${auditRules()}\n${[
+    '- Đây là đánh giá lại nhờ bằng chứng mới, không phải phản biện của Owner.',
+    '- Có bằng chứng mới KHÔNG có nghĩa là được nâng loại khẳng định. Chỉ nâng khi bằng chứng mới trực tiếp chứng minh nội dung kết luận; khi nâng phải trích ref bằng chứng mới và nêu lý do.',
+    '- Mẫu SERP hoặc Google Trends là mẫu nhỏ (một truy vấn, một vị trí, một thời điểm; Trends là chỉ số tương đối 0–100, không phải volume). Không suy rộng thành kết luận cho toàn thị trường.',
+    '- Kết luận đề xuất phải ngắn, chỉ nêu điều bằng chứng cho thấy và giới hạn của nó. Nếu bằng chứng chưa đủ để đổi kết luận, dùng needs_evidence hoặc upheld.',
+    '- remaining_gaps: liệt kê cụ thể phần vẫn thiếu dữ liệu (để quyết định có cần tìm thêm hay không). Mảng rỗng nếu không còn thiếu.',
+  ].join('\n')}`);
+  work.forEach((w, i) => {
+    const f = w.fe.finding;
+    const notes = w.notes;
+    parts.push([
+      `## Mục ${i + 1}: ${w.finding}`,
+      `- Mục nghiên cứu: ${w.fe.section_label} · ${f.claim_type} · tin cậy ${f.confidence || '—'} · website ${f.site_ids.join(', ') || 'chung'}`,
+      `- Kết luận hiện tại: ${f.statement}`,
+      `- Bằng chứng mới cần đánh giá: ${w.newRefs.join(', ') || '—'}`,
+      `### Bằng chứng\n${w.fe.evidence.map(renderEvidence).join('\n') || '- (không có)'}`,
+      notes && notes.observations.length ? `### Nhận xét của agent Quick Audit (chưa phải kết luận)\n${notes.observations.map((o) => `- ${clip(o.text, 800)} [${o.evidence_refs.join(', ')}]`).join('\n')}${notes.remaining_gaps.length ? `\n- Còn thiếu theo Quick Audit: ${notes.remaining_gaps.map((g) => clip(g, 300)).join(' | ')}` : ''}` : '',
+      w.ctxItems.length ? `### Bối cảnh ngoài\n${renderContext(w.ctxItems)}` : '',
+      w.deps.length ? `### Phát hiện phụ thuộc\n${w.deps.map((k) => `- ${k}`).join('\n')}` : '',
+    ].filter(Boolean).join('\n'));
+  });
+  parts.push(`<<<MR_AUDIT_ITEMS\n${JSON.stringify(work.map((w) => ({ finding: w.finding, claim_type: w.original.claim_type, statement: w.original.statement, new_evidence: w.newRefs, refs: [...w.allowed].filter((r) => !/^[a-z_]+\//.test(r)).slice(0, 40) })))}\nMR_AUDIT_ITEMS>>>`);
+  parts.push(`## Đầu ra\nTrả lời DUY NHẤT một JSON, mỗi mục ở trên đúng một phần tử:\n${EVIDENCE_OUTPUT_SHAPE}`);
+  return parts.join('\n\n');
+}
+
 function auditPrompt(ctx, work) {
   const parts = [];
   parts.push('MR_AUDIT — phản biện có chọn lọc các phát hiện Market Research của SEO-OPS. Chỉ xem xét các phát hiện được liệt kê; không nghiên cứu lại toàn bộ, không dùng công cụ.');
@@ -2122,4 +2287,4 @@ function auditPrompt(ctx, work) {
   return parts.join('\n\n');
 }
 
-module.exports = { MarketResearchReview, validateSerpAudit, serpAuditPrompt, serpForAgent, SERP_AUDIT_CONTRACT, SERP_AGENT_MAX, serpSource, serpRef, trendRef, trendSource, trendForAgent, trendSummary, fromServerEvidence, validateDiscovery, discoveryPrompt, DISCOVERY_CONTRACT, importsOf, normalizeContext, dependentsOf, findingsOf, evidenceIndex, findingEvidence, externalPrompt, industryContext, industryText, marketOf, gscScope, gscPeriods, EXTERNAL_EVIDENCE_RULES, validateAudit, auditPrompt, AUDIT_CONTRACT, PACKET_CONTRACT, CONTEXT_CONTRACT, VERDICTS, AUDIT_BUDGET };
+module.exports = { MarketResearchReview, evidenceAuditPrompt, CLAIM_STRENGTH, validateSerpAudit, serpAuditPrompt, serpForAgent, SERP_AUDIT_CONTRACT, SERP_AGENT_MAX, serpSource, serpRef, trendRef, trendSource, trendForAgent, trendSummary, fromServerEvidence, validateDiscovery, discoveryPrompt, DISCOVERY_CONTRACT, importsOf, normalizeContext, dependentsOf, findingsOf, evidenceIndex, findingEvidence, externalPrompt, industryContext, industryText, marketOf, gscScope, gscPeriods, EXTERNAL_EVIDENCE_RULES, validateAudit, auditPrompt, AUDIT_CONTRACT, PACKET_CONTRACT, CONTEXT_CONTRACT, VERDICTS, AUDIT_BUDGET };

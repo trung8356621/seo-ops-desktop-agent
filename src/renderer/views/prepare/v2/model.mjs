@@ -17,6 +17,7 @@
  */
 
 import sharedExpansion from '../../../../shared/strategy-expansion.js';
+import sharedEvidence from '../../../../shared/evidence-review.js';
 
 const { expansionGate } = sharedExpansion;
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -769,4 +770,50 @@ export function quickAuditView(ag) {
     issues: r.issues || [], calls, quotaStop: r.quota_stop || null,
     canRetry: status !== 'completed',
   };
+}
+
+// ───────────────────── Quick Audit → re-audit lifecycle ─────────────────────
+
+const { evidenceReview, reviewFindingsOf } = sharedEvidence;
+
+/**
+ * Where each finding with stored evidence stands, from the session on screen and the local audit state: the same
+ * shared rule Electron main enforces (no Quick Audit while new evidence awaits a re-audit).
+ */
+export function researchReview(session, auditState, now = Date.now()) {
+  if (!session || !session.result || !auditState) return null;
+  return evidenceReview({ findings: reviewFindingsOf(session), state: auditState, now });
+}
+
+/** Three separate facts: tool verified (Sources), new evidence to evaluate (pending), conclusion updated (updated). */
+export const REVIEW_STATE = Object.freeze({
+  pending: { label: 'Bằng chứng mới · chờ đánh giá lại', tone: 'warn' },
+  stale: { label: 'Phát hiện đã đổi · cần đánh giá lại', tone: 'warn' },
+  proposed: { label: 'Có đề xuất cập nhật', tone: 'info' },
+  needs_evidence: { label: 'Đã đánh giá · còn thiếu dữ liệu', tone: '' },
+  updated: { label: 'Đã cập nhật kết luận', tone: 'ok' },
+});
+
+export const VERDICT_LABEL = Object.freeze({ revised: 'Sửa kết luận', upheld: 'Giữ nguyên kết luận', withdrawn: 'Rút phát hiện', needs_evidence: 'Cần thêm bằng chứng' });
+
+/** finding uid → lifecycle row. */
+export function reviewByFinding(review) {
+  return new Map(((review && review.rows) || []).map((r) => [r.finding, r]));
+}
+
+/**
+ * What the Quick Audit button may offer now (anti-loop), with the reason shown to the Owner.
+ * mode: run | retry | reaudit_first | gaps | expired | expand
+ */
+export function nextSearchView(review) {
+  const n = review && review.next_search;
+  if (!n) return { mode: 'run', allowed: true, label: 'Chạy Quick Audit', reason: null };
+  switch (n.reason) {
+    case 'retry': return { mode: 'retry', allowed: true, label: 'Thử lại Quick Audit', reason: 'Lần chạy trước chưa hoàn tất. Bằng chứng còn hạn được dùng lại, không gọi trùng.' };
+    case 'evidence_pending': return { mode: 'reaudit_first', allowed: false, label: 'Chạy Quick Audit', reason: `${n.findings.length} phát hiện có bằng chứng mới chưa được đánh giá lại. Đánh giá lại trước; bước này không tốn lượt tìm kiếm.` };
+    case 'gaps': return { mode: 'gaps', allowed: true, label: 'Tìm bằng chứng cho phần còn thiếu', reason: `Đánh giá lại xác định ${n.findings.length} phát hiện còn thiếu dữ liệu cụ thể.`, gaps: n.gaps || [] };
+    case 'expired': return { mode: 'expired', allowed: true, label: 'Làm mới bằng chứng hết hạn', reason: `${(n.refs || []).length} bằng chứng đã hết hạn.` };
+    case 'no_evidence': return { mode: 'run', allowed: true, label: 'Chạy Quick Audit', reason: null };
+    default: return { mode: 'expand', allowed: false, expand: true, label: 'Mở rộng mẫu nghiên cứu', reason: 'Bằng chứng hiện có đã được đánh giá, không còn phần thiếu cụ thể. Chỉ tìm thêm khi bạn muốn mở rộng mẫu.' };
+  }
 }

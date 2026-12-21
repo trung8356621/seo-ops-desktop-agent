@@ -12,6 +12,7 @@ const { SeoDataService } = require('../src/main/seo-data/service');
 const { MarketResearchService } = require('../src/main/market-research/service');
 const { researchAgentFactory } = require('../src/main/market-research/agent');
 const R = require('../src/main/market-research/review');
+const ER = require('../src/shared/evidence-review');
 const { createMarketResearchFake } = require('./fake-market-research');
 const { WebResearch } = require('../src/main/research-tools/web-research');
 const { fakeFetch } = require('./fixtures/fake-web');
@@ -580,9 +581,9 @@ test('search-result sources are flagged as snippets in the brief', () => {
 // ---- Tool readiness, SERP Quick Audit and evidence-gated re-audit (mock SEO-OPS; no real SerpApi search) ----
 const T = require('../src/main/market-research/tools');
 
-async function serpSetup() {
+async function serpSetup({ singleVersion = false } = {}) {
   const seoData = new SeoDataService({ rootDir: tmp('mrt-sd-'), accountKey: () => 'p_x' });
-  const fake = createMarketResearchFake({ gsc: true });
+  const fake = createMarketResearchFake({ gsc: true, singleVersion });
   const call = async (action, method, data) => {
     const r = fake.handle(action, method, JSON.parse(JSON.stringify(data || {})), [5, 7, 9]);
     if (r.status >= 200 && r.status < 300) return r.body;
@@ -844,8 +845,8 @@ test('agent Quick Audit: hard limit of 3 real searches; reused evidence costs no
   assert.equal(r1.budget.refused, 2);
   assert.equal(fake.state.tools.searches, 3, 'never more than 3 real searches');
   assert.equal(r1.calls.filter((c) => c.result === 'refused_budget').length, 2);
-  // Second run: the mock asks the stored query first → reused for free.
-  await withEnv({ MOCK_SERP_AGENT_QUERIES: '1' }, async () => { await review.serpAgentAudit(ref, { providerId: 'mock-acp' }); await review.waitSerpAudit(ref); });
+  // Second run (an explicit Owner expansion): the mock asks the stored query first → reused for free.
+  await withEnv({ MOCK_SERP_AGENT_QUERIES: '1' }, async () => { await review.serpAgentAudit(ref, { providerId: 'mock-acp', expand: true }); await review.waitSerpAudit(ref); });
   const r2 = review.auditState(ref).serp_audits[0];
   assert.equal(r2.status, 'completed', JSON.stringify(r2.error));
   assert.equal(r2.budget.used, 0);
@@ -988,7 +989,127 @@ test('Quick Audit lifecycle: success lists still-missing findings; partial when 
   const ok = await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '2' });
   assert.equal(ok.status, 'completed', JSON.stringify(ok.error));
   assert.deepEqual(ok.still_missing, []);
-  const none = await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '0' });
-  // No new search, but the evidence of the first run is still there: findings already covered stay covered.
-  assert.ok(['completed', 'partial'].includes(none.status));
+  // Anti-loop: the same scope is not searched again while that evidence awaits a re-audit.
+  await assert.rejects(qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '0' }), (e) => e.kind === 'evidence_pending');
+  assert.equal(review.auditState(ref).serp_audits.length, 1, 'no second run recorded');
+});
+
+// ── Quick Audit → finding re-audit lifecycle (production run sqa_4657f2c7325c: 3 evidence, UI kept offering a re-run) ──
+
+const evidenceGaps = (session, cap) => (session.gaps || []).filter((g) => g.kind === 'missing_evidence' && g.capability === cap).length;
+
+test('re-audit lifecycle: collect evidence → group re-audit on stored evidence (0 searches) → Owner applies → finding and counters refresh', async () => {
+  const { review, ref, fake, mr, events } = await serpSetup({ singleVersion: true });
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  const serpGapsBefore = evidenceGaps(await mr.session(ref), 'serp_snapshot');
+  assert.ok(serpGapsBefore >= 1);
+  // 1. Collect evidence.
+  const run = await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_TREND_AGENT: '0' });
+  assert.equal(run.status, 'completed', JSON.stringify(run.error));
+  const searches = fake.state.tools.searches;
+  // 2. Evidence is linked to the findings the agent reported; they await a re-audit; the next step is Re-audit, not a search.
+  let rv = await review.evidenceReview(ref);
+  const pending = rv.rows.filter((r) => r.state === 'pending');
+  assert.ok(pending.length >= 1);
+  assert.ok(pending.every((r) => r.linked_by === 'quick_audit' && r.new_refs.every((x) => /^SERP-/.test(x))));
+  assert.equal(rv.by_capability.serp_snapshot.new, rv.by_capability.serp_snapshot.stored, 'new evidence counted per capability');
+  assert.equal(rv.next_search.reason, 'evidence_pending');
+  await assert.rejects(review.serpAgentAudit(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'evidence_pending');
+  assert.deepEqual(ER.searchAllowed(rv, { expand: true }), { allowed: true, reason: 'expand' }, 'only an explicit Owner expansion may search before the re-audit');
+  // The tool is verified, the findings are not updated yet: three separate facts.
+  const rd = await review.toolReadiness(7, ref);
+  assert.equal(rd.items.find((i) => i.key === 'serp_snapshot').tool_verified, true);
+  assert.equal(rv.counts.updated, 0);
+  assert.equal((await mr.session(ref)).session.status, 'review');
+  // 3. Group re-audit: one agent turn, stored evidence only, no tools, no search; the objection queue is untouched.
+  const started = await review.evidenceReaudit(ref, { providerId: 'mock-acp' });
+  assert.equal(started.serp_requests, 0);
+  assert.deepEqual(started.findings.sort(), pending.map((r) => r.finding).sort());
+  const st = await review.waitAudit(ref);
+  const b = st.batches[0];
+  assert.equal(b.kind, 'evidence');
+  assert.equal(b.status, 'completed', JSON.stringify(b.error));
+  assert.equal(b.outcomes.length, 1, 'one turn for the whole group');
+  assert.equal(fake.state.tools.searches, searches, 'no SerpApi request during the re-audit');
+  assert.deepEqual(st.queue, []);
+  const turn = JSON.parse(fs.readFileSync(path.join(review.rootDir, 'audits', 'turns', `${b.id}.turn-1.json`), 'utf8'));
+  assert.match(turn.prompt, /^MR_EVIDENCE_REAUDIT/);
+  assert.match(turn.prompt, /KHÔNG có nghĩa là được nâng loại khẳng định/);
+  assert.ok(pending.every((r) => r.new_refs.every((x) => turn.prompt.includes(x))), 'the linked evidence is in the prompt');
+  assert.match(turn.prompt, /Nhận xét của agent Quick Audit/);
+  rv = await review.evidenceReview(ref);
+  const proposed = rv.rows.filter((r) => r.state === 'proposed');
+  assert.equal(proposed.length, pending.length);
+  for (const r of proposed) {
+    assert.equal(r.audit.current.claim_type, 'missing_evidence');
+    assert.equal(r.audit.proposed.claim_type, 'inference');
+    assert.equal(r.audit.promotion, true);
+    assert.ok(r.audit.remaining_gaps.length >= 1, 'what is still missing');
+  }
+  assert.equal(rv.by_capability.serp_snapshot.new, 0, 'evaluated evidence is no longer new');
+  assert.equal(rv.next_search.reason, 'gaps', 'a further search is offered only for the gaps the re-audit named');
+  assert.ok(events.some((e) => e.type === 'marketResearch.audit' && e.kind === 'evidence' && e.status === 'completed'));
+  // 4. Owner applies the group: same finding ids, revision + 1, history kept, counters recomputed by the server.
+  const idsBefore = new Map([...R.findingsOf((await mr.session(ref)).result)].map(([k, f]) => [k, f.id]));
+  const res = await review.applyAudits(ref, proposed.map((r) => r.audit.id));
+  assert.equal(res.applied, proposed.length, JSON.stringify(res.results));
+  const after = await mr.session(ref);
+  const fAfter = R.findingsOf(after.result);
+  for (const r of proposed) {
+    const f = fAfter.get(r.finding);
+    assert.equal(f.id, idsBefore.get(r.finding), 'finding id kept');
+    assert.equal(f.revision, 2);
+    assert.equal(f.claim_type, 'inference');
+    const h = await review.findingHistory(ref, f.id);
+    assert.ok(h.revisions.length >= 2 && h.revisions.some((x) => x.claim_type === 'missing_evidence'), 'previous conclusion kept in history');
+  }
+  assert.equal(evidenceGaps(after, 'serp_snapshot'), serpGapsBefore - proposed.length, 'missing-evidence counter recomputed');
+  rv = await review.evidenceReview(ref);
+  assert.equal(rv.counts.updated, proposed.length);
+  assert.equal(rv.counts.proposed, 0);
+  // 5. Applying again is refused per item (already applied), nothing changes.
+  const again = await review.applyAudits(ref, proposed.map((r) => r.audit.id));
+  assert.equal(again.applied, 0);
+  assert.equal(again.skipped, proposed.length);
+});
+
+test('re-audit lifecycle: a stronger claim type without citing the new evidence is refused; findings stay pending', async () => {
+  const { review, ref, fake } = await serpSetup({ singleVersion: true });
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_TREND_AGENT: '0' });
+  await withEnv({ MOCK_EVIDENCE_AUDIT: 'nocite' }, async () => { await review.evidenceReaudit(ref, { providerId: 'mock-acp' }); await review.waitAudit(ref); });
+  const b = review.auditState(ref).batches[0];
+  assert.equal(b.status, 'failed');
+  assert.ok(b.issues.some((i) => i.code === 'promotion_without_new_evidence'), JSON.stringify(b.issues));
+  const rv = await review.evidenceReview(ref);
+  assert.equal(rv.counts.proposed, 0);
+  assert.ok(rv.counts.pending >= 1, 'still awaiting a valid re-audit');
+});
+
+test('re-audit lifecycle: needs_evidence names the gap and opens a scoped search; rejected and approved reports are never changed', async () => {
+  const { review, ref, fake } = await serpSetup({ singleVersion: true });
+  fake.state.tools.serpapi = { configured: true, active: true, connection_id: 41 };
+  await qaRun(review, ref, { MOCK_SERP_AGENT_QUERIES: '1', MOCK_TREND_AGENT: '0' });
+  await withEnv({ MOCK_EVIDENCE_AUDIT: 'needs' }, async () => { await review.evidenceReaudit(ref, { providerId: 'mock-acp' }); await review.waitAudit(ref); });
+  let rv = await review.evidenceReview(ref);
+  assert.ok(rv.counts.needs_evidence >= 1);
+  assert.equal(rv.next_search.reason, 'gaps');
+  assert.match(rv.next_search.gaps[0].gaps[0], /nhóm từ khóa còn lại/);
+  await assert.rejects(review.evidenceReaudit(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid', 'nothing new to re-audit');
+  assert.deepEqual(ER.searchAllowed(rv), { allowed: true, reason: 'gaps' }, 'a search scoped to the named gaps is allowed');
+  // A proposal exists; the report is rejected: applying asks for the reopen flow and changes nothing.
+  const s = fake.state.sessions.find((x) => x.ref === ref);
+  const st = review.auditState(ref);
+  st.audits.forEach((a) => { if (!a.superseded_by) { a.verdict = 'revised'; a.revised = { statement: 'Nhận định có giới hạn từ mẫu.', claim_type: 'inference', confidence: 'low' }; } });
+  review.saveAudit(ref, st);
+  rv = await review.evidenceReview(ref);
+  const ids = rv.rows.filter((r) => r.state === 'proposed').map((r) => r.audit.id);
+  assert.ok(ids.length >= 1);
+  s.status = 'rejected';
+  await assert.rejects(review.applyAudits(ref, ids), (e) => e.kind === 'not_reviewable' && /Mở lại báo cáo/.test(e.message));
+  assert.equal(s.status, 'rejected', 'session state not changed');
+  s.status = 'approved';
+  await assert.rejects(review.applyAudits(ref, ids), (e) => e.kind === 'not_reviewable' && /bản cố định/.test(e.message));
+  s.status = 'review';
+  assert.ok(Object.values(s.revs || {}).every((r) => r.revision === 1), 'no finding changed');
 });
