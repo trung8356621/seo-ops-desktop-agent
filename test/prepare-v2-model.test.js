@@ -523,3 +523,66 @@ test('P2 · website detail lists only assets in effect under "Tài sản đang d
   assert.ok(s.drafts.some((d) => d.module === 'foundation' && /đề xuất chưa áp dụng/.test(d.value)));
   assert.ok(s.drafts.some((d) => d.module === 'website-strategy'));
 });
+
+test('P1-3b · Owner queue loading state: no stale or fallback number, same count everywhere, per-site isolation', async () => {
+  const { kfCounts, ownerQueueState, ownerPendingText } = await load('model.mjs');
+  const { createStore } = await load('store.mjs');
+  // Status says 222 proposed (another definition); the queue read is what counts.
+  const st = { ...STATUS[2] };
+  assert.equal(kfCounts(st, null, null).ownerPending, null, 'no fallback to the status signal while the queue is not read');
+
+  // Slow API: while loading, nothing numeric is shown and actions stay off.
+  const loading = ownerQueueState({ status: 'loading', data: null });
+  assert.deepEqual([loading.state, loading.total, loading.usable], ['loading', null, false]);
+  assert.equal(ownerPendingText(loading), 'Đang tải…');
+  // A reload keeps the previous data in the cache: still "Đang tải…", never the stale number.
+  const reloading = ownerQueueState({ status: 'loading', data: { total: 222, items: [] } });
+  assert.equal(ownerPendingText(reloading), 'Đang tải…');
+  assert.equal(reloading.usable, false);
+
+  // Loaded: the queue screen and Apply read the same total.
+  const data = { total: 223, items: Array.from({ length: 223 }, (_, i) => ({ ledger_id: i + 1 })), queues: { topic: { total: 300, auto_approved: 77 } } };
+  const ready = ownerQueueState({ status: 'ready', data });
+  assert.deepEqual([ready.state, ready.total, ready.usable], ['ready', 223, true]);
+  assert.equal(ownerPendingText(ready), '223');
+  assert.equal(kfCounts(st, data.queues, data).ownerPending, ready.total);
+
+  // A truly empty queue is 0, and usable.
+  const empty = ownerQueueState({ status: 'ready', data: { total: 0, items: [] } });
+  assert.deepEqual([empty.total, empty.usable, ownerPendingText(empty)], [0, true, '0']);
+
+  // Error: no number, no action; Retry reloads.
+  const err = ownerQueueState({ status: 'error', data: { total: 222, items: [] }, message: 'HTTP 429' });
+  assert.deepEqual([err.state, err.total, err.usable, ownerPendingText(err)], ['error', null, false, 'Không tải được']);
+
+  // Cut by the safety cap: shown, but queue-dependent actions stay off.
+  assert.equal(ownerQueueState({ status: 'ready', data: { total: 30000, items: [], truncated: true } }).usable, false);
+
+  // Error then retry through the store.
+  let calls = 0;
+  const store = createStore();
+  await store.load('fnd:ownerq:7:r', async () => { calls += 1; if (calls === 1) throw new Error('HTTP 429 Too Many Requests'); return { total: 223, items: [] }; });
+  assert.equal(store.entry('fnd:ownerq:7:r').status, 'error');
+  assert.equal(store.entry('fnd:ownerq:7:r').kind, 'rate_limited');
+  await store.load('fnd:ownerq:7:r', null, true);
+  assert.equal(ownerQueueState(store.entry('fnd:ownerq:7:r')).total, 223);
+
+  // Switching website while the first site is still loading: the late answer lands on its own key only.
+  const s2 = createStore();
+  let releaseA;
+  const pA = s2.load('fnd:ownerq:7:a', () => new Promise((r) => { releaseA = r; }));
+  await s2.load('fnd:ownerq:8:b', async () => ({ total: 5, items: [] }));
+  releaseA({ total: 223, items: [] });
+  await pA;
+  assert.equal(ownerQueueState(s2.entry('fnd:ownerq:8:b')).total, 5, 'site 8 keeps its own count');
+  assert.equal(ownerQueueState(s2.entry('fnd:ownerq:7:a')).total, 223);
+
+  // Screens: Apply no longer falls back to the status counter; queue-dependent actions wait for the full read.
+  const kw = src('Keywords.jsx');
+  assert.doesNotMatch(kw, /ownerPendingOf\(k, q\)|k\.ownerPending/);
+  assert.match(kw, /ownerPendingText\(oq, fmt\)/);
+  assert.match(kw, /testId: 'apply' \}\}/);
+  assert.match(kw, /!runRef \|\| !oq\.usable/);
+  assert.match(kw, /testId: 'group-approve'/);
+  assert.match(kw, /!!act\.busy \|\| !oq\.usable, testId: 'group-approve'/);
+});

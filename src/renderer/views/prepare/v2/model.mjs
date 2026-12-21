@@ -427,6 +427,35 @@ export function ownerGroups(items) {
 }
 
 /**
+ * State of the Owner queue read (foundation.reviewQueue, every page) as the screens may use it.
+ *   idle     no survey run: nothing to read, nothing pending (total 0)
+ *   loading  first read or a reload in flight: no number is shown (the previous one may be stale)
+ *   error    the read failed: show the error and Retry, no number
+ *   ready    read to the end: total is THE "Cần bạn quyết định" count; complete=false when the safety cap cut it
+ * Actions that depend on the queue (group decisions, Apply, Verify) are enabled only when `usable`.
+ */
+export function ownerQueueState(res) {
+  const status = res ? res.status : 'loading';
+  if (status === 'idle') return { state: 'idle', total: 0, complete: true, usable: false };
+  if (status === 'ready' && res.data) {
+    const d = res.data;
+    const total = num(d.total) ?? (Array.isArray(d.items) ? d.items.length : null);
+    const complete = !d.truncated && total != null;
+    return { state: 'ready', total, complete, usable: complete };
+  }
+  if (status === 'error') return { state: 'error', total: null, complete: false, usable: false };
+  return { state: 'loading', total: null, complete: false, usable: false };
+}
+
+/** Display text of the Owner-pending counter for a queue state (never a stale or fallback number). */
+export function ownerPendingText(oq, fmt = (n) => String(n)) {
+  if (oq.state === 'ready') return fmt(oq.total);
+  if (oq.state === 'idle') return '0';
+  if (oq.state === 'error') return 'Không tải được';
+  return 'Đang tải…';
+}
+
+/**
  * Keyword Foundation counters with ONE definition each (FlaUI P1, 2026-12-21). Sources:
  *   status = foundation.status(site), queues = review().queues (exclusive buckets doubt > quarantine > topic, so a
  *   ledger row counts once), ownerQueue = foundation.reviewQueue() (every page).
@@ -443,7 +472,8 @@ export function kfCounts(status, queues, ownerQueue = null) {
   const k = kfFromStatus(status);
   const q = queues && typeof queues === 'object' ? queues : null;
   const b = (name, field) => num(q && q[name] && q[name][field]) || 0;
-  const ownerPending = ownerQueue && num(ownerQueue.total) != null ? num(ownerQueue.total) : (k.ownerPending === 0 ? 0 : null);
+  // Only the fully read queue gives this number; no fallback to a status signal with another definition.
+  const ownerPending = ownerQueue && num(ownerQueue.total) != null ? num(ownerQueue.total) : null;
   return {
     keywords: k.total,
     surveyed: k.surveyed,

@@ -44,6 +44,9 @@ const kfStrategy = (siteId) => ({
 });
 // Website 7's Owner queue is larger than one page (FlaUI P1-3): 3 named items + generated topic proposals.
 const QUEUE7_EXTRA = 257;
+// Slow API switch for website 7's review reads (P1-3b): while set, every read waits for HOLD7.release().
+let HOLD7 = null;
+const hold = () => { let release; const promise = new Promise((r) => { release = r; }); return { promise, release }; };
 const reviewItems = (siteId) => (Number(siteId) === 7 ? [
   { ledger_id: 71, phrase: 'balo laptop 17 inch', state: 'proposed', decision_source: null, proposal: { doubt: { reason: 'multiple_nodes' } }, agent_proposal: { topic_name: 'Balo laptop doanh nghiệp' } },
   { ledger_id: 72, phrase: 'balo laptop chống sốc', state: 'proposed', decision_source: null, proposal: { doubt: { reason: 'multiple_nodes' } }, agent_proposal: { topic_name: 'Balo laptop doanh nghiệp' } },
@@ -139,7 +142,7 @@ const SCREENS = [
   server.workflowFixtures = {
     'foundation/status': (i) => { calls.push(`status:${i.site_id}`); return kfStatus(i.site_id); },
     'foundation/strategy': (i) => kfStrategy(i.site_id),
-    'foundation/review': (i) => { calls.push(`review:${i.site_id}:${i.page}:${i.per_page}:${i.queue_only}`); return reviewPage(i); },
+    'foundation/review': (i) => { calls.push(`review:${i.site_id}:${i.page}:${i.per_page}:${i.queue_only}`); return Number(i.site_id) === 7 && HOLD7 ? HOLD7.promise.then(() => reviewPage(i)) : reviewPage(i); },
     'foundation/direction': (i) => { calls.push(`direction:${i.site_id}:${i.op}`); return { active: null }; },
     'foundation/metrics': (i) => metrics(i.site_id),
     'industry/workspace': () => industryWorkspace(),
@@ -241,6 +244,47 @@ const SCREENS = [
     const ipc = await page.evaluate(async () => { try { const r = await window.agent.foundation.direction(5, 'add', { name: 'Chủ đề thử' }); return JSON.stringify(r); } catch (e) { return `throw:${e && (e.kind || e.message)}`; } });
     GATE_OFF = false;
     pass('P1-1_gate_off_still_needs_verify', /expansion_locked/.test(ipc) && !calls.some((c) => c.startsWith('direction:5')), { ipc: ipc.slice(0, 200) });
+
+    // P1-3b · Owner queue loading state on Apply: error + retry, slow read, website switch while loading.
+    {
+      const q7 = reviewItems(7).length;
+      const read7Before = calls.filter((c) => c.startsWith('review:7:')).length;
+      const nav = (d) => page.evaluate((x) => window.dispatchEvent(new CustomEvent('prepare:go', { detail: x })), d);
+      const pendingTxt = () => page.locator('[data-p2-kv="apply-pending"]').innerText().catch(() => '');
+      const applyOff = () => page.locator('[data-p2-primary="apply"]').isDisabled().catch(() => null);
+      server.force429 = new Set(['foundation/review']);
+      await nav({ module: 'foundation', screen: 'apply', params: { siteId: 7 } });
+      await page.locator('[data-p2-error="apply-queue"]').waitFor({ timeout: 30000 });
+      const errKind = await attr('[data-p2-error="apply-queue"]', 'data-p2-error-kind');
+      const errPending = await pendingTxt();
+      const errOff = await applyOff();
+      server.force429 = null;
+      HOLD7 = hold();
+      await page.locator('[data-p2-error="apply-queue"] [data-p2-retry]').click();
+      await page.locator('[data-p2-loading="apply-queue"]').waitFor({ timeout: 10000 });
+      const slowPending = await pendingTxt();
+      const slowOff = await applyOff();
+      const slowMainOwner = await page.locator('[data-p2-stat="kw-owner"]').count();
+      // Switch website while website 7 is still loading; then let 7 answer.
+      await nav({ module: 'foundation', screen: 'apply', params: { siteId: 5 } });
+      await page.waitForFunction(() => { const e = document.querySelector('[data-p2-kv="apply-pending"]'); return e && /\b0\b/.test(e.innerText); }, null, { timeout: 20000 }).catch(() => {});
+      HOLD7.release(); HOLD7 = null;
+      await page.waitForTimeout(1200);
+      const site5Pending = await pendingTxt();
+      await nav({ module: 'foundation', screen: 'apply', params: { siteId: 7 } });
+      await page.waitForFunction((n) => { const e = document.querySelector('[data-p2-kv="apply-pending"]'); return e && e.innerText.includes(String(n)); }, q7, { timeout: 20000 }).catch(() => {});
+      const donePending = await pendingTxt();
+      const doneOff = await applyOff();
+      await nav({ module: 'foundation', screen: 'queue', params: { siteId: 7 } });
+      await page.locator('[data-p2-action="queue"]').waitFor({ timeout: 20000 });
+      const doneQueue = await page.locator('[data-p2-action="queue"]').innerText();
+      const noFake = (t) => /Đang tải/.test(t) && !/\b\d+\b/.test(t.replace(/Chờ Owner quyết định/, ''));
+      pass('P1-3b_queue_loading_state', read7Before === 0 && errKind === 'rate_limited' && /Không tải được/.test(errPending) && errOff === true
+        && noFake(slowPending) && slowOff === true && slowMainOwner === 0
+        && /\b0\b/.test(site5Pending) && !site5Pending.includes(String(q7))
+        && donePending.includes(String(q7)) && doneOff === false && new RegExp(`^${q7} từ khóa được gom`).test(doneQueue),
+        { read7Before, errKind, errPending, errOff, slowPending, slowOff, site5Pending, donePending, doneOff, doneQueue: doneQueue.slice(0, 80) });
+    }
 
     // ── 11 · auto-approved never shown as Owner work; 12 · coverage unavailable is not 0% ──────────────────────
     await go({ module: 'foundation', params: { siteId: 5 } });

@@ -182,7 +182,12 @@ function start(port = 0, { log = [], workflows = true, industry = {}, marketRese
           if (server.force429 && server.force429.has(`${wf[1]}/${wf[2]}`)) return json(429, { message: 'Too Many Attempts.' });
           // Test fixtures for workflows this fake does not model (e.g. 'foundation/status'): (input) => body.
           const fixture = server.workflowFixtures && server.workflowFixtures[`${wf[1]}/${wf[2]}`];
-          if (fixture) return json(200, fixture(input));
+          if (fixture) {
+            const r = fixture(input);
+            // A fixture may answer later (a Promise) to simulate a slow SEO-OPS read.
+            if (r && typeof r.then === 'function') return r.then((b) => json(200, b), (e) => json((e && e.status) || 500, { message: String((e && e.message) || e) }));
+            return json(200, r);
+          }
           let out;
           if (wf[1] === 'market-research') out = mr.handle(wf[2], req.method, input, sites.map((s) => s.site_id));
           else if (wf[1] === 'api-evidence') out = ae.handle(wf[2], req.method, input);
