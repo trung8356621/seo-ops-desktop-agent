@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../../api';
 import { WEBSITE_STRATEGY_CRITERIA } from '../../../shared/website-strategy.js';
 import { directionRows, isRowValid, rowWeightSum } from './groupDirectionRows';
+import { directionResearchBlock } from '../prepare/v2/model.mjs';
 
 /**
  * §12 Website Strategy (Định hướng website): overview stacked bar chart + per-website 5-criteria editor.
@@ -113,6 +114,15 @@ export function GroupDirections({
     if (wasBusy.current && !busy) load();
     wasBusy.current = busy;
   }, [busy]);
+
+  // Owner rule (FlaUI P1): no cluster confirmation on research that is not approved. Read once per preview.
+  const [researchBlock, setResearchBlock] = useState(null);
+  useEffect(() => {
+    if (!preview || !industryKey) return undefined;
+    let alive = true;
+    unwrap(api.industry.directionContext(industryKey)).then((c) => { if (alive) setResearchBlock(directionResearchBlock(c)); }, () => {});
+    return () => { alive = false; };
+  }, [preview, industryKey]);
 
   if (!enabled) return null;
 
@@ -233,7 +243,8 @@ export function GroupDirections({
               <div className="row wrap">
                 <button
                   className="primary"
-                  disabled={busy || !valid}
+                  disabled={busy || !valid || !!researchBlock}
+                  title={researchBlock || undefined}
                   data-act="group-directions-confirm"
                   onClick={() => act('group-directions-confirm', async () => {
                     const r = await unwrap(api.industry.confirmDirections(industryKey, payload()));
@@ -248,6 +259,7 @@ export function GroupDirections({
                 </button>
                 <button type="button" disabled={busy} onClick={() => setPreview(false)} data-act="group-directions-preview-cancel">Hủy</button>
                 {!valid && <span className="prepare-restricted" data-ws-confirm-blocked="1">Cần sửa các website được đánh dấu trước khi xác nhận.</span>}
+                {researchBlock && <span className="prepare-restricted" data-ws-confirm-blocked="research">{researchBlock} Định hướng đang dùng vẫn giữ hiệu lực.</span>}
               </div>
             </div>
           )}

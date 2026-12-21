@@ -17,11 +17,13 @@ const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
 // Website 5: initial strategy confirmed (v1 in effect), keyword foundation applied but NOT verified, 4 auto-approved
 // proposals and 0 waiting for the Owner. Website 7: strategy confirmed, verified (expansion open), 3 keywords waiting.
 const topics = [{ id: 'd1', name: 'Balo laptop doanh nghiệp', goal: 'Lead B2B', status: 'active' }, { id: 'd2', name: 'Balo học sinh', goal: 'Traffic', status: 'active' }];
+// FlaUI P1-1: switched on mid-run to show the backend answer with SEO_OPS_FOUNDATION_GATE off (unlocked:true).
+let GATE_OFF = false;
 const kfStatus = (siteId) => {
   const s7 = Number(siteId) === 7;
   return {
-    site_id: Number(siteId), state: s7 ? 'review' : 'ready', run_ref: `fnd_runsite${siteId}`, gate: true,
-    unlocked: s7, unlocked_at: s7 ? '2026-12-01T00:00:00Z' : null, verified_at: s7 ? '2026-12-01T00:00:00Z' : null,
+    site_id: Number(siteId), state: s7 ? 'review' : 'ready', run_ref: `fnd_runsite${siteId}`, gate: !GATE_OFF,
+    unlocked: s7 || GATE_OFF, unlocked_at: s7 ? '2026-12-01T00:00:00Z' : null, verified_at: s7 ? '2026-12-01T00:00:00Z' : null,
     industry_init: { step0_ready: true, ready: true, catalog_ready: true, can_start_strategy: true, state: 'confirmed' },
     strategy_init: { state: s7 ? 'confirmed' : 'draft', confirmed_version: s7 ? 1 : null, can_start_keyword_audit: true,
       ...(s7 ? {} : { draft: { directions: [
@@ -40,11 +42,21 @@ const kfStrategy = (siteId) => ({
   draft: Number(siteId) === 7 ? null : { version: 2, status: 'draft', body: { directions: [{ ...topics[0], goal: 'Lead B2B + GEO' }, topics[1], { id: 'n3', name: 'Balo quà tặng' }] } },
   history: [{ version: 1, status: 'active', approved_at: '2026-11-20T00:00:00Z', change_note: 'Bản đầu' }],
 });
+// Website 7's Owner queue is larger than one page (FlaUI P1-3): 3 named items + generated topic proposals.
+const QUEUE7_EXTRA = 257;
 const reviewItems = (siteId) => (Number(siteId) === 7 ? [
   { ledger_id: 71, phrase: 'balo laptop 17 inch', state: 'proposed', decision_source: null, proposal: { doubt: { reason: 'multiple_nodes' } }, agent_proposal: { topic_name: 'Balo laptop doanh nghiệp' } },
   { ledger_id: 72, phrase: 'balo laptop chống sốc', state: 'proposed', decision_source: null, proposal: { doubt: { reason: 'multiple_nodes' } }, agent_proposal: { topic_name: 'Balo laptop doanh nghiệp' } },
-  { ledger_id: 73, phrase: 'balo giá sỉ', state: 'proposed', decision_source: null, proposal: { decision: 'quarantine' }, categories: ['quarantine'] },
+  { ledger_id: 73, phrase: 'balo giá sỉ', state: 'proposed', decision_source: null, decision: 'quarantine', proposal: {}, categories: ['all', 'quarantine'] },
+  ...Array.from({ length: QUEUE7_EXTRA }, (_, i) => ({ ledger_id: 1000 + i, phrase: `balo mẫu ${i + 1}`, state: 'proposed', decision_source: null, categories: ['all', 'topic'],
+    proposal: { topic_ref: `topic:${i % 3 === 0 ? 1 : 2}` }, agent_proposal: { topic_ref: `topic:${i % 3 === 0 ? 1 : 2}`, topic_name: i % 3 === 0 ? 'Balo laptop doanh nghiệp' : 'Balo học sinh' } })),
 ] : []);
+const reviewPage = (i) => {
+  const all = reviewItems(i.site_id);
+  const per = Number(i.per_page || 50);
+  const from = (Number(i.page || 1) - 1) * per;
+  return { items: all.slice(from, from + per), queues: reviewQueues(i.site_id), total: all.length, page: Number(i.page || 1), per_page: per };
+};
 const reviewQueues = (siteId) => (Number(siteId) === 7
   ? { topic: { total: 22, auto_approved: 18, pending_owner: 2, owner_approved: 2 }, quarantine: { total: 1, pending_owner: 1 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 2 } }
   : { topic: { total: 4, auto_approved: 4, pending_owner: 0, owner_approved: 0 }, quarantine: { total: 0, pending_owner: 0 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 0 } });
@@ -127,7 +139,8 @@ const SCREENS = [
   server.workflowFixtures = {
     'foundation/status': (i) => { calls.push(`status:${i.site_id}`); return kfStatus(i.site_id); },
     'foundation/strategy': (i) => kfStrategy(i.site_id),
-    'foundation/review': (i) => ({ items: i.decision_source === 'pending' || i.decisionSource === 'pending' || i.queue_only ? reviewItems(i.site_id) : reviewItems(i.site_id), queues: reviewQueues(i.site_id), total: reviewItems(i.site_id).length }),
+    'foundation/review': (i) => { calls.push(`review:${i.site_id}:${i.page}:${i.per_page}:${i.queue_only}`); return reviewPage(i); },
+    'foundation/direction': (i) => { calls.push(`direction:${i.site_id}:${i.op}`); return { active: null }; },
     'foundation/metrics': (i) => metrics(i.site_id),
     'industry/workspace': () => industryWorkspace(),
   };
@@ -209,6 +222,10 @@ const SCREENS = [
     // ── 8 · cluster confirmation preview lists every website; confirm is not under a single-site form ───────────
     await go({ module: 'website-strategy', screen: 'preview' });
     const previewSites = await page.locator('[data-p2-preview-site]').count();
+    // P1-2 · research not approved: the preview opens, the confirmation is off and says why.
+    const confirmDisabled = await page.locator('[data-p2-primary="direction-confirm"]').isDisabled();
+    const previewPanel = await page.locator('[data-p2-action="direction-preview"]').innerText();
+    pass('P1-2_direction_needs_approved_research', confirmDisabled && /nghiên cứu thị trường đã duyệt/i.test(previewPanel) && (await page.locator('[data-p2-secondary="direction-open-research"]').count()) === 1, { confirmDisabled, previewPanel: previewPanel.slice(0, 200) });
     await go({ module: 'website-strategy', screen: 'edit', params: { siteId: 5 } });
     const editHasConfirm = await page.locator('[data-p2-primary="preview-confirm"], [data-p2-primary="confirm-cluster"]').count();
     pass('8_cluster_preview', previewSites === 2 && editHasConfirm === 0, { previewSites, editHasConfirm });
@@ -219,6 +236,11 @@ const SCREENS = [
     await go({ module: 'master-strategy', screen: 'expand', params: { siteId: 7 } });
     const open7 = await page.locator('[data-p2-action="expand-ready"]').count();
     pass('10_expansion_gate', locked5 === 1 && open7 === 1, { locked5, open7 });
+    // P1-1 · backend gate off (unlocked:true) is not a verification: Electron main refuses the expansion.
+    GATE_OFF = true;
+    const ipc = await page.evaluate(async () => { try { const r = await window.agent.foundation.direction(5, 'add', { name: 'Chủ đề thử' }); return JSON.stringify(r); } catch (e) { return `throw:${e && (e.kind || e.message)}`; } });
+    GATE_OFF = false;
+    pass('P1-1_gate_off_still_needs_verify', /expansion_locked/.test(ipc) && !calls.some((c) => c.startsWith('direction:5')), { ipc: ipc.slice(0, 200) });
 
     // ── 11 · auto-approved never shown as Owner work; 12 · coverage unavailable is not 0% ──────────────────────
     await go({ module: 'foundation', params: { siteId: 5 } });
@@ -229,6 +251,26 @@ const SCREENS = [
     await go({ module: 'foundation', screen: 'coverage', params: { siteId: 7 } });
     const cov = await page.locator('[data-p2-stat="cov-n2"]').innerText();
     pass('12_coverage_unavailable_not_zero', /Chưa khảo sát/.test(cov) && !/0%/.test(cov), { cov });
+    // P1-4 · four coverage indicators, each with its own unit; Catalog Topic coverage is never a keyword rate.
+    const covm = await page.locator('[data-p2-stat^="covm-"]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-stat'), e.innerText.replace(/\s+/g, ' ')])));
+    const lowestTxt = await page.locator('[data-p2-action="coverage-lowest"]').innerText();
+    pass('P1-4_coverage_units', /62\/100 chủ đề catalog/.test(covm['covm-catalog'] || '') && /200\/300 từ khóa/.test(covm['covm-applied'] || '') && /200\/300 từ khóa/.test(covm['covm-verified'] || '') && /Chưa khảo sát/.test(covm['covm-skill-map'] || '') && /chủ đề catalog/.test(lowestTxt) && !/từ khóa của nhóm đã được áp dụng/.test(lowestTxt), { covm, lowestTxt });
+
+    // P1-3 · the Owner queue is read to the end (several pages); every counter shows the same Owner number.
+    const queueTotal = reviewItems(7).length;
+    await go({ module: 'foundation', screen: 'queue', params: { siteId: 7 } });
+    await page.locator('[data-p2-action="queue"]').waitFor({ timeout: 20000 });
+    const queueTitle = await page.locator('[data-p2-action="queue"]').innerText();
+    const groupSum = await page.locator('[data-p2-rows="groups"] [data-p2-row]').evaluateAll((els) => els.reduce((a, e) => a + Number((e.innerText.match(/(\d+) từ khóa/) || [0, 0])[1]), 0));
+    const groupLabels = await page.locator('[data-p2-rows="groups"] [data-p2-row]').allInnerTexts();
+    const reviewPages = calls.filter((c) => c.startsWith('review:7:') && c.endsWith(':true'));
+    await go({ module: 'foundation', screen: 'apply', params: { siteId: 7 } });
+    const applyPending = await page.locator('[data-p2-kv="apply-pending"]').innerText().catch(() => '');
+    await go({ module: 'foundation', params: { siteId: 7 } });
+    const ownerMain = await attr('[data-p2-stat="kw-owner"]', 'data-p2-stat-value');
+    pass('P1-3_queue_covers_every_page', new RegExp(`^${queueTotal} từ khóa được gom`).test(queueTitle) && groupSum === queueTotal && !/hiển thị \d+ từ khóa đầu tiên/.test(queueTitle)
+      && reviewPages.length >= 2 && applyPending.includes(String(queueTotal)) && ownerMain === String(queueTotal) && !groupLabels.some((l) => /^(all|different_node)\b/.test(l)),
+      { queueTitle: queueTitle.slice(0, 120), groupSum, queueTotal, pages: reviewPages, applyPending, ownerMain });
 
     // ── 14 · switching website keeps cluster data, no re-read of the cluster workspace ─────────────────────────
     const wsReads = () => server.industry.state.calls.filter((c) => /overview|summary/.test(String(c))).length;
@@ -276,6 +318,9 @@ const SCREENS = [
     await page.waitForTimeout(1500);
     const approves = server.marketResearch.state.calls.filter((c) => c.action === 'approve');
     const acks = server.marketResearch.state.calls.filter((c) => c.action === 'acknowledge-gaps');
+    await go({ module: 'website-strategy', screen: 'preview' });
+    const previewAfter = await page.locator('[data-p2-action="direction-preview"]').innerText();
+    pass('P1-2b_after_approval_research_condition_met', !/cần báo cáo nghiên cứu/i.test(previewAfter), { previewAfter: previewAfter.slice(0, 200) });
     pass('5_single_approval', approves.length === 1 && acks.length === 0 && server.marketResearch.state.snapshots.length === 1, { approves: approves.length, acks: acks.length, session: session.status });
     pass('no_console_errors', errors.filter((e) => !/Failed to load resource|429|^planning\./.test(e)).length === 0, { errors: errors.slice(0, 5) });
   } catch (e) {

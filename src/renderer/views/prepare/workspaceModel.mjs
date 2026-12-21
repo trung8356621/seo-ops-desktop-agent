@@ -173,6 +173,8 @@ export function buildWorkspace(raw, derive) {
   const reviewQueue = clusters.filter((c) => c.research && c.research.open_session && c.research.open_session.status === 'review');
   return {
     gateMode,
+    // false when the research read failed: "no approved report" cannot be told apart from "not loaded".
+    researchAvailable: !!(raw && raw.research),
     clusters,
     unassigned,
     rows,

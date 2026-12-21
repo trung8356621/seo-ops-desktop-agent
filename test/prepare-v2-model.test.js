@@ -207,7 +207,12 @@ test('10 · no topic expansion before Keyword Foundation Apply + Verify (rendere
   const { expansionGate } = await load('model.mjs');
   assert.equal(expansionGate(STATUS[2]).allowed, false, 'confirmed but not verified');
   assert.deepEqual(expansionGate(STATUS[2]).missing, ['Kho từ khóa chưa áp dụng và xác minh']);
-  assert.equal(expansionGate({ ...STATUS[2], gate: false }).allowed, false, 'a disabled backend gate is not a verification');
+  // FlaUI P1: with the gate off the backend answers unlocked:true — that is a permission, not a verification.
+  assert.equal(expansionGate({ ...STATUS[2], gate: false, unlocked: true }).allowed, false, 'gate off: still needs Apply + Verify');
+  assert.equal(expansionGate({ ...STATUS[2], gate: false, unlocked: true, unlocked_at: '2026-12-01T00:00:00Z' }).allowed, false, 'unlocked_at alone is not the Verify marker');
+  assert.equal(expansionGate({ ...STATUS[2], gate: true, unlocked: true }).allowed, false);
+  assert.equal(expansionGate({ ...STATUS[2], gate: false, unlocked: true, verified_at: '2026-12-01T00:00:00Z' }).allowed, true, 'gate off + verified');
+  assert.equal(expansionGate({ ...STATUS[2], gate: true, unlocked: true, verified_at: '2026-12-01T00:00:00Z' }).allowed, true, 'gate on + verified');
   assert.equal(expansionGate(STATUS[1]).allowed, true);
   assert.equal(expansionGate(STATUS[3]).allowed, false, 'no confirmed initial strategy');
   // Electron main refuses every expansion path, whatever the screen.
@@ -244,7 +249,7 @@ test('10 · no topic expansion before Keyword Foundation Apply + Verify (rendere
 });
 
 test('11 · auto-approved proposals never appear as Owner work (4 auto + 0 manual = 0)', async () => {
-  const { kfFromStatus, kfQueues, ownerGroups } = await load('model.mjs');
+  const { kfFromStatus, kfCounts, ownerGroups } = await load('model.mjs');
   const { keywordAsset } = await loadPrep('assetModel.mjs');
   const st = { coverage: { inventory_total: 985, evaluated: 985, proposed: 248, by_state: { applied: 244, approved: 4, proposed: 0 } }, applied: 244, reasons: [] };
   assert.equal(kfFromStatus(st).ownerPending, 0);
@@ -252,13 +257,14 @@ test('11 · auto-approved proposals never appear as Owner work (4 auto + 0 manua
   assert.equal(keywordAsset(st).pending, null);
   // Legacy rows still in `proposed` while the backend says nothing is pending: still 0.
   assert.equal(kfFromStatus({ ...st, coverage: { ...st.coverage, by_state: { proposed: 3 } } }).ownerPending, 0);
-  const q = kfQueues({ topic: { auto_approved: 4, pending_owner: 0 }, quarantine: { pending_owner: 0 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 4 } });
+  const q = kfCounts(st, { topic: { total: 4, auto_approved: 4, pending_owner: 0 }, quarantine: { total: 0, pending_owner: 0 }, doubt: { total: 0, pending_owner: 0 }, case_study: { total: 4, auto_approved: 4 } }, { total: 0, items: [] });
   assert.equal(q.ownerPending, 0);
   assert.equal(q.autoApproved, 4);
+  assert.equal(q.proposals, 4, 'Case Study is orthogonal, not added to the proposals');
   const items = [
     { ledger_id: 1, state: 'approved', decision_source: 'auto', phrase: 'a' },
     { ledger_id: 2, state: 'proposed', decision_source: null, phrase: 'b', proposal: { doubt: { reason: 'multiple_nodes' } } },
-    { ledger_id: 3, state: 'proposed', decision_source: 'owner', phrase: 'c' },
+    { ledger_id: 4, state: 'approved', decision_source: 'owner', phrase: 'd', proposal: { topic_ref: 'topic:1' } },
   ];
   const g = ownerGroups(items);
   assert.equal(g.total, 1);
@@ -283,7 +289,7 @@ test('12 · coverage that was not surveyed is "chưa khảo sát", never 0%', as
   assert.equal(b.surveyed, false);
   assert.equal(pct(null), null);
   assert.equal(pct(0.3), 30);
-  assert.match(src('Keywords.jsx'), /r\.surveyed \? `\$\{fmt\(r\.numerator\)\}\/\$\{fmt\(r\.denominator\)\} · \$\{pct\(r\.ratio\)\}%` : 'Chưa khảo sát'/);
+  assert.match(src('Keywords.jsx'), /r\.surveyed \? `\$\{fmt\(r\.numerator\)\}\/\$\{fmt\(r\.denominator\)\} chủ đề · \$\{pct\(r\.ratio\)\}%` : 'Chưa khảo sát'/);
 });
 
 test('13 · HTTP 429 ends loading with a retryable error; retry succeeds and keeps the last data', async () => {
@@ -379,4 +385,141 @@ test('industry: counts leave missing stats out; diff lists only changes', async 
   assert.equal(d.same, 3);
   const br = branchRevisions({ branches: { core: { revisions: [{ id: 1, is_active: true, updated_at: '2026-12-01' }, { id: 2, is_active: false, updated_at: '2026-12-10' }, { id: 0, is_active: false, updated_at: '2026-11-01' }] } } }, 'core');
   assert.equal(br.draft.id, 2, 'only a revision newer than the one in use is a proposal');
+});
+
+// ───────────────────────── FlaUI acceptance P1 regressions (2026-12-21) ─────────────────────────
+
+test('P1-1 · expansion condition is independent of SEO_OPS_FOUNDATION_GATE (renderer and Electron main)', async () => {
+  const { Foundation } = require('../src/main/adapters/seo-ops/foundation');
+  const gateOff = { ...STATUS[2], gate: false, unlocked: true, reasons: [] };
+  const calls = [];
+  const f = new Foundation({ store: () => null, runTask: async () => ({}), call: async (_wf, action) => { calls.push(action); return action === 'status' ? gateOff : {}; } });
+  await assert.rejects(() => f.direction(2, 'add', { name: 'X' }), (e) => e.kind === 'expansion_locked');
+  await assert.rejects(() => f.orientationConfirm(2), (e) => e.kind === 'expansion_locked');
+  assert.ok(!calls.includes('direction') && !calls.includes('orientation-confirm'));
+  // Gate permission and business completion are read apart.
+  const { kfFromStatus } = await load('model.mjs');
+  assert.equal(kfFromStatus(gateOff).verified, false, '"Đã xác minh" never comes from the gate');
+  assert.equal(kfFromStatus({ ...gateOff, verified_at: '2026-12-01T00:00:00Z' }).verified, true);
+  // The shared rule reads the Verify marker only.
+  const shared = fs.readFileSync(path.join(__dirname, '..', 'src', 'shared', 'strategy-expansion.js'), 'utf8');
+  assert.match(shared, /const verified = !!s\.verified_at;/);
+});
+
+test('P1-2 · Website Direction cannot be confirmed before the research report is approved', async () => {
+  const { directionConfirmGate, directionResearchBlock } = await load('model.mjs');
+  const ws = await workspace();
+  const c = ws.clusters[0];
+  // Rejected / no approved report: preview stays open, confirmation is off, in advisory mode too.
+  let g = directionConfirmGate(c, { gateMode: ws.gateMode, researchAvailable: ws.researchAvailable, total: 6, valid: 6 });
+  assert.equal(ws.gateMode, 'advisory');
+  assert.equal(g.canConfirm, false);
+  assert.equal(g.research, false);
+  assert.deepEqual(g.unmet, ['Nghiên cứu thị trường chưa có báo cáo được duyệt']);
+  // A report waiting for the Owner is still not approved.
+  g = directionConfirmGate({ research: { current_snapshot: null, open_session: { status: 'review' } } }, { total: 6, valid: 6 });
+  assert.deepEqual([g.canConfirm, g.unmet[0]], [false, 'Báo cáo nghiên cứu thị trường đang chờ bạn duyệt']);
+  // Research state not read: blocked too (the button must match what the backend accepts).
+  g = directionConfirmGate(c, { gateMode: 'advisory', researchAvailable: false, total: 6, valid: 6 });
+  assert.deepEqual([g.canConfirm, g.research], [false, null]);
+  // Approved report — even with findings still missing evidence — allows the confirmation.
+  const ws2 = await workspace({ research: { industry_context_key: 'bags', name: 'Balo', current_snapshot: { snapshot_ref: 's1', version: 1 }, open_session: null, latest_session: { session_ref: 'mr_y', status: 'approved', findings: 49 } } });
+  g = directionConfirmGate(ws2.clusters[0], { gateMode: ws2.gateMode, researchAvailable: true, total: 6, valid: 6 });
+  assert.equal(g.canConfirm, true);
+  assert.equal(directionConfirmGate(ws2.clusters[0], { total: 6, valid: 5 }).canConfirm, false, 'drafts must be valid too');
+  // Gate off: research is not used.
+  assert.equal(directionConfirmGate(c, { gateMode: 'off', total: 6, valid: 6 }).canConfirm, true);
+  // Legacy cluster editor: same rule from industry.directionContext().
+  assert.equal(directionResearchBlock({ market_research: { available: false, reason: 'not_started' }, market_research_gate: 'advisory' }), 'Nghiên cứu thị trường chưa có báo cáo được duyệt.');
+  assert.equal(directionResearchBlock({ market_research: { available: false, reason: 'not_approved' } }), 'Nghiên cứu thị trường chưa có báo cáo được duyệt.');
+  assert.equal(directionResearchBlock({ market_research: { available: true }, market_research_gate: 'advisory' }), null);
+  assert.equal(directionResearchBlock({ market_research: { available: false, reason: 'not_started' }, market_research_gate: 'off' }), null);
+  // The preview button is driven by the gate; nothing invalidates the direction in effect.
+  const ui = src('Direction.jsx');
+  assert.match(ui, /disabled: !gate\.canConfirm \|\| !!act\.busy/);
+  const gd = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'views', 'industry', 'GroupDirections.jsx'), 'utf8');
+  assert.match(gd, /disabled=\{busy \|\| !valid \|\| !!researchBlock\}/);
+});
+
+test('P1-3 · the Owner queue covers every page; counters have one definition and never double count', async () => {
+  const { ownerGroups, kfCounts } = await load('model.mjs');
+  // 223 open proposals across 2 pages of 200 (ids are synthetic; nothing is hardcoded in the model).
+  const mkItem = (i) => ({ ledger_id: i, state: 'proposed', phrase: `kw ${i}`, categories: ['all', i % 5 === 0 ? 'quarantine' : 'topic'], decision: i % 5 === 0 ? 'quarantine' : null,
+    proposal: i % 7 === 0 ? { doubt: { reason: 'different_node' } } : { topic_ref: `topic:${i % 9}` }, agent_proposal: i % 7 === 0 ? { doubt: { reason: 'different_node' } } : { topic_ref: `topic:${i % 9}`, topic_name: `Chủ đề ${i % 9}` } });
+  const all = Array.from({ length: 223 }, (_, i) => mkItem(i + 1));
+  const g = ownerGroups([...all, ...all.slice(0, 10)]);
+  assert.equal(g.total, 223, 'every item grouped, duplicates from overlapping pages counted once');
+  assert.equal(g.groups.reduce((a, x) => a + x.items.length, 0), 223);
+  for (const x of g.groups) assert.doesNotMatch(x.label, /^(all|different_node|topic|quarantine)$/, 'no internal code as a label');
+  assert.ok(g.groups.some((x) => x.label === 'Khác nhóm kỹ năng của cụm'));
+  // Main-process reader: loops every page until the backend's total, de-duplicates.
+  const { Foundation } = require('../src/main/adapters/seo-ops/foundation');
+  const pages = [];
+  const f = new Foundation({ store: () => null, runTask: async () => ({}), call: async (_wf, action, method, data) => {
+    pages.push(data);
+    const from = (data.page - 1) * data.per_page;
+    return { items: all.slice(from, from + data.per_page), total: all.length, queues: { topic: { total: 300, auto_approved: 50 } } };
+  } });
+  const r = await f.reviewQueue(2, 'fnd_runsite2');
+  assert.equal(r.items.length, 223);
+  assert.equal(r.total, 223);
+  assert.equal(r.truncated, false);
+  assert.deepEqual(pages.map((p) => [p.page, p.queue_only, p.category]), [[1, true, 'all'], [2, true, 'all']]);
+  // One definition per counter: Owner pending = the queue's total; auto-approved never in it; proposals counted once.
+  const queues = { topic: { total: 180, auto_approved: 40, owner_approved: 5, pending_owner: 120 }, quarantine: { total: 30, auto_approved: 0, pending_owner: 29 }, doubt: { total: 75, pending_owner: 74, owner_approved: 1 }, case_study: { total: 12, auto_approved: 12 } };
+  const st = { ...STATUS[2], coverage: { inventory_total: 1168, evaluated: 1168, by_state: { proposed: 222, approved: 0 } }, applied: 0 };
+  const c = kfCounts(st, queues, r);
+  assert.equal(c.ownerPending, 223, 'the same number the queue shows, not the bucket sum');
+  assert.equal(c.autoApproved, 40);
+  assert.equal(c.proposals, 285, 'exclusive buckets: a ledger row counts once; Case Study not added');
+  assert.equal(c.keywords, 1168);
+  assert.equal(c.applied, 0);
+  assert.equal(c.verified, null);
+  // Screens read one resource and decide groups of any size in chunks.
+  const kw = src('Keywords.jsx');
+  assert.match(kw, /api\.foundation\.reviewQueue\(siteId, runRef\)/);
+  assert.doesNotMatch(kw, /decisionSource: 'pending'/);
+  assert.match(kw, /i \+= 500/);
+  assert.doesNotMatch(kw, /Đang hiển thị \$\{groups\.total\} từ khóa đầu tiên/);
+});
+
+test('P1-4 · coverage indicators keep their own numerator, denominator and label', async () => {
+  const { coverageSummary, pct } = await load('model.mjs');
+  const metrics = { available: true, node_coverage: { available: true, basis: 'official_catalog_topics', nodes: [
+    { node_id: 'gift', name: 'Quà tặng', status: 'ok', coverage: 0.5, numerator: 2, denominator: 4, keywords: 82 },
+    { node_id: 'travel', name: 'Du lịch', status: 'ok', coverage: 0.75, numerator: 3, denominator: 4, keywords: 40 },
+    { node_id: 'new', name: 'Mới', status: 'unavailable', coverage: null, numerator: null, denominator: 0 },
+  ] }, industry_coverage: { available: true, numerator: 2, denominator: 4, ratio: 0.5, scope: 'strategy_nodes' } };
+  const st = { ...STATUS[1], coverage: { inventory_total: 985, evaluated: 985, by_state: { applied: 244 } }, applied: 244 };
+  const s = coverageSummary(st, metrics);
+  assert.deepEqual([s.catalog.numerator, s.catalog.denominator, s.catalog.unit], [5, 8, 'chủ đề catalog'], 'Catalog Topic: topics, not keywords');
+  assert.deepEqual([s.applied.numerator, s.applied.denominator, s.applied.unit], [244, 985, 'từ khóa']);
+  assert.equal(pct(s.applied.ratio), 25);
+  assert.deepEqual([s.verified.numerator, s.verified.denominator], [244, 985]);
+  assert.deepEqual([s.skillMap.numerator, s.skillMap.denominator], [2, 4]);
+  assert.notEqual(s.catalog.label, s.applied.label);
+  // Not verified yet: "Chưa xác minh", never 0%.
+  const nv = coverageSummary({ ...st, verified_at: null, unlocked: true, gate: false }, metrics);
+  assert.deepEqual([nv.verified.ratio, nv.verified.pendingLabel], [null, 'Chưa xác minh']);
+  // No data / zero denominators: "Chưa khảo sát", never 0%.
+  const none = coverageSummary({ coverage: {} }, { available: true, node_coverage: { available: false }, industry_coverage: { available: false, reason: 'denominator_invalid', numerator: 0, denominator: 0 } });
+  for (const m of [none.catalog, none.applied, none.verified, none.skillMap]) assert.equal(m.ratio, null, m.id);
+  assert.equal(none.catalog.pendingLabel, 'Chưa khảo sát');
+  const zero = coverageSummary({ coverage: { inventory_total: 0 }, applied: 0 }, metrics);
+  assert.equal(zero.applied.ratio, null, 'denominator 0 is not 0%');
+  // The screen never calls Catalog Topic coverage a keyword rate.
+  const kw = src('Keywords.jsx');
+  assert.doesNotMatch(kw, /% từ khóa của nhóm đã được áp dụng/);
+  assert.match(kw, /chủ đề catalog của nhóm đã có từ khóa áp dụng/);
+});
+
+test('P2 · website detail lists only assets in effect under "Tài sản đang dùng"', async () => {
+  const { siteState } = await load('model.mjs');
+  const ws = await workspace();
+  const row = ws.clusters[0].sites.find((r) => r.site_id === 2);
+  const s = siteState(row, ws.clusters[0]);
+  assert.equal(s.inEffect.keywords, null, 'proposals are not an asset in effect');
+  assert.equal(s.inEffect.direction, null, 'a draft is not an asset in effect');
+  assert.ok(s.drafts.some((d) => d.module === 'foundation' && /đề xuất chưa áp dụng/.test(d.value)));
+  assert.ok(s.drafts.some((d) => d.module === 'website-strategy'));
 });

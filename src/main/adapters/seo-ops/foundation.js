@@ -1156,6 +1156,32 @@ class Foundation {
   orientationDismissAdditions(siteId, note = null) { return this.call('orientation-dismiss-additions', 'POST', { site_id: siteId, ...(note ? { note: String(note).slice(0, 500) } : {}) }); }
   topicProposals(siteId, runRef) { return this.call('topic-proposals', 'GET', { site_id: siteId, run_ref: runRef }); }
   review(siteId, runRef, filter = {}) { return this.call('review', 'GET', { site_id: siteId, run_ref: runRef, ...filter }); }
+  /**
+   * The whole Owner queue of a run (open proposals = what blocks Verify), every page. Pagination is presentation
+   * only: the Prepare group review covers every eligible item. `total` is the backend's filtered count; `truncated`
+   * is true only past the safety cap.
+   */
+  async reviewQueue(siteId, runRef, { perPage = 200, maxItems = 20000 } = {}) {
+    const items = [];
+    const seen = new Set();
+    let first = null;
+    for (let page = 1; ; page++) {
+      const r = await this.review(siteId, runRef, { category: 'all', queue_only: true, page, per_page: perPage });
+      if (!first) first = r;
+      const before = items.length;
+      for (const it of r.items || []) {
+        const id = it.ledger_id != null ? it.ledger_id : it.ref;
+        if (seen.has(id)) continue;
+        seen.add(id);
+        items.push(it);
+      }
+      const total = Number(r.total || 0);
+      // Stop at the backend total, on an empty page, or on a page that adds nothing new (never loop forever).
+      if (items.length === before || items.length >= total || items.length >= maxItems) break;
+    }
+    const total = Number((first && first.total) || 0);
+    return { run_ref: runRef, items, total, loaded: items.length, truncated: items.length < total, queues: first ? first.queues : null };
+  }
   /** KF V5.2 Manager Review: Skill Node → Catalog Topic → Canonical Tag → Keyword (preview = Survey, official = after Apply). */
   reviewStructure(siteId, runRef, mode = 'preview') {
     return this.call('review-structure', 'GET', { site_id: siteId, mode: mode === 'official' ? 'official' : 'preview', ...(mode === 'official' ? {} : { run_ref: runRef }) });

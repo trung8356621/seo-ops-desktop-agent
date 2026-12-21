@@ -585,6 +585,8 @@ app.whenReady().then(() => {
     ...(f && ['canonical_tag', 'agent'].includes(f.topicSource) ? { topic_source: f.topicSource } : {}),
     ...(f && ['open', 'resolved'].includes(f.doubtState) ? { doubt_state: f.doubtState } : {}),
   }));
+  // Whole Owner queue (all pages) for the Prepare group review; read-only.
+  handle('fnd:reviewQueue', (siteId, runRef) => F().reviewQueue(int(siteId), runRefArg(runRef)));
   handle('fnd:decide', (siteId, runRef, sel, approve) => F().decide(int(siteId), runRefArg(runRef), {
     ...(sel && sel.ledgerId ? { ledger_id: int(sel.ledgerId) } : {}),
     ...(sel && Array.isArray(sel.ledgerIds) ? { ledger_ids: ids(sel.ledgerIds) } : {}),

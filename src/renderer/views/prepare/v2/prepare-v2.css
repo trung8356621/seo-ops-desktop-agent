@@ -216,3 +216,7 @@
 .p2 .p2-row:disabled .p2-chev, .p2 .p2-stat:disabled .p2-chev { visibility: hidden; }
 /* Website selector: a compact control at the right of the title, as in the mockups. */
 .p2-title > .p2-select { min-width: 220px; max-width: 320px; padding: 8px 12px; font-size: 14px; align-self: center; }
+
+/* Coverage: four indicators side by side, each with its own numerator / denominator (FlaUI P1). */
+.p2 .p2-stats.p2-stats-4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 32px; }
+.p2 .p2-subhead { margin: 14px 0 4px; font-size: 12px; font-weight: 600; color: var(--p2-muted, #6b7280); text-transform: none; }

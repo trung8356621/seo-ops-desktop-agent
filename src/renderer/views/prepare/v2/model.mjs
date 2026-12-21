@@ -317,10 +317,21 @@ export function siteState(row, cluster) {
     error: row.error ? row.error.message : null,
     direction: dir ? { effective: !!dir.effective, label: dir.effective ? (dir.pending ? 'Đang dùng · có bản nháp' : 'Đã xác nhận') : dir.pending ? 'Bản nháp' : 'Chưa có', tone: dir.effective && !dir.pending ? 'ok' : dir.pending ? 'warn' : '' } : { effective: false, label: 'Chưa gán cụm', tone: '' },
     strategy: strat && strat.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : strat && strat.effective ? { label: `Đang dùng v${strat.effective.version}`, tone: 'ok', version: strat.effective.version, pending: (strat.pending || []).map((p) => p.label) } : strat && strat.pending ? { label: 'Nháp tham khảo', tone: 'warn' } : { label: 'Chưa có', tone: '' },
-    keywords: kw && kw.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : k.applied > 0 ? { label: `${k.applied.toLocaleString('vi-VN')} đã áp dụng`, tone: 'ok', ...k } : k.proposals > 0 ? { label: `${k.proposals.toLocaleString('vi-VN')} đề xuất`, tone: 'warn', ...k } : { label: 'Chưa có', tone: '', ...k },
+    keywords: kw && kw.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : k.applied > 0 ? { label: `${k.applied.toLocaleString('vi-VN')} đã áp dụng`, tone: 'ok', ...k } : k.unappliedProposals > 0 ? { label: `${k.unappliedProposals.toLocaleString('vi-VN')} đề xuất chưa áp dụng`, tone: 'warn', ...k } : { label: 'Chưa có', tone: '', ...k },
     ownerWork: k.ownerPending ? 1 : 0,
     missing,
     cycle: cyc,
+    // Assets in effect only (6a "Tài sản đang dùng"); drafts and proposals are listed apart, never as in effect.
+    inEffect: {
+      direction: dir && dir.effective ? 'Đã xác nhận' : null,
+      strategy: strat && strat.effective ? `Đang dùng v${strat.effective.version}` : null,
+      keywords: k.applied > 0 ? `${k.applied.toLocaleString('vi-VN')} từ khóa đã áp dụng${k.verified ? ' · đã xác minh' : ' · chưa xác minh'}` : null,
+    },
+    drafts: [
+      dir && dir.pending ? { module: 'website-strategy', label: 'Định hướng', value: 'Bản nháp chờ xác nhận cả cụm' } : null,
+      strat && strat.load !== 'failed' && strat.pending && strat.pending.length ? { module: 'master-strategy', label: 'Chiến lược chủ đề', value: strat.pending.map((p) => p.label).join(' · ') } : null,
+      k.unappliedProposals > 0 ? { module: 'foundation', label: 'Kho từ khóa', value: `${k.unappliedProposals.toLocaleString('vi-VN')} đề xuất chưa áp dụng` } : null,
+    ].filter(Boolean),
   };
 }
 
@@ -343,30 +354,15 @@ export function kfFromStatus(status) {
   return {
     total: num(cov.inventory_total),
     surveyed: num(cov.evaluated),
-    proposals: (num(by.proposed) || 0) + (num(by.approved) || 0),
+    // Proposals of the run not applied yet (state proposed or approved). Not "Tổng đề xuất" (kfCounts.proposals).
+    unappliedProposals: (num(by.proposed) || 0) + (num(by.approved) || 0),
     approved: num(by.approved) || 0,
     applied: num(s.applied) ?? num(by.applied) ?? 0,
     ownerPending,
-    verified: !!(s.verified_at || s.unlocked === true),
+    // Business completion (Verify marker), not the gate permission `unlocked` (true whenever the gate is off).
+    verified: !!s.verified_at,
     verifiedAt: s.verified_at || null,
     reasons: reasons || [],
-  };
-}
-
-/** Exact counts from the review queues (fnd:review().queues), split as the Owner reads them. */
-export function kfQueues(queues) {
-  if (!queues || typeof queues !== 'object') return null;
-  const sum = (field, keys = ['topic', 'quarantine', 'doubt']) => keys.reduce((a, k) => a + (num(queues[k] && queues[k][field]) || 0), 0);
-  return {
-    ownerPending: sum('pending_owner'),
-    autoApproved: sum('auto_approved', ['topic', 'quarantine', 'doubt']),
-    ownerApproved: sum('owner_approved'),
-    rejected: sum('rejected'),
-    applied: sum('applied'),
-    caseStudyAuto: num(queues.case_study && queues.case_study.auto_approved) || 0,
-    caseStudyPending: num(queues.case_study && queues.case_study.pending_owner) || 0,
-    quarantinePending: num(queues.quarantine && queues.quarantine.pending_owner) || 0,
-    quarantine: num(queues.quarantine && queues.quarantine.total) || 0,
   };
 }
 
@@ -374,30 +370,94 @@ const REASONS = {
   multiple_nodes: 'Thuộc nhiều nhóm chủ đề',
   unclear_meaning: 'Nghĩa chưa rõ',
   brand_unconfirmed: 'Thương hiệu chưa xác nhận',
+  different_node: 'Khác nhóm kỹ năng của cụm',
+  different_catalog_topic: 'Khác chủ đề catalog của cụm',
+  different_tags: 'Khác thẻ của cụm',
+  not_in_scope: 'Ngoài phạm vi website',
   quarantine: 'Đề xuất cách ly',
-  topic: 'Chủ đề chưa khớp',
+  doubt: 'Nghi vấn cần bạn xử lý',
+  topic: 'Đề xuất chuyển chủ đề',
   new_topic: 'Cần chủ đề mới',
   case_study: 'Case Study',
 };
+const PRIMARY_CATEGORIES = ['doubt', 'quarantine', 'topic', 'new_topic', 'case_study'];
 
-/** Items waiting for the Owner only (decision_source null and open), grouped by the reason the agent gives. */
+/** Owner-readable reason of a queue item; internal codes (`all`, unknown agent codes) are never shown. */
+function reasonOf(it) {
+  const p = it.proposal || {};
+  const doubt = (it.agent_proposal && it.agent_proposal.doubt) || p.doubt || null;
+  const cats = Array.isArray(it.categories) ? it.categories : [];
+  const key = (doubt && doubt.reason) || p.exception_reason || p.reason_code || PRIMARY_CATEGORIES.find((c) => cats.includes(c))
+    || (p.category && p.category !== 'all' ? p.category : null) || (doubt ? 'doubt' : 'topic');
+  return { key, label: REASONS[key] || (doubt ? REASONS.doubt : 'Cần bạn xem lại') };
+}
+
+/**
+ * The Owner queue, grouped by the reason the agent gives. `items` must be the WHOLE queue (all pages, see
+ * foundation.reviewQueue): pagination is presentation only, grouping covers every eligible item. Only open
+ * proposals are here (the same set that blocks Verify); auto-approved proposals are state `approved` without an
+ * open doubt and never appear. Each ledger row is counted once.
+ */
 export function ownerGroups(items) {
-  const open = (items || []).filter((it) => !it.decision_source && (it.state === 'proposed' || (it.skill && it.skill.doubt_open) || (it.agent_proposal && it.agent_proposal.doubt)));
+  const seen = new Set();
+  const open = [];
+  for (const it of items || []) {
+    const id = it.ledger_id ?? it.ref;
+    if (id != null && seen.has(id)) continue;
+    if (id != null) seen.add(id);
+    const p = it.proposal || {};
+    const doubtOpen = !!((it.skill && it.skill.doubt_open) || (it.agent_proposal && it.agent_proposal.doubt && !it.agent_proposal.doubt.resolution) || (p.doubt && !p.doubt.resolution));
+    if (it.state === 'proposed' || doubtOpen) open.push(it);
+  }
   const groups = new Map();
   for (const it of open) {
     const p = it.proposal || {};
-    const doubt = (it.agent_proposal && it.agent_proposal.doubt) || p.doubt || null;
-    const reasonKey = (doubt && doubt.reason) || p.exception_reason || (it.categories && it.categories[0]) || (p.category) || 'topic';
-    const group = p.group_ref || `${reasonKey}:${(it.agent_proposal && it.agent_proposal.topic_ref) || (it.topic && it.topic.id) || ''}`;
-    if (!groups.has(group)) groups.set(group, { key: group, reason: reasonKey, label: REASONS[reasonKey] || String(reasonKey), topic: (it.agent_proposal && it.agent_proposal.topic_name) || (it.topic && it.topic.name) || null, items: [], quarantine: false });
+    const reason = reasonOf(it);
+    const topicRef = (it.agent_proposal && it.agent_proposal.topic_ref) || p.topic_ref || (it.topic && it.topic.ref) || '';
+    const group = p.group_ref || `${reason.key}:${topicRef}`;
+    if (!groups.has(group)) groups.set(group, { key: group, reason: reason.key, label: reason.label, topic: (it.agent_proposal && it.agent_proposal.topic_name) || p.topic_name || (it.topic && it.topic.name) || null, items: [], quarantine: false });
     const g = groups.get(group);
     g.items.push(it);
-    if (reasonKey === 'quarantine' || p.category === 'quarantine') g.quarantine = true;
+    if (reason.key === 'quarantine' || it.decision === 'quarantine' || p.category === 'quarantine') g.quarantine = true;
   }
   const list = [...groups.values()].sort((a, b) => b.items.length - a.items.length);
   const byReason = new Map();
   for (const g of list) byReason.set(g.label, (byReason.get(g.label) || 0) + g.items.length);
   return { total: open.length, groups: list, byReason: [...byReason.entries()].map(([label, count]) => ({ label, count })) };
+}
+
+/**
+ * Keyword Foundation counters with ONE definition each (FlaUI P1, 2026-12-21). Sources:
+ *   status = foundation.status(site), queues = review().queues (exclusive buckets doubt > quarantine > topic, so a
+ *   ledger row counts once), ownerQueue = foundation.reviewQueue() (every page).
+ *   keywords       Tổng keyword       inventory of the website (coverage.inventory_total)
+ *   surveyed       Đã khảo sát        evaluated by the agent in this run
+ *   proposals      Tổng đề xuất       ledger rows with a quarantine / topic / doubt proposal (Case Study is separate)
+ *   autoApproved   Agent tự duyệt     approved by the agent (decision_source auto), never Owner work
+ *   ownerPending   Cần bạn quyết định open proposals = the queue = what blocks Verify (null until read)
+ *   ownerApproved  Bạn đã duyệt
+ *   applied        Đã áp dụng         keywords written by Apply
+ *   verified       Đã xác minh        applied keywords covered by the last successful Verify (null = not verified)
+ */
+export function kfCounts(status, queues, ownerQueue = null) {
+  const k = kfFromStatus(status);
+  const q = queues && typeof queues === 'object' ? queues : null;
+  const b = (name, field) => num(q && q[name] && q[name][field]) || 0;
+  const ownerPending = ownerQueue && num(ownerQueue.total) != null ? num(ownerQueue.total) : (k.ownerPending === 0 ? 0 : null);
+  return {
+    keywords: k.total,
+    surveyed: k.surveyed,
+    proposals: q ? b('topic', 'total') + b('quarantine', 'total') + b('doubt', 'total') : null,
+    autoApproved: q ? b('topic', 'auto_approved') + b('quarantine', 'auto_approved') : null,
+    caseStudyAuto: q ? b('case_study', 'auto_approved') : null,
+    ownerPending,
+    ownerApproved: q ? b('topic', 'owner_approved') + b('quarantine', 'owner_approved') + b('doubt', 'owner_approved') : null,
+    quarantine: q ? b('quarantine', 'total') : null,
+    readyToApply: k.approved,
+    applied: k.applied,
+    verified: k.verified ? k.applied : null,
+    verifiedAt: k.verifiedAt,
+  };
 }
 
 /**
@@ -413,6 +473,33 @@ export function coverageRows(metrics) {
   });
   rows.sort((a, b) => (a.ratio == null) - (b.ratio == null) || (a.ratio ?? 0) - (b.ratio ?? 0));
   return { available: true, rows };
+}
+
+/**
+ * The four coverage indicators, each with its own numerator, denominator and unit (FlaUI P1, 2026-12-21). An
+ * unknown or zero denominator gives ratio null ("Chưa khảo sát" / "Chưa xác minh"), never 0%.
+ *   catalog   Độ phủ Catalog Topic        Catalog Topics with ≥ 1 valid applied keyword / active Catalog Topics
+ *                                         (every applicable Skill Node with data; source node_coverage, official)
+ *   applied   Từ khóa đã áp dụng          applied keywords / keywords of the website inventory
+ *   verified  Từ khóa đã xác minh         applied keywords covered by the last successful Verify / inventory
+ *   skillMap  Bản đồ kỹ năng chiến lược   Catalog Topic coverage limited to the Skill Nodes of the Master Strategy
+ *                                         (industry_coverage)
+ */
+export function coverageSummary(status, metrics) {
+  const k = kfFromStatus(status);
+  const cov = coverageRows(metrics);
+  const ok = cov.rows.filter((r) => r.surveyed && r.denominator > 0);
+  const metric = (id, label, unit, n, d, pendingLabel = 'Chưa khảo sát') => ({ id, label, unit, numerator: n, denominator: d, ratio: n != null && d != null && d > 0 ? n / d : null, pendingLabel });
+  const ic = metrics && metrics.industry_coverage;
+  const icOk = !!(ic && ic.available === true && num(ic.denominator) > 0);
+  return {
+    available: cov.available,
+    rows: cov.rows,
+    catalog: metric('catalog', 'Độ phủ Catalog Topic', 'chủ đề catalog', ok.length ? ok.reduce((a, r) => a + r.numerator, 0) : null, ok.length ? ok.reduce((a, r) => a + r.denominator, 0) : null),
+    applied: metric('applied', 'Từ khóa đã áp dụng', 'từ khóa', k.total ? k.applied : null, k.total || null),
+    verified: metric('verified', 'Từ khóa đã xác minh', 'từ khóa', k.verified && k.total ? k.applied : null, k.verified ? k.total || null : null, k.total ? 'Chưa xác minh' : 'Chưa khảo sát'),
+    skillMap: metric('skill-map', 'Bản đồ kỹ năng chiến lược', 'chủ đề catalog', icOk ? num(ic.numerator) : null, icOk ? num(ic.denominator) : null),
+  };
 }
 
 export const pct = (ratio) => (ratio == null ? null : Math.round((ratio > 1 ? ratio : ratio * 100)));
@@ -526,6 +613,40 @@ export function industryDiff(activeCtx, draftCtx) {
 // ───────────────────────────── Website Direction ─────────────────────────────
 
 /** Change kind of one website in the cluster confirmation preview. */
+/**
+ * Website Direction cluster confirmation (Owner rule, FlaUI P1 2026-12-21): a new Direction is confirmed only on a
+ * research report the Owner approved, in advisory mode too (backend: MarketResearchReadiness::directionGate). Red
+ * findings of an approved report do not block. Gate `off` = research not used. Unknown research state blocks too:
+ * the button must reflect what the backend will accept.
+ * @param cluster workspace cluster (research = compact research cluster, null when absent)
+ * @param opts {gateMode, researchAvailable, total, valid}
+ */
+export function directionConfirmGate(cluster, { gateMode = 'advisory', researchAvailable = true, total = 0, valid = 0 } = {}) {
+  const r = cluster && cluster.research;
+  let research;
+  if (gateMode === 'off') research = true;
+  else if (!researchAvailable) research = null;
+  else research = !!(r && r.current_snapshot);
+  const unmet = [];
+  if (research === false) unmet.push(r && r.open_session && r.open_session.status === 'review' ? 'Báo cáo nghiên cứu thị trường đang chờ bạn duyệt' : 'Nghiên cứu thị trường chưa có báo cáo được duyệt');
+  if (research === null) unmet.push('Chưa đọc được trạng thái nghiên cứu thị trường');
+  if (valid < total) unmet.push(`${total - valid} website chưa đủ thông tin`);
+  return { canConfirm: research === true && total > 0 && valid === total, research, unmet };
+}
+
+/**
+ * Same rule for the legacy cluster editor, from industry.directionContext(): `market_research` is the compact
+ * cluster research (available ⇔ an approved snapshot), `market_research_gate` the backend mode (older backends omit
+ * it: advisory). Returns null when the research state is unknown (the backend still enforces).
+ */
+export function directionResearchBlock(context) {
+  if (!context || !context.market_research) return null;
+  if ((context.market_research_gate || 'advisory') === 'off') return null;
+  const m = context.market_research;
+  if (m.available === true) return null;
+  return ['not_approved', 'not_started'].includes(m.reason) ? 'Nghiên cứu thị trường chưa có báo cáo được duyệt.' : null;
+}
+
 export function directionChange(row) {
   if (!row.confirmed_direction) return 'Xác nhận lần đầu';
   if (String(row.direction || '').trim() !== String(row.confirmed_direction || '').trim()) return 'Thay định hướng (phiên bản mới)';

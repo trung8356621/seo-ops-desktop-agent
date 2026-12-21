@@ -124,7 +124,7 @@ export function KV({ items }) {
         <div key={i} className="p2-kv-item" data-p2-kv={it.testId || it.label}>
           <div className="p2-kv-label">{it.icon}{it.label}{it.edit && <><span>·</span><button type="button" className="p2-link" onClick={it.edit} data-p2-kv-edit={it.testId || it.label}>Sửa</button></>}</div>
           <div className={`p2-kv-value${it.plain ? ' plain' : ''}`}>
-            {it.onClick ? <button type="button" className="p2-link" onClick={it.onClick} data-p2-kv-go={it.testId || it.label}>{it.value} ›</button> : (it.value == null || it.value === '' ? <span className="p2-note">{it.empty || '—'}</span> : it.value)}
+            {it.onClick ? <button type="button" className="p2-link" onClick={it.onClick} data-p2-kv-go={it.testId || it.label}>{it.value == null || it.value === '' ? (it.empty || '—') : it.value} ›</button> : (it.value == null || it.value === '' ? <span className="p2-note">{it.empty || '—'}</span> : it.value)}
           </div>
         </div>
       ))}

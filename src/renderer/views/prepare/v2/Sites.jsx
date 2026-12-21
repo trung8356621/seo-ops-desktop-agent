@@ -79,10 +79,14 @@ function SiteDetail({ ctx }) {
         <Card title="Tài sản đang dùng" testId="site-assets">
           <KV items={[
             { label: 'Kiến thức ngành', value: ind && ind.effective ? 'Dùng chung cho cụm' : 'Chưa hoàn tất', onClick: () => go('industry') },
-            { label: 'Định hướng', value: s.direction.label, onClick: () => go('website-strategy', 'edit', { siteId: row.site_id }) },
-            { label: 'Chiến lược chủ đề', value: s.strategy.label, onClick: () => go('master-strategy', 'main', { siteId: row.site_id }), testId: 'site-strategy' },
-            { label: 'Kho từ khóa', value: s.keywords.label, onClick: () => go('foundation', 'main', { siteId: row.site_id }), testId: 'site-keywords' },
+            { label: 'Định hướng', value: s.inEffect.direction, empty: 'Chưa có', onClick: () => go('website-strategy', 'edit', { siteId: row.site_id }) },
+            { label: 'Chiến lược chủ đề', value: s.strategy.label === 'Không đọc được' ? s.strategy.label : s.inEffect.strategy, empty: 'Chưa có', onClick: () => go('master-strategy', 'main', { siteId: row.site_id }), testId: 'site-strategy' },
+            { label: 'Kho từ khóa', value: s.keywords.label === 'Không đọc được' ? s.keywords.label : s.inEffect.keywords, empty: 'Chưa có', onClick: () => go('foundation', 'main', { siteId: row.site_id }), testId: 'site-keywords' },
           ]} />
+          {s.drafts.length > 0 && <>
+            <div className="p2-subhead">Bản nháp và đề xuất chưa có hiệu lực</div>
+            <KV items={s.drafts.map((d) => ({ label: d.label, value: d.value, onClick: () => go(d.module, 'main', { siteId: row.site_id }), testId: `site-draft-${d.module}` }))} />
+          </>}
         </Card>
         <Card title="Tiến độ kỳ này" testId="site-cycle">
           <KV items={CYCLE_STEPS.map((x) => ({ label: x.label, value: stepValue(x.id), testId: `cycle-${x.id}` }))} />

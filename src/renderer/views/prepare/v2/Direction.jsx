@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Badge, Card, KV, LoadState, SiteSelect, Table, Title, day } from './ui';
-import { directionChange } from './model.mjs';
+import { directionChange, directionConfirmGate } from './model.mjs';
 import { directionRows, isRowValid, rowWeightSum } from '../../industry/groupDirectionRows';
 import { WEBSITE_STRATEGY_CRITERIA } from '../../../../shared/website-strategy.js';
 import { WebsiteStrategyView } from '../../WebsiteStrategyView';
@@ -52,14 +52,14 @@ function DirectionMain({ ctx, rows, crumbs }) {
   const pending = rows.filter((r) => !r.confirmed);
   const drafts = pending.filter((r) => String(r.direction || '').trim());
   const review = rows.filter((r) => r.confirmed && reviewState(r) === 'review_suggested');
-  const snap = cluster.research && cluster.research.current_snapshot;
+  const researchOk = directionConfirmGate(cluster, { gateMode: ctx.ws.gateMode, researchAvailable: ctx.ws.researchAvailable }).research === true;
   return (
     <>
       <Title crumbs={crumbs} sub={['So sánh vai trò trước khi xác nhận chung cho cả cụm', 'Chọn một website để chỉnh bản nháp']} testId="direction" />
       {pending.length && !drafts.length
         ? <ActionPanel tone="warn" title={`${pending.length} website chưa có định hướng`} text="Agent đề xuất bản nháp trong công cụ đầy đủ, hoặc bạn viết cho từng website." primary={{ label: 'Chỉnh website đầu tiên', onClick: () => go('website-strategy', 'edit', { siteId: pending[0].site_id }), testId: 'direction-first' }} testId="direction-empty" />
         : pending.length
-        ? <ActionPanel title={`${drafts.length} bản nháp chưa xác nhận`} text={snap ? 'Xác nhận một lần cho cả cụm sau khi xem trước.' : 'Xác nhận cần báo cáo nghiên cứu thị trường đã duyệt.'} tone={snap ? '' : 'warn'} primary={{ label: 'Xem trước cả cụm', onClick: () => go('website-strategy', 'preview'), testId: 'direction-preview' }} testId="direction-drafts" />
+        ? <ActionPanel title={`${drafts.length} bản nháp chưa xác nhận`} text={researchOk ? 'Xác nhận một lần cho cả cụm sau khi xem trước.' : 'Chưa thể xác nhận: cần báo cáo nghiên cứu thị trường đã duyệt. Vẫn có thể xem trước.'} tone={researchOk ? '' : 'warn'} primary={{ label: 'Xem trước cả cụm', onClick: () => go('website-strategy', 'preview'), testId: 'direction-preview' }} testId="direction-drafts" />
         : review.length
           ? <ActionPanel tone="warn" title={`Có nghiên cứu mới: ${review.length} website nên xem lại định hướng`} text="Bạn có thể giữ bản đang dùng hoặc cập nhật. Bản đang dùng vẫn có hiệu lực." primary={{ label: 'Xem website đầu tiên', onClick: () => go('website-strategy', 'edit', { siteId: review[0].site_id }) }} testId="direction-review" />
           : <ActionPanel title={`Định hướng ${rows.length} website đã được xác nhận`} text="Chỉ cần xem lại khi có nghiên cứu mới hoặc thay đổi kinh doanh." testId="direction-ok" />}
@@ -145,8 +145,8 @@ function Preview({ ctx, rows, crumbs }) {
   const act = useAction();
   const store = useStore();
   const valid = rows.filter(isRowValid);
-  const snap = cluster.research && cluster.research.current_snapshot;
-  const unmet = [!snap ? 'Nghiên cứu thị trường chưa có báo cáo được duyệt' : null, valid.length < rows.length ? `${rows.length - valid.length} website chưa đủ thông tin` : null].filter(Boolean);
+  const gate = directionConfirmGate(cluster, { gateMode: ctx.ws.gateMode, researchAvailable: ctx.ws.researchAvailable, total: rows.length, valid: valid.length });
+  const unmet = gate.unmet;
   const confirm = () => act.run('confirm', async () => {
     const r = await unwrap(api.industry.confirmDirections(cluster.key, payload(rows)));
     if (!r || !Array.isArray(r.confirmed) || r.confirmed.length !== rows.length) throw new Error('Máy chủ chưa xác nhận đủ các website.');
@@ -156,9 +156,11 @@ function Preview({ ctx, rows, crumbs }) {
   return (
     <>
       <Title crumbs={[...crumbs, { label: 'Xem trước xác nhận' }]} sub={[`Toàn bộ ${rows.length} website sẽ được cập nhật cùng lúc`]} testId="direction-preview" />
-      <ActionPanel tone={unmet.length ? 'warn' : ''} title={`${valid.length}/${rows.length} bản nháp đủ điều kiện xác nhận`} text={unmet.length ? `Chưa đạt: ${unmet.join('; ')}.` : 'Định hướng đang dùng được giữ trong lịch sử phiên bản.'}
-        secondary={{ label: 'Hủy', onClick: () => go('website-strategy'), testId: 'direction-preview-cancel' }}
-        primary={{ label: act.busy ? 'Đang xác nhận…' : `Xác nhận ${rows.length} website`, onClick: confirm, disabled: valid.length !== rows.length || !!act.busy, testId: 'direction-confirm' }} testId="direction-preview" />
+      <ActionPanel tone={gate.canConfirm ? '' : 'warn'}
+        title={gate.canConfirm ? `Sẵn sàng xác nhận định hướng ${rows.length} website` : gate.research === false ? 'Chưa thể xác nhận: cần báo cáo nghiên cứu thị trường đã duyệt' : 'Chưa thể xác nhận cả cụm'}
+        text={gate.canConfirm ? 'Định hướng đang dùng được giữ trong lịch sử phiên bản.' : `${valid.length}/${rows.length} bản nháp hợp lệ. Chưa đạt: ${unmet.join('; ')}.${gate.research === false ? ' Định hướng đang dùng vẫn giữ hiệu lực.' : ''}`}
+        secondary={[gate.research === false ? { label: 'Mở nghiên cứu', onClick: () => go('market-research'), testId: 'direction-open-research' } : null, { label: 'Hủy', onClick: () => go('website-strategy'), testId: 'direction-preview-cancel' }]}
+        primary={{ label: act.busy ? 'Đang xác nhận…' : `Xác nhận ${rows.length} website`, onClick: confirm, disabled: !gate.canConfirm || !!act.busy, title: gate.canConfirm ? null : unmet.join('; '), testId: 'direction-confirm' }} testId="direction-preview" />
       {act.error && <div className="p2-inline-err" data-p2-error="direction-confirm">{act.error}</div>}
       <Card title="Phạm vi thay đổi" testId="direction-scope">
         <Table testId="direction-preview" rowKey={(r) => r.site_id} rows={rows} onRow={(r) => go('website-strategy', 'edit', { siteId: r.site_id })} columns={[
