@@ -55,7 +55,7 @@ export function PlanningView({ siteId, provider, providers, setProvider, dataLan
     sessionAnalyze: (req) => unwrap(api.planning.sessionAnalyze(req)),
     sessionAdjust: (ref, body) => unwrap(api.planning.sessionAdjust(ref, body)),
     sessionReanalyze: (ref) => unwrap(api.planning.sessionReanalyze(ref)),
-    sessionDeploy: (ref) => unwrap(api.planning.sessionDeploy(ref)),
+    sessionDeploy: (ref, workPlanHash) => unwrap(api.planning.sessionDeploy(ref, workPlanHash)),
     sessionApprovePlan: (ref) => unwrap(api.planning.sessionApprovePlan(ref)),
     sessionWorkPlan: (ref, month) => unwrap(api.planning.sessionWorkPlan(ref, month)),
     sessionWorkPlanDecide: (ref, month, decisions) => unwrap(api.planning.sessionWorkPlanDecide(ref, month, decisions)),

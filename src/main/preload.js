@@ -179,7 +179,7 @@ contextBridge.exposeInMainWorld('agent', {
     sessionAnalyze: (req) => call('planning:sessionAnalyze', req),
     sessionAdjust: (sessionRef, body) => call('planning:sessionAdjust', sessionRef, body),
     sessionReanalyze: (sessionRef) => call('planning:sessionReanalyze', sessionRef),
-    sessionDeploy: (sessionRef) => call('planning:sessionDeploy', sessionRef),
+    sessionDeploy: (sessionRef, workPlanHash) => call('planning:sessionDeploy', sessionRef, workPlanHash),
     sessionApprovePlan: (sessionRef) => call('planning:sessionApprovePlan', sessionRef),
     sessionWorkPlan: (sessionRef, month) => call('planning:sessionWorkPlan', sessionRef, month),
     sessionWorkPlanDecide: (sessionRef, month, decisions) => call('planning:sessionWorkPlanDecide', sessionRef, month, decisions),

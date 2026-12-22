@@ -528,7 +528,7 @@ function DeployingView({ transport, board, setBoard, sites, busy, run, onOpenPro
             ) : (
               <span className="row banner warn" data-state="assign-confirm">
                 <span>Giao {planned} bài cho {writersUsed} nhân viên theo bảng phân công nháp. Thao tác này tạo Content Project thật cho nhân viên.</span>
-                <button className="primary" data-act="deploy-month-confirm" disabled={!!busy} onClick={() => run('deploy', async () => { const b = await transport.sessionDeploy(ref); setBoard(b); setConfirmAssign(false); return b; }, 'Đã giao bài tháng này theo bảng phân công nháp.')}>Xác nhận giao bài</button>
+                <button className="primary" data-act="deploy-month-confirm" disabled={!!busy} onClick={() => run('deploy', async () => { const b = await transport.sessionDeploy(ref, (workPlan && workPlan.approval && workPlan.approval.hash) || ''); setBoard(b); setConfirmAssign(false); return b; }, 'Đã giao bài tháng này theo bảng phân công nháp.')}>Xác nhận giao bài</button>
                 <button className="link" onClick={() => setConfirmAssign(false)}>Hủy</button>
               </span>
             )}

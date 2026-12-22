@@ -346,7 +346,10 @@ test('Draft staff plan: approval never assigns staff; month assignment waits for
   assert.match(panel, /e\.recommended_keep\)\.map/, 'bulk accept only where evidence recommends a website');
   const adapter = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'adapters', 'seo-ops', 'planning-v2.js'), 'utf8');
   const sessionRun = adapter.slice(adapter.indexOf('async runSessionAgent'), adapter.indexOf('async exportSession'));
-  assert.match(sessionRun, /context_ref: \(context && context\.context_ref\)/, 'the session Agent result carries the context version it used');
+  assert.doesNotMatch(sessionRun, /context_ref: \(context && context\.context_ref\)/, 'Desktop never fills in the context version for the Agent');
+  assert.match(sessionRun, /const proposal = parseTaskResult\(out\.text\);/);
+  assert.match(sessionRun, /run_id: toolRun \? toolRun\.run_id : null/, 'the run id ties the result to the recorded tool reads');
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'planning', 'MasterPlanTab.jsx'), 'utf8'), /sessionDeploy\(ref, \(workPlan && workPlan\.approval && workPlan\.approval\.hash\)/, 'deploy names the Work Plan version the Owner reviewed');
   const overview = adapter.slice(adapter.indexOf('async analyzeOverview'), adapter.indexOf('async runSessionAgent'));
   assert.doesNotMatch(overview, /context_ref/, 'the legacy overview validation is unchanged');
   assert.match(main, /'session-work-plan', 'GET'/);

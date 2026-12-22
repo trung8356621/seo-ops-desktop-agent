@@ -24,6 +24,7 @@ function fakeBackend({ incomplete = [] } = {}) {
   const cite = (site, article) => ({
     website_direction: `wd:${site}:3`, master_strategy: `ms:${site}:2`, master_strategy_directions: [`ms:${site}:2:dir:d${site}`],
     keyword_foundation: incomplete.includes(site) ? null : `kf:${site}:fr_${site}`, inventory: [article ? `inv:${site}:a${article}` : `inv:${site}:none`],
+    market_research: `mr:${site}:mrs_${site}`,
   });
   const plan = (extra = {}) => ({
     month: '2027-01', workflow: 'agent_prepares_staff_reviews',
@@ -42,12 +43,13 @@ function fakeBackend({ incomplete = [] } = {}) {
         const article = data.site_id === 3 ? 501 : null;
         const c = cite(data.site_id, article);
         const out = { site_id: data.site_id, topic: data.topic || null, context_ref: 'ctx_1111111111111111', read_id: `rd_${reads.length + 1}`, run_id: data.run_id,
-          prepare_complete: !incomplete.includes(data.site_id), inventory: { published_articles: 10, matching_articles: article ? [{ id: article, title: 'Balo chống nước', ref: `inv:3:a${article}` }] : [] },
-          cite: { ...c, all: [c.website_direction, c.master_strategy, ...c.master_strategy_directions, c.keyword_foundation, ...c.inventory].filter(Boolean) },
+          prepare_complete: !incomplete.includes(data.site_id), market_research_approved: true, inventory: { published_articles: 10, matching_articles: article ? [{ id: article, title: 'Balo chống nước', ref: `inv:3:a${article}` }] : [] },
+          cite: { ...c, all: [c.website_direction, c.master_strategy, ...c.master_strategy_directions, c.keyword_foundation, c.market_research, ...c.inventory].filter(Boolean) },
           candidates: { new: { top: Array.from({ length: 40 }, (_, i) => ({ ref: `k${i}` })) } } };
         reads.push(out);
         return { status: 200, body: out };
       }
+      if (action === 'session-agent-result') return { status: 200, body: { phase: 'review' } };
       if (action === 'session-work-plan-assess') return { status: 200, body: plan({ assessment: { accepted: 1, insufficient: 0, rejected: [] } }) };
       return { status: 404, body: {} };
     },
@@ -131,4 +133,30 @@ test('no tool call → nothing is posted; unsupported provider is refused withou
   const noMock = new PlanningV2({ adapter: fakeBackend().adapter });
   noMock.setAgentRuntime({ createAgent: () => { throw new Error('must not run'); }, mockProvider: false });
   await assert.rejects(noMock.assessDuplicates({ provider: 'mock-acp', sessionRef: 'ps_abcdef12' }), (e) => e.kind === 'unsupported');
+});
+
+test('session plan: Agent reads every website and cites only its own reads; Desktop adds no context_ref', async () => {
+  const backend = fakeBackend({ incomplete: [4] });
+  const r = await planning(backend).analyzeSession({ provider: 'mock-acp', sessionRef: 'ps_abcdef12' });
+  assert.equal(r.tool_reads, 3);
+  assert.deepEqual(backend.reads.map((x) => x.site_id).sort(), [2, 3, 4]);
+  const post = backend.calls.find((c) => c.action === 'session-agent-result').data;
+  const runId = post.agent_run.run_id;
+  assert.match(runId, /^ps_[a-f0-9]{12}$/);
+  assert.ok(backend.reads.every((x) => x.run_id === runId));
+  // context_ref is the one the Agent read from the tool (Desktop does not fill it in).
+  assert.equal(post.proposal.context_ref, 'ctx_1111111111111111');
+  for (const site of post.proposal.sites) {
+    const returned = new Set(backend.reads.filter((x) => x.site_id === site.site_id).flatMap((x) => x.cite.all));
+    if (site.site_id === 4) {
+      assert.equal(site.decision, 'insufficient', 'no Keyword Foundation → not decided');
+      assert.equal(site.weight, 0);
+      continue;
+    }
+    assert.ok(site.sources.length >= 5 && site.sources.every((ref) => returned.has(ref)), JSON.stringify(site.sources));
+  }
+  const cp = post.proposal.child_plans[0];
+  assert.deepEqual(cp.sites.map((x) => x.site_id).sort(), [2, 3]);
+  assert.ok(cp.sites.every((x) => /^ms:\d+:2:dir:d\d+$/.test(x.topic_refs[0]) && x.topic_refs[0].startsWith(`ms:${x.site_id}:`)));
+  assert.ok(!backend.calls.some((c) => /deploy|execution|approve/.test(c.action)), 'no assignment, no approval');
 });

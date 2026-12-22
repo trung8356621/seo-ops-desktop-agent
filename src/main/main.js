@@ -391,7 +391,7 @@ app.whenReady().then(() => {
   handle('planning:sessionAnalyze', (req) => PV2().analyzeSession({ provider: req && req.provider ? str(req.provider, 64) : '', sessionRef: req && req.sessionRef ? ref(req.sessionRef) : '', dataLanguage: req && req.dataLanguage ? str(req.dataLanguage, 16) : null }));
   handle('planning:sessionAdjust', (sessionRef, body) => PV2().call('session-adjust', 'POST', { session_ref: sref(sessionRef), ...obj(body, 20000) }));
   handle('planning:sessionReanalyze', (sessionRef) => PV2().call('session-reanalyze', 'POST', { session_ref: sref(sessionRef), confirm: true }));
-  handle('planning:sessionDeploy', (sessionRef) => PV2().call('session-deploy', 'POST', { session_ref: sref(sessionRef) }));
+  handle('planning:sessionDeploy', (sessionRef, workPlanHash) => PV2().call('session-deploy', 'POST', { session_ref: sref(sessionRef), work_plan_hash: typeof workPlanHash === 'string' ? workPlanHash.slice(0, 128) : '' }));
   // Draft staff plan (read only) + Owner decisions on exceptions + approval without assigning staff.
   handle('planning:sessionApprovePlan', (sessionRef) => PV2().call('session-approve-plan', 'POST', { session_ref: sref(sessionRef) }));
   handle('planning:sessionWorkPlan', (sessionRef, m) => PV2().call('session-work-plan', 'GET', { session_ref: sref(sessionRef), ...(m ? { month: month(m) } : {}) }));

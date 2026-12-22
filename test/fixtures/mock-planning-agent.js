@@ -8,6 +8,9 @@
  *     the tool returned for both websites;
  *   - a website with prepare_complete=false → insufficient;
  *   - no article anywhere → insufficient (never chooses by website id).
+ * planning.session: reads planning_context for every website, cites per website only the refs that read returned
+ * (wd, ms, ms topic id, kf, mr), marks a website without complete Prepare or approved Market Research as
+ * insufficient (weight 0), and echoes the context_ref it read.
  * Env: MOCK_PLANNING_SKIP_TOOL=1 → answers without calling the tool (Desktop must refuse to post).
  *      MOCK_PLANNING_FORGE_REF=1 → cites a ref the tool never returned (backend must reject it).
  */
@@ -89,6 +92,34 @@ async function duplicates(sessionId, s, payload) {
   return { assessments };
 }
 
+async function session(sessionId, s, payload) {
+  const ctx = payload.context || {};
+  const siteIds = ((ctx.foundation && ctx.foundation.sites) || []).map((x) => Number(x.site_id)).filter((x) => x > 0);
+  const reads = [];
+  for (const siteId of siteIds) {
+    const r = process.env.MOCK_PLANNING_SKIP_TOOL === '1' || !s.mcp ? null : await mcpTool(sessionId, s.mcp, 'planning_context', { site_id: siteId });
+    reads.push({ siteId, r });
+  }
+  const decided = reads.filter((x) => x.r && x.r.prepare_complete && x.r.market_research_approved && x.r.cite.master_strategy_directions.length);
+  const share = decided.length ? Math.floor(100 / decided.length) : 0;
+  const sites = reads.map((x) => {
+    if (!decided.includes(x)) return { site_id: x.siteId, weight: 0, decision: 'insufficient', missing: x.r ? ['prepare_or_market_research'] : ['context_not_read'], direction: '', reason: 'Chưa đủ dữ liệu Prepare.' };
+    const c = x.r.cite;
+    const sources = [c.website_direction, c.master_strategy, c.master_strategy_directions[0], c.keyword_foundation, c.market_research].filter(Boolean);
+    if (process.env.MOCK_PLANNING_FORGE_REF === '1') sources[0] = `wd:${x.siteId}:999`;
+    return { site_id: x.siteId, weight: share + (x === decided[0] ? 100 - share * decided.length : 0), decision: 'decided', sources, direction: 'Theo Master Strategy', reason: 'Theo Website Direction và Keyword Foundation.' };
+  });
+  return {
+    context_ref: (reads.find((x) => x.r) || { r: {} }).r.context_ref || ctx.context_ref || null,
+    summary: 'Kế hoạch theo Prepare của từng website.',
+    assessment: { strengths: [], weaknesses: [], growing_site_ids: [], declining_site_ids: [], opportunities: [], risks: [] },
+    strategy: { cluster: 'Theo Master Strategy', short_term: '', medium_term: '', long_term: '', reasoning: 'Chỉ dùng dữ liệu planning_context.' },
+    sites,
+    child_plans: decided.length ? [{ group: 'new', title: 'Chủ đề Master Strategy', goal: 'Mở rộng chủ đề', topics: [], reason: 'Master Strategy',
+      sites: decided.map((x) => ({ site_id: x.siteId, count: 1, topic_refs: [x.r.cite.master_strategy_directions[0]] })) }] : [],
+  };
+}
+
 async function onRequest(msg) {
   const { id, method, params } = msg;
   const reply = (result) => send({ jsonrpc: '2.0', id, result });
@@ -110,6 +141,7 @@ async function onRequest(msg) {
   const task = taskPayload(prompt);
   let out = {};
   if (task && task.kind === 'planning.duplicates') out = await duplicates(params.sessionId, s, task.payload);
+  if (task && task.kind === 'planning.session') out = await session(params.sessionId, s, task.payload);
   text(params.sessionId, '```manager-task\n' + JSON.stringify(out) + '\n```');
   return reply({ stopReason: s.cancelled ? 'cancelled' : 'end_turn', usage: { inputTokens: Math.ceil(prompt.length / 4), outputTokens: 50 } });
 }

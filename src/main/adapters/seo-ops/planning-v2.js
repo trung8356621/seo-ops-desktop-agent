@@ -248,7 +248,7 @@ class PlanningV2 {
   async runSessionAgent({ provider, sessionRef, dataLanguage }) {
     if (!provider) throw tagged('rejected', 'Chọn Agent Provider trước khi tạo kế hoạch bằng Agent.');
     if (!sessionRef) throw tagged('rejected', 'Thiếu phiên kế hoạch.');
-    if (typeof this.runTask !== 'function') throw tagged('unavailable', 'Agent runtime chưa sẵn sàng.');
+    if (typeof this.runTask !== 'function' && !this.toolProvider(provider)) throw tagged('unavailable', 'Agent runtime chưa sẵn sàng.');
     const context = await this.call('session-agent-context', 'GET', { session_ref: sessionRef });
     const prompt = taskPrompt('planning.session', {
       context,
@@ -261,6 +261,10 @@ class PlanningV2 {
       'sites[].weight is the share of articles to write, not traffic share; weights sum to 100; with 2+ sites no site above 70.',
       'child_plans: group new or rewrite; skip a group whose capacity is 0; counts are suggestions per site.',
       'Do not approve, assign work, create projects, or change Prepare.',
+      'Copy context_ref from the context into the result unchanged.',
+      'Every site you decide on lists in sites[].sources the refs that planning_context returned for THAT site: Website Direction (wd:), Master Strategy version (ms:<site>:<v>) and at least one topic id (ms:<site>:<v>:dir:<id>), Keyword Foundation (kf:), approved Market Research (mr:); a gsc: ref when you call the site growing or declining. Never invent a ref or use one from another site.',
+      'child_plans[].sites[].topic_refs: the Master Strategy topic ids (ms:…:dir:…) of that site; rewrite plans also cite inv: article refs of that site.',
+      'A site without enough data: decision "insufficient", weight 0, missing lists what is missing, no child plan. Do not guess.',
       'Return JSON only, matching output_template.',
     ]);
     let out;
@@ -270,7 +274,7 @@ class PlanningV2 {
       // Details per website / topic come from the planning_context tool, not from the cluster prompt.
       const runId = `ps_${crypto.randomBytes(6).toString('hex')}`;
       const sites = ((context.foundation && context.foundation.sites) || []).map((x) => Number(x.site_id)).filter((x) => x > 0);
-      const withTool = `${prompt}\nTool: call planning_context {site_id, topic?} for the websites and topics you plan (details are not in this prompt). Cite Market Research refs and Master Strategy direction ids from its results.`;
+      const withTool = `${prompt}\nTool: call planning_context {site_id, topic?} for EVERY website of the plan (details are not in this prompt). Cite only refs from its results (cite.all).`;
       const r = await this.runToolAgent({ provider, sessionRef, runId, allowSites: sites, prompt: withTool, kind: 'planning.session' });
       out = { text: r.text, model: r.model, conversationId: null };
       toolRun = { run_id: runId, tool_reads: r.tool_reads, budget: r.budget, runtime: 'native-agent-core' };
@@ -289,8 +293,9 @@ class PlanningV2 {
         this.activeCancel = null;
       }
     }
-    // The context version the Agent worked from: the backend refuses the result if Prepare changed meanwhile.
-    const proposal = { ...parseTaskResult(out.text), context_ref: (context && context.context_ref) || null };
+    // The Agent's own result: context_ref and sources are what the Agent wrote, never filled in here. The backend
+    // checks them against the planning_context reads recorded for this run (run_id) and refuses anything else.
+    const proposal = parseTaskResult(out.text);
     // What was really sent and received is kept with the session for Owner review/export (backend redacts secrets).
     const agentRun = {
       provider,
@@ -302,6 +307,7 @@ class PlanningV2 {
       context,
       raw_response: String((out && out.text) || ''),
       planning_context_tool: toolRun || { runtime: 'runtask', available: false },
+      run_id: toolRun ? toolRun.run_id : null,
     };
     const board = await this.call('session-agent-result', 'POST', { session_ref: sessionRef, proposal, provider, agent_run: agentRun });
     return { board, conversationId: out.conversationId, provider_called: true, auto_approved: false, tool_reads: toolRun ? toolRun.tool_reads.length : 0 };
