@@ -74,8 +74,27 @@ function IndustryMain({ ctx, sum, ws }) {
           </Card>
         </div>
       )}
+      <TaxonomyCheck check={ws.data && ws.data.taxonomy_check} />
       <IndustryLegacy ctx={ctx} />
     </>
+  );
+}
+
+/** Names that are not the same concept and topics both branches cover. Information for the next Agent run: nothing to approve. */
+function TaxonomyCheck({ check }) {
+  const names = (check && check.review) || [];
+  const topics = (check && check.topic_links) || [];
+  if (!names.length && !topics.length) return null;
+  return (
+    <Advanced label={`Quan hệ tên gọi và chủ đề (${names.length} tên cần tách, ${topics.length} chủ đề giao nhau)`} testId="industry-taxonomy">
+      {() => (
+        <>
+          <div className="p2-note">Agent tự dùng danh sách này khi cập nhật kiến thức ngành. Bạn không cần duyệt.</div>
+          {names.length > 0 && <Rows items={names.map((r, i) => ({ key: `n${i}`, main: `${r.canonical} ≠ ${r.alias}`, side: r.label }))} testId="taxonomy-names" />}
+          {topics.length > 0 && <Rows items={topics.map((l, i) => ({ key: `t${i}`, main: l.relation === 'duplicate' ? l.discovery.topic : `${l.discovery.topic} ↔ ${l.breakout.topic}`, side: l.relation === 'duplicate' ? 'Trùng ở Khám phá và Mở rộng' : 'Liên quan' }))} testId="taxonomy-topics" />}
+        </>
+      )}
+    </Advanced>
   );
 }
 
@@ -84,7 +103,7 @@ function aliasesFor(workspace, name) {
   const ctx = coreMatch && coreMatch.context;
   const low = String(name || '').toLowerCase();
   const rows = [...((ctx && ctx.aliases) || []), ...((ctx && ctx.ambiguities) || [])];
-  const hit = rows.filter((r) => String(r.canonical || r.name || '').toLowerCase() === low);
+  const hit = rows.filter((r) => String(r.canonical || r.term || r.name || '').toLowerCase() === low);
   return {
     aliases: [...new Set(hit.flatMap((r) => r.aliases || []))],
     notConfuse: [...new Set(hit.flatMap((r) => r.do_not_confuse_with || []))],

@@ -413,6 +413,7 @@ const GROUP_DIRECTION_RULES = [
   'Differentiate both the direction sentences AND the weight distribution across websites according to each website positioning — do NOT apply identical default weights to all websites.',
   'Skill Nodes, Catalog Topics and Canonical Tags may overlap across websites. Do not forbid overlap and do not create a keyword filter, tag mapping, or content plan.',
   'Use the supplied Industry Context (Core, Discovery, Breakout, Match), Skill Catalog, Website Profile and cluster context. Do not invent facts.',
+  'Keep four things apart. Opportunity: any reasonable SEO topic of the industry, usable without asking the Owner (recycled materials, blank bags in small quantity, photography, EDC, marketplace sellers and similar niches). Verified capability: only what the Website Profile states. Business direction: what the Owner confirmed. Site scope: the part of the opportunities each website covers. Never write a certificate, capacity, price, MOQ or lead time that the Website Profile does not state; an unverified capability does not remove the topic.',
   'Treat confirmed cluster directions as official only when confirmed=true. Draft text is not an official direction.',
 ];
 
