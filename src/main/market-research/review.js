@@ -469,7 +469,17 @@ function rawEvidence(idx, all, key, seen = new Set()) {
     const own = /^SYS-GSC[A-Z]*-(\d+)/.exec(r);
     if (own && idx.sites.has(Number(own[1]))) out.push(idx.sites.get(Number(own[1])).gsc);
   }
+  if (seen.size === 1) out.push(...gscSums(idx, [...seen].flatMap((k) => all.get(k).evidence_refs || [])));
   return out.filter((v) => v != null);
+}
+/** Clicks and impressions added up over the websites a finding cites: a sum is as well sourced as its parts. */
+function gscSums(idx, refs) {
+  const ids = [...new Set(refs.map((r) => /^SYS-GSC[A-Z]*-(\d+)/.exec(String(r))).filter(Boolean).map((m) => Number(m[1])))].filter((id) => idx.sites.has(id));
+  if (ids.length < 2) return [];
+  const perf = ids.map((id) => (idx.sites.get(id).gsc || {}).performance || {});
+  const periods = [(p) => p.total_12m, ...['last_28', 'last_90'].flatMap((w) => ['current', 'previous'].map((k) => (p) => ((p.windows || {})[w] || {})[k]))];
+  return periods.map((of) => perf.map(of)).filter((list) => list.every((x) => x && x.clicks != null && x.impressions != null))
+    .map((list) => { const sum = (m) => list.reduce((n, x) => n + Number(x[m]), 0); return { clicks: sum('clicks'), impressions: sum('impressions'), ctr: sum('impressions') ? sum('clicks') / sum('impressions') : null }; });
 }
 const numbersOutside = (statement, claim, values) => C.traceNumbers({ sections: { x: { findings: [{ key: 'k', claim_type: claim || 'inference', statement: String(statement || '') }] } } }, values).flagged.map((x) => x.number);
 /** Is the figure in the stored evidence? Each end of a range counts. */
@@ -1674,7 +1684,7 @@ class MarketResearchReview {
     const state = this.auditState(sessionRef);
     const review = this.qualityReviewOf(data.session, state);
     const queued = review.rows.filter((r) => r.queued);
-    if (!queued.length && !this.summaryStale(data.session)) throw tagged('invalid', 'Agent đã đọc mọi phát hiện của bản nháp này.');
+    if (!queued.length && !this.summaryNeeds(data.session, state)) throw tagged('invalid', 'Agent đã đọc mọi phát hiện của bản nháp này.');
     const itemOf = (numbers) => (r) => {
       const nums = numbers.get(r.finding) || [];
       const why = [Q.labelsOf(r.flags).join('; '), nums.map(N.describe).join('; ')].filter(Boolean).join('; ');
@@ -1740,30 +1750,35 @@ class MarketResearchReview {
     return { batch_id: entry.batch_id, kind: 'quality', items: queued.length, flagged: queued.filter((r) => r.flags.length).length, by_rule: byRule.length, provider: who };
   }
 
-  summaryStale(session) { const s = session && session.result && session.result.summary_state; return !!(s && s.overall === 'stale'); }
+  /** Sections to rewrite and withdrawn findings to leave out, or null when every summary is current. */
+  summaryNeeds(session, state) {
+    const n = Q.summaryNeeds(session && session.result, this.qualityReviewOf(session, state).rows);
+    return n && n.needed ? n : null;
+  }
 
   /**
-   * One turn that rewrites the outdated summaries from the current findings. The host keeps only sentences those
-   * findings carry; the server refuses the text when the draft changed meanwhile. Older backend: nothing to do.
+   * One turn that rewrites the outdated summaries from the findings still in effect (a withdrawn one is left out).
+   * The host keeps only sentences those findings carry; the server refuses the text when the draft changed meanwhile. Older backend: nothing to do.
    */
   async syncSummary(sessionRef, provider, entry) {
     let agent = null;
     let agentSession = null;
     try {
       const session = await this.research.session(sessionRef);
-      if (!this.summaryStale(session)) return null;
-      const sections = session.result.summary_state.stale || [];
+      const needs = this.summaryNeeds(session, this.auditState(sessionRef));
+      if (!needs) return null;
+      const { sections, without } = needs;
       const batchId = `aus_${crypto.randomBytes(6).toString('hex')}`;
-      const prompt = QC.summaryPrompt({ result: session.result, sections, sessionRef });
+      const prompt = QC.summaryPrompt({ result: session.result, sections, sessionRef, without });
       agent = this.research.createAgent({ providerId: provider.id, web: false, mcp: null });
       agentSession = await agent.createSession({ providerId: provider.id, profile: 'skill-porting', background: true, externalRunId: `mra:${sessionRef}:${batchId}`, budget: AUDIT_BUDGET });
       entry.session = agentSession;
       const r = await agentSession.run({ prompt, model: provider.model || null, signal: entry.controller.signal });
       writeJson(path.join(this.rootDir, 'audits', 'turns', `${batchId}.turn-1.json`), { prompt, answer: r && r.text != null ? String(r.text) : null });
       if (r && r.outcome && r.outcome.status && r.outcome.status !== 'completed') return { status: 'failed', detail: r.outcome.status };
-      const text = QC.readSummary(parseJson(r.text), { result: session.result, sections });
+      const text = QC.readSummary(parseJson(r.text), { result: session.result, sections, without });
       if (!text) return { status: 'failed', detail: 'câu trả lời không dùng được' };
-      await this.research.syncSummary(sessionRef, { draft_hash: session.actions && session.actions.draft_hash, summary: text.summary, sections: text.sections, provider: provider.id, model: provider.model || null });
+      await this.research.syncSummary(sessionRef, { draft_hash: session.actions && session.actions.draft_hash, summary: text.summary, sections: text.sections, rewrite: sections, without, provider: provider.id, model: provider.model || null });
       return { status: 'updated', dropped: text.dropped.length };
     } catch (e) {
       return { status: 'failed', detail: clip(e && e.message, 200) };

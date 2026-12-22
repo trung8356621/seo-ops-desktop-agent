@@ -1,5 +1,5 @@
 {
- "note": "Sanitized copy of a 49-finding Market Research draft. Company, competitor, customer brand names, domains and GSC figures are replaced. `reference_audit` is an independent audit kept for comparison; it is not a set of expected answers.",
+ "note": "Sanitized copy of a 49-finding Market Research draft. Company, competitor, customer brand names, domains and GSC figures are replaced: the figures of the GSC findings no longer agree with each other, so contradictions between them say nothing about the real report (see market-research-source.js for the original figures). `reference_audit` is an independent audit kept for comparison; it is not a set of expected answers.",
  "session": {
   "session": {
    "session_ref": "mr_fixture_49",

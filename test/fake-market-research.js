@@ -137,7 +137,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
       const stale = Object.keys(now).filter((k) => s.summaries.basis[k] !== now[k]);
       for (const k of Object.keys(now)) sections[k].summary = stale.includes(k) ? null : s.summaries.sections[k];
       summary = stale.length ? null : s.summaries.summary;
-      summaryState = { overall: stale.length ? 'stale' : 'current', stale };
+      summaryState = { overall: stale.length ? 'stale' : 'current', stale, without: s.summaries.without || [] };
     }
     return {
       research_date: s.output.research_date, language: s.output.language || 'vi', summary, ...(summaryState ? { summary_state: summaryState } : {}), sections, claim_counts: counts,
@@ -364,9 +364,10 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
         if (s.status !== 'review') return err(409, 'market_research_not_reviewable', `Phiên ở trạng thái ${s.status}.`);
         const c = content(s);
         if (body.draft_hash !== draftHash(s)) return err(409, 'market_research_draft_changed', 'Bản nháp đã thay đổi sau khi đọc.');
-        if (c.summary_state.overall !== 'stale') return err(409, 'market_research_summary_current', 'Tóm tắt đang khớp.');
+        const rewrite = [...new Set([...c.summary_state.stale, ...(body.rewrite || [])])];
+        if (!rewrite.length) return err(409, 'market_research_summary_current', 'Tóm tắt đang khớp.');
         if (!String(body.summary || '').trim()) return err(422, 'market_research_summary_invalid', 'Thiếu tóm tắt chung.');
-        s.summaries = { attempt: s.attempt, summary: body.summary, sections: Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, c.summary_state.stale.includes(k) ? (body.sections || {})[k] || null : c.sections[k].summary])), basis: Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, summaryBasis(s, k)])) };
+        s.summaries = { attempt: s.attempt, without: body.without || [], summary: body.summary, sections: Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, rewrite.includes(k) ? (body.sections || {})[k] || null : c.sections[k].summary])), basis: Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, summaryBasis(s, k)])) };
         s.draft_revision = (s.draft_revision || 0) + 1;
         return ok(present(s));
       }

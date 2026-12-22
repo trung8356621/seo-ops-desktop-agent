@@ -1,7 +1,8 @@
 'use strict';
 /**
- * GSC data of the six websites behind market-research-49-findings.json, taken from that report's own figures.
- * What the report does not state is left out (null), never filled in: no synthetic series is mixed with these numbers.
+ * GSC data that fits the ALTERED figures of market-research-49-findings.json (its GSC figures were changed when names
+ * were replaced), so these are not the websites' real numbers, and windows, months and most queries are missing.
+ * Use it to test the number rules. To judge the report itself, use market-research-source.js.
  */
 const total = (clicks, impressions) => ({ clicks, impressions, ctr: Math.round((clicks / impressions) * 10000) / 10000, position: null, days: 364 });
 const q28 = (query, prev, now, position) => ({ query, impressions_28d: now, impressions_prev_28d: prev, position });

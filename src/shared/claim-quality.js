@@ -230,7 +230,35 @@ function qualityReview({ result, state = {}, proposals = [] } = {}) {
   return { rows, counts: { total: rows.length, auto: n('auto'), fixed: rows.filter((r) => r.fixed).length, decided: n('decided'), agent_todo: n('agent_todo'), read: rows.filter((r) => r.read).length, unread: rows.filter((r) => r.queued).length, exception: n('exception'), missing: n('missing') } };
 }
 
+/** Findings the Agent withdrew and the Owner has not ruled on yet: still in the draft, no longer carried by the report. */
+const withdrawnOpen = (rows) => (rows || []).filter((r) => r.bucket === 'exception' && r.audit && r.audit.verdict === 'withdrawn').map((r) => r.finding).sort();
+
+/** A result without the given findings. `partial` marks the sections that lost one: their stored summary may still tell it. */
+function withoutFindings(result, keys) {
+  const gone = new Set(keys || []);
+  if (!gone.size) return result;
+  return { ...result, sections: Object.fromEntries(Object.entries(result.sections || {}).map(([k, v]) => {
+    const findings = (v.findings || []).filter((f) => !gone.has(`${k}/${f.key}`));
+    return [k, findings.length === (v.findings || []).length ? v : { ...v, findings, partial: true }];
+  })) };
+}
+
+/**
+ * Which summaries must be written (again): the ones the server calls stale, and those of a section where the set of
+ * withdrawn findings changed since the text was written (withdrawn meanwhile, or kept by the Owner). An older backend
+ * does not say what a text left out (`without`): then only its own stale list counts. null = no summary state at all.
+ */
+function summaryNeeds(result, rows) {
+  const st = result && result.summary_state;
+  if (!st) return null;
+  const without = withdrawnOpen(rows);
+  const before = Array.isArray(st.without) ? st.without.map(String) : null;
+  const moved = before ? [...without.filter((k) => !before.includes(k)), ...before.filter((k) => !without.includes(k))] : [];
+  const sections = [...new Set([...(st.stale || []), ...moved.map((k) => k.split('/')[0])])];
+  return { needed: st.overall === 'stale' || sections.length > 0, sections, without };
+}
+
 const labelsOf = (codes) => (codes || []).map((c) => (RULE_BY[c] ? RULE_BY[c].label : c));
 const fixesOf = (codes) => (codes || []).map((c) => (RULE_BY[c] ? RULE_BY[c].fix : '')).filter(Boolean);
 
-module.exports = { checkClaim, checkResult, contextOf, evidenceShape, isSearchPage, hostFix, exceptionReasons, isHard, HARD_NUMBER, gapsOnly, isDataRequest, optionalNote, loweredObservation, qualityReview, qualityAudits, labelsOf, fixesOf, PRINCIPLES: DATA.principles, RULE_CODES: DATA.rules.map((r) => r.code), EXCEPTION_LABEL, RULES_VERSION: DATA.version };
+module.exports = { checkClaim, checkResult, contextOf, evidenceShape, isSearchPage, hostFix, exceptionReasons, isHard, HARD_NUMBER, gapsOnly, isDataRequest, optionalNote, loweredObservation, qualityReview, qualityAudits, withdrawnOpen, withoutFindings, summaryNeeds, labelsOf, fixesOf, PRINCIPLES: DATA.principles, RULE_CODES: DATA.rules.map((r) => r.code), EXCEPTION_LABEL, RULES_VERSION: DATA.version };

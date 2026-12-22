@@ -1,0 +1,4422 @@
+{
+ "note": "GSC snapshot stored with the real 49-finding draft (read-only export of 00-input.json, 2026-12-22): totals, 28/90-day windows, months and query rows exactly as stored; only names are replaced. Of the query lists, only rows whose query a finding names are kept (list and order unchanged); nothing is computed or filled in. `statements` = the original wording of the 12 findings whose figures market-research-49-findings.json altered. Use market-research-source.js to join both.",
+ "gsc_window": {
+  "start": "2025-12-17",
+  "end": "2026-12-16",
+  "days": 365,
+  "query_window_days": 90
+ },
+ "collected_at": "2026-12-18T18:30:05+00:00",
+ "statements": {
+  "market_demand/owner_cluster_gsc_demand_concentration": "Trong giai đoạn 12 tháng GSC (2025-12-17 đến 2026-12-15), toàn cụm 6 website của Owner đạt tổng 55.437 lượt nhấp và 3.054.876 lượt hiển thị, nhưng độ tập trung rất lệch: site5.test chiếm 91,8% tổng lượt nhấp (50.889) và 92,4% tổng lượt hiển thị (2.823.458), theo sau là site6.test (2.291 lượt nhấp; 69.090 hiển thị; CTR cao nhất cụm 3,32%), site4.test (913 lượt nhấp; 56.762 hiển thị), site3.test (750 lượt nhấp; 60.576 hiển thị), site2.test (536 lượt nhấp; 40.917 hiển thị) và site1.test (58 lượt nhấp; 4.073 hiển thị).",
+  "market_demand/owner_primary_site_demand_drop_90d": "Trên dữ liệu GSC của Owner trong 90 ngày gần nhất, 3 website mang lại lưu lượng lớn nhất mảng túi vải đều sụt giảm mạnh so với 90 ngày trước: site5.test giảm 58,2% lượt nhấp và 44,1% hiển thị (28 ngày gần nhất giảm 49,1% lượt nhấp); site4.test giảm 23,0% lượt nhấp trong 90 ngày và giảm tới 93,7% lượt nhấp trong 28 ngày gần nhất; site3.test giảm 49,2% hiển thị trong 90 ngày và giảm 40,3% lượt nhấp trong 28 ngày gần nhất. Ngược lại, site6.test tăng trưởng tích cực (+35,3% lượt nhấp trong 90 ngày; +21,7% trong 28 ngày).",
+  "search_intent/owner_gsc_intent_mix_b2b_vs_informational": "Dữ liệu GSC 90 ngày của cụm 6 website Owner ghi nhận 3 nhóm ý định tìm kiếm đúng ngành chủ đạo: (1) Giao dịch & khảo giá B2B (in túi vải không dệt, sản xuất túi vải đay, sản xuất túi vải canvas, túi giữ nhiệt, may balo quà tặng, xưởng may balo, báo giá in túi vải không dệt, bảng giá túi vải canvas, in túi vải không dệt số lượng ít); (2) Tra cứu mẫu theo thương hiệu tổ chức/dự án (balo thương hiệu 4, balo thương hiệu 12, balo thương hiệu 8, balo thương hiệu 7, balo thương hiệu 5, túi thương hiệu 1, túi giữ nhiệt thương hiệu 3, túi bia thương hiệu 9); và (3) Thông tin/hướng dẫn bảo quản & kỹ thuật có CTR vượt trội khi vào top 1–3 (như cách làm trơn khoá kéo đạt 41,41% CTR và cách làm dây kéo dễ kéo đạt 58,82% CTR trên site6.test; các lỗi trong kiểm hàng may mặc đạt 7,14% CTR trên site2.test).",
+  "search_intent/owner_gsc_offtopic_intent_dilution": "Bốn website trong cụm của Owner đang nhận lượng lớn hiển thị từ ý định tìm kiếm ngoài ngành với CTR gần bằng 0%: site5.test tăng đột biến hiển thị ở các truy vấn thời trang/viễn thông (thương hiệu 10 1.217 hiển thị, màu xanh dương phối với màu gì 1.200, cashmere material 1.110, bralette 532, fashionista meaning 656); site2.test dẫn đầu hiển thị bởi cụm cạp quần và biến thể (cạp quần 357, cạp quần là gì 108, cạp quần là j 102, cạp quần là ở đâu 80, lưng quần là phần nào 79); site6.test tập trung hiển thị vào bán lẻ hàng hiệu (thương hiệu 11 việt nam 2.255, thương hiệu 11 vietnam 777, thương hiệu áo thun nữ đẹp 193); site4.test có các truy vấn phong cách sống xa ngành (maximalist là gì 62).",
+  "opportunities/opp_decree_08_green_packaging_transition": "Doanh nghiệp A có cơ hội lớn đón sóng chuyển đổi bao bì xanh khi quy định hạn chế túi nilon theo Nghị định 08/2022/NĐ-CP đi vào hiệu lực từ năm 2026, vì cụm 3 domain (site5.test, site4.test, site3.test) đã có sẵn lịch sử hiển thị lớn ở túi vải không dệt, túi canvas, túi vải đay và vừa xuất hiện truy vấn mới như túi vải không dệt siêu thị (pos 11,6 trên site4.test). Xây dựng bộ giải pháp bao bì thay thế túi nilon chuẩn quy định cho siêu thị, chuỗi bán lẻ và khách sạn giúp đánh trúng nhu cầu mua lặp lại quanh năm.",
+  "opportunities/opp_thermal_delivery_bags_fb_niche": "Ngách túi giữ nhiệt lạnh và túi giao hàng F&B là cơ hội tăng trưởng chuyển đổi nhanh nhất của site5.test và site4.test: trong 90 ngày, site5.test đã đứng top cao ở các truy vấn gắn thương hiệu F&B như túi thương hiệu 1 (pos 2,4; CTR 12,68%), túi giữ nhiệt thương hiệu 2 (pos 4,3; CTR 9,46%), túi giữ nhiệt thương hiệu 3 (pos 8,6) và tích lũy hơn 15.300 lượt hiển thị ở nhóm túi giữ nhiệt lạnh, túi giữ nhiệt, túi giữ nhiệt giao hàng; trong khi site4.test mới lên nhóm túi vải không dệt giữ nhiệt (pos 18,2). Tập trung khôi phục và tối ưu trang đích B2B ngách này với thông số 3 lớp, MOQ 200–300 cái và mẫu thử 3 ngày sẽ đối đầu trực diện Đối thủ 8 và Đối thủ 14.",
+  "opportunities/opp_quickwin_b2b_positions_4_to_20": "Cụm 6 website đang có nhiều truy vấn B2B có ý định đặt hàng cao nằm sát top 3 hoặc trang 2 (vị trí 4–20) nhưng CTR gần 0%, tạo cơ hội kéo lead nhanh trong 1–3 tháng bằng việc tối ưu lại trang đích và tiêu đề/CTA: công ty may balo (pos 5,6; 418 imp trên site 5), xưởng may balo học sinh (pos 6,7; 254 imp trên site 5), xưởng may balo (pos 18,2; 799 imp trên site 5), balo quà tặng (pos 9,6; 186 imp trên site 6), sản xuất balo quà tặng (pos 10,9 trên site 6), in túi vải không dệt số lượng ít (pos 10,8; tăng từ 4 lên 41 imp trên site 4), xưởng in túi vải không dệt (pos 10,2 trên site 4), may túi vải không dệt (pos 15,8; 165 imp trên site 3) và xưởng túi canvas (pos 6,2 trên site 3).",
+  "seasonality/owner_gsc_12m_monthly_peaks_and_troughs": "Chỉ số mùa vụ hiển thị/ngày theo GSC 12 tháng trên cụm 6 website của Owner cho thấy các đỉnh hiển thị khác nhau theo nhóm sản phẩm: site6.test đạt đỉnh tháng 5 (1,44), tháng 1 (1,39) và tháng 11 (1,17), thấp nhất tháng 7–8 (0,73–0,75); site2.test đạt đỉnh tháng 1 (1,51), tháng 11 (1,24), tháng 5 (1,19) và tháng 8 (1,12), thấp nhất tháng 2–4 (0,73–0,78); site5.test đạt đỉnh tháng 1 (1,32), tháng 5 (1,32), tháng 2 (1,19) và tháng 6 (1,19), thấp nhất tháng 10–11 (0,67 và 0,48 — chịu tác động của đà sụt giảm thứ hạng); site4.test đạt đỉnh tháng 9 (1,52), tháng 2 (1,40), tháng 8 (1,35) và tháng 7 (1,23); site3.test và site1.test (6 tháng đủ dữ liệu) cùng cao ở tháng 9 (1,67 và 1,37) và tháng 11 trên site 1 (1,40).",
+  "market_trends/trend_fb_thermal_bag_specialization": "Sự mở rộng của các chuỗi F&B và dịch vụ giao đồ ăn đang thúc đẩy mạnh dòng sản phẩm túi vải không dệt giữ nhiệt 3 lớp và balo giao hàng chuyên dụng in logo; bằng chứng là các xưởng lớn đầu tư dây chuyền công suất riêng tới 200.000 túi không dệt giữ nhiệt/tháng (Đối thủ 1) hoặc hạ MOQ còn 200–300 cái (Đối thủ 8, Đối thủ 14), đồng khớp với lượng tìm kiếm lớn trên site5.test cho túi giữ nhiệt lạnh, túi thương hiệu 1 và túi giữ nhiệt thương hiệu 3.",
+  "content_gaps/gap_core_b2b_ranking_collapse_on_primary_fabric_sites": "Trong 28 ngày gần nhất, các cụm từ khóa thương mại trụ cột của Owner đồng loạt mất hiển thị và tụt sâu ở vị trí trang 2–6 trên cả 3 domain túi vải: trên site5.test, in túi vải không dệt tụt từ 3.978 xuống 44 hiển thị (pos 24,9), túi giữ nhiệt lạnh tụt từ 3.350 xuống 44 hiển thị (pos 11,2), túi vải đay tụt từ 2.170 xuống 148 hiển thị (pos 24,3), sản xuất túi vải đay tụt từ 1.890 xuống 84 hiển thị (pos 24,1); trên site4.test, in túi vải không dệt tụt từ 2.262 xuống 87 hiển thị (pos 52,6); trên site3.test, sản xuất túi vải canvas tụt từ 431 xuống 24 hiển thị (pos 61,0) và công ty sản xuất túi vải bố tụt từ 360 xuống 2 hiển thị (pos 67,5).",
+  "content_gaps/gap_missing_transparent_pricing_moq_and_spec_pages": "Đối chiếu các trang dẫn đầu của đối thủ (Đối thủ 3, Đối thủ 1, Đối thủ 10, Đối thủ 5) với thứ hạng rất thấp của Owner trên nhóm truy vấn khảo giá và đặt may (giá may balo tại xưởng sản xuất pos 61,8 trên site 1; bảng giá túi vải canvas pos 23,4 trên site 3; báo giá in túi vải không dệt pos 46,7 trên site 4 và 38,7 trên site 5) cho thấy cụm website của Owner đang thiếu các trang chuyển đổi giải thích cấu trúc giá minh bạch theo kích thước/GSM/bậc số lượng, bảng so sánh phôi sẵn vs may rập riêng, hồ sơ năng lực nhà xưởng, quy trình OEM/ODM cho local brand và nội dung chuyển đổi bao bì theo Nghị định 08/2022 và vải rPET.",
+  "content_gaps/gap_low_ctr_b2b_near_page_one_queries": "Nhiều truy vấn B2B có giá trị thương mại trực tiếp đang đạt vị trí 4–20 nhưng gần như không tạo ra lượt nhấp trên hệ thống Owner: công ty may balo (pos 5,6; 418 imp; CTR 1,2% trên site 5), xưởng may balo học sinh (pos 6,7; 254 imp; 0 click trên site 5), túi giữ nhiệt giao hàng (pos 16,4; 365 imp; 0 click trên site 5), balo quà tặng (pos 9,6; 186 imp; CTR 2,69% trên site 6), xưởng may balo quà tặng (pos 2,9; 150 imp; CTR chỉ 1,33% trên site 6), in túi vải không dệt số lượng ít (pos 10,8; 48 imp; 0 click trên site 4) và may túi vải không dệt (pos 15,8; 165 imp; 0 click trên site 3)."
+ },
+ "sites": [
+  {
+   "site_id": 1,
+   "domain": "site1.test",
+   "gsc": {
+    "available": true,
+    "performance": {
+     "days_with_data": 223,
+     "first_date": "2026-05-07",
+     "last_date": "2026-12-15",
+     "total_12m": {
+      "clicks": 58,
+      "impressions": 4073,
+      "ctr": 0.0142,
+      "position": 20.3,
+      "days": 223
+     },
+     "windows": {
+      "last_28": {
+       "current": {
+        "clicks": 14,
+        "impressions": 684,
+        "ctr": 0.0205,
+        "position": 24,
+        "days": 27
+       },
+       "previous": {
+        "clicks": 3,
+        "impressions": 643,
+        "ctr": 0.0047,
+        "position": 18,
+        "days": 28
+       },
+       "change": {
+        "clicks_pct": 366.7,
+        "impressions_pct": 6.4,
+        "position_delta": 6
+       }
+      },
+      "last_90": {
+       "current": {
+        "clicks": 31,
+        "impressions": 2068,
+        "ctr": 0.015,
+        "position": 20.2,
+        "days": 89
+       },
+       "previous": {
+        "clicks": 19,
+        "impressions": 1415,
+        "ctr": 0.0134,
+        "position": 21.1,
+        "days": 90
+       },
+       "change": {
+        "clicks_pct": 63.2,
+        "impressions_pct": 46.1,
+        "position_delta": -0.9
+       }
+      }
+     },
+     "monthly": [
+      {
+       "month": "2025-12",
+       "days_in_window": 15,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-01",
+       "days_in_window": 31,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-02",
+       "days_in_window": 28,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-03",
+       "days_in_window": 31,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-04",
+       "days_in_window": 30,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-05",
+       "days_in_window": 31,
+       "clicks": 5,
+       "impressions": 385,
+       "ctr": 0.013,
+       "position": 16.2,
+       "days": 25
+      },
+      {
+       "month": "2026-06",
+       "days_in_window": 30,
+       "clicks": 3,
+       "impressions": 329,
+       "ctr": 0.0091,
+       "position": 20.2,
+       "days": 30
+      },
+      {
+       "month": "2026-07",
+       "days_in_window": 31,
+       "clicks": 1,
+       "impressions": 306,
+       "ctr": 0.0033,
+       "position": 26.4,
+       "days": 31
+      },
+      {
+       "month": "2026-08",
+       "days_in_window": 31,
+       "clicks": 7,
+       "impressions": 564,
+       "ctr": 0.0124,
+       "position": 21.4,
+       "days": 31
+      },
+      {
+       "month": "2026-09",
+       "days_in_window": 30,
+       "clicks": 20,
+       "impressions": 738,
+       "ctr": 0.0271,
+       "position": 17.6,
+       "days": 30
+      },
+      {
+       "month": "2026-10",
+       "days_in_window": 31,
+       "clicks": 6,
+       "impressions": 595,
+       "ctr": 0.0101,
+       "position": 20.3,
+       "days": 31
+      },
+      {
+       "month": "2026-11",
+       "days_in_window": 30,
+       "clicks": 8,
+       "impressions": 754,
+       "ctr": 0.0106,
+       "position": 20.1,
+       "days": 30
+      },
+      {
+       "month": "2026-12",
+       "days_in_window": 16,
+       "clicks": 8,
+       "impressions": 402,
+       "ctr": 0.0199,
+       "position": 23.2,
+       "days": 15
+      }
+     ],
+     "seasonality": {
+      "basis": "impressions per day vs 12-month mean (1.00 = average)",
+      "index": {
+       "2026-11": 1.4,
+       "2026-09": 1.37,
+       "2026-10": 1.07,
+       "2026-08": 1.01,
+       "2026-06": 0.61,
+       "2026-07": 0.55
+      },
+      "peak_months": [
+       "2026-11",
+       "2026-09",
+       "2026-10"
+      ],
+      "low_months": [
+       "2026-07",
+       "2026-06",
+       "2026-08"
+      ],
+      "complete_months": 6
+     },
+     "trend": {
+      "basis": "linear fit of impressions per day across complete months",
+      "slope_pct_per_month": 16.7,
+      "last3_vs_prev3_pct": 76.6,
+      "direction": "up"
+     },
+     "source": "website_performance"
+    },
+    "queries": {
+     "available": true,
+     "window_days": 90,
+     "distinct_queries": 88,
+     "totals_90d": {
+      "clicks": 3,
+      "impressions": 864
+     },
+     "coverage": {
+      "pool_size": 88,
+      "pool_truncated": false,
+      "pool_impressions_share": 1
+     },
+     "source_ref": "SYS-GSCQ-1",
+     "lists": {
+      "top_impressions": [
+       {
+        "query": "balo thương hiệu 4",
+        "clicks": 0,
+        "impressions": 273,
+        "ctr": 0,
+        "position": 6.1,
+        "clicks_28d": 0,
+        "impressions_28d": 42,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 177
+       },
+       {
+        "query": "may balo",
+        "clicks": 0,
+        "impressions": 29,
+        "ctr": 0,
+        "position": 73.1,
+        "clicks_28d": 0,
+        "impressions_28d": 8,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "xưởng may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 28,
+        "ctr": 0,
+        "position": 32.2,
+        "clicks_28d": 0,
+        "impressions_28d": 14,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 6
+       },
+       {
+        "query": "balo thương hiệu 5",
+        "clicks": 2,
+        "impressions": 23,
+        "ctr": 0.087,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 8
+       },
+       {
+        "query": "túi bia thương hiệu 9",
+        "clicks": 0,
+        "impressions": 13,
+        "ctr": 0,
+        "position": 8.5,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       },
+       {
+        "query": "giá may balo tại xưởng sản xuất",
+        "clicks": 0,
+        "impressions": 11,
+        "ctr": 0,
+        "position": 61.8,
+        "clicks_28d": 0,
+        "impressions_28d": 9,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "balo thương hiệu 6",
+        "clicks": 0,
+        "impressions": 10,
+        "ctr": 0,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 4
+       },
+       {
+        "query": "balo thương hiệu 12",
+        "clicks": 1,
+        "impressions": 9,
+        "ctr": 0.1111,
+        "position": 7.8,
+        "clicks_28d": 1,
+        "impressions_28d": 9,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "công ty may balo",
+        "clicks": 0,
+        "impressions": 4,
+        "ctr": 0,
+        "position": 61,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 2,
+        "ctr": 0,
+        "position": 20.5,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       }
+      ],
+      "top_clicks": [
+       {
+        "query": "balo thương hiệu 5",
+        "clicks": 2,
+        "impressions": 23,
+        "ctr": 0.087,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 8
+       },
+       {
+        "query": "balo thương hiệu 12",
+        "clicks": 1,
+        "impressions": 9,
+        "ctr": 0.1111,
+        "position": 7.8,
+        "clicks_28d": 1,
+        "impressions_28d": 9,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "rising_28d": [
+       {
+        "query": "xưởng may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 28,
+        "ctr": 0,
+        "position": 32.2,
+        "clicks_28d": 0,
+        "impressions_28d": 14,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 6
+       }
+      ],
+      "declining_28d": [
+       {
+        "query": "balo thương hiệu 4",
+        "clicks": 0,
+        "impressions": 273,
+        "ctr": 0,
+        "position": 6.1,
+        "clicks_28d": 0,
+        "impressions_28d": 42,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 177
+       },
+       {
+        "query": "balo thương hiệu 5",
+        "clicks": 2,
+        "impressions": 23,
+        "ctr": 0.087,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 8
+       },
+       {
+        "query": "may balo",
+        "clicks": 0,
+        "impressions": 29,
+        "ctr": 0,
+        "position": 73.1,
+        "clicks_28d": 0,
+        "impressions_28d": 8,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "balo thương hiệu 6",
+        "clicks": 0,
+        "impressions": 10,
+        "ctr": 0,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 4
+       },
+       {
+        "query": "may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 2,
+        "ctr": 0,
+        "position": 20.5,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       },
+       {
+        "query": "túi bia thương hiệu 9",
+        "clicks": 0,
+        "impressions": 13,
+        "ctr": 0,
+        "position": 8.5,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       },
+       {
+        "query": "balo thương hiệu 8",
+        "clicks": 0,
+        "impressions": 1,
+        "ctr": 0,
+        "position": 26,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 1
+       }
+      ],
+      "new_28d": [
+       {
+        "query": "giá may balo tại xưởng sản xuất",
+        "clicks": 0,
+        "impressions": 11,
+        "ctr": 0,
+        "position": 61.8,
+        "clicks_28d": 0,
+        "impressions_28d": 9,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "balo thương hiệu 12",
+        "clicks": 1,
+        "impressions": 9,
+        "ctr": 0.1111,
+        "position": 7.8,
+        "clicks_28d": 1,
+        "impressions_28d": 9,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "công ty may balo",
+        "clicks": 0,
+        "impressions": 4,
+        "ctr": 0,
+        "position": 61,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "position_4_20_opportunities": [
+       {
+        "query": "balo thương hiệu 4",
+        "clicks": 0,
+        "impressions": 273,
+        "ctr": 0,
+        "position": 6.1,
+        "clicks_28d": 0,
+        "impressions_28d": 42,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 177
+       },
+       {
+        "query": "balo thương hiệu 5",
+        "clicks": 2,
+        "impressions": 23,
+        "ctr": 0.087,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 8
+       },
+       {
+        "query": "túi bia thương hiệu 9",
+        "clicks": 0,
+        "impressions": 13,
+        "ctr": 0,
+        "position": 8.5,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       },
+       {
+        "query": "balo thương hiệu 6",
+        "clicks": 0,
+        "impressions": 10,
+        "ctr": 0,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 4
+       },
+       {
+        "query": "balo thương hiệu 12",
+        "clicks": 1,
+        "impressions": 9,
+        "ctr": 0.1111,
+        "position": 7.8,
+        "clicks_28d": 1,
+        "impressions_28d": 9,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi bia",
+        "clicks": 0,
+        "impressions": 2,
+        "ctr": 0,
+        "position": 19,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "site_id": 2,
+   "domain": "site2.test",
+   "gsc": {
+    "available": true,
+    "performance": {
+     "days_with_data": 364,
+     "first_date": "2025-12-17",
+     "last_date": "2026-12-15",
+     "total_12m": {
+      "clicks": 536,
+      "impressions": 40917,
+      "ctr": 0.0131,
+      "position": 16.4,
+      "days": 364
+     },
+     "windows": {
+      "last_28": {
+       "current": {
+        "clicks": 44,
+        "impressions": 3729,
+        "ctr": 0.0118,
+        "position": 11.6,
+        "days": 27
+       },
+       "previous": {
+        "clicks": 39,
+        "impressions": 3116,
+        "ctr": 0.0125,
+        "position": 12.1,
+        "days": 28
+       },
+       "change": {
+        "clicks_pct": 12.8,
+        "impressions_pct": 19.7,
+        "position_delta": -0.5
+       }
+      },
+      "last_90": {
+       "current": {
+        "clicks": 136,
+        "impressions": 9978,
+        "ctr": 0.0136,
+        "position": 12,
+        "days": 89
+       },
+       "previous": {
+        "clicks": 173,
+        "impressions": 10099,
+        "ctr": 0.0171,
+        "position": 15.9,
+        "days": 90
+       },
+       "change": {
+        "clicks_pct": -21.4,
+        "impressions_pct": -1.2,
+        "position_delta": -3.9
+       }
+      }
+     },
+     "monthly": [
+      {
+       "month": "2025-12",
+       "days_in_window": 15,
+       "clicks": 19,
+       "impressions": 2112,
+       "ctr": 0.009,
+       "position": 10.3,
+       "days": 15
+      },
+      {
+       "month": "2026-01",
+       "days_in_window": 31,
+       "clicks": 37,
+       "impressions": 5181,
+       "ctr": 0.0071,
+       "position": 12.4,
+       "days": 31
+      },
+      {
+       "month": "2026-02",
+       "days_in_window": 28,
+       "clicks": 24,
+       "impressions": 2436,
+       "ctr": 0.0099,
+       "position": 12.6,
+       "days": 28
+      },
+      {
+       "month": "2026-03",
+       "days_in_window": 31,
+       "clicks": 42,
+       "impressions": 2647,
+       "ctr": 0.0159,
+       "position": 13.4,
+       "days": 31
+      },
+      {
+       "month": "2026-04",
+       "days_in_window": 30,
+       "clicks": 33,
+       "impressions": 2424,
+       "ctr": 0.0136,
+       "position": 14.8,
+       "days": 30
+      },
+      {
+       "month": "2026-05",
+       "days_in_window": 31,
+       "clicks": 36,
+       "impressions": 4101,
+       "ctr": 0.0088,
+       "position": 39.8,
+       "days": 31
+      },
+      {
+       "month": "2026-06",
+       "days_in_window": 30,
+       "clicks": 52,
+       "impressions": 2838,
+       "ctr": 0.0183,
+       "position": 18.9,
+       "days": 30
+      },
+      {
+       "month": "2026-07",
+       "days_in_window": 31,
+       "clicks": 52,
+       "impressions": 3368,
+       "ctr": 0.0154,
+       "position": 17.4,
+       "days": 31
+      },
+      {
+       "month": "2026-08",
+       "days_in_window": 31,
+       "clicks": 73,
+       "impressions": 3866,
+       "ctr": 0.0189,
+       "position": 14.6,
+       "days": 31
+      },
+      {
+       "month": "2026-09",
+       "days_in_window": 30,
+       "clicks": 56,
+       "impressions": 3307,
+       "ctr": 0.0169,
+       "position": 14,
+       "days": 30
+      },
+      {
+       "month": "2026-10",
+       "days_in_window": 31,
+       "clicks": 50,
+       "impressions": 2862,
+       "ctr": 0.0175,
+       "position": 12.7,
+       "days": 31
+      },
+      {
+       "month": "2026-11",
+       "days_in_window": 30,
+       "clicks": 35,
+       "impressions": 4121,
+       "ctr": 0.0085,
+       "position": 11,
+       "days": 30
+      },
+      {
+       "month": "2026-12",
+       "days_in_window": 16,
+       "clicks": 27,
+       "impressions": 1654,
+       "ctr": 0.0163,
+       "position": 13.5,
+       "days": 15
+      }
+     ],
+     "seasonality": {
+      "basis": "impressions per day vs 12-month mean (1.00 = average)",
+      "index": {
+       "2026-01": 1.51,
+       "2026-11": 1.24,
+       "2026-05": 1.19,
+       "2026-08": 1.12,
+       "2026-09": 0.99,
+       "2026-07": 0.98,
+       "2026-06": 0.85,
+       "2026-10": 0.83,
+       "2026-02": 0.78,
+       "2026-03": 0.77,
+       "2026-04": 0.73
+      },
+      "peak_months": [
+       "2026-01",
+       "2026-11",
+       "2026-05"
+      ],
+      "low_months": [
+       "2026-04",
+       "2026-03",
+       "2026-02"
+      ],
+      "complete_months": 11
+     },
+     "trend": {
+      "basis": "linear fit of impressions per day across complete months",
+      "slope_pct_per_month": 0.1,
+      "last3_vs_prev3_pct": 3.6,
+      "direction": "flat"
+     },
+     "source": "website_performance"
+    },
+    "queries": {
+     "available": true,
+     "window_days": 90,
+     "distinct_queries": 356,
+     "totals_90d": {
+      "clicks": 13,
+      "impressions": 3089
+     },
+     "coverage": {
+      "pool_size": 356,
+      "pool_truncated": false,
+      "pool_impressions_share": 1
+     },
+     "source_ref": "SYS-GSCQ-2",
+     "lists": {
+      "top_impressions": [
+       {
+        "query": "cạp quần",
+        "clicks": 0,
+        "impressions": 357,
+        "ctr": 0,
+        "position": 1.9,
+        "clicks_28d": 0,
+        "impressions_28d": 120,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 120
+       },
+       {
+        "query": "cạp quần là gì",
+        "clicks": 0,
+        "impressions": 108,
+        "ctr": 0,
+        "position": 6.8,
+        "clicks_28d": 0,
+        "impressions_28d": 39,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 23
+       },
+       {
+        "query": "cạp quần là j",
+        "clicks": 0,
+        "impressions": 102,
+        "ctr": 0,
+        "position": 7.3,
+        "clicks_28d": 0,
+        "impressions_28d": 30,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 46
+       },
+       {
+        "query": "balo thương hiệu 12",
+        "clicks": 0,
+        "impressions": 86,
+        "ctr": 0,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 31,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 22
+       },
+       {
+        "query": "cạp quần là ở đâu",
+        "clicks": 0,
+        "impressions": 80,
+        "ctr": 0,
+        "position": 2.4,
+        "clicks_28d": 0,
+        "impressions_28d": 64,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 12
+       },
+       {
+        "query": "lưng quần là phần nào",
+        "clicks": 0,
+        "impressions": 79,
+        "ctr": 0,
+        "position": 9.2,
+        "clicks_28d": 0,
+        "impressions_28d": 29,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 20
+       },
+       {
+        "query": "xưởng may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 60,
+        "ctr": 0,
+        "position": 25.5,
+        "clicks_28d": 0,
+        "impressions_28d": 33,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 14
+       },
+       {
+        "query": "balo thương hiệu 4",
+        "clicks": 0,
+        "impressions": 33,
+        "ctr": 0,
+        "position": 19.7,
+        "clicks_28d": 0,
+        "impressions_28d": 22,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 7
+       },
+       {
+        "query": "công ty may balo",
+        "clicks": 0,
+        "impressions": 33,
+        "ctr": 0,
+        "position": 28.6,
+        "clicks_28d": 0,
+        "impressions_28d": 11,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 13
+       },
+       {
+        "query": "balo thương hiệu 8",
+        "clicks": 1,
+        "impressions": 28,
+        "ctr": 0.0357,
+        "position": 4,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "các lỗi trong kiểm hàng may mặc",
+        "clicks": 2,
+        "impressions": 28,
+        "ctr": 0.0714,
+        "position": 6.8,
+        "clicks_28d": 1,
+        "impressions_28d": 16,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 5
+       },
+       {
+        "query": "xưởng may balo học sinh",
+        "clicks": 0,
+        "impressions": 20,
+        "ctr": 0,
+        "position": 32.4,
+        "clicks_28d": 0,
+        "impressions_28d": 17,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 1
+       }
+      ],
+      "top_clicks": [
+       {
+        "query": "các lỗi trong kiểm hàng may mặc",
+        "clicks": 2,
+        "impressions": 28,
+        "ctr": 0.0714,
+        "position": 6.8,
+        "clicks_28d": 1,
+        "impressions_28d": 16,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 5
+       },
+       {
+        "query": "balo thương hiệu 8",
+        "clicks": 1,
+        "impressions": 28,
+        "ctr": 0.0357,
+        "position": 4,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "may túi đựng mỹ phẩm",
+        "clicks": 1,
+        "impressions": 1,
+        "ctr": 1,
+        "position": 25,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 1
+       }
+      ],
+      "rising_28d": [
+       {
+        "query": "cạp quần là ở đâu",
+        "clicks": 0,
+        "impressions": 80,
+        "ctr": 0,
+        "position": 2.4,
+        "clicks_28d": 0,
+        "impressions_28d": 64,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 12
+       },
+       {
+        "query": "xưởng may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 60,
+        "ctr": 0,
+        "position": 25.5,
+        "clicks_28d": 0,
+        "impressions_28d": 33,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 14
+       },
+       {
+        "query": "cạp quần là gì",
+        "clicks": 0,
+        "impressions": 108,
+        "ctr": 0,
+        "position": 6.8,
+        "clicks_28d": 0,
+        "impressions_28d": 39,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 23
+       },
+       {
+        "query": "xưởng may balo học sinh",
+        "clicks": 0,
+        "impressions": 20,
+        "ctr": 0,
+        "position": 32.4,
+        "clicks_28d": 0,
+        "impressions_28d": 17,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 1
+       },
+       {
+        "query": "balo thương hiệu 4",
+        "clicks": 0,
+        "impressions": 33,
+        "ctr": 0,
+        "position": 19.7,
+        "clicks_28d": 0,
+        "impressions_28d": 22,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 7
+       },
+       {
+        "query": "các lỗi trong kiểm hàng may mặc",
+        "clicks": 2,
+        "impressions": 28,
+        "ctr": 0.0714,
+        "position": 6.8,
+        "clicks_28d": 1,
+        "impressions_28d": 16,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 5
+       },
+       {
+        "query": "balo thương hiệu 12",
+        "clicks": 0,
+        "impressions": 86,
+        "ctr": 0,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 31,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 22
+       },
+       {
+        "query": "lưng quần là phần nào",
+        "clicks": 0,
+        "impressions": 79,
+        "ctr": 0,
+        "position": 9.2,
+        "clicks_28d": 0,
+        "impressions_28d": 29,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 20
+       },
+       {
+        "query": "xưởng may balo quà tặng",
+        "clicks": 0,
+        "impressions": 9,
+        "ctr": 0,
+        "position": 38.4,
+        "clicks_28d": 0,
+        "impressions_28d": 6,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       },
+       {
+        "query": "may túi vải không dệt",
+        "clicks": 0,
+        "impressions": 5,
+        "ctr": 0,
+        "position": 41.6,
+        "clicks_28d": 0,
+        "impressions_28d": 3,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       }
+      ],
+      "declining_28d": [
+       {
+        "query": "cạp quần là j",
+        "clicks": 0,
+        "impressions": 102,
+        "ctr": 0,
+        "position": 7.3,
+        "clicks_28d": 0,
+        "impressions_28d": 30,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 46
+       },
+       {
+        "query": "balo thương hiệu 8",
+        "clicks": 1,
+        "impressions": 28,
+        "ctr": 0.0357,
+        "position": 4,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "may balo quà tặng",
+        "clicks": 0,
+        "impressions": 13,
+        "ctr": 0,
+        "position": 64.4,
+        "clicks_28d": 0,
+        "impressions_28d": 3,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 7
+       },
+       {
+        "query": "công ty may balo",
+        "clicks": 0,
+        "impressions": 33,
+        "ctr": 0,
+        "position": 28.6,
+        "clicks_28d": 0,
+        "impressions_28d": 11,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 13
+       },
+       {
+        "query": "balo quà tặng",
+        "clicks": 0,
+        "impressions": 8,
+        "ctr": 0,
+        "position": 81.3,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       }
+      ],
+      "new_28d": [
+       {
+        "query": "giá may balo tại xưởng sản xuất",
+        "clicks": 0,
+        "impressions": 3,
+        "ctr": 0,
+        "position": 55.3,
+        "clicks_28d": 0,
+        "impressions_28d": 3,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "position_4_20_opportunities": [
+       {
+        "query": "cạp quần là gì",
+        "clicks": 0,
+        "impressions": 108,
+        "ctr": 0,
+        "position": 6.8,
+        "clicks_28d": 0,
+        "impressions_28d": 39,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 23
+       },
+       {
+        "query": "cạp quần là j",
+        "clicks": 0,
+        "impressions": 102,
+        "ctr": 0,
+        "position": 7.3,
+        "clicks_28d": 0,
+        "impressions_28d": 30,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 46
+       },
+       {
+        "query": "balo thương hiệu 12",
+        "clicks": 0,
+        "impressions": 86,
+        "ctr": 0,
+        "position": 4.6,
+        "clicks_28d": 0,
+        "impressions_28d": 31,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 22
+       },
+       {
+        "query": "lưng quần là phần nào",
+        "clicks": 0,
+        "impressions": 79,
+        "ctr": 0,
+        "position": 9.2,
+        "clicks_28d": 0,
+        "impressions_28d": 29,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 20
+       },
+       {
+        "query": "balo thương hiệu 4",
+        "clicks": 0,
+        "impressions": 33,
+        "ctr": 0,
+        "position": 19.7,
+        "clicks_28d": 0,
+        "impressions_28d": 22,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 7
+       },
+       {
+        "query": "balo thương hiệu 8",
+        "clicks": 1,
+        "impressions": 28,
+        "ctr": 0.0357,
+        "position": 4,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "các lỗi trong kiểm hàng may mặc",
+        "clicks": 2,
+        "impressions": 28,
+        "ctr": 0.0714,
+        "position": 6.8,
+        "clicks_28d": 1,
+        "impressions_28d": 16,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 5
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "site_id": 3,
+   "domain": "site3.test",
+   "gsc": {
+    "available": true,
+    "performance": {
+     "days_with_data": 217,
+     "first_date": "2026-05-13",
+     "last_date": "2026-12-15",
+     "total_12m": {
+      "clicks": 750,
+      "impressions": 60576,
+      "ctr": 0.0124,
+      "position": 34.4,
+      "days": 217
+     },
+     "windows": {
+      "last_28": {
+       "current": {
+        "clicks": 37,
+        "impressions": 2498,
+        "ctr": 0.0148,
+        "position": 13.4,
+        "days": 27
+       },
+       "previous": {
+        "clicks": 62,
+        "impressions": 3170,
+        "ctr": 0.0196,
+        "position": 26.1,
+        "days": 28
+       },
+       "change": {
+        "clicks_pct": -40.3,
+        "impressions_pct": -21.2,
+        "position_delta": -12.7
+       }
+      },
+      "last_90": {
+       "current": {
+        "clicks": 175,
+        "impressions": 11666,
+        "ctr": 0.015,
+        "position": 23.7,
+        "days": 89
+       },
+       "previous": {
+        "clicks": 191,
+        "impressions": 22968,
+        "ctr": 0.0083,
+        "position": 33.8,
+        "days": 90
+       },
+       "change": {
+        "clicks_pct": -8.4,
+        "impressions_pct": -49.2,
+        "position_delta": -10.1
+       }
+      }
+     },
+     "monthly": [
+      {
+       "month": "2025-12",
+       "days_in_window": 15,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-01",
+       "days_in_window": 31,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-02",
+       "days_in_window": 28,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-03",
+       "days_in_window": 31,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-04",
+       "days_in_window": 30,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-05",
+       "days_in_window": 31,
+       "clicks": 343,
+       "impressions": 21127,
+       "ctr": 0.0162,
+       "position": 43.5,
+       "days": 19
+      },
+      {
+       "month": "2026-06",
+       "days_in_window": 30,
+       "clicks": 57,
+       "impressions": 7328,
+       "ctr": 0.0078,
+       "position": 20,
+       "days": 30
+      },
+      {
+       "month": "2026-07",
+       "days_in_window": 31,
+       "clicks": 65,
+       "impressions": 5802,
+       "ctr": 0.0112,
+       "position": 17.3,
+       "days": 31
+      },
+      {
+       "month": "2026-08",
+       "days_in_window": 31,
+       "clicks": 71,
+       "impressions": 7235,
+       "ctr": 0.0098,
+       "position": 34.6,
+       "days": 31
+      },
+      {
+       "month": "2026-09",
+       "days_in_window": 30,
+       "clicks": 63,
+       "impressions": 10436,
+       "ctr": 0.006,
+       "position": 44.1,
+       "days": 30
+      },
+      {
+       "month": "2026-10",
+       "days_in_window": 31,
+       "clicks": 73,
+       "impressions": 4083,
+       "ctr": 0.0179,
+       "position": 29.1,
+       "days": 31
+      },
+      {
+       "month": "2026-11",
+       "days_in_window": 30,
+       "clicks": 60,
+       "impressions": 3137,
+       "ctr": 0.0191,
+       "position": 20.9,
+       "days": 30
+      },
+      {
+       "month": "2026-12",
+       "days_in_window": 16,
+       "clicks": 18,
+       "impressions": 1428,
+       "ctr": 0.0126,
+       "position": 14.1,
+       "days": 15
+      }
+     ],
+     "seasonality": {
+      "basis": "impressions per day vs 12-month mean (1.00 = average)",
+      "index": {
+       "2026-09": 1.67,
+       "2026-06": 1.17,
+       "2026-08": 1.12,
+       "2026-07": 0.9,
+       "2026-10": 0.63,
+       "2026-11": 0.5
+      },
+      "peak_months": [
+       "2026-09",
+       "2026-06",
+       "2026-08"
+      ],
+      "low_months": [
+       "2026-11",
+       "2026-10",
+       "2026-07"
+      ],
+      "complete_months": 6
+     },
+     "trend": {
+      "basis": "linear fit of impressions per day across complete months",
+      "slope_pct_per_month": -10.3,
+      "last3_vs_prev3_pct": -12.1,
+      "direction": "down"
+     },
+     "source": "website_performance"
+    },
+    "queries": {
+     "available": true,
+     "window_days": 90,
+     "distinct_queries": 281,
+     "totals_90d": {
+      "clicks": 51,
+      "impressions": 6503
+     },
+     "coverage": {
+      "pool_size": 281,
+      "pool_truncated": false,
+      "pool_impressions_share": 1
+     },
+     "source_ref": "SYS-GSCQ-3",
+     "lists": {
+      "top_impressions": [
+       {
+        "query": "sản xuất túi vải canvas",
+        "clicks": 25,
+        "impressions": 1463,
+        "ctr": 0.0171,
+        "position": 61,
+        "clicks_28d": 0,
+        "impressions_28d": 24,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 431
+       },
+       {
+        "query": "công ty sản xuất túi vải không dệt",
+        "clicks": 1,
+        "impressions": 721,
+        "ctr": 0.0014,
+        "position": 57.7,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "công ty sản xuất túi vải bố",
+        "clicks": 9,
+        "impressions": 401,
+        "ctr": 0.0224,
+        "position": 67.5,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 360
+       },
+       {
+        "query": "may túi vải không dệt",
+        "clicks": 0,
+        "impressions": 165,
+        "ctr": 0,
+        "position": 15.8,
+        "clicks_28d": 0,
+        "impressions_28d": 76,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 60
+       },
+       {
+        "query": "may túi vải",
+        "clicks": 0,
+        "impressions": 67,
+        "ctr": 0,
+        "position": 22.3,
+        "clicks_28d": 0,
+        "impressions_28d": 38,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 16
+       },
+       {
+        "query": "báo giá in túi vải",
+        "clicks": 0,
+        "impressions": 64,
+        "ctr": 0,
+        "position": 37.1,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 1
+       },
+       {
+        "query": "xưởng may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 37,
+        "ctr": 0,
+        "position": 29.4,
+        "clicks_28d": 0,
+        "impressions_28d": 23,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 13
+       },
+       {
+        "query": "bảng giá túi vải canvas",
+        "clicks": 0,
+        "impressions": 36,
+        "ctr": 0,
+        "position": 23.4,
+        "clicks_28d": 0,
+        "impressions_28d": 7,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 13
+       },
+       {
+        "query": "xưởng túi canvas",
+        "clicks": 0,
+        "impressions": 32,
+        "ctr": 0,
+        "position": 6.2,
+        "clicks_28d": 0,
+        "impressions_28d": 18,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 14
+       },
+       {
+        "query": "túi canvas",
+        "clicks": 0,
+        "impressions": 20,
+        "ctr": 0,
+        "position": 5.9,
+        "clicks_28d": 0,
+        "impressions_28d": 6,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 6
+       },
+       {
+        "query": "túi vải canvas",
+        "clicks": 0,
+        "impressions": 20,
+        "ctr": 0,
+        "position": 25.5,
+        "clicks_28d": 0,
+        "impressions_28d": 14,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       },
+       {
+        "query": "xưởng may túi",
+        "clicks": 0,
+        "impressions": 16,
+        "ctr": 0,
+        "position": 67.6,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 5
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 0,
+        "impressions": 16,
+        "ctr": 0,
+        "position": 64.8,
+        "clicks_28d": 0,
+        "impressions_28d": 3,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 7
+       }
+      ],
+      "top_clicks": [
+       {
+        "query": "sản xuất túi vải canvas",
+        "clicks": 25,
+        "impressions": 1463,
+        "ctr": 0.0171,
+        "position": 61,
+        "clicks_28d": 0,
+        "impressions_28d": 24,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 431
+       },
+       {
+        "query": "công ty sản xuất túi vải bố",
+        "clicks": 9,
+        "impressions": 401,
+        "ctr": 0.0224,
+        "position": 67.5,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 360
+       },
+       {
+        "query": "công ty sản xuất túi vải không dệt",
+        "clicks": 1,
+        "impressions": 721,
+        "ctr": 0.0014,
+        "position": 57.7,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "rising_28d": [
+       {
+        "query": "may túi vải",
+        "clicks": 0,
+        "impressions": 67,
+        "ctr": 0,
+        "position": 22.3,
+        "clicks_28d": 0,
+        "impressions_28d": 38,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 16
+       },
+       {
+        "query": "may túi vải không dệt",
+        "clicks": 0,
+        "impressions": 165,
+        "ctr": 0,
+        "position": 15.8,
+        "clicks_28d": 0,
+        "impressions_28d": 76,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 60
+       },
+       {
+        "query": "túi vải canvas",
+        "clicks": 0,
+        "impressions": 20,
+        "ctr": 0,
+        "position": 25.5,
+        "clicks_28d": 0,
+        "impressions_28d": 14,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       },
+       {
+        "query": "xưởng may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 37,
+        "ctr": 0,
+        "position": 29.4,
+        "clicks_28d": 0,
+        "impressions_28d": 23,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 13
+       },
+       {
+        "query": "xưởng túi canvas",
+        "clicks": 0,
+        "impressions": 32,
+        "ctr": 0,
+        "position": 6.2,
+        "clicks_28d": 0,
+        "impressions_28d": 18,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 14
+       },
+       {
+        "query": "may balo quà tặng",
+        "clicks": 0,
+        "impressions": 15,
+        "ctr": 0,
+        "position": 41.7,
+        "clicks_28d": 0,
+        "impressions_28d": 9,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 6
+       },
+       {
+        "query": "báo giá in túi vải",
+        "clicks": 0,
+        "impressions": 64,
+        "ctr": 0,
+        "position": 37.1,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 1
+       }
+      ],
+      "declining_28d": [
+       {
+        "query": "sản xuất túi vải canvas",
+        "clicks": 25,
+        "impressions": 1463,
+        "ctr": 0.0171,
+        "position": 61,
+        "clicks_28d": 0,
+        "impressions_28d": 24,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 431
+       },
+       {
+        "query": "công ty sản xuất túi vải bố",
+        "clicks": 9,
+        "impressions": 401,
+        "ctr": 0.0224,
+        "position": 67.5,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 360
+       },
+       {
+        "query": "may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 11,
+        "ctr": 0,
+        "position": 10.2,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 10
+       },
+       {
+        "query": "bảng giá túi vải canvas",
+        "clicks": 0,
+        "impressions": 36,
+        "ctr": 0,
+        "position": 23.4,
+        "clicks_28d": 0,
+        "impressions_28d": 7,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 13
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 0,
+        "impressions": 16,
+        "ctr": 0,
+        "position": 64.8,
+        "clicks_28d": 0,
+        "impressions_28d": 3,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 7
+       }
+      ],
+      "new_28d": [
+       {
+        "query": "may túi",
+        "clicks": 0,
+        "impressions": 1,
+        "ctr": 0,
+        "position": 2,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "position_4_20_opportunities": [
+       {
+        "query": "may túi vải không dệt",
+        "clicks": 0,
+        "impressions": 165,
+        "ctr": 0,
+        "position": 15.8,
+        "clicks_28d": 0,
+        "impressions_28d": 76,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 60
+       },
+       {
+        "query": "xưởng túi canvas",
+        "clicks": 0,
+        "impressions": 32,
+        "ctr": 0,
+        "position": 6.2,
+        "clicks_28d": 0,
+        "impressions_28d": 18,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 14
+       },
+       {
+        "query": "túi canvas",
+        "clicks": 0,
+        "impressions": 20,
+        "ctr": 0,
+        "position": 5.9,
+        "clicks_28d": 0,
+        "impressions_28d": 6,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 6
+       },
+       {
+        "query": "may túi đựng mỹ phẩm",
+        "clicks": 0,
+        "impressions": 11,
+        "ctr": 0,
+        "position": 10.2,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 10
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "site_id": 4,
+   "domain": "site4.test",
+   "gsc": {
+    "available": true,
+    "performance": {
+     "days_with_data": 332,
+     "first_date": "2026-01-18",
+     "last_date": "2026-12-15",
+     "total_12m": {
+      "clicks": 913,
+      "impressions": 56762,
+      "ctr": 0.0161,
+      "position": 32,
+      "days": 332
+     },
+     "windows": {
+      "last_28": {
+       "current": {
+        "clicks": 6,
+        "impressions": 1217,
+        "ctr": 0.0049,
+        "position": 19.4,
+        "days": 27
+       },
+       "previous": {
+        "clicks": 95,
+        "impressions": 3102,
+        "ctr": 0.0306,
+        "position": 48.1,
+        "days": 28
+       },
+       "change": {
+        "clicks_pct": -93.7,
+        "impressions_pct": -60.8,
+        "position_delta": -28.7
+       }
+      },
+      "last_90": {
+       "current": {
+        "clicks": 291,
+        "impressions": 10288,
+        "ctr": 0.0283,
+        "position": 42.5,
+        "days": 89
+       },
+       "previous": {
+        "clicks": 378,
+        "impressions": 21675,
+        "ctr": 0.0174,
+        "position": 48.7,
+        "days": 90
+       },
+       "change": {
+        "clicks_pct": -23,
+        "impressions_pct": -52.5,
+        "position_delta": -6.2
+       }
+      }
+     },
+     "monthly": [
+      {
+       "month": "2025-12",
+       "days_in_window": 15,
+       "clicks": 0,
+       "impressions": 0,
+       "ctr": null,
+       "position": null,
+       "days": 0
+      },
+      {
+       "month": "2026-01",
+       "days_in_window": 31,
+       "clicks": 1,
+       "impressions": 2111,
+       "ctr": 0.0005,
+       "position": 10,
+       "days": 14
+      },
+      {
+       "month": "2026-02",
+       "days_in_window": 28,
+       "clicks": 1,
+       "impressions": 6990,
+       "ctr": 0.0001,
+       "position": 8.8,
+       "days": 28
+      },
+      {
+       "month": "2026-03",
+       "days_in_window": 31,
+       "clicks": 10,
+       "impressions": 3908,
+       "ctr": 0.0026,
+       "position": 10.7,
+       "days": 31
+      },
+      {
+       "month": "2026-04",
+       "days_in_window": 30,
+       "clicks": 73,
+       "impressions": 4462,
+       "ctr": 0.0164,
+       "position": 16.1,
+       "days": 30
+      },
+      {
+       "month": "2026-05",
+       "days_in_window": 31,
+       "clicks": 111,
+       "impressions": 4957,
+       "ctr": 0.0224,
+       "position": 16.7,
+       "days": 31
+      },
+      {
+       "month": "2026-06",
+       "days_in_window": 30,
+       "clicks": 51,
+       "impressions": 3360,
+       "ctr": 0.0152,
+       "position": 16.6,
+       "days": 30
+      },
+      {
+       "month": "2026-07",
+       "days_in_window": 31,
+       "clicks": 264,
+       "impressions": 6777,
+       "ctr": 0.039,
+       "position": 35.8,
+       "days": 31
+      },
+      {
+       "month": "2026-08",
+       "days_in_window": 31,
+       "clicks": 101,
+       "impressions": 7472,
+       "ctr": 0.0135,
+       "position": 50.6,
+       "days": 31
+      },
+      {
+       "month": "2026-09",
+       "days_in_window": 30,
+       "clicks": 57,
+       "impressions": 8130,
+       "ctr": 0.007,
+       "position": 60.4,
+       "days": 30
+      },
+      {
+       "month": "2026-10",
+       "days_in_window": 31,
+       "clicks": 194,
+       "impressions": 5826,
+       "ctr": 0.0333,
+       "position": 46.6,
+       "days": 31
+      },
+      {
+       "month": "2026-11",
+       "days_in_window": 30,
+       "clicks": 45,
+       "impressions": 1941,
+       "ctr": 0.0232,
+       "position": 41.8,
+       "days": 30
+      },
+      {
+       "month": "2026-12",
+       "days_in_window": 16,
+       "clicks": 5,
+       "impressions": 828,
+       "ctr": 0.006,
+       "position": 20.1,
+       "days": 15
+      }
+     ],
+     "seasonality": {
+      "basis": "impressions per day vs 12-month mean (1.00 = average)",
+      "index": {
+       "2026-09": 1.52,
+       "2026-02": 1.4,
+       "2026-08": 1.35,
+       "2026-07": 1.23,
+       "2026-10": 1.06,
+       "2026-05": 0.9,
+       "2026-04": 0.84,
+       "2026-03": 0.71,
+       "2026-06": 0.63,
+       "2026-11": 0.36
+      },
+      "peak_months": [
+       "2026-09",
+       "2026-02",
+       "2026-08"
+      ],
+      "low_months": [
+       "2026-11",
+       "2026-06",
+       "2026-03"
+      ],
+      "complete_months": 10
+     },
+     "trend": {
+      "basis": "linear fit of impressions per day across complete months",
+      "slope_pct_per_month": -0.9,
+      "last3_vs_prev3_pct": -8.4,
+      "direction": "flat"
+     },
+     "source": "website_performance"
+    },
+    "queries": {
+     "available": true,
+     "window_days": 90,
+     "distinct_queries": 136,
+     "totals_90d": {
+      "clicks": 271,
+      "impressions": 8874
+     },
+     "coverage": {
+      "pool_size": 136,
+      "pool_truncated": false,
+      "pool_impressions_share": 1
+     },
+     "source_ref": "SYS-GSCQ-4",
+     "lists": {
+      "top_impressions": [
+       {
+        "query": "in túi vải không dệt",
+        "clicks": 238,
+        "impressions": 6137,
+        "ctr": 0.0388,
+        "position": 52.6,
+        "clicks_28d": 1,
+        "impressions_28d": 87,
+        "clicks_prev_28d": 87,
+        "impressions_prev_28d": 2262
+       },
+       {
+        "query": "túi vải không dệt",
+        "clicks": 10,
+        "impressions": 913,
+        "ctr": 0.011,
+        "position": 48.7,
+        "clicks_28d": 0,
+        "impressions_28d": 49,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 94
+       },
+       {
+        "query": "vải không dệt",
+        "clicks": 0,
+        "impressions": 167,
+        "ctr": 0,
+        "position": 4.4,
+        "clicks_28d": 0,
+        "impressions_28d": 42,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 32
+       },
+       {
+        "query": "công ty sản xuất túi vải không dệt",
+        "clicks": 0,
+        "impressions": 92,
+        "ctr": 0,
+        "position": 3.4,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 3
+       },
+       {
+        "query": "maximalist là gì",
+        "clicks": 0,
+        "impressions": 62,
+        "ctr": 0,
+        "position": 5.5,
+        "clicks_28d": 0,
+        "impressions_28d": 25,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 22
+       },
+       {
+        "query": "in túi vải không dệt số lượng ít",
+        "clicks": 0,
+        "impressions": 48,
+        "ctr": 0,
+        "position": 10.8,
+        "clicks_28d": 0,
+        "impressions_28d": 41,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 4
+       },
+       {
+        "query": "báo giá in túi vải không dệt",
+        "clicks": 0,
+        "impressions": 29,
+        "ctr": 0,
+        "position": 46.7,
+        "clicks_28d": 0,
+        "impressions_28d": 29,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "xưởng in túi vải không dệt",
+        "clicks": 0,
+        "impressions": 23,
+        "ctr": 0,
+        "position": 10.2,
+        "clicks_28d": 0,
+        "impressions_28d": 23,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi vải không dệt siêu thị",
+        "clicks": 0,
+        "impressions": 22,
+        "ctr": 0,
+        "position": 11.6,
+        "clicks_28d": 0,
+        "impressions_28d": 22,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi vải không dệt giữ nhiệt",
+        "clicks": 0,
+        "impressions": 17,
+        "ctr": 0,
+        "position": 18.2,
+        "clicks_28d": 0,
+        "impressions_28d": 13,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi không dệt",
+        "clicks": 1,
+        "impressions": 9,
+        "ctr": 0.1111,
+        "position": 30.1,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "xưởng may túi",
+        "clicks": 0,
+        "impressions": 7,
+        "ctr": 0,
+        "position": 28.7,
+        "clicks_28d": 0,
+        "impressions_28d": 7,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "maximalist",
+        "clicks": 0,
+        "impressions": 7,
+        "ctr": 0,
+        "position": 8,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       }
+      ],
+      "top_clicks": [
+       {
+        "query": "in túi vải không dệt",
+        "clicks": 238,
+        "impressions": 6137,
+        "ctr": 0.0388,
+        "position": 52.6,
+        "clicks_28d": 1,
+        "impressions_28d": 87,
+        "clicks_prev_28d": 87,
+        "impressions_prev_28d": 2262
+       },
+       {
+        "query": "túi vải không dệt",
+        "clicks": 10,
+        "impressions": 913,
+        "ctr": 0.011,
+        "position": 48.7,
+        "clicks_28d": 0,
+        "impressions_28d": 49,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 94
+       },
+       {
+        "query": "túi không dệt",
+        "clicks": 1,
+        "impressions": 9,
+        "ctr": 0.1111,
+        "position": 30.1,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "rising_28d": [
+       {
+        "query": "in túi vải không dệt số lượng ít",
+        "clicks": 0,
+        "impressions": 48,
+        "ctr": 0,
+        "position": 10.8,
+        "clicks_28d": 0,
+        "impressions_28d": 41,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 4
+       },
+       {
+        "query": "vải không dệt",
+        "clicks": 0,
+        "impressions": 167,
+        "ctr": 0,
+        "position": 4.4,
+        "clicks_28d": 0,
+        "impressions_28d": 42,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 32
+       },
+       {
+        "query": "maximalist là gì",
+        "clicks": 0,
+        "impressions": 62,
+        "ctr": 0,
+        "position": 5.5,
+        "clicks_28d": 0,
+        "impressions_28d": 25,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 22
+       },
+       {
+        "query": "maximalist",
+        "clicks": 0,
+        "impressions": 7,
+        "ctr": 0,
+        "position": 8,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       }
+      ],
+      "declining_28d": [
+       {
+        "query": "in túi vải không dệt",
+        "clicks": 238,
+        "impressions": 6137,
+        "ctr": 0.0388,
+        "position": 52.6,
+        "clicks_28d": 1,
+        "impressions_28d": 87,
+        "clicks_prev_28d": 87,
+        "impressions_prev_28d": 2262
+       },
+       {
+        "query": "túi vải không dệt",
+        "clicks": 10,
+        "impressions": 913,
+        "ctr": 0.011,
+        "position": 48.7,
+        "clicks_28d": 0,
+        "impressions_28d": 49,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 94
+       },
+       {
+        "query": "công ty sản xuất túi vải không dệt",
+        "clicks": 0,
+        "impressions": 92,
+        "ctr": 0,
+        "position": 3.4,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 3
+       },
+       {
+        "query": "sản xuất túi vải không dệt",
+        "clicks": 0,
+        "impressions": 2,
+        "ctr": 0,
+        "position": 45.5,
+        "clicks_28d": 0,
+        "impressions_28d": 0,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 1
+       }
+      ],
+      "new_28d": [
+       {
+        "query": "báo giá in túi vải không dệt",
+        "clicks": 0,
+        "impressions": 29,
+        "ctr": 0,
+        "position": 46.7,
+        "clicks_28d": 0,
+        "impressions_28d": 29,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "xưởng in túi vải không dệt",
+        "clicks": 0,
+        "impressions": 23,
+        "ctr": 0,
+        "position": 10.2,
+        "clicks_28d": 0,
+        "impressions_28d": 23,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi vải không dệt siêu thị",
+        "clicks": 0,
+        "impressions": 22,
+        "ctr": 0,
+        "position": 11.6,
+        "clicks_28d": 0,
+        "impressions_28d": 22,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi vải không dệt giữ nhiệt",
+        "clicks": 0,
+        "impressions": 17,
+        "ctr": 0,
+        "position": 18.2,
+        "clicks_28d": 0,
+        "impressions_28d": 13,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "xưởng may túi",
+        "clicks": 0,
+        "impressions": 7,
+        "ctr": 0,
+        "position": 28.7,
+        "clicks_28d": 0,
+        "impressions_28d": 7,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi không dệt",
+        "clicks": 1,
+        "impressions": 9,
+        "ctr": 0.1111,
+        "position": 30.1,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "in túi vải",
+        "clicks": 0,
+        "impressions": 3,
+        "ctr": 0,
+        "position": 26.3,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "xưởng in túi vải",
+        "clicks": 0,
+        "impressions": 1,
+        "ctr": 0,
+        "position": 58,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "position_4_20_opportunities": [
+       {
+        "query": "vải không dệt",
+        "clicks": 0,
+        "impressions": 167,
+        "ctr": 0,
+        "position": 4.4,
+        "clicks_28d": 0,
+        "impressions_28d": 42,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 32
+       },
+       {
+        "query": "maximalist là gì",
+        "clicks": 0,
+        "impressions": 62,
+        "ctr": 0,
+        "position": 5.5,
+        "clicks_28d": 0,
+        "impressions_28d": 25,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 22
+       },
+       {
+        "query": "in túi vải không dệt số lượng ít",
+        "clicks": 0,
+        "impressions": 48,
+        "ctr": 0,
+        "position": 10.8,
+        "clicks_28d": 0,
+        "impressions_28d": 41,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 4
+       },
+       {
+        "query": "xưởng in túi vải không dệt",
+        "clicks": 0,
+        "impressions": 23,
+        "ctr": 0,
+        "position": 10.2,
+        "clicks_28d": 0,
+        "impressions_28d": 23,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi vải không dệt siêu thị",
+        "clicks": 0,
+        "impressions": 22,
+        "ctr": 0,
+        "position": 11.6,
+        "clicks_28d": 0,
+        "impressions_28d": 22,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "túi vải không dệt giữ nhiệt",
+        "clicks": 0,
+        "impressions": 17,
+        "ctr": 0,
+        "position": 18.2,
+        "clicks_28d": 0,
+        "impressions_28d": 13,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "maximalist",
+        "clicks": 0,
+        "impressions": 7,
+        "ctr": 0,
+        "position": 8,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 2
+       },
+       {
+        "query": "may túi vải không dệt",
+        "clicks": 0,
+        "impressions": 5,
+        "ctr": 0,
+        "position": 19,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 1
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "site_id": 5,
+   "domain": "site5.test",
+   "gsc": {
+    "available": true,
+    "performance": {
+     "days_with_data": 364,
+     "first_date": "2025-12-17",
+     "last_date": "2026-12-15",
+     "total_12m": {
+      "clicks": 50889,
+      "impressions": 2823458,
+      "ctr": 0.018,
+      "position": 15.4,
+      "days": 364
+     },
+     "windows": {
+      "last_28": {
+       "current": {
+        "clicks": 949,
+        "impressions": 93031,
+        "ctr": 0.0102,
+        "position": 12.5,
+        "days": 27
+       },
+       "previous": {
+        "clicks": 1866,
+        "impressions": 125536,
+        "ctr": 0.0149,
+        "position": 15.9,
+        "days": 28
+       },
+       "change": {
+        "clicks_pct": -49.1,
+        "impressions_pct": -25.9,
+        "position_delta": -3.4
+       }
+      },
+      "last_90": {
+       "current": {
+        "clicks": 6568,
+        "impressions": 403498,
+        "ctr": 0.0163,
+        "position": 15.8,
+        "days": 89
+       },
+       "previous": {
+        "clicks": 15704,
+        "impressions": 721758,
+        "ctr": 0.0218,
+        "position": 19.8,
+        "days": 90
+       },
+       "change": {
+        "clicks_pct": -58.2,
+        "impressions_pct": -44.1,
+        "position_delta": -4
+       }
+      }
+     },
+     "monthly": [
+      {
+       "month": "2025-12",
+       "days_in_window": 15,
+       "clicks": 1053,
+       "impressions": 126179,
+       "ctr": 0.0083,
+       "position": 9.9,
+       "days": 15
+      },
+      {
+       "month": "2026-01",
+       "days_in_window": 31,
+       "clicks": 3231,
+       "impressions": 323508,
+       "ctr": 0.01,
+       "position": 11.2,
+       "days": 31
+      },
+      {
+       "month": "2026-02",
+       "days_in_window": 28,
+       "clicks": 3917,
+       "impressions": 264723,
+       "ctr": 0.0148,
+       "position": 11.2,
+       "days": 28
+      },
+      {
+       "month": "2026-03",
+       "days_in_window": 31,
+       "clicks": 3217,
+       "impressions": 255545,
+       "ctr": 0.0126,
+       "position": 10.8,
+       "days": 31
+      },
+      {
+       "month": "2026-04",
+       "days_in_window": 30,
+       "clicks": 3155,
+       "impressions": 215969,
+       "ctr": 0.0146,
+       "position": 10.8,
+       "days": 30
+      },
+      {
+       "month": "2026-05",
+       "days_in_window": 31,
+       "clicks": 7825,
+       "impressions": 323903,
+       "ctr": 0.0242,
+       "position": 19.7,
+       "days": 31
+      },
+      {
+       "month": "2026-06",
+       "days_in_window": 30,
+       "clicks": 9221,
+       "impressions": 283559,
+       "ctr": 0.0325,
+       "position": 18.8,
+       "days": 30
+      },
+      {
+       "month": "2026-07",
+       "days_in_window": 31,
+       "clicks": 8248,
+       "impressions": 274344,
+       "ctr": 0.0301,
+       "position": 17.6,
+       "days": 31
+      },
+      {
+       "month": "2026-08",
+       "days_in_window": 31,
+       "clicks": 3090,
+       "impressions": 217361,
+       "ctr": 0.0142,
+       "position": 20.5,
+       "days": 31
+      },
+      {
+       "month": "2026-09",
+       "days_in_window": 30,
+       "clicks": 2851,
+       "impressions": 207177,
+       "ctr": 0.0138,
+       "position": 22.1,
+       "days": 30
+      },
+      {
+       "month": "2026-10",
+       "days_in_window": 31,
+       "clicks": 3207,
+       "impressions": 164757,
+       "ctr": 0.0195,
+       "position": 17.7,
+       "days": 31
+      },
+      {
+       "month": "2026-11",
+       "days_in_window": 30,
+       "clicks": 1340,
+       "impressions": 114592,
+       "ctr": 0.0117,
+       "position": 13.7,
+       "days": 30
+      },
+      {
+       "month": "2026-12",
+       "days_in_window": 16,
+       "clicks": 534,
+       "impressions": 51841,
+       "ctr": 0.0103,
+       "position": 12.3,
+       "days": 15
+      }
+     ],
+     "seasonality": {
+      "basis": "impressions per day vs 12-month mean (1.00 = average)",
+      "index": {
+       "2026-01": 1.32,
+       "2026-05": 1.32,
+       "2026-02": 1.19,
+       "2026-06": 1.19,
+       "2026-07": 1.12,
+       "2026-03": 1.04,
+       "2026-04": 0.91,
+       "2026-08": 0.89,
+       "2026-09": 0.87,
+       "2026-10": 0.67,
+       "2026-11": 0.48
+      },
+      "peak_months": [
+       "2026-01",
+       "2026-05",
+       "2026-02"
+      ],
+      "low_months": [
+       "2026-11",
+       "2026-10",
+       "2026-09"
+      ],
+      "complete_months": 11
+     },
+     "trend": {
+      "basis": "linear fit of impressions per day across complete months",
+      "slope_pct_per_month": -6.4,
+      "last3_vs_prev3_pct": -36.6,
+      "direction": "down"
+     },
+     "source": "website_performance"
+    },
+    "queries": {
+     "available": true,
+     "window_days": 90,
+     "distinct_queries": 11676,
+     "totals_90d": {
+      "clicks": 3206,
+      "impressions": 199883
+     },
+     "coverage": {
+      "pool_size": 2000,
+      "pool_truncated": true,
+      "pool_impressions_share": 0.897
+     },
+     "source_ref": "SYS-GSCQ-5",
+     "lists": {
+      "top_impressions": [
+       {
+        "query": "in túi vải không dệt",
+        "clicks": 597,
+        "impressions": 14444,
+        "ctr": 0.0413,
+        "position": 24.9,
+        "clicks_28d": 0,
+        "impressions_28d": 44,
+        "clicks_prev_28d": 121,
+        "impressions_prev_28d": 3978
+       },
+       {
+        "query": "túi giữ nhiệt lạnh",
+        "clicks": 127,
+        "impressions": 10665,
+        "ctr": 0.0119,
+        "position": 11.2,
+        "clicks_28d": 0,
+        "impressions_28d": 44,
+        "clicks_prev_28d": 76,
+        "impressions_prev_28d": 3350
+       },
+       {
+        "query": "túi vải đay",
+        "clicks": 149,
+        "impressions": 8428,
+        "ctr": 0.0177,
+        "position": 24.3,
+        "clicks_28d": 0,
+        "impressions_28d": 148,
+        "clicks_prev_28d": 45,
+        "impressions_prev_28d": 2170
+       },
+       {
+        "query": "sản xuất túi vải đay",
+        "clicks": 291,
+        "impressions": 7332,
+        "ctr": 0.0397,
+        "position": 24.1,
+        "clicks_28d": 0,
+        "impressions_28d": 84,
+        "clicks_prev_28d": 85,
+        "impressions_prev_28d": 1890
+       },
+       {
+        "query": "túi giữ nhiệt",
+        "clicks": 163,
+        "impressions": 4299,
+        "ctr": 0.0379,
+        "position": 25.3,
+        "clicks_28d": 1,
+        "impressions_28d": 188,
+        "clicks_prev_28d": 42,
+        "impressions_prev_28d": 1215
+       },
+       {
+        "query": "sản xuất túi vải canvas",
+        "clicks": 105,
+        "impressions": 4204,
+        "ctr": 0.025,
+        "position": 37,
+        "clicks_28d": 0,
+        "impressions_28d": 21,
+        "clicks_prev_28d": 14,
+        "impressions_prev_28d": 806
+       },
+       {
+        "query": "công ty sản xuất túi vải không dệt",
+        "clicks": 112,
+        "impressions": 4075,
+        "ctr": 0.0275,
+        "position": 35.9,
+        "clicks_28d": 0,
+        "impressions_28d": 13,
+        "clicks_prev_28d": 16,
+        "impressions_prev_28d": 776
+       },
+       {
+        "query": "in túi vải",
+        "clicks": 13,
+        "impressions": 3307,
+        "ctr": 0.0039,
+        "position": 80.1,
+        "clicks_28d": 0,
+        "impressions_28d": 15,
+        "clicks_prev_28d": 7,
+        "impressions_prev_28d": 818
+       },
+       {
+        "query": "túi vải không dệt",
+        "clicks": 103,
+        "impressions": 3132,
+        "ctr": 0.0329,
+        "position": 38.6,
+        "clicks_28d": 0,
+        "impressions_28d": 95,
+        "clicks_prev_28d": 25,
+        "impressions_prev_28d": 1019
+       },
+       {
+        "query": "xưởng in túi vải",
+        "clicks": 7,
+        "impressions": 2607,
+        "ctr": 0.0027,
+        "position": 45.3,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 196
+       },
+       {
+        "query": "thương hiệu 10",
+        "clicks": 0,
+        "impressions": 1217,
+        "ctr": 0,
+        "position": 6.2,
+        "clicks_28d": 0,
+        "impressions_28d": 1207,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 10
+       },
+       {
+        "query": "màu xanh dương phối với màu gì",
+        "clicks": 0,
+        "impressions": 1200,
+        "ctr": 0,
+        "position": 2.9,
+        "clicks_28d": 0,
+        "impressions_28d": 455,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 396
+       },
+       {
+        "query": "túi vải canvas",
+        "clicks": 56,
+        "impressions": 1156,
+        "ctr": 0.0484,
+        "position": 62.2,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 240
+       },
+       {
+        "query": "cashmere material",
+        "clicks": 0,
+        "impressions": 1110,
+        "ctr": 0,
+        "position": 2.3,
+        "clicks_28d": 0,
+        "impressions_28d": 1095,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 13
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 7,
+        "impressions": 799,
+        "ctr": 0.0088,
+        "position": 18.2,
+        "clicks_28d": 3,
+        "impressions_28d": 307,
+        "clicks_prev_28d": 3,
+        "impressions_prev_28d": 257
+       },
+       {
+        "query": "fashionista meaning",
+        "clicks": 0,
+        "impressions": 656,
+        "ctr": 0,
+        "position": 10,
+        "clicks_28d": 0,
+        "impressions_28d": 68,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 374
+       },
+       {
+        "query": "bralette",
+        "clicks": 0,
+        "impressions": 532,
+        "ctr": 0,
+        "position": 11.4,
+        "clicks_28d": 0,
+        "impressions_28d": 488,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 12
+       },
+       {
+        "query": "may balo",
+        "clicks": 5,
+        "impressions": 458,
+        "ctr": 0.0109,
+        "position": 13.9,
+        "clicks_28d": 0,
+        "impressions_28d": 105,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 148
+       },
+       {
+        "query": "công ty may balo",
+        "clicks": 5,
+        "impressions": 418,
+        "ctr": 0.012,
+        "position": 5.6,
+        "clicks_28d": 2,
+        "impressions_28d": 197,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 102
+       },
+       {
+        "query": "xưởng may túi đựng mỹ phẩm",
+        "clicks": 2,
+        "impressions": 411,
+        "ctr": 0.0049,
+        "position": 2,
+        "clicks_28d": 0,
+        "impressions_28d": 179,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 131
+       },
+       {
+        "query": "túi thương hiệu 3",
+        "clicks": 1,
+        "impressions": 368,
+        "ctr": 0.0027,
+        "position": 7.6,
+        "clicks_28d": 0,
+        "impressions_28d": 73,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 140
+       },
+       {
+        "query": "túi giữ nhiệt giao hàng",
+        "clicks": 0,
+        "impressions": 365,
+        "ctr": 0,
+        "position": 16.4,
+        "clicks_28d": 0,
+        "impressions_28d": 120,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 113
+       },
+       {
+        "query": "túi giữ nhiệt thương hiệu 3",
+        "clicks": 5,
+        "impressions": 354,
+        "ctr": 0.0141,
+        "position": 8.6,
+        "clicks_28d": 0,
+        "impressions_28d": 63,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 154
+       }
+      ],
+      "top_clicks": [
+       {
+        "query": "in túi vải không dệt",
+        "clicks": 597,
+        "impressions": 14444,
+        "ctr": 0.0413,
+        "position": 24.9,
+        "clicks_28d": 0,
+        "impressions_28d": 44,
+        "clicks_prev_28d": 121,
+        "impressions_prev_28d": 3978
+       },
+       {
+        "query": "sản xuất túi vải đay",
+        "clicks": 291,
+        "impressions": 7332,
+        "ctr": 0.0397,
+        "position": 24.1,
+        "clicks_28d": 0,
+        "impressions_28d": 84,
+        "clicks_prev_28d": 85,
+        "impressions_prev_28d": 1890
+       },
+       {
+        "query": "túi giữ nhiệt",
+        "clicks": 163,
+        "impressions": 4299,
+        "ctr": 0.0379,
+        "position": 25.3,
+        "clicks_28d": 1,
+        "impressions_28d": 188,
+        "clicks_prev_28d": 42,
+        "impressions_prev_28d": 1215
+       },
+       {
+        "query": "túi vải đay",
+        "clicks": 149,
+        "impressions": 8428,
+        "ctr": 0.0177,
+        "position": 24.3,
+        "clicks_28d": 0,
+        "impressions_28d": 148,
+        "clicks_prev_28d": 45,
+        "impressions_prev_28d": 2170
+       },
+       {
+        "query": "túi giữ nhiệt lạnh",
+        "clicks": 127,
+        "impressions": 10665,
+        "ctr": 0.0119,
+        "position": 11.2,
+        "clicks_28d": 0,
+        "impressions_28d": 44,
+        "clicks_prev_28d": 76,
+        "impressions_prev_28d": 3350
+       },
+       {
+        "query": "công ty sản xuất túi vải không dệt",
+        "clicks": 112,
+        "impressions": 4075,
+        "ctr": 0.0275,
+        "position": 35.9,
+        "clicks_28d": 0,
+        "impressions_28d": 13,
+        "clicks_prev_28d": 16,
+        "impressions_prev_28d": 776
+       },
+       {
+        "query": "sản xuất túi vải canvas",
+        "clicks": 105,
+        "impressions": 4204,
+        "ctr": 0.025,
+        "position": 37,
+        "clicks_28d": 0,
+        "impressions_28d": 21,
+        "clicks_prev_28d": 14,
+        "impressions_prev_28d": 806
+       },
+       {
+        "query": "túi vải không dệt",
+        "clicks": 103,
+        "impressions": 3132,
+        "ctr": 0.0329,
+        "position": 38.6,
+        "clicks_28d": 0,
+        "impressions_28d": 95,
+        "clicks_prev_28d": 25,
+        "impressions_prev_28d": 1019
+       },
+       {
+        "query": "túi vải canvas",
+        "clicks": 56,
+        "impressions": 1156,
+        "ctr": 0.0484,
+        "position": 62.2,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 240
+       },
+       {
+        "query": "túi thương hiệu 1",
+        "clicks": 35,
+        "impressions": 276,
+        "ctr": 0.1268,
+        "position": 2.4,
+        "clicks_28d": 9,
+        "impressions_28d": 81,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 79
+       },
+       {
+        "query": "túi giữ nhiệt thương hiệu 2",
+        "clicks": 30,
+        "impressions": 317,
+        "ctr": 0.0946,
+        "position": 4.3,
+        "clicks_28d": 7,
+        "impressions_28d": 89,
+        "clicks_prev_28d": 9,
+        "impressions_prev_28d": 108
+       },
+       {
+        "query": "in túi vải",
+        "clicks": 13,
+        "impressions": 3307,
+        "ctr": 0.0039,
+        "position": 80.1,
+        "clicks_28d": 0,
+        "impressions_28d": 15,
+        "clicks_prev_28d": 7,
+        "impressions_prev_28d": 818
+       },
+       {
+        "query": "xưởng in túi vải",
+        "clicks": 7,
+        "impressions": 2607,
+        "ctr": 0.0027,
+        "position": 45.3,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 196
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 7,
+        "impressions": 799,
+        "ctr": 0.0088,
+        "position": 18.2,
+        "clicks_28d": 3,
+        "impressions_28d": 307,
+        "clicks_prev_28d": 3,
+        "impressions_prev_28d": 257
+       },
+       {
+        "query": "may balo",
+        "clicks": 5,
+        "impressions": 458,
+        "ctr": 0.0109,
+        "position": 13.9,
+        "clicks_28d": 0,
+        "impressions_28d": 105,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 148
+       },
+       {
+        "query": "công ty may balo",
+        "clicks": 5,
+        "impressions": 418,
+        "ctr": 0.012,
+        "position": 5.6,
+        "clicks_28d": 2,
+        "impressions_28d": 197,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 102
+       },
+       {
+        "query": "túi giữ nhiệt thương hiệu 3",
+        "clicks": 5,
+        "impressions": 354,
+        "ctr": 0.0141,
+        "position": 8.6,
+        "clicks_28d": 0,
+        "impressions_28d": 63,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 154
+       },
+       {
+        "query": "balo thương hiệu 8",
+        "clicks": 5,
+        "impressions": 181,
+        "ctr": 0.0276,
+        "position": 2.4,
+        "clicks_28d": 2,
+        "impressions_28d": 51,
+        "clicks_prev_28d": 2,
+        "impressions_prev_28d": 53
+       }
+      ],
+      "rising_28d": [
+       {
+        "query": "thương hiệu 10",
+        "clicks": 0,
+        "impressions": 1217,
+        "ctr": 0,
+        "position": 6.2,
+        "clicks_28d": 0,
+        "impressions_28d": 1207,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 10
+       },
+       {
+        "query": "cashmere material",
+        "clicks": 0,
+        "impressions": 1110,
+        "ctr": 0,
+        "position": 2.3,
+        "clicks_28d": 0,
+        "impressions_28d": 1095,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 13
+       },
+       {
+        "query": "bralette",
+        "clicks": 0,
+        "impressions": 532,
+        "ctr": 0,
+        "position": 11.4,
+        "clicks_28d": 0,
+        "impressions_28d": 488,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 12
+       },
+       {
+        "query": "short size",
+        "clicks": 0,
+        "impressions": 210,
+        "ctr": 0,
+        "position": 1.9,
+        "clicks_28d": 0,
+        "impressions_28d": 198,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 8
+       },
+       {
+        "query": "xanh dương phối với màu gì",
+        "clicks": 0,
+        "impressions": 279,
+        "ctr": 0,
+        "position": 4.1,
+        "clicks_28d": 0,
+        "impressions_28d": 216,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 52
+       },
+       {
+        "query": "công ty may balo",
+        "clicks": 5,
+        "impressions": 418,
+        "ctr": 0.012,
+        "position": 5.6,
+        "clicks_28d": 2,
+        "impressions_28d": 197,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 102
+       },
+       {
+        "query": "xưởng may balo học sinh",
+        "clicks": 0,
+        "impressions": 254,
+        "ctr": 0,
+        "position": 6.7,
+        "clicks_28d": 0,
+        "impressions_28d": 128,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 62
+       },
+       {
+        "query": "màu xanh dương phối với màu gì",
+        "clicks": 0,
+        "impressions": 1200,
+        "ctr": 0,
+        "position": 2.9,
+        "clicks_28d": 0,
+        "impressions_28d": 455,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 396
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 7,
+        "impressions": 799,
+        "ctr": 0.0088,
+        "position": 18.2,
+        "clicks_28d": 3,
+        "impressions_28d": 307,
+        "clicks_prev_28d": 3,
+        "impressions_prev_28d": 257
+       },
+       {
+        "query": "xưởng may túi đựng mỹ phẩm",
+        "clicks": 2,
+        "impressions": 411,
+        "ctr": 0.0049,
+        "position": 2,
+        "clicks_28d": 0,
+        "impressions_28d": 179,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 131
+       },
+       {
+        "query": "may túi vải không dệt",
+        "clicks": 1,
+        "impressions": 180,
+        "ctr": 0.0056,
+        "position": 20.7,
+        "clicks_28d": 0,
+        "impressions_28d": 86,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 45
+       }
+      ],
+      "declining_28d": [
+       {
+        "query": "in túi vải không dệt",
+        "clicks": 597,
+        "impressions": 14444,
+        "ctr": 0.0413,
+        "position": 24.9,
+        "clicks_28d": 0,
+        "impressions_28d": 44,
+        "clicks_prev_28d": 121,
+        "impressions_prev_28d": 3978
+       },
+       {
+        "query": "túi giữ nhiệt lạnh",
+        "clicks": 127,
+        "impressions": 10665,
+        "ctr": 0.0119,
+        "position": 11.2,
+        "clicks_28d": 0,
+        "impressions_28d": 44,
+        "clicks_prev_28d": 76,
+        "impressions_prev_28d": 3350
+       },
+       {
+        "query": "túi vải đay",
+        "clicks": 149,
+        "impressions": 8428,
+        "ctr": 0.0177,
+        "position": 24.3,
+        "clicks_28d": 0,
+        "impressions_28d": 148,
+        "clicks_prev_28d": 45,
+        "impressions_prev_28d": 2170
+       },
+       {
+        "query": "sản xuất túi vải đay",
+        "clicks": 291,
+        "impressions": 7332,
+        "ctr": 0.0397,
+        "position": 24.1,
+        "clicks_28d": 0,
+        "impressions_28d": 84,
+        "clicks_prev_28d": 85,
+        "impressions_prev_28d": 1890
+       },
+       {
+        "query": "túi giữ nhiệt",
+        "clicks": 163,
+        "impressions": 4299,
+        "ctr": 0.0379,
+        "position": 25.3,
+        "clicks_28d": 1,
+        "impressions_28d": 188,
+        "clicks_prev_28d": 42,
+        "impressions_prev_28d": 1215
+       },
+       {
+        "query": "túi vải không dệt",
+        "clicks": 103,
+        "impressions": 3132,
+        "ctr": 0.0329,
+        "position": 38.6,
+        "clicks_28d": 0,
+        "impressions_28d": 95,
+        "clicks_prev_28d": 25,
+        "impressions_prev_28d": 1019
+       },
+       {
+        "query": "in túi vải",
+        "clicks": 13,
+        "impressions": 3307,
+        "ctr": 0.0039,
+        "position": 80.1,
+        "clicks_28d": 0,
+        "impressions_28d": 15,
+        "clicks_prev_28d": 7,
+        "impressions_prev_28d": 818
+       },
+       {
+        "query": "sản xuất túi vải canvas",
+        "clicks": 105,
+        "impressions": 4204,
+        "ctr": 0.025,
+        "position": 37,
+        "clicks_28d": 0,
+        "impressions_28d": 21,
+        "clicks_prev_28d": 14,
+        "impressions_prev_28d": 806
+       },
+       {
+        "query": "công ty sản xuất túi vải không dệt",
+        "clicks": 112,
+        "impressions": 4075,
+        "ctr": 0.0275,
+        "position": 35.9,
+        "clicks_28d": 0,
+        "impressions_28d": 13,
+        "clicks_prev_28d": 16,
+        "impressions_prev_28d": 776
+       },
+       {
+        "query": "fashionista meaning",
+        "clicks": 0,
+        "impressions": 656,
+        "ctr": 0,
+        "position": 10,
+        "clicks_28d": 0,
+        "impressions_28d": 68,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 374
+       },
+       {
+        "query": "túi vải canvas",
+        "clicks": 56,
+        "impressions": 1156,
+        "ctr": 0.0484,
+        "position": 62.2,
+        "clicks_28d": 0,
+        "impressions_28d": 1,
+        "clicks_prev_28d": 8,
+        "impressions_prev_28d": 240
+       },
+       {
+        "query": "xưởng in túi vải",
+        "clicks": 7,
+        "impressions": 2607,
+        "ctr": 0.0027,
+        "position": 45.3,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 196
+       },
+       {
+        "query": "balo thương hiệu 4",
+        "clicks": 0,
+        "impressions": 277,
+        "ctr": 0,
+        "position": 3.6,
+        "clicks_28d": 0,
+        "impressions_28d": 35,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 178
+       },
+       {
+        "query": "túi giữ nhiệt thương hiệu 3",
+        "clicks": 5,
+        "impressions": 354,
+        "ctr": 0.0141,
+        "position": 8.6,
+        "clicks_28d": 0,
+        "impressions_28d": 63,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 154
+       },
+       {
+        "query": "túi đựng mỹ phẩm",
+        "clicks": 2,
+        "impressions": 285,
+        "ctr": 0.007,
+        "position": 9,
+        "clicks_28d": 0,
+        "impressions_28d": 19,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 94
+       },
+       {
+        "query": "túi thương hiệu 3",
+        "clicks": 1,
+        "impressions": 368,
+        "ctr": 0.0027,
+        "position": 7.6,
+        "clicks_28d": 0,
+        "impressions_28d": 73,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 140
+       }
+      ],
+      "new_28d": [
+       {
+        "query": "báo giá in túi vải không dệt",
+        "clicks": 0,
+        "impressions": 29,
+        "ctr": 0,
+        "position": 38.7,
+        "clicks_28d": 0,
+        "impressions_28d": 29,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "position_4_20_opportunities": [
+       {
+        "query": "túi giữ nhiệt lạnh",
+        "clicks": 127,
+        "impressions": 10665,
+        "ctr": 0.0119,
+        "position": 11.2,
+        "clicks_28d": 0,
+        "impressions_28d": 44,
+        "clicks_prev_28d": 76,
+        "impressions_prev_28d": 3350
+       },
+       {
+        "query": "thương hiệu 10",
+        "clicks": 0,
+        "impressions": 1217,
+        "ctr": 0,
+        "position": 6.2,
+        "clicks_28d": 0,
+        "impressions_28d": 1207,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 10
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 7,
+        "impressions": 799,
+        "ctr": 0.0088,
+        "position": 18.2,
+        "clicks_28d": 3,
+        "impressions_28d": 307,
+        "clicks_prev_28d": 3,
+        "impressions_prev_28d": 257
+       },
+       {
+        "query": "fashionista meaning",
+        "clicks": 0,
+        "impressions": 656,
+        "ctr": 0,
+        "position": 10,
+        "clicks_28d": 0,
+        "impressions_28d": 68,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 374
+       },
+       {
+        "query": "bralette",
+        "clicks": 0,
+        "impressions": 532,
+        "ctr": 0,
+        "position": 11.4,
+        "clicks_28d": 0,
+        "impressions_28d": 488,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 12
+       },
+       {
+        "query": "may balo",
+        "clicks": 5,
+        "impressions": 458,
+        "ctr": 0.0109,
+        "position": 13.9,
+        "clicks_28d": 0,
+        "impressions_28d": 105,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 148
+       },
+       {
+        "query": "công ty may balo",
+        "clicks": 5,
+        "impressions": 418,
+        "ctr": 0.012,
+        "position": 5.6,
+        "clicks_28d": 2,
+        "impressions_28d": 197,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 102
+       },
+       {
+        "query": "túi thương hiệu 3",
+        "clicks": 1,
+        "impressions": 368,
+        "ctr": 0.0027,
+        "position": 7.6,
+        "clicks_28d": 0,
+        "impressions_28d": 73,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 140
+       },
+       {
+        "query": "túi giữ nhiệt giao hàng",
+        "clicks": 0,
+        "impressions": 365,
+        "ctr": 0,
+        "position": 16.4,
+        "clicks_28d": 0,
+        "impressions_28d": 120,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 113
+       },
+       {
+        "query": "túi giữ nhiệt thương hiệu 3",
+        "clicks": 5,
+        "impressions": 354,
+        "ctr": 0.0141,
+        "position": 8.6,
+        "clicks_28d": 0,
+        "impressions_28d": 63,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 154
+       },
+       {
+        "query": "túi giữ nhiệt thương hiệu 2",
+        "clicks": 30,
+        "impressions": 317,
+        "ctr": 0.0946,
+        "position": 4.3,
+        "clicks_28d": 7,
+        "impressions_28d": 89,
+        "clicks_prev_28d": 9,
+        "impressions_prev_28d": 108
+       },
+       {
+        "query": "túi đựng mỹ phẩm",
+        "clicks": 2,
+        "impressions": 285,
+        "ctr": 0.007,
+        "position": 9,
+        "clicks_28d": 0,
+        "impressions_28d": 19,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 94
+       },
+       {
+        "query": "may túi vải",
+        "clicks": 0,
+        "impressions": 279,
+        "ctr": 0,
+        "position": 19.1,
+        "clicks_28d": 0,
+        "impressions_28d": 96,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 115
+       },
+       {
+        "query": "xanh dương phối với màu gì",
+        "clicks": 0,
+        "impressions": 279,
+        "ctr": 0,
+        "position": 4.1,
+        "clicks_28d": 0,
+        "impressions_28d": 216,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 52
+       },
+       {
+        "query": "xưởng may balo học sinh",
+        "clicks": 0,
+        "impressions": 254,
+        "ctr": 0,
+        "position": 6.7,
+        "clicks_28d": 0,
+        "impressions_28d": 128,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 62
+       },
+       {
+        "query": "túi giao hàng",
+        "clicks": 1,
+        "impressions": 225,
+        "ctr": 0.0044,
+        "position": 17.3,
+        "clicks_28d": 1,
+        "impressions_28d": 48,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 80
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "site_id": 6,
+   "domain": "site6.test",
+   "gsc": {
+    "available": true,
+    "performance": {
+     "days_with_data": 364,
+     "first_date": "2025-12-17",
+     "last_date": "2026-12-15",
+     "total_12m": {
+      "clicks": 2291,
+      "impressions": 69090,
+      "ctr": 0.0332,
+      "position": 13.7,
+      "days": 364
+     },
+     "windows": {
+      "last_28": {
+       "current": {
+        "clicks": 191,
+        "impressions": 6903,
+        "ctr": 0.0277,
+        "position": 8.6,
+        "days": 27
+       },
+       "previous": {
+        "clicks": 157,
+        "impressions": 4762,
+        "ctr": 0.033,
+        "position": 8.5,
+        "days": 28
+       },
+       "change": {
+        "clicks_pct": 21.7,
+        "impressions_pct": 45,
+        "position_delta": 0.1
+       }
+      },
+      "last_90": {
+       "current": {
+        "clicks": 582,
+        "impressions": 17766,
+        "ctr": 0.0328,
+        "position": 8.2,
+        "days": 89
+       },
+       "previous": {
+        "clicks": 430,
+        "impressions": 13314,
+        "ctr": 0.0323,
+        "position": 10.6,
+        "days": 90
+       },
+       "change": {
+        "clicks_pct": 35.3,
+        "impressions_pct": 33.4,
+        "position_delta": -2.4
+       }
+      }
+     },
+     "monthly": [
+      {
+       "month": "2025-12",
+       "days_in_window": 15,
+       "clicks": 134,
+       "impressions": 3558,
+       "ctr": 0.0377,
+       "position": 11.5,
+       "days": 15
+      },
+      {
+       "month": "2026-01",
+       "days_in_window": 31,
+       "clicks": 366,
+       "impressions": 7996,
+       "ctr": 0.0458,
+       "position": 13.8,
+       "days": 31
+      },
+      {
+       "month": "2026-02",
+       "days_in_window": 28,
+       "clicks": 226,
+       "impressions": 5065,
+       "ctr": 0.0446,
+       "position": 10.6,
+       "days": 28
+      },
+      {
+       "month": "2026-03",
+       "days_in_window": 31,
+       "clicks": 171,
+       "impressions": 4768,
+       "ctr": 0.0359,
+       "position": 11.1,
+       "days": 31
+      },
+      {
+       "month": "2026-04",
+       "days_in_window": 30,
+       "clicks": 155,
+       "impressions": 5284,
+       "ctr": 0.0293,
+       "position": 9.1,
+       "days": 30
+      },
+      {
+       "month": "2026-05",
+       "days_in_window": 31,
+       "clicks": 152,
+       "impressions": 8271,
+       "ctr": 0.0184,
+       "position": 36.4,
+       "days": 31
+      },
+      {
+       "month": "2026-06",
+       "days_in_window": 30,
+       "clicks": 120,
+       "impressions": 4695,
+       "ctr": 0.0256,
+       "position": 14.8,
+       "days": 30
+      },
+      {
+       "month": "2026-07",
+       "days_in_window": 31,
+       "clicks": 139,
+       "impressions": 4323,
+       "ctr": 0.0322,
+       "position": 12.5,
+       "days": 31
+      },
+      {
+       "month": "2026-08",
+       "days_in_window": 31,
+       "clicks": 121,
+       "impressions": 4195,
+       "ctr": 0.0288,
+       "position": 9.5,
+       "days": 31
+      },
+      {
+       "month": "2026-09",
+       "days_in_window": 30,
+       "clicks": 194,
+       "impressions": 5302,
+       "ctr": 0.0366,
+       "position": 8.7,
+       "days": 30
+      },
+      {
+       "month": "2026-10",
+       "days_in_window": 31,
+       "clicks": 223,
+       "impressions": 5485,
+       "ctr": 0.0407,
+       "position": 7.6,
+       "days": 31
+      },
+      {
+       "month": "2026-11",
+       "days_in_window": 30,
+       "clicks": 187,
+       "impressions": 6480,
+       "ctr": 0.0289,
+       "position": 8.4,
+       "days": 30
+      },
+      {
+       "month": "2026-12",
+       "days_in_window": 16,
+       "clicks": 103,
+       "impressions": 3668,
+       "ctr": 0.0281,
+       "position": 8.8,
+       "days": 15
+      }
+     ],
+     "seasonality": {
+      "basis": "impressions per day vs 12-month mean (1.00 = average)",
+      "index": {
+       "2026-05": 1.44,
+       "2026-01": 1.39,
+       "2026-11": 1.17,
+       "2026-02": 0.98,
+       "2026-10": 0.96,
+       "2026-04": 0.95,
+       "2026-09": 0.95,
+       "2026-06": 0.85,
+       "2026-03": 0.83,
+       "2026-07": 0.75,
+       "2026-08": 0.73
+      },
+      "peak_months": [
+       "2026-05",
+       "2026-01",
+       "2026-11"
+      ],
+      "low_months": [
+       "2026-08",
+       "2026-07",
+       "2026-03"
+      ],
+      "complete_months": 11
+     },
+     "trend": {
+      "basis": "linear fit of impressions per day across complete months",
+      "slope_pct_per_month": -1.8,
+      "last3_vs_prev3_pct": 32.1,
+      "direction": "flat"
+     },
+     "source": "website_performance"
+    },
+    "queries": {
+     "available": true,
+     "window_days": 90,
+     "distinct_queries": 413,
+     "totals_90d": {
+      "clicks": 126,
+      "impressions": 6642
+     },
+     "coverage": {
+      "pool_size": 413,
+      "pool_truncated": false,
+      "pool_impressions_share": 1
+     },
+     "source_ref": "SYS-GSCQ-6",
+     "lists": {
+      "top_impressions": [
+       {
+        "query": "thương hiệu 11 việt nam",
+        "clicks": 12,
+        "impressions": 2255,
+        "ctr": 0.0053,
+        "position": 7.7,
+        "clicks_28d": 2,
+        "impressions_28d": 910,
+        "clicks_prev_28d": 4,
+        "impressions_prev_28d": 575
+       },
+       {
+        "query": "thương hiệu 11 vietnam",
+        "clicks": 2,
+        "impressions": 777,
+        "ctr": 0.0026,
+        "position": 9.4,
+        "clicks_28d": 0,
+        "impressions_28d": 316,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 194
+       },
+       {
+        "query": "thương hiệu áo thun nữ đẹp",
+        "clicks": 0,
+        "impressions": 193,
+        "ctr": 0,
+        "position": 5.8,
+        "clicks_28d": 0,
+        "impressions_28d": 101,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 73
+       },
+       {
+        "query": "balo quà tặng",
+        "clicks": 5,
+        "impressions": 186,
+        "ctr": 0.0269,
+        "position": 9.6,
+        "clicks_28d": 0,
+        "impressions_28d": 83,
+        "clicks_prev_28d": 2,
+        "impressions_prev_28d": 42
+       },
+       {
+        "query": "may balo quà tặng",
+        "clicks": 7,
+        "impressions": 168,
+        "ctr": 0.0417,
+        "position": 2.9,
+        "clicks_28d": 1,
+        "impressions_28d": 60,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 58
+       },
+       {
+        "query": "xưởng may balo quà tặng",
+        "clicks": 2,
+        "impressions": 150,
+        "ctr": 0.0133,
+        "position": 2.9,
+        "clicks_28d": 0,
+        "impressions_28d": 74,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 35
+       },
+       {
+        "query": "cách làm trơn khoá kéo",
+        "clicks": 41,
+        "impressions": 99,
+        "ctr": 0.4141,
+        "position": 1,
+        "clicks_28d": 11,
+        "impressions_28d": 30,
+        "clicks_prev_28d": 14,
+        "impressions_prev_28d": 35
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 2,
+        "impressions": 78,
+        "ctr": 0.0256,
+        "position": 29.1,
+        "clicks_28d": 2,
+        "impressions_28d": 55,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 6
+       },
+       {
+        "query": "balo thương hiệu 7",
+        "clicks": 2,
+        "impressions": 75,
+        "ctr": 0.0267,
+        "position": 1.3,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 16
+       },
+       {
+        "query": "sản xuất balo quà tặng",
+        "clicks": 1,
+        "impressions": 54,
+        "ctr": 0.0185,
+        "position": 10.9,
+        "clicks_28d": 0,
+        "impressions_28d": 18,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "cửa hàng thương hiệu 11",
+        "clicks": 0,
+        "impressions": 50,
+        "ctr": 0,
+        "position": 5.8,
+        "clicks_28d": 0,
+        "impressions_28d": 14,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 12
+       },
+       {
+        "query": "cách làm dây kéo dễ kéo",
+        "clicks": 10,
+        "impressions": 17,
+        "ctr": 0.5882,
+        "position": 1.2,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 2,
+        "impressions_prev_28d": 4
+       }
+      ],
+      "top_clicks": [
+       {
+        "query": "cách làm trơn khoá kéo",
+        "clicks": 41,
+        "impressions": 99,
+        "ctr": 0.4141,
+        "position": 1,
+        "clicks_28d": 11,
+        "impressions_28d": 30,
+        "clicks_prev_28d": 14,
+        "impressions_prev_28d": 35
+       },
+       {
+        "query": "thương hiệu 11 việt nam",
+        "clicks": 12,
+        "impressions": 2255,
+        "ctr": 0.0053,
+        "position": 7.7,
+        "clicks_28d": 2,
+        "impressions_28d": 910,
+        "clicks_prev_28d": 4,
+        "impressions_prev_28d": 575
+       },
+       {
+        "query": "cách làm dây kéo dễ kéo",
+        "clicks": 10,
+        "impressions": 17,
+        "ctr": 0.5882,
+        "position": 1.2,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 2,
+        "impressions_prev_28d": 4
+       },
+       {
+        "query": "may balo quà tặng",
+        "clicks": 7,
+        "impressions": 168,
+        "ctr": 0.0417,
+        "position": 2.9,
+        "clicks_28d": 1,
+        "impressions_28d": 60,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 58
+       },
+       {
+        "query": "balo quà tặng",
+        "clicks": 5,
+        "impressions": 186,
+        "ctr": 0.0269,
+        "position": 9.6,
+        "clicks_28d": 0,
+        "impressions_28d": 83,
+        "clicks_prev_28d": 2,
+        "impressions_prev_28d": 42
+       },
+       {
+        "query": "thương hiệu 11 vietnam",
+        "clicks": 2,
+        "impressions": 777,
+        "ctr": 0.0026,
+        "position": 9.4,
+        "clicks_28d": 0,
+        "impressions_28d": 316,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 194
+       },
+       {
+        "query": "xưởng may balo quà tặng",
+        "clicks": 2,
+        "impressions": 150,
+        "ctr": 0.0133,
+        "position": 2.9,
+        "clicks_28d": 0,
+        "impressions_28d": 74,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 35
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 2,
+        "impressions": 78,
+        "ctr": 0.0256,
+        "position": 29.1,
+        "clicks_28d": 2,
+        "impressions_28d": 55,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 6
+       },
+       {
+        "query": "balo thương hiệu 7",
+        "clicks": 2,
+        "impressions": 75,
+        "ctr": 0.0267,
+        "position": 1.3,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 16
+       },
+       {
+        "query": "sản xuất balo quà tặng",
+        "clicks": 1,
+        "impressions": 54,
+        "ctr": 0.0185,
+        "position": 10.9,
+        "clicks_28d": 0,
+        "impressions_28d": 18,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       }
+      ],
+      "rising_28d": [
+       {
+        "query": "thương hiệu 11 việt nam",
+        "clicks": 12,
+        "impressions": 2255,
+        "ctr": 0.0053,
+        "position": 7.7,
+        "clicks_28d": 2,
+        "impressions_28d": 910,
+        "clicks_prev_28d": 4,
+        "impressions_prev_28d": 575
+       },
+       {
+        "query": "thương hiệu 11 vietnam",
+        "clicks": 2,
+        "impressions": 777,
+        "ctr": 0.0026,
+        "position": 9.4,
+        "clicks_28d": 0,
+        "impressions_28d": 316,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 194
+       },
+       {
+        "query": "xưởng may balo",
+        "clicks": 2,
+        "impressions": 78,
+        "ctr": 0.0256,
+        "position": 29.1,
+        "clicks_28d": 2,
+        "impressions_28d": 55,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 6
+       },
+       {
+        "query": "balo quà tặng",
+        "clicks": 5,
+        "impressions": 186,
+        "ctr": 0.0269,
+        "position": 9.6,
+        "clicks_28d": 0,
+        "impressions_28d": 83,
+        "clicks_prev_28d": 2,
+        "impressions_prev_28d": 42
+       },
+       {
+        "query": "xưởng may balo quà tặng",
+        "clicks": 2,
+        "impressions": 150,
+        "ctr": 0.0133,
+        "position": 2.9,
+        "clicks_28d": 0,
+        "impressions_28d": 74,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 35
+       },
+       {
+        "query": "thương hiệu áo thun nữ đẹp",
+        "clicks": 0,
+        "impressions": 193,
+        "ctr": 0,
+        "position": 5.8,
+        "clicks_28d": 0,
+        "impressions_28d": 101,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 73
+       },
+       {
+        "query": "sản xuất balo quà tặng",
+        "clicks": 1,
+        "impressions": 54,
+        "ctr": 0.0185,
+        "position": 10.9,
+        "clicks_28d": 0,
+        "impressions_28d": 18,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "may balo quà tặng",
+        "clicks": 7,
+        "impressions": 168,
+        "ctr": 0.0417,
+        "position": 2.9,
+        "clicks_28d": 1,
+        "impressions_28d": 60,
+        "clicks_prev_28d": 1,
+        "impressions_prev_28d": 58
+       },
+       {
+        "query": "cửa hàng thương hiệu 11",
+        "clicks": 0,
+        "impressions": 50,
+        "ctr": 0,
+        "position": 5.8,
+        "clicks_28d": 0,
+        "impressions_28d": 14,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 12
+       }
+      ],
+      "declining_28d": [
+       {
+        "query": "balo thương hiệu 7",
+        "clicks": 2,
+        "impressions": 75,
+        "ctr": 0.0267,
+        "position": 1.3,
+        "clicks_28d": 0,
+        "impressions_28d": 5,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 16
+       },
+       {
+        "query": "cách làm trơn khoá kéo",
+        "clicks": 41,
+        "impressions": 99,
+        "ctr": 0.4141,
+        "position": 1,
+        "clicks_28d": 11,
+        "impressions_28d": 30,
+        "clicks_prev_28d": 14,
+        "impressions_prev_28d": 35
+       },
+       {
+        "query": "cách làm dây kéo dễ kéo",
+        "clicks": 10,
+        "impressions": 17,
+        "ctr": 0.5882,
+        "position": 1.2,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 2,
+        "impressions_prev_28d": 4
+       }
+      ],
+      "new_28d": [
+       {
+        "query": "may balo",
+        "clicks": 0,
+        "impressions": 8,
+        "ctr": 0,
+        "position": 24.9,
+        "clicks_28d": 0,
+        "impressions_28d": 8,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       },
+       {
+        "query": "sản xuất balo",
+        "clicks": 0,
+        "impressions": 2,
+        "ctr": 0,
+        "position": 22.5,
+        "clicks_28d": 0,
+        "impressions_28d": 2,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 0
+       }
+      ],
+      "position_4_20_opportunities": [
+       {
+        "query": "thương hiệu 11 việt nam",
+        "clicks": 12,
+        "impressions": 2255,
+        "ctr": 0.0053,
+        "position": 7.7,
+        "clicks_28d": 2,
+        "impressions_28d": 910,
+        "clicks_prev_28d": 4,
+        "impressions_prev_28d": 575
+       },
+       {
+        "query": "thương hiệu 11 vietnam",
+        "clicks": 2,
+        "impressions": 777,
+        "ctr": 0.0026,
+        "position": 9.4,
+        "clicks_28d": 0,
+        "impressions_28d": 316,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 194
+       },
+       {
+        "query": "thương hiệu áo thun nữ đẹp",
+        "clicks": 0,
+        "impressions": 193,
+        "ctr": 0,
+        "position": 5.8,
+        "clicks_28d": 0,
+        "impressions_28d": 101,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 73
+       },
+       {
+        "query": "balo quà tặng",
+        "clicks": 5,
+        "impressions": 186,
+        "ctr": 0.0269,
+        "position": 9.6,
+        "clicks_28d": 0,
+        "impressions_28d": 83,
+        "clicks_prev_28d": 2,
+        "impressions_prev_28d": 42
+       },
+       {
+        "query": "sản xuất balo quà tặng",
+        "clicks": 1,
+        "impressions": 54,
+        "ctr": 0.0185,
+        "position": 10.9,
+        "clicks_28d": 0,
+        "impressions_28d": 18,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 11
+       },
+       {
+        "query": "cửa hàng thương hiệu 11",
+        "clicks": 0,
+        "impressions": 50,
+        "ctr": 0,
+        "position": 5.8,
+        "clicks_28d": 0,
+        "impressions_28d": 14,
+        "clicks_prev_28d": 0,
+        "impressions_prev_28d": 12
+       }
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

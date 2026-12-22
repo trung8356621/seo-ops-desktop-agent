@@ -169,8 +169,11 @@ function mergeAnswers(first, second, keys) {
 // ---------------------------------------------------------------------------------------------------------------
 
 const clip = (v, n) => { const s = String(v || ''); return s.length > n ? `${s.slice(0, s.lastIndexOf(' ', n))}…` : s; };
-function summaryPrompt({ result, sections, sessionRef }) {
-  const active = Object.entries(result.sections).map(([k, v]) => ({ section: k, label: v.label, rewrite: sections.includes(k), ...(v.summary && !sections.includes(k) ? { summary: v.summary } : {}), findings: v.summary && !sections.includes(k) ? [] : (v.findings || []).filter((f) => f.claim_type !== 'missing_evidence').map((f) => ({ s: clip(f.statement, 420), t: f.claim_type, c: f.confidence })), gaps: (v.findings || []).filter((f) => f.claim_type === 'missing_evidence').length })).filter((x) => x.findings.length || x.summary || x.gaps);
+/** `without`: findings withdrawn by the Agent. They are not in the prompt, and neither is an old summary that may tell them. */
+function summaryPrompt({ result: draft, sections, sessionRef, without = [] }) {
+  const result = Q.withoutFindings(draft, without);
+  const kept = (k, v) => v.summary && !v.partial && !sections.includes(k);
+  const active = Object.entries(result.sections).map(([k, v]) => ({ section: k, label: v.label, rewrite: sections.includes(k), ...(kept(k, v) ? { summary: v.summary } : {}), findings: kept(k, v) ? [] : (v.findings || []).filter((f) => f.claim_type !== 'missing_evidence').map((f) => ({ s: clip(f.statement, 420), t: f.claim_type, c: f.confidence })), gaps: (v.findings || []).filter((f) => f.claim_type === 'missing_evidence').length })).filter((x) => x.findings.length || x.summary || x.gaps);
   return [
     `MR_SUMMARY_SYNC — các phát hiện của phiên ${sessionRef} đã được sửa. Viết lại tóm tắt theo đúng nội dung HIỆN TẠI. Không dùng công cụ, không thêm thông tin.`,
     `## Quy tắc\n- Chỉ tóm tắt điều có trong findings (s = câu, t = loại khẳng định, c = độ tin cậy); mục có sẵn summary là mục không đổi, chỉ dùng cho tóm tắt chung. Mỗi số phải có nguyên văn trong một finding.\n- Giữ mức khẳng định: inference và assumption viết là nhận định hoặc giả thuyết, không viết như dữ kiện.\n- Khoảng trống (gaps) chỉ nêu là còn thiếu bằng chứng, không suy đoán.\n- Mỗi mục 1–3 câu; tóm tắt chung 3–6 câu.`,
@@ -194,7 +197,8 @@ function unsupportedSentences(text, findings) {
 }
 
 /** Agent answer → what may be stored. A section the answer left out, or left empty, stays without a summary. */
-function readSummary(answer, { result, sections }) {
+function readSummary(answer, { result: draft, sections, without = [] }) {
+  const result = Q.withoutFindings(draft, without);
   const usable = (v) => (v.findings || []).filter((f) => f.claim_type !== 'missing_evidence');
   const every = Object.values(result.sections).flatMap(usable);
   if (!answer || typeof answer.summary !== 'string') return null;

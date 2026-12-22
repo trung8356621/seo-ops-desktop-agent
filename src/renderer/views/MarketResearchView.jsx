@@ -4,6 +4,7 @@ import { ReviewViews } from './market-research/ReviewViews';
 import { AuditQueue, ExternalContext, useAudit, useContexts } from './market-research/ReviewTools';
 import { QuickAudit, ToolPanel, toolActions, useTools } from './market-research/ToolReadiness';
 import { researchAsset } from './prepare/assetModel.mjs';
+import { withCurrentSummaries } from './prepare/v2/model.mjs';
 import { researchPresence } from './market-research/presence.mjs';
 
 /**
@@ -317,6 +318,7 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
   const cancel = () => act('cancel', async () => { const res = await unwrap(api.marketResearch.cancel(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã hủy phiên.');
   const reviewable = s.status === 'review';
   const audit = useAudit(s.session_ref);
+  const shown = useMemo(() => withCurrentSummaries(session, audit.state), [session, audit.state]);
   // Blocked findings (missing a tool's data) and the actions to configure / import / Quick Audit travel with the review.
   const review = { ...audit, blocked: (tools && tools.blocked) || {}, sufficiency: (tools && tools.sufficiency) || {}, toolActions: toolActs || {}, canApply: !!a.can_apply_audit, onApplied: () => reload().catch(() => {}) };
   const counts = r.claim_counts || {};
@@ -340,9 +342,9 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
 
       <AuditQueue review={review} contexts={contexts} provider={provider} providers={providers} auditProviders={auditProviders} />
 
-      <ReviewViews session={session} clusterSites={clusterSites} CLAIM={CLAIM} BASIS={BASIS} SECTION_LABEL={SECTION_LABEL} flagged={flagged} sourceBy={sourceBy} open={open}
+      <ReviewViews session={shown} clusterSites={clusterSites} CLAIM={CLAIM} BASIS={BASIS} SECTION_LABEL={SECTION_LABEL} flagged={flagged} sourceBy={sourceBy} open={open}
         toggle={(key) => setOpen((o) => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; })} review={review} contexts={contexts}
-        summary={r.summary} />
+        summary={shown.result.summary} />
 
       <details className="card small" data-mr-supporting="1">
         <summary><b>Báo cáo bổ sung</b> <span className="muted">kiểm tra số liệu, so sánh phiên, dữ liệu nhập, chức năng đã dùng</span></summary>

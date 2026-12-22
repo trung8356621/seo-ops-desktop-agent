@@ -49,7 +49,7 @@ function useEvidenceReview(ref, session) {
   }), [key, ref, store]);
   const review = useMemo(() => researchReview(session, res.data), [session, res.data]);
   const quality = useMemo(() => reportQuality(session, res.data, review), [session, res.data, review]);
-  return { ...res, state: res.data, review, quality, summaryStale: !!(session && session.result && (session.result.summary_state || {}).overall === 'stale'), byFinding: useMemo(() => reviewByFinding(review), [review]) };
+  return { ...res, state: res.data, review, quality, summaryStale: !!(quality && quality.summary && quality.summary.needed), byFinding: useMemo(() => reviewByFinding(review), [review]) };
 }
 
 function ReviewBadge({ row }) {

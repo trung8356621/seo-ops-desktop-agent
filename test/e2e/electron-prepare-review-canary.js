@@ -26,11 +26,12 @@ const ONLY = process.env.PREPARE_CANARY_ONLY || '';
 const LIMIT = REAL ? 40 * 60000 : 90000;
 const fixture = (n) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', n), 'utf8'));
 const N = require('../../src/shared/claim-numbers');
-const SITES = require('../fixtures/market-research-six-sites');
+// The report with its original figures and the GSC snapshot it was written from: the altered copy cannot be judged.
+const { sourceFixture, SOURCE_SITES: SITES } = require('../fixtures/market-research-source');
 const KW = process.env.PREPARE_CANARY_KEYWORDS ? JSON.parse(fs.readFileSync(process.env.PREPARE_CANARY_KEYWORDS, 'utf8')) : fixture('keyword-semantic-review.json');
 const IDS = (process.env.PREPARE_CANARY_KEYWORD_IDS || '').split(',').filter(Boolean).map(Number);
 if (IDS.length) KW.items = KW.items.filter((i) => IDS.includes(i.ledger_id));
-const MR = fixture('market-research-49-findings.json');
+const MR = sourceFixture();
 const SITE = 7;
 const RUN = 'fnd_canary0001';
 const REF = 'mrs_0123456789ab';
@@ -122,7 +123,8 @@ function seedResearch(mr) {
       pass('M5_contradictions_are_settled_or_shown', conflicts.length === 0, { conflicts });
       const ss = session.result.summary_state || {};
       save('summaries.json', { state: ss, overall: session.result.summary, sections: Object.fromEntries(Object.entries(session.result.sections).map(([k, v]) => [k, v.summary])) });
-      pass('M6_summaries_follow_the_findings', ss.overall === 'current' && !(ss.stale || []).length, ss);
+      const need = Q.summaryNeeds(session.result, q.rows);
+      pass('M6_summaries_follow_the_findings', !!need && !need.needed, { ...ss, needed: need });
       pass('M3_nothing_approved', !mrCalls.some((c) => c.action === 'approve'));
     }
   } catch (e) {

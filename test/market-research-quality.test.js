@@ -20,6 +20,8 @@ const { researchAgentFactory } = require('../src/main/market-research/agent');
 
 const SIX_SITES = require('./fixtures/market-research-six-sites');
 const N = require('../src/shared/claim-numbers');
+const C = require('../src/main/market-research/contract');
+const { sourceFixture, SOURCE_SITES } = require('./fixtures/market-research-source');
 const REAL_ANSWERS = path.join(__dirname, 'fixtures', 'market-research-49-real-answers.json');
 const FIXTURE = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'market-research-49-findings.json'), 'utf8'));
 const MOCK_AGENT = path.join(__dirname, 'fixtures', 'mock-research-agent.js');
@@ -27,8 +29,8 @@ const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const OPPORTUNITY = /rPET|tái chế|phôi|nhiếp ảnh|máy ảnh|EDC|marketplace|sàn thương mại/i;
 
-async function setup() {
-  const fake = createMarketResearchFake({ gsc: true, singleVersion: true, sites: SIX_SITES });
+async function setup({ report = FIXTURE, sites = SIX_SITES } = {}) {
+  const fake = createMarketResearchFake({ gsc: true, singleVersion: true, sites });
   const calls = [];
   const call = async (action, method, data) => {
     if (method === 'POST') calls.push({ action, data });
@@ -39,7 +41,7 @@ async function setup() {
   };
   const s = { ref: 'mrs_0123456789ab', status: 'review', trigger: 'manual', attempt: 1, language: 'vi', market: 'VN', notes: null, created_at: '2026-12-17T00:00:00Z', submitted_at: '2026-12-17T00:00:00Z',
     capabilities: { statuses: {}, verified: [], declared: [], missing: [], available: [], drive: { available: false }, required: [] }, decisions: [], exports: [], parent: null,
-    output: clone(FIXTURE.session.result), validated: { sources: new Map(), warnings: [], stats: {} }, validation: { ok: true, issues: [], warnings: [] } };
+    output: clone(report.session.result), validated: { sources: new Map(), warnings: [], stats: {} }, validation: { ok: true, issues: [], warnings: [] } };
   fake.state.sessions.push(s);
   const root = tmp('mrq-runs-');
   const seoData = new SeoDataService({ rootDir: tmp('mrq-sd-'), accountKey: () => 'p_x' });
@@ -322,6 +324,77 @@ test('summaries follow the findings: rewritten once, unknown figures dropped, a 
   for (const sec of Object.values(session.result.sections)) for (const x of String(sec.summary || '').match(/\d+(?:[.,]\d+)*/g) || []) assert.ok(all.includes(x));
   assert.equal(calls.filter((c) => c.action === 'sync-summary').length, 1);
   await assert.rejects(review.qualityRevise(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid');
+});
+
+const DROP = 'market_demand/owner_primary_site_demand_drop_90d'; // finding #5 of the report
+const summaryPrompts = (review) => { const dir = path.join(review.rootDir, 'audits', 'turns'); return fs.readdirSync(dir).filter((f) => f.startsWith('aus_')).map((f) => ({ f, at: fs.statSync(path.join(dir, f)).mtimeMs, ...JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) })).sort((a, b) => a.at - b.at).map((x) => x.prompt); };
+
+test('a withdrawn finding (#5) is in no summary, section or overall, and comes back only when the Owner keeps it', async () => {
+  const { review, ref, calls, read, wait } = await setup({ report: sourceFixture(), sites: SOURCE_SITES });
+  const syncs = () => calls.filter((c) => c.action === 'sync-summary').map((c) => c.data);
+  const run = async () => { await review.qualityRevise(ref, { providerId: 'mock-acp' }); await wait(); return read(); };
+  let { session, q } = await withEnv({ MOCK_QUALITY_WITHDRAW: DROP }, run);
+  const statement = findingsOf(session).get(DROP).statement;
+  assert.match(statement, /40,3%/);
+  const row = q.rows.find((r) => r.finding === DROP);
+  assert.deepEqual([row.bucket, row.audit.verdict], ['exception', 'withdrawn'], 'the Owner has not ruled yet, so the draft still holds it');
+  const text = (s) => [s.result.summary, ...Object.values(s.result.sections).map((v) => v.summary)].join('\n');
+  assert.ok(!summaryPrompts(review)[0].includes(statement.slice(0, 60)) && !summaryPrompts(review)[0].includes('40,3%'));
+  assert.ok(session.result.sections.market_demand.summary && !/40,3/.test(text(session)));
+  assert.deepEqual([syncs().length, syncs()[0].without, session.result.summary_state.without], [1, [DROP], [DROP]]);
+  await assert.rejects(review.qualityRevise(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid', 'nothing changed: no second run');
+
+  // Kept by the Owner: only that section and the overall text are written again, now with the finding.
+  const ui = await import(pathToFileURL(path.join(__dirname, '../src/renderer/views/prepare/v2/model.mjs')).href);
+  const shown = async () => ui.withCurrentSummaries((await read()).session, review.auditState(ref)).result;
+  assert.equal((await shown()).summary, session.result.summary);
+  await review.resolveQuality(ref, [row.audit.id], 'keep');
+  const hidden = await shown();
+  assert.deepEqual([hidden.summary, hidden.sections.market_demand.summary, hidden.summary_state.stale], [null, null, ['market_demand']], 'the text to rewrite is not shown as current');
+  assert.equal(hidden.sections.competitors.summary, session.result.sections.competitors.summary);
+  ({ session } = await run());
+  assert.deepEqual([syncs().length, syncs()[1].rewrite, syncs()[1].without, session.result.summary_state.without], [2, ['market_demand'], [], []]);
+  assert.ok(summaryPrompts(review)[1].includes('40,3%'));
+  await assert.rejects(review.qualityRevise(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid');
+});
+
+test('summary rules for a withdrawn finding: an old section text is never handed on, its figures are dropped', () => {
+  const result = clone(sourceFixture().session.result);
+  result.summary_state = { overall: 'current', stale: [], without: [] };
+  result.sections.market_demand.summary = 'Nhu cầu giảm 40,3% ở website chính.';
+  const rows = [{ finding: DROP, bucket: 'exception', audit: { verdict: 'withdrawn' } }, { finding: 'opportunities/x', bucket: 'exception', audit: { verdict: 'revised' } }];
+  assert.deepEqual(Q.summaryNeeds(result, rows), { needed: true, sections: ['market_demand'], without: [DROP] }, 'the server calls it current; the withdrawal alone outdates it');
+  assert.equal(Q.summaryNeeds(result, []).needed, false);
+  assert.equal(Q.summaryNeeds({ ...result, summary_state: { overall: 'current', stale: [], without: [DROP] } }, rows).needed, false);
+  assert.equal(Q.summaryNeeds({ ...result, summary_state: { overall: 'current', stale: [] } }, rows).needed, false, 'an older backend cannot store it: no endless rewriting');
+  for (const sections of [['market_demand'], []]) assert.ok(!QC.summaryPrompt({ result, sections, sessionRef: 'mrs_0123456789ab', without: [DROP] }).includes('40,3%'));
+  const answer = { summary: 'Nhu cầu ở website chính giảm 40,3%. Dữ liệu chỉ là mẫu.', sections: { market_demand: 'Lượt hiển thị giảm 40,3%. Cần theo dõi thêm.' } };
+  const out = QC.readSummary(answer, { result, sections: ['market_demand'], without: [DROP] });
+  assert.deepEqual([out.summary, out.sections.market_demand], ['Dữ liệu chỉ là mẫu.', 'Cần theo dõi thêm.']);
+  assert.match(QC.readSummary(answer, { result, sections: ['market_demand'] }).summary, /40,3%/);
+});
+
+test('the report with its own GSC data: true figures are neither corrected nor called unsourced', async () => {
+  const { review, ref, wait } = await setup({ report: sourceFixture(), sites: SOURCE_SITES });
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  const dir = path.join(review.rootDir, 'audits', 'turns');
+  const items = fs.readdirSync(dir).filter((f) => f.endsWith('.turn-1.json')).map((f) => /<<<MR_QUALITY_REVIEW_ITEMS\n([\s\S]*?)\nMR_QUALITY_REVIEW_ITEMS>>>/.exec(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).prompt)).filter(Boolean).flatMap((m) => JSON.parse(m[1]));
+  const by = new Map(items.map((i) => [i.finding, i]));
+  assert.equal(by.size, 49);
+  const unsourced = Object.fromEntries(items.filter((i) => i.no_source && /SYS-GSC/.test(i.refs.join())).map((i) => [i.finding, i.no_source]));
+  // "hơn 15.300" is the Agent's own sum over the queries it lists; the host cannot tell which rows were added up.
+  assert.deepEqual(unsourced, { 'opportunities/opp_thermal_delivery_bags_fb_niche': ['15.300'] });
+  assert.match(by.get('market_demand/owner_cluster_gsc_demand_concentration').statement, /55\.437.*3\.054\.876/s);
+  assert.ok(!items.some((i) => (i.numbers || []).some((n) => /tính từ dữ liệu ra/.test(n))), 'no figure is "put right"');
+});
+
+test('number source: a decline without its sign and a stored fraction are found, a near miss is not', () => {
+  const miss = (statement, evidence) => C.traceNumbers({ sections: { x: { findings: [{ key: 'k', claim_type: 'inference', statement }] } } }, [evidence]).flagged.map((f) => f.number);
+  assert.deepEqual(miss('Giảm 40,3% so với kỳ trước', { change_pct: -40.3 }), []);
+  assert.deepEqual(miss('CTR đạt 12,68%', { ctr: 0.1268 }), []);
+  assert.deepEqual(miss('CTR đạt 13,9%', { ctr: 0.1268 }), ['13,9%']);
+  assert.deepEqual(miss('Giảm 45% so với kỳ trước', { change_pct: -40.3 }), ['45%']);
 });
 
 test('an older backend without summary state: no write is attempted', async () => {

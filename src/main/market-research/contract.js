@@ -288,13 +288,16 @@ function metricNumbers(text) {
 
 const parseLocaleNumber = require('../../shared/claim-numbers').parseNumber;
 
-/** Every number found in the evidence the agent was given (rows, sources, excerpts) and fetched by tools. */
+/**
+ * Every number found in the evidence the agent was given (rows, sources, excerpts) and fetched by tools, without its
+ * sign (a statement says "giảm 40,3%" for -40.3) and unrounded (a CTR stored as 0.1268 is 12,68%, not 13%).
+ */
 function evidenceNumbers(values) {
   const set = new Set();
   const walk = (v) => {
     if (v == null) return;
-    if (typeof v === 'number') { set.add(round(v)); return; }
-    if (typeof v === 'string') { for (const x of metricNumbersLoose(v)) set.add(round(x)); return; }
+    if (typeof v === 'number') { set.add(Math.abs(v)); return; }
+    if (typeof v === 'string') { for (const x of metricNumbersLoose(v)) set.add(x); return; }
     if (Array.isArray(v)) { v.forEach(walk); return; }
     if (typeof v === 'object') Object.values(v).forEach(walk);
   };
@@ -307,7 +310,7 @@ function round(n) { return Math.round(Number(n) * 100) / 100; }
 /** Flags statement numbers that appear in no supplied evidence (±1%). External sources fetched by tools count as evidence. */
 function traceNumbers(output, evidenceValues) {
   const known = [...evidenceNumbers(evidenceValues)];
-  const traced = (v) => known.some((k) => k === round(v) || (k !== 0 && Math.abs(k - v) / Math.abs(k) <= 0.01) || round(k * 100) === round(v));
+  const traced = (v) => known.some((k) => round(k) === round(v) || (k !== 0 && Math.abs(k - v) / k <= 0.01) || round(k * 100) === round(v));
   const flagged = [];
   let checked = 0;
   const sections = (output && output.sections) || {};

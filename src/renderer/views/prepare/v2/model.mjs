@@ -888,7 +888,17 @@ export function reportQuality(session, auditState, review = null) {
   const rv = review || researchReview(session, auditState);
   const q = sharedQuality.qualityReview({ result: session.result, state: auditState, proposals: rv ? rv.rows.filter((r) => r.state === 'proposed').map((r) => r.finding) : [] });
   const map = missingByCapability(session) || new Map();
-  return { ...q, missingBy: [...map].map(([key, set]) => ({ key, label: CAPABILITY_LABEL[key] || key, count: set.size })).filter((r) => r.count > 0).sort((a, b) => b.count - a.count) };
+  return { ...q, summary: sharedQuality.summaryNeeds(session.result, q.rows), missingBy: [...map].map(([key, set]) => ({ key, label: CAPABILITY_LABEL[key] || key, count: set.size })).filter((r) => r.count > 0).sort((a, b) => b.count - a.count) };
+}
+
+/** The draft as shown: a summary that still has to be rewritten (also after a withdrawal only Desktop knows) is hidden. */
+export function withCurrentSummaries(session, auditState) {
+  const q = session && session.session && session.session.status === 'review' ? reportQuality(session, auditState) : null;
+  if (!q || !q.summary || !q.summary.needed) return session;
+  const out = new Set(q.summary.sections);
+  const r = session.result;
+  return { ...session, result: { ...r, summary: null, summary_state: { ...r.summary_state, overall: 'stale', stale: [...out] },
+    sections: Object.fromEntries(Object.entries(r.sections).map(([k, v]) => [k, out.has(k) ? { ...v, summary: null } : v])) } };
 }
 
 export const QUALITY_BUCKET = Object.freeze({
