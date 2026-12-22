@@ -75,6 +75,7 @@ function reviewPrompt({ ctx, work, rules, outputShape, renderEvidence }) {
       '- "signals" là dấu hiệu do quy tắc tự động phát hiện, có thể nhầm. Danh sách rỗng nghĩa là quy tắc không thấy gì: vẫn tự đánh giá theo nguyên tắc.',
       '- upheld: kết luận đã đúng mức. revised: viết lại hẹp hơn, hạ claim_type hoặc confidence, giữ phần có giá trị. Không thêm số, không nâng mức, không thêm nguồn ngoài danh sách của phát hiện.',
       '- withdrawn chỉ khi phát hiện trùng hoàn toàn với phát hiện khác hoặc không còn phần nào có giá trị; nêu rõ phát hiện trùng. Cơ hội SEO hợp lý phải được giữ.',
+      '- Phát hiện missing_evidence chỉ được đọc và giữ (upheld): bằng chứng chưa có thì không viết lại thành kết luận.',
       '- Không trả needs_evidence để đòi thêm dữ liệu: hạ mức kết luận theo bằng chứng đang có.',
     ].join('\n')}`,
     `## Bằng chứng dùng chung\n${[...evidence.values()].map(renderEvidence).join('\n') || '- (không có)'}`,

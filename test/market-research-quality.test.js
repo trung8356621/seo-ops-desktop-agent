@@ -55,7 +55,7 @@ test('rules on the real draft: every rejected claim is signalled, no kept claim 
   assert.equal(q.counts.total, 49);
   assert.equal(q.counts.missing, 6);
   assert.equal(q.counts.exception, 0, 'a rule signal alone is never Owner work');
-  assert.equal(q.counts.auto + q.counts.agent_todo + q.counts.missing, 49);
+  assert.deepEqual([q.counts.auto, q.counts.agent_todo, q.counts.read, q.counts.unread], [0, 43, 0, 49], 'nothing is handled before the Agent has read it');
   const by = new Map(q.rows.map((r) => [r.finding, r]));
   for (const [key, verdict] of Object.entries(FIXTURE.reference_audit)) {
     if (verdict === 'keep') assert.deepEqual(by.get(key).flags, [], `${key} was fine`);
@@ -83,10 +83,10 @@ test('one run settles the draft: no Owner queue, ids and history kept, old text 
   const before = await read();
   const first = findingsOf(before.session);
   const run = await review.qualityRevise(ref, { providerId: 'mock-acp' });
-  assert.equal(run.flagged, before.q.counts.agent_todo);
+  assert.deepEqual([run.items, run.flagged], [49, before.q.rows.filter((r) => r.flags.length).length]);
   await wait();
   const { session, q } = await read();
-  assert.equal(q.counts.agent_todo, 0);
+  assert.deepEqual([q.counts.agent_todo, q.counts.read, q.counts.unread], [0, 49, 0]);
   assert.equal(q.counts.missing, 6, 'missing evidence is never closed by a rewrite');
   assert.equal(q.counts.total, 49, 'nothing dropped');
   const after = findingsOf(session);
@@ -112,7 +112,7 @@ test('one run settles the draft: no Owner queue, ids and history kept, old text 
 
 test('real exceptions: withdraw and stubborn over-claim wait for one group decision and never block the approval', async () => {
   const { review, ref, fake, s, calls, read, wait } = await setup();
-  const todo = (await read()).q.rows.filter((r) => r.bucket === 'agent_todo' && !Q.hostFix(findingsOf(FIXTURE.session).get(r.finding), r.flags));
+  const todo = (await read()).q.rows.filter((r) => r.bucket === 'agent_todo' && r.flags.length && !Q.hostFix(findingsOf(FIXTURE.session).get(r.finding), r.flags));
   const hard = (await read()).q.rows.find((r) => r.finding !== todo[0].finding && todo.includes(todo.find((t) => t.finding === r.finding)) && Q.exceptionReasons({ verdict: 'upheld' }, r.flags).length);
   assert.ok(hard, 'fixture has a hard over-claim');
   await withEnv({ MOCK_QUALITY_WITHDRAW: todo[0].finding, MOCK_QUALITY_STUBBORN: hard.finding }, async () => { await review.qualityRevise(ref, { providerId: 'mock-acp' }); await wait(); });
@@ -139,6 +139,88 @@ test('real exceptions: withdraw and stubborn over-claim wait for one group decis
   await assert.rejects(review.resolveQuality(ref, [id(hard.finding)], 'apply'), (e) => e.kind === 'not_reviewable');
   assert.equal(calls.length, n);
   assert.equal(fake.state.snapshots.length, 0);
+});
+
+// Read ledger: which finding versions the Agent was asked about, from the stored batches.
+const asked = (review, ref) => review.auditState(ref).batches.filter((b) => b.kind === 'quality' && b.status === 'completed').flatMap((b) => b.audited);
+
+test('coverage: all 49 are read once, also the ones no rule sees; the twelve missed by the rules are among them', async () => {
+  const { review, ref, read, wait } = await setup();
+  const before = (await read()).q;
+  const silent = before.rows.filter((r) => !r.flags.length && r.claim_type !== 'missing_evidence').map((r) => r.finding);
+  const missedByRules = silent.filter((k) => FIXTURE.reference_audit[k] && FIXTURE.reference_audit[k] !== 'keep');
+  assert.equal(missedByRules.length, 12, 'the independent audit criticised twelve findings the rules do not signal');
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  const list = asked(review, ref);
+  assert.deepEqual([list.length, new Set(list).size], [49, 49]);
+  assert.ok(missedByRules.every((k) => list.includes(k)));
+  const { q } = await read();
+  assert.ok(q.rows.every((r) => r.read && r.audit), 'each finding points to the audit that read this very version');
+});
+
+test('coverage: no rule signal left but findings unread → they are still read, never counted as handled', async () => {
+  const { review, ref, s, read, wait } = await setup();
+  for (const sec of Object.values(s.output.sections)) sec.findings = sec.findings.filter((f) => !Q.checkClaim({ ...f, section: 'x' }, Q.contextOf(s.output)).length).slice(0, 3);
+  let q = (await read()).q;
+  for (const r of q.rows.filter((x) => x.flags.length)) { const [sec, key] = r.finding.split('/'); s.output.sections[sec].findings = s.output.sections[sec].findings.filter((f) => f.key !== key); }
+  q = (await read()).q;
+  assert.equal(q.rows.filter((r) => r.flags.length).length, 0);
+  assert.ok(q.counts.total > 0 && q.counts.unread === q.counts.total && q.counts.auto === 0);
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  q = (await read()).q;
+  assert.deepEqual([q.counts.unread, q.counts.read], [0, q.counts.total]);
+  await assert.rejects(review.qualityRevise(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid', 'nothing unread: no second round');
+});
+
+test('resume: an interrupted run keeps what was read; the next run reads only the rest, one unusable group hides nothing', async () => {
+  const { review, ref, read, wait } = await setup();
+  const real = review.runAudit.bind(review);
+  let n = 0;
+  let mode = 'quota';
+  review.runAudit = async (sessionRef, batchId, data, provider, entry, opts) => {
+    n += 1;
+    if (mode === 'quota' && n === 3) { entry.result = { status: 'failed', error_kind: 'provider_quota_exhausted', detail: 'Hết quota.' }; return undefined; }
+    if (mode === 'bad' && n === 1) { entry.result = { status: 'failed', error_kind: 'invalid_output', detail: 'Kết quả sai.' }; return undefined; }
+    return real(sessionRef, batchId, data, provider, entry, opts);
+  };
+  const results = [];
+  review.emit = (e) => { if (e.type === 'marketResearch.audit' && e.read != null) results.push(e); };
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  let q = (await read()).q;
+  assert.deepEqual([q.counts.read, q.counts.unread, results[0].status, results[0].left], [24, 25, 'failed', 25]);
+  assert.match(results[0].detail, /Đã đọc 24\/49/);
+  // Second run: its first group is unusable, the others are still read.
+  n = 0; mode = 'bad';
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  q = (await read()).q;
+  assert.deepEqual([q.counts.read, q.counts.unread, results[1].status], [37, 12, 'failed']);
+  mode = 'ok';
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  const list = asked(review, ref);
+  assert.deepEqual([(await read()).q.counts.unread, list.length, new Set(list).size], [0, 49, 49], 'every finding once over all runs');
+});
+
+test('coverage follows the version: a changed finding is unread again, a gap is read but never rewritten', async () => {
+  const { review, ref, s, read, wait } = await setup();
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  let { session, q } = await read();
+  const gap = q.rows.find((r) => r.claim_type === 'missing_evidence');
+  const stored = review.auditState(ref);
+  assert.equal(stored.audits.find((a) => a.finding === gap.finding && !a.superseded_by).verdict, 'upheld');
+  assert.equal(findingsOf(session).get(gap.finding).revision, findingsOf(FIXTURE.session).get(gap.finding).revision);
+  const one = q.rows.find((r) => r.bucket === 'auto');
+  const audit = stored.audits.find((a) => a.finding === one.finding && !a.superseded_by);
+  if (audit.applied) audit.applied_revision -= 1; else audit.base.revision = 0; // another version was read, not the one on screen
+  review.saveAudit(ref, stored);
+  ({ q } = await read());
+  assert.deepEqual([q.counts.unread, q.rows.find((r) => r.queued).finding], [1, one.finding]);
+  assert.ok(s.output);
 });
 
 test('self-check before submit: narrows, refuses promotion and new numbers, survives an unusable answer', () => {

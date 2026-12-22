@@ -890,9 +890,9 @@ export function reportQuality(session, auditState, review = null) {
 }
 
 export const QUALITY_BUCKET = Object.freeze({
-  auto: { label: 'Agent tự xử lý, không cần bạn', tone: 'ok' },
+  auto: { label: 'Agent đã đọc và xử lý', tone: 'ok' },
   decided: { label: 'Bạn đã quyết định', tone: 'ok' },
-  agent_todo: { label: 'Chờ Agent rà lại mức khẳng định', tone: 'info' },
+  agent_todo: { label: 'Agent chưa đọc lại', tone: 'info' },
   exception: { label: 'Ngoại lệ cần bạn quyết định', tone: 'warn' },
   missing: { label: 'Thiếu bằng chứng', tone: 'err' },
 });

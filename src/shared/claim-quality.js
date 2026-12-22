@@ -149,34 +149,51 @@ function qualityAudits(state) {
  * Where every active finding stands. `proposals` = findings with an evidence re-audit proposal waiting for the
  * Owner (evidence-review state `proposed`).
  */
+/** Findings whose current version is the outcome of an Owner decision on another audit (counterargument, evidence). */
+function ownerDecided(state, revisions) {
+  const s = new Set();
+  for (const a of (state && state.audits) || []) if (a && a.kind !== 'quality' && a.applied && a.decision_source !== 'auto' && Number(a.applied_revision) === revisions.get(a.finding)) s.add(a.finding);
+  return s;
+}
+/**
+ * Coverage is by finding id and revision: `read` = the Agent has read exactly this version (or wrote it). A rule can
+ * put a finding first in line; it can never mark one as read, and a finding nobody read is never "handled".
+ * `queued` = the next self-review reads it (missing evidence included; an open Owner decision waits for that decision).
+ */
 function qualityReview({ result, state = {}, proposals = [] } = {}) {
   const ctx = contextOf(result);
   const audits = qualityAudits(state);
   const kept = (state && state.quality_kept) || {};
   const waiting = new Set(proposals);
+  const revOf = (f) => (f.revision != null ? Number(f.revision) : 1);
+  const byOwner = ownerDecided(state, new Map([...ctx.findings].map(([k, f]) => [k, revOf(f)])));
+  const autoFixed = new Set(((state && state.audits) || []).filter((a) => a && a.kind === 'quality' && a.applied && a.decision_source === 'auto').map((a) => a.finding));
   const rows = [];
   for (const [key, f] of ctx.findings) {
     const flags = checkClaim(f, ctx);
-    const rev = f.revision != null ? Number(f.revision) : 1;
+    const rev = revOf(f);
     const a = audits.get(key) || null;
     const applied = !!(a && a.applied && Number(a.applied_revision) === rev);
     // Anti-loop: a self-review counts for the version it read, or the version it produced; nothing is re-read twice.
     const current = !!(a && !a.applied && a.base && Number(a.base.revision) === rev);
     const reasons = current ? (a.exceptions || []) : [];
+    const ruleOnly = !!(a && a.provider === 'rule');
+    const settledByOwner = byOwner.has(key) && !flags.length;
+    const read = ((applied || current) && !ruleOnly) || settledByOwner;
     let bucket;
     if (f.claim_type === 'missing_evidence' && !waiting.has(key)) bucket = 'missing';
     else if (waiting.has(key)) bucket = 'exception';
-    else if (applied) bucket = a.decision_source === 'auto' ? 'auto' : 'decided';
+    else if (applied && !ruleOnly) bucket = a.decision_source === 'auto' ? 'auto' : 'decided';
     else if (current && kept[key] && kept[key].audit_id === a.id) bucket = 'decided';
     else if (current) bucket = reasons.length ? 'exception' : 'auto';
-    else bucket = flags.length ? 'agent_todo' : 'auto';
-    rows.push({ finding: key, section: f.section, claim_type: f.claim_type, revision: rev, statement: f.statement, bucket, flags,
-      fixed: applied && a.decision_source === 'auto', source: waiting.has(key) ? 'evidence' : 'quality',
+    else bucket = settledByOwner ? 'decided' : 'agent_todo';
+    rows.push({ finding: key, section: f.section, claim_type: f.claim_type, revision: rev, statement: f.statement, bucket, flags, read, queued: !read && bucket !== 'exception',
+      fixed: autoFixed.has(key), source: waiting.has(key) ? 'evidence' : 'quality',
       reasons: waiting.has(key) ? ['evidence_proposal'] : reasons,
       audit: a && (applied || current) ? { id: a.id, verdict: a.verdict, original: a.original || null, revised: a.revised || null, reasoning: a.reasoning || null, apply_error: a.apply_error || null, provider: a.provider || null } : null });
   }
   const n = (b) => rows.filter((r) => r.bucket === b).length;
-  return { rows, counts: { total: rows.length, auto: n('auto'), fixed: rows.filter((r) => r.fixed).length, decided: n('decided'), agent_todo: n('agent_todo'), exception: n('exception'), missing: n('missing') } };
+  return { rows, counts: { total: rows.length, auto: n('auto'), fixed: rows.filter((r) => r.fixed).length, decided: n('decided'), agent_todo: n('agent_todo'), read: rows.filter((r) => r.read).length, unread: rows.filter((r) => r.queued).length, exception: n('exception'), missing: n('missing') } };
 }
 
 const labelsOf = (codes) => (codes || []).map((c) => (RULE_BY[c] ? RULE_BY[c].label : c));

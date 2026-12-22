@@ -1241,7 +1241,7 @@ class MarketResearchReview {
     // Owner decisions "keep as is" on quality exceptions: hold for that version of the finding, never asked again.
     if (!s.quality_kept || typeof s.quality_kept !== 'object') s.quality_kept = {};
     const run = this.running.get(ref);
-    const view = run ? { batch_id: run.batch_id, kind: run.kind || 'objection', items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null,
+    const view = run ? { batch_id: run.batch_id, kind: run.kind || 'objection', items: run.items, ...(run.done != null ? { done: run.done } : {}), provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null,
       // Agent Quick Audit lifecycle: preparing → researching ⇄ collecting (a tool call in flight).
       ...(run.kind === 'serp_audit' ? { phase: run.phase || 'preparing', started_at: run.started_at || null, budget: run.counters ? { ...run.counters } : null, calls: run.calls != null ? run.calls : 0 } : {}) } : null;
     // One agent job per session: an AI re-audit (`running`) or an agent Quick Audit (`serp_running`).
@@ -1577,8 +1577,10 @@ class MarketResearchReview {
   /**
    * One Owner action, no per-finding approval: the Agent re-reads the draft in groups and corrects over-claims.
    * Changes that only narrow or weaken a claim are applied at once through the existing apply-audit (same id,
-   * revision + 1, history, decision_source = auto); the rest become exceptions. Every finding is read once per
-   * version (anti-loop). No tools, no paid API.
+   * revision + 1, history, decision_source = auto); the rest become exceptions. No tools, no paid API.
+   *
+   * Every finding of the draft is read, once per version (qualityReview `queued`); the rules only decide the order.
+   * Each group is saved before the next one starts, so quota, Stop or a crash leaves the unread ones for the next run.
    */
   async qualityRevise(ref, { providerId = null, model = null } = {}) {
     const sessionRef = sessionRefArg(ref);
@@ -1588,42 +1590,56 @@ class MarketResearchReview {
     this.assertDraft(data.session, 'Agent tự rà soát');
     const state = this.auditState(sessionRef);
     const review = this.qualityReviewOf(data.session, state);
-    const todo = review.rows.filter((r) => r.bucket === 'agent_todo');
-    if (!todo.length) throw tagged('invalid', 'Không còn kết luận nào cần Agent rà soát.');
-    const byRule = todo.filter((r) => Q.hostFix(data.all.get(r.finding), r.flags));
-    const flagged = todo.filter((r) => !byRule.includes(r));
-    // The rules do not see every weak claim: findings no Agent has re-read yet are read in the same pass.
-    const unread = flagged.length ? review.rows.filter((r) => r.bucket === 'auto' && !r.audit && !r.flags.length) : [];
-    const items = [...flagged, ...unread].map((r) => ({ finding: r.finding, flags: r.flags, objection: r.flags.length ? `Agent tự rà soát theo quy tắc kết luận: ${Q.labelsOf(r.flags).join('; ')}.` : 'Agent tự rà soát theo quy tắc kết luận.' }));
-    // Only what needs a model needs a provider: a pure rule fix runs without one.
-    const provider = items.length ? this.auditProvider(providerId) : { id: 'rule', label: 'Quy tắc tự động', model: null };
-    if (items.length) provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
+    const queued = review.rows.filter((r) => r.queued);
+    if (!queued.length) throw tagged('invalid', 'Agent đã đọc mọi phát hiện của bản nháp này.');
+    const byRule = queued.filter((r) => r.claim_type !== 'missing_evidence' && Q.hostFix(data.all.get(r.finding), r.flags));
+    const order = (r) => (r.claim_type === 'missing_evidence' ? 2 : r.flags.length ? 0 : 1);
+    const itemsOf = (rows) => rows.filter((r) => r.queued).sort((a, b) => order(a) - order(b)).map((r) => ({ finding: r.finding, flags: r.flags, objection: r.flags.length ? `Agent tự rà soát theo quy tắc kết luận: ${Q.labelsOf(r.flags).join('; ')}.` : 'Agent tự rà soát theo quy tắc kết luận.' }));
+    const provider = this.auditProvider(providerId);
+    provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này.');
-    const entry = { batch_id: `aub_${crypto.randomBytes(6).toString('hex')}`, kind: 'quality', items: items.length + byRule.length, provider, controller: new AbortController() };
+    const entry = { batch_id: `aub_${crypto.randomBytes(6).toString('hex')}`, kind: 'quality', items: queued.length, done: 0, provider, controller: new AbortController() };
     this.running.set(sessionRef, entry);
     const who = { id: provider.id, label: provider.label, model: provider.model };
     const run = async () => {
-      const total = { applied: 0, exceptions: 0, kept: 0 };
-      const add = (r) => { for (const k of Object.keys(total)) total[k] += r[k]; };
-      add(await this.applyRuleFixes(sessionRef, data, byRule));
+      const total = { read: 0, applied: 0, exceptions: 0, kept: 0 };
+      const add = (r) => { for (const k of Object.keys(total)) total[k] += r[k] || 0; };
+      let unusable = null;
+      let now = data;
+      let rows = review.rows;
+      if (byRule.length) {
+        // A rule fix is a new version of the finding: the Agent reads that version, not the text before it.
+        add(await this.applyRuleFixes(sessionRef, data, byRule));
+        now = await this.sessionData(sessionRef);
+        rows = this.qualityReviewOf(now.session, this.auditState(sessionRef)).rows;
+      }
+      const items = itemsOf(rows);
+      entry.items = items.length;
       for (let i = 0; i < items.length; i += QC.REVIEW_CHUNK) {
         if (entry.controller.signal.aborted) break;
         const batchId = i === 0 ? entry.batch_id : `aub_${crypto.randomBytes(6).toString('hex')}`;
         entry.result = null;
-        await this.runAudit(sessionRef, batchId, data, provider, entry, { kind: 'quality', items: items.slice(i, i + QC.REVIEW_CHUNK) });
-        if (!entry.result || entry.result.status !== 'completed') break; // the rest stays for the next run
-        add(await this.settleQuality(sessionRef, batchId, data));
+        await this.runAudit(sessionRef, batchId, now, provider, entry, { kind: 'quality', items: items.slice(i, i + QC.REVIEW_CHUNK) });
+        if (entry.result && entry.result.error_kind === 'invalid_output') { unusable = entry.result; continue; } // one bad answer never hides the other groups
+        if (!entry.result || entry.result.status !== 'completed') break; // quota, Stop, no connection: the rest stays for the next run
+        const settled = await this.settleQuality(sessionRef, batchId, now);
+        add(settled);
+        entry.done += settled.read;
+        this.emit({ type: 'marketResearch.tools', sessionRef, status: 'quality_progress' });
       }
+      if (unusable && entry.result.status === 'completed') entry.result = unusable;
       if (!entry.result) entry.result = { status: entry.controller.signal.aborted ? 'cancelled' : 'completed' };
-      if (entry.result.status === 'completed') entry.result.detail = `Agent tự xử lý ${total.applied + total.kept} phát hiện, ${total.exceptions} ngoại lệ cần quyết định`;
-      Object.assign(entry.result, total);
+      const left = Math.max(0, items.length - total.read);
+      if (entry.result.status === 'completed') entry.result.detail = `Agent đã đọc ${total.read} phát hiện, tự sửa ${total.applied}, ${total.exceptions} ngoại lệ cần quyết định`;
+      else entry.result.detail = `${entry.result.detail || 'Đã dừng'} Đã đọc ${total.read}/${items.length}; chạy lại sẽ đọc tiếp ${left} phát hiện còn lại.`;
+      Object.assign(entry.result, total, { left });
     };
     entry.promise = run().catch((e) => { entry.result = { status: 'failed', detail: clip(e && e.message, 300) }; }).finally(() => {
       this.running.delete(sessionRef);
       this.emit({ type: 'marketResearch.audit', sessionRef, batchId: entry.batch_id, kind: 'quality', provider: who, ...entry.result });
       this.emit({ type: 'marketResearch.tools', sessionRef, status: entry.result.status });
     });
-    return { batch_id: entry.batch_id, kind: 'quality', items: entry.items, flagged: todo.length, by_rule: byRule.length, provider: who };
+    return { batch_id: entry.batch_id, kind: 'quality', items: queued.length, flagged: queued.filter((r) => r.flags.length).length, by_rule: byRule.length, provider: who };
   }
 
   /** Changes a rule settles alone (no Agent), recorded and applied like any other audit. */
@@ -1653,11 +1669,16 @@ class MarketResearchReview {
 
   /** After one group: apply the safe changes, mark the exceptions. */
   async settleQuality(sessionRef, batchId, data) {
-    const out = { applied: 0, exceptions: 0, kept: 0 };
+    const out = { read: 0, applied: 0, exceptions: 0, kept: 0 };
     const ctx = Q.contextOf(data.session.result);
     const state = this.auditState(sessionRef);
     const mine = state.audits.filter((a) => a.batch_id === batchId && a.kind === 'quality' && !a.superseded_by);
+    out.read = mine.length;
     for (const a of mine) {
+      if (a.original.claim_type === 'missing_evidence' && a.verdict !== 'upheld') {
+        // Read, but a gap stays a gap until its evidence exists: a rewrite neither closes it nor becomes Owner work.
+        Object.assign(a, { agent_verdict: a.verdict, verdict: 'upheld', revised: null, untraced_numbers: [] });
+      }
       if (a.revised) {
         // Same evidence only: what the Agent cites is limited to what the finding already cited.
         const own = (a.original.evidence_refs || []).map(String);
@@ -1667,7 +1688,7 @@ class MarketResearchReview {
       }
       const after = a.verdict === 'revised' && a.revised ? { ...a.original, ...a.revised, section: a.section } : { ...a.original, section: a.section };
       a.flags_after = Q.checkClaim(after, ctx);
-      a.exceptions = Q.exceptionReasons(a, a.flags_after);
+      a.exceptions = a.original.claim_type === 'missing_evidence' ? [] : Q.exceptionReasons(a, a.flags_after);
     }
     this.saveAudit(sessionRef, state);
     for (const a of mine) {
@@ -1761,7 +1782,7 @@ class MarketResearchReview {
       for (const q of list) {
         if (!all.has(q.finding)) { stale.push(q); continue; }
         // Evidence-gated: a finding missing a tool's data is not re-audited until that data exists.
-        if (blocked.has(q.finding)) { q.last_error = `Đang chờ bằng chứng: ${blocked.get(q.finding).label}. Chưa audit lại.`; waiting.push(q); continue; }
+        if (kind !== 'quality' && blocked.has(q.finding)) { q.last_error = `Đang chờ bằng chứng: ${blocked.get(q.finding).label}. Chưa audit lại.`; waiting.push(q); continue; }
         const fe0 = findingEvidence(session, idx, q.finding);
         const req = reqs.get(q.finding);
         const withSerp = !evidenceMode && serpSources.length && ((req && req.capability === 'serp_snapshot') || ['search_intent', 'competitors'].includes(fe0.section));
@@ -1863,7 +1884,7 @@ class MarketResearchReview {
       const b = fresh.batches.find((x) => x.id === batchId);
       if (b) Object.assign(b, batch, { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', ended_at: this.iso(), error: { kind: e.kind || 'error', message: clip(msg, 400) } });
       this.saveAudit(sessionRef, fresh);
-      entry.result = { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', detail: clip(msg, 300) };
+      entry.result = { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', error_kind: e.kind || 'error', detail: clip(msg, 300) };
     } finally {
       if (agentSession) await agentSession.close().catch(() => {});
       if (agent && typeof agent.shutdown === 'function') await agent.shutdown().catch(() => {});
