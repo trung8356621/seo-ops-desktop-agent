@@ -1852,9 +1852,11 @@ class MarketResearchReview {
       a.number_issues = (numbers.get(a.finding) || []).map((x) => ({ code: x.code, text: N.describe(x) }));
       // Told once and still too strong, short of a hard over-claim: it stays with low confidence, not as Owner work.
       const soft = (a.verdict === 'revised' && a.flags_after.length && !a.flags_after.some(Q.isHard)) || (a.verdict !== 'withdrawn' && a.number_issues.length && !a.number_issues.some((x) => Q.HARD_NUMBER.has(x.code)));
-      if (soft && a.original.claim_type !== 'missing_evidence' && after.confidence !== 'low') {
+      // Kept by the Agent although a wording rule still objects: the claim may stand, but not with high confidence.
+      const defended = !soft && a.verdict === 'upheld' && after.confidence === 'high' && a.flags_after.length > 0 && !a.flags_after.some(Q.isHard);
+      if ((soft && after.confidence !== 'low' || defended) && a.original.claim_type !== 'missing_evidence') {
         const { statement, claim_type: claimType, evidence_refs: refs } = after;
-        Object.assign(a, { agent_verdict: a.verdict, verdict: 'revised', revised: { ...(a.revised || {}), statement, claim_type: claimType, evidence_refs: refs, confidence: 'low' }, host_lowered: true });
+        Object.assign(a, { agent_verdict: a.verdict, verdict: 'revised', revised: { ...(a.revised || {}), statement, claim_type: claimType, evidence_refs: refs, confidence: defended ? 'medium' : 'low' }, host_lowered: true });
       }
       a.exceptions = a.original.claim_type === 'missing_evidence' ? [] : Q.exceptionReasons(a, a.flags_after);
     }

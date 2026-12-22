@@ -258,6 +258,9 @@ test('real answers repeated: wrong figures are put right from GSC, a contradicti
   assert.deepEqual([note.claim_type, note.confidence, /tùy chọn/.test(note.statement)], ['assumption', 'low', true]);
   assert.equal(q.rows.find((r) => r.finding === DATA_REQUEST).bucket, 'auto');
   assert.deepEqual([q.counts.total, q.counts.missing, q.counts.unread], [49, 6, 0]);
+  // A claim that a wording rule still objects to never keeps high confidence, also when the Agent upheld it.
+  const flagged = q.rows.filter((r) => r.bucket === 'auto' && r.flags.length);
+  assert.ok(flagged.length > 0 && flagged.every((r) => byKey(session, r.finding).confidence !== 'high'), JSON.stringify(flagged.map((r) => r.finding)));
   const open = q.rows.filter((r) => r.bucket === 'exception').map((r) => [r.finding, r.reasons]);
   assert.ok(open.every(([, why]) => why.every((c) => ['number_conflict', 'still_overclaims', 'new_number'].includes(c))), JSON.stringify(open));
   // Same answers again would change nothing: the run is not offered twice.
