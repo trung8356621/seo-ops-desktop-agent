@@ -12,12 +12,13 @@ const C = require('../src/main/market-research/contract');
 
 const API = 'market-research.api.v1';
 
-function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false } = {}) {
+function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false, sites = null } = {}) {
   // singleVersion: mirrors the deployed MarketResearchService (9a69ffd5) — draft revisions, apply-audit, finding history,
   // one approval of a specific draft (draft_hash, no per-gap acknowledgement) and the analysis compact that keeps
   // missing_evidence and withdrawn findings out of the analytical input. Off = the older acknowledge-then-approve server.
   const KEY = 'balo';
-  const SITES = [{ site_id: 5, domain: 'site5.test' }, { site_id: 7, domain: 'site7.test' }];
+  // `sites` = the websites of the report under test, each with its own GSC data; nothing synthetic is mixed in.
+  const SITES = sites || [{ site_id: 5, domain: 'site5.test' }, { site_id: 7, domain: 'site7.test' }];
   const state = { sessions: [], snapshots: [], imports: [], calls: [], seq: 0, snapSeq: 0, findingSeq: 0, singleVersion };
   // SEO-OPS API Connections as seen by the `tools` action; tests switch SerpApi on/off and make searches fail.
   state.tools = { serpapi: { configured: false, active: false, connection_id: null }, credits: 250, failSerp: false, searches: 0 };
@@ -80,7 +81,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
       cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id), core_revision_id: 3 },
       research_language: s.language, research_market: s.market, owner_notes: s.notes,
       industry_context: { available: true, name: 'Balo túi xách', core: { products: ['balo laptop', 'balo học sinh', 'túi xách'] } },
-      sites: SITES.map((x) => ({ site_id: x.site_id, domain: x.domain, gsc: gsc ? gscOf(x.site_id) : { available: false } })),
+      sites: SITES.map((x) => ({ site_id: x.site_id, domain: x.domain, gsc: x.gsc || (gsc ? gscOf(x.site_id) : { available: false }) })),
       research_plan: Object.fromEntries(Object.entries(C.SECTIONS).map(([k, label]) => [k, { label, questions: [`${label}?`] }])),
       previous_snapshot: s.parent ? compact(s.parent) : null,
       collected_at: s.created_at,
@@ -127,8 +128,19 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
       }).filter(Boolean) };
     }
     const imports = state.imports.filter((i) => i.session === s.ref);
+    // Summaries follow the findings (backend MarketResearchService::currentSummaries).
+    let summary = s.output.summary;
+    let summaryState = null;
+    if (singleVersion) {
+      const now = Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, summaryBasis(s, k)]));
+      if (!s.summaries || s.summaries.attempt !== s.attempt) s.summaries = { attempt: s.attempt, summary, sections: Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, sections[k].summary])), basis: Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, summaryBasis(s, k, true)])) };
+      const stale = Object.keys(now).filter((k) => s.summaries.basis[k] !== now[k]);
+      for (const k of Object.keys(now)) sections[k].summary = stale.includes(k) ? null : s.summaries.sections[k];
+      summary = stale.length ? null : s.summaries.summary;
+      summaryState = { overall: stale.length ? 'stale' : 'current', stale };
+    }
     return {
-      research_date: s.output.research_date, language: s.output.language || 'vi', summary: s.output.summary, sections, claim_counts: counts,
+      research_date: s.output.research_date, language: s.output.language || 'vi', summary, ...(summaryState ? { summary_state: summaryState } : {}), sections, claim_counts: counts,
       sources: [...(s.output.sources || []).map((x) => ({ ...x, origin: 'agent' })), ...imports.map((i) => ({ ref: i.source_ref, source_type: 'import', title: i.title, retrieved_at: i.collected_at, tool: i.tool, origin: 'import' })), ...systemSources(s).map((x) => ({ ...x, origin: 'system' }))],
       agent: s.output.agent || {}, capabilities_used: s.output.capabilities_used || [], capabilities_missing: s.output.capabilities_missing || [],
       ...(singleVersion ? { withdrawn } : {}),
@@ -142,6 +154,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
     if (!s.revs[k]) s.revs[k] = { id: ++state.findingSeq, revision: 1, status: 'active', statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, evidence_refs: f.evidence_refs || [], history: [{ revision: 1, event: 'agent_submitted', statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, at: s.submitted_at || now() }] };
     return s.revs[k];
   }
+  const summaryBasis = (s, section, first = false) => Object.entries(s.revs || {}).filter(([k]) => k.startsWith(`${section}/`)).map(([k, r]) => (first ? `${k}:1:active` : `${k}:${r.revision}:${r.status}`)).sort().join(',');
   const draftHash = (s) => crypto.createHash('sha256').update(`${s.ref}:${s.attempt}:${s.draft_revision || 0}`).digest('hex').slice(0, 40);
   function unresolvedSummary(g) {
     const bySection = {};
@@ -174,7 +187,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
     const cur = current();
     return {
       session: { session_ref: s.ref, status: s.status, trigger: s.trigger, attempt: s.attempt, cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id) }, industry_core_revision_id: 3, parent_snapshot_ref: s.parent ? s.parent.ref : null, research_language: s.language, research_market: s.market, capabilities: s.capabilities, lease_expires_at: s.lease_expires_at || null, review_note: s.review_note, collected_at: s.created_at, submitted_at: s.submitted_at || null, decided_at: s.decided_at || null, created_at: s.created_at },
-      result: c ? { research_date: c.research_date, summary: c.summary, claim_counts: c.claim_counts, sections: c.sections, sources: c.sources, capabilities_used: c.capabilities_used, capabilities_missing: c.capabilities_missing, ...(singleVersion ? { withdrawn: c.withdrawn } : {}) } : null,
+      result: c ? { research_date: c.research_date, summary: c.summary, ...(c.summary_state ? { summary_state: c.summary_state } : {}), claim_counts: c.claim_counts, sections: c.sections, sources: c.sources, capabilities_used: c.capabilities_used, capabilities_missing: c.capabilities_missing, ...(singleVersion ? { withdrawn: c.withdrawn } : {}) } : null,
       imports: state.imports.filter((i) => i.session === s.ref).map((i) => ({ import_ref: i.import_ref, source_ref: i.source_ref, dataset_id: i.dataset_id, vendor: i.vendor, dataset_type: i.dataset_type, subject: i.subject, tool: i.tool, label: i.title, row_count: i.row_count, rows_stored: i.rows.length, collected_at: i.collected_at })),
       gaps: g,
       validation: s.validation || null,
@@ -344,6 +357,18 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
           s.draft_revision = (s.draft_revision || 0) + 1;
         }
         return ok({ applied: { verdict: body.verdict, finding_id: rv.id, revision: rv.revision, status: rv.status }, ...present(s) });
+      }
+      case 'POST sync-summary': {
+        if (need()) return need();
+        if (!singleVersion) return err(404, 'unknown_action', 'Unknown market-research action (fake).');
+        if (s.status !== 'review') return err(409, 'market_research_not_reviewable', `Phiên ở trạng thái ${s.status}.`);
+        const c = content(s);
+        if (body.draft_hash !== draftHash(s)) return err(409, 'market_research_draft_changed', 'Bản nháp đã thay đổi sau khi đọc.');
+        if (c.summary_state.overall !== 'stale') return err(409, 'market_research_summary_current', 'Tóm tắt đang khớp.');
+        if (!String(body.summary || '').trim()) return err(422, 'market_research_summary_invalid', 'Thiếu tóm tắt chung.');
+        s.summaries = { attempt: s.attempt, summary: body.summary, sections: Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, c.summary_state.stale.includes(k) ? (body.sections || {})[k] || null : c.sections[k].summary])), basis: Object.fromEntries(Object.keys(C.SECTIONS).map((k) => [k, summaryBasis(s, k)])) };
+        s.draft_revision = (s.draft_revision || 0) + 1;
+        return ok(present(s));
       }
       case 'GET finding-history': {
         if (need()) return need();

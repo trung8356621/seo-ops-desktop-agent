@@ -1,7 +1,7 @@
 {
   "contract": "market-research.claim-rules.v1",
-  "version": 1,
-  "note": "Signals that a Market Research statement goes beyond its evidence. A signal asks the Agent to re-read the finding; it never deletes, downgrades or blocks one. Patterns: case-insensitive, unicode. A rule fires when every `all` pattern matches and `unless` does not. The same file ships in the addons repository.",
+  "version": 2,
+  "note": "Signals that a Market Research statement goes beyond its evidence. A signal asks the Agent to re-read the finding; it never deletes, downgrades or blocks one. Patterns: case-insensitive, unicode. A rule fires when every `all` pattern matches and `unless` does not; with `scope: sentence` both are read sentence by sentence, so a limit stated elsewhere does not excuse the claim. The same file ships in the addons repository.",
   "limiter": "giả thuyết|chưa (đủ|có) (bằng chứng|dữ liệu|cơ sở)|chưa (thể )?(kết luận|xác minh|chứng minh|kiểm chứng|đại diện)|không (chứng minh|đại diện|suy ra|đồng nghĩa)|cần (kiểm chứng|xác minh|kiểm tra)",
   "rules": [
     {
@@ -91,8 +91,40 @@
     {
       "code": "owner_precondition",
       "label": "Bắt Owner bổ sung dữ liệu trước khi tiếp tục",
-      "fix": "Dữ liệu nội bộ hoặc công cụ chỉ là phần bổ sung tùy chọn. Ghi missing_evidence, không đặt làm điều kiện.",
+      "fix": "Dữ liệu nội bộ hoặc công cụ chỉ là phần bổ sung tùy chọn. Viết thành ghi chú tùy chọn (assumption, low) trỏ tới các khoảng trống đã ghi, không đặt làm điều kiện.",
       "all": ["owner (cần|phải) (cung cấp|xác nhận|bổ sung)|cần owner (cung cấp|xác nhận|bổ sung)|trước khi khóa (master )?strategy"]
+    },
+    {
+      "code": "gap_without_inventory",
+      "label": "Kết luận chưa có độ phủ khi chưa kiểm kê URL",
+      "fix": "Danh sách truy vấn chỉ gồm các truy vấn nhiều hiển thị nhất. Viết: không thấy trong các truy vấn đã đọc, cần kiểm kê URL. Giữ cơ hội SEO.",
+      "scope": "sentence",
+      "all": ["chưa có độ phủ|bỏ ngỏ|khoảng trống (nội dung|seo)|(phân khúc|chủ đề|nhóm) chưa (được )?phủ"],
+      "unless": "truy vấn đã (đọc|xem|lấy)|(cần|chờ|sau khi|chưa) (kiểm kê|rà soát|đối chiếu)"
+    },
+    {
+      "code": "intensity_without_baseline",
+      "label": "Từ chỉ mức độ mạnh nhưng không có mốc so sánh",
+      "fix": "Bỏ các từ như vượt trội, đột biến, chủ đạo; hoặc nêu mốc so sánh cùng phạm vi và cùng kỳ. Phần số quan sát được giữ nguyên.",
+      "scope": "sentence",
+      "all": ["vượt trội|đột biến|chủ đạo|áp đảo|bùng nổ|là phổ biến"],
+      "unless": "so với|từ \\d[\\d.,]* (lên|xuống)"
+    },
+    {
+      "code": "share_without_statistics",
+      "label": "Tỷ lệ của cả ngành không có thống kê",
+      "fix": "Bỏ tỷ lệ. Chỉ giữ khi nêu rõ là lời một nhà cung cấp tự công bố và chưa có thống kê.",
+      "scope": "sentence",
+      "all": ["\\d+\\s?% (các )?(vải|sản phẩm|túi|balo|doanh nghiệp|khách|đơn hàng)"],
+      "unless": "theo (thống kê|khảo sát)|chưa có thống kê|tự (nêu|công bố)"
+    },
+    {
+      "code": "cost_comparison_unsourced",
+      "label": "So sánh chi phí không có nguồn",
+      "fix": "Bỏ vế so sánh chi phí, hoặc nêu nguồn và mức giá của cả hai bên.",
+      "scope": "sentence",
+      "all": ["(chi phí|giá( thành)?)[^.;]{0,20}(cao|thấp|đắt|rẻ) hơn"],
+      "unless": "\\d[\\d.,]*\\s?(đ|%)|theo (công bố|bảng giá)"
     }
   ],
   "principles": [
@@ -105,6 +137,9 @@
     "Không hứa kết quả hay thời hạn. Nguyên nhân tăng hoặc giảm là giả thuyết khi chưa kiểm tra.",
     "Trang kết quả tìm kiếm không đủ cho độ tin cậy high.",
     "Thiếu công cụ thì ghi missing_evidence, không bịa số và không đặt thành điều kiện để Owner phải làm trước.",
-    "Khi kết luận vượt bằng chứng: viết lại hẹp hơn hoặc hạ claim_type/confidence. Giữ cơ hội SEO hợp lý, không xóa để tránh rủi ro."
+    "Khi kết luận vượt bằng chứng: viết lại hẹp hơn hoặc hạ claim_type/confidence. Giữ cơ hội SEO hợp lý, không xóa để tránh rủi ro.",
+    "Tách quan sát, suy luận và giả thuyết thành các câu riêng. Khi chỉ phần diễn giải vượt bằng chứng: giữ phần quan sát với loại khẳng định và độ tin cậy cũ, phần diễn giải ghi là giả thuyết; không hạ cả phát hiện.",
+    "verified_fact từ trang nhà cung cấp chỉ xác minh rằng trang đó có nêu, không xác minh thông số là đúng: viết rõ điều nào được xác minh.",
+    "Số liệu lấy từ dữ liệu gốc, cùng website, phạm vi, kỳ và đơn vị. Số nằm trong một phát hiện khác không phải nguồn. Không có nguồn thì bỏ số, giữ nhận định định tính. Vị trí trung bình không phải một trang kết quả cố định."
   ]
 }

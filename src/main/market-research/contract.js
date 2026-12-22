@@ -286,13 +286,7 @@ function metricNumbers(text) {
   return out;
 }
 
-function parseLocaleNumber(raw) {
-  const s = String(raw);
-  let v;
-  if (/^\d{1,3}([.,]\d{3})+$/.test(s)) v = Number(s.replace(/[.,]/g, ''));
-  else v = Number(s.replace(',', '.'));
-  return Number.isFinite(v) ? v : null;
-}
+const parseLocaleNumber = require('../../shared/claim-numbers').parseNumber;
 
 /** Every number found in the evidence the agent was given (rows, sources, excerpts) and fetched by tools. */
 function evidenceNumbers(values) {

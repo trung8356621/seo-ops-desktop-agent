@@ -321,6 +321,9 @@ class MarketResearchService {
   /** Accepted re-audit → updates the current draft finding (backend authority; stale or weak evidence is refused). */
   async applyAudit(ref, body) { return this.call('apply-audit', 'POST', { ...body, session_ref: refArg(ref) }); }
 
+  /** Summaries rewritten from the current findings of a draft (refused when the draft changed meanwhile). */
+  async syncSummary(ref, body) { return this.call('sync-summary', 'POST', { ...body, session_ref: refArg(ref) }); }
+
   async findingHistory(ref, findingId) {
     const id = Number(findingId);
     if (!Number.isInteger(id) || id <= 0) throw tagged('invalid', 'Mã phát hiện không hợp lệ.');

@@ -21,6 +21,7 @@ const DATA = require('./claim-rules.json');
 const RULES = DATA.rules.map((r) => ({ ...r, all: (r.all || []).map((p) => new RegExp(p, 'iu')), unless: r.unless ? new RegExp(r.unless, 'iu') : null }));
 const RULE_BY = Object.fromEntries(RULES.map((r) => [r.code, r]));
 const LIMITER = new RegExp(DATA.limiter, 'iu');
+const SENTENCE = /(?<=[.;!?])\s+/u;
 const INTERNAL = new Set(['gsc', 'website', 'industry_context']);
 const STRENGTH = { missing_evidence: 0, assumption: 1, inference: 2, verified_fact: 3 };
 const CONFIDENCE = { low: 0, medium: 1, high: 2 };
@@ -85,9 +86,9 @@ function checkClaim(finding, ctx) {
     if (r.skip_internal_only && !shape.external) continue;
     if (r.evidence === 'internal_only' && shape.external && !shape.gsc_season) continue;
     if (r.evidence === 'search_page_only' && !shape.search_only) continue;
-    if (!r.all.every((re) => re.test(text))) continue;
     // A stated limit answers the text rules; it does not make a results page a source.
-    if (r.all.length && (limited || (r.unless && r.unless.test(text)))) continue;
+    const says = (t, lim) => r.all.every((re) => re.test(t)) && !(r.all.length && (lim || (r.unless && r.unless.test(t))));
+    if (r.scope === 'sentence' ? !text.split(SENTENCE).some((t) => says(t, LIMITER.test(t))) : !says(text, limited)) continue;
     out.push(r.code);
   }
   return out;
@@ -112,11 +113,15 @@ function hostFix(finding, flags) {
  * weaker or narrower on the evidence already cited; anything that drops a finding from the strategy input, makes it
  * stronger, or adds a number stays with the Owner.
  */
+/** Number problems (claim-numbers) that must never be written by an automatic change. */
+const HARD_NUMBER = new Set(['number_wrong', 'number_conflict', 'number_rejected']);
+const isHard = (code) => !!(RULE_BY[code] && RULE_BY[code].hard);
 function exceptionReasons(audit, flagsAfter = []) {
   const hard = flagsAfter.filter((c) => RULE_BY[c] && RULE_BY[c].hard);
   const why = [];
   if (hard.length) why.push('still_overclaims');
   if (audit.verdict === 'withdrawn') return ['withdraw']; // the text that stays is not proposed any more
+  if ((audit.number_issues || []).some((x) => HARD_NUMBER.has(x.code))) why.push('number_conflict');
   if (audit.verdict === 'needs_evidence') return why;
   if (audit.verdict !== 'revised') return why;
   const from = audit.original || {};
@@ -127,7 +132,36 @@ function exceptionReasons(audit, flagsAfter = []) {
   if ((audit.untraced_numbers || []).length) why.push('new_number');
   return why;
 }
+
+/**
+ * A finding that only asks for data the report already lists as gaps. Those gaps keep their own warning, so this one
+ * is an optional note: it never leaves the strategy input by itself and never becomes an Owner decision.
+ */
+function gapsOnly(finding, ctx) {
+  const refs = ((finding && finding.evidence_refs) || []).map(String);
+  return !!finding && finding.claim_type === 'assumption' && refs.length > 0 && refs.every((r) => (ctx.findings.get(r) || {}).claim_type === 'missing_evidence');
+}
+const isDataRequest = (finding, ctx) => gapsOnly(finding, ctx) && checkClaim(finding, ctx).includes('owner_precondition');
+function optionalNote(finding, ctx) {
+  const what = finding.evidence_refs.map((r) => ctx.findings.get(String(r))).map((g) => String((g.missing && g.missing.what) || g.statement || '').split(/[(.;]/)[0].replace(/^Chưa (có|thể)( định lượng| xác nhận)?\s*/iu, '').trim()).filter(Boolean);
+  return { statement: `Ghi chú tùy chọn: báo cáo đã ghi riêng ${what.length} khoảng trống dữ liệu (${what.join('; ')}). Có thêm dữ liệu thì tinh chỉnh phần liên quan; thiếu dữ liệu không chặn các bước tiếp theo.`, claim_type: 'assumption', confidence: 'low' };
+}
+
+/**
+ * The whole finding was lowered although only its interpretation goes too far: a measured observation on the websites'
+ * own data keeps its level once the interpretation is written as a hypothesis.
+ */
+const INTERPRETATION = new Set(['seasonality_gsc_only', 'cannibalization_query_only', 'intensity_without_baseline']);
+function loweredObservation(original, revised, ctx) {
+  if (!revised || original.claim_type !== 'verified_fact') return false;
+  if (revised.claim_type === 'verified_fact' && CONFIDENCE[revised.confidence] >= CONFIDENCE[original.confidence] - 1) return false;
+  const shape = evidenceShape(original, ctx);
+  const flags = checkClaim(original, ctx);
+  return !shape.external && shape.internal > 0 && flags.length > 0 && flags.every((c) => INTERPRETATION.has(c)) && /\d/.test(revised.statement) && !checkClaim({ ...original, ...revised }, ctx).length;
+}
+
 const EXCEPTION_LABEL = Object.freeze({
+  number_conflict: 'Số liệu vẫn sai hoặc mâu thuẫn sau khi Agent rà lại',
   still_overclaims: 'Agent đã rà lại nhưng kết luận vẫn vượt bằng chứng',
   withdraw: 'Agent đề nghị rút khỏi báo cáo',
   leaves_strategy: 'Agent đề nghị đưa ra khỏi căn cứ chiến lược',
@@ -199,4 +233,4 @@ function qualityReview({ result, state = {}, proposals = [] } = {}) {
 const labelsOf = (codes) => (codes || []).map((c) => (RULE_BY[c] ? RULE_BY[c].label : c));
 const fixesOf = (codes) => (codes || []).map((c) => (RULE_BY[c] ? RULE_BY[c].fix : '')).filter(Boolean);
 
-module.exports = { checkClaim, checkResult, contextOf, evidenceShape, isSearchPage, hostFix, exceptionReasons, qualityReview, qualityAudits, labelsOf, fixesOf, PRINCIPLES: DATA.principles, RULE_CODES: DATA.rules.map((r) => r.code), EXCEPTION_LABEL, RULES_VERSION: DATA.version };
+module.exports = { checkClaim, checkResult, contextOf, evidenceShape, isSearchPage, hostFix, exceptionReasons, isHard, HARD_NUMBER, gapsOnly, isDataRequest, optionalNote, loweredObservation, qualityReview, qualityAudits, labelsOf, fixesOf, PRINCIPLES: DATA.principles, RULE_CODES: DATA.rules.map((r) => r.code), EXCEPTION_LABEL, RULES_VERSION: DATA.version };

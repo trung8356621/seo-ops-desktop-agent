@@ -49,7 +49,7 @@ function useEvidenceReview(ref, session) {
   }), [key, ref, store]);
   const review = useMemo(() => researchReview(session, res.data), [session, res.data]);
   const quality = useMemo(() => reportQuality(session, res.data, review), [session, res.data, review]);
-  return { ...res, state: res.data, review, quality, byFinding: useMemo(() => reviewByFinding(review), [review]) };
+  return { ...res, state: res.data, review, quality, summaryStale: !!(session && session.result && (session.result.summary_state || {}).overall === 'stale'), byFinding: useMemo(() => reviewByFinding(review), [review]) };
 }
 
 function ReviewBadge({ row }) {
@@ -150,6 +150,7 @@ function QualityPanel({ ctx, st, ev, open }) {
     <>
       {running && <ActionPanel title={`Agent đang đọc lại: ${running.done || 0}/${running.items} phát hiện`} text="Lưu theo từng nhóm. Chỉ dùng bằng chứng đã có, không gọi công cụ trả phí." secondary={{ label: act.busy === 'stop' ? 'Đang dừng…' : 'Dừng', onClick: stop, disabled: !!act.busy, testId: 'quality-stop' }} testId="research-quality-running" />}
       {!running && c.unread > 0 && <ActionPanel title={`${c.unread} phát hiện Agent chưa đọc lại${c.read ? ` · đã đọc ${c.read}/${c.total}` : ''}`} text="Agent đọc từng phát hiện, tự thu hẹp hoặc hạ mức khẳng định, giữ ID và lịch sử. Bạn không phải duyệt từng mục. Có thể duyệt báo cáo mà không chạy bước này." primary={{ label: act.busy === 'quality' ? 'Đang khởi động…' : c.read ? 'Để Agent đọc tiếp' : 'Để Agent tự rà soát', onClick: run, ghost: true, disabled: busy || !!act.busy || !ctx.provider, title: ctx.provider ? null : 'Chưa chọn Agent Provider ở thanh trên cùng.', testId: 'quality-run' }} testId="research-quality" />}
+      {!running && c.unread === 0 && ev.summaryStale && <ActionPanel title="Tóm tắt chưa khớp với các phát hiện đã sửa" text="Tóm tắt cũ đã được ẩn và không chuyển sang bước sau. Agent viết lại từ phát hiện hiện tại. Không chặn duyệt báo cáo." primary={{ label: act.busy === 'quality' ? 'Đang khởi động…' : 'Cập nhật tóm tắt', onClick: run, ghost: true, disabled: busy || !!act.busy || !ctx.provider, title: ctx.provider ? null : 'Chưa chọn Agent Provider ở thanh trên cùng.', testId: 'summary-sync' }} testId="research-summary-stale" />}
       {!running && c.exception > 0 && <ActionPanel title={`${c.exception} ngoại lệ cần bạn quyết định`} text="Quyết định theo nhóm. Không chặn duyệt báo cáo." primary={{ label: 'Xem ngoại lệ', onClick: () => open('exceptions'), ghost: true, testId: 'quality-exceptions' }} testId="research-exceptions" />}
       {act.error && <div className="p2-inline-err" data-p2-error="quality">{act.error}</div>}
     </>

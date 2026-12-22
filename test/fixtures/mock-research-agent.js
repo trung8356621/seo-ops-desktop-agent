@@ -165,13 +165,27 @@ async function onRequest(msg) {
     // Group self-review of a draft. MOCK_QUALITY_WITHDRAW=<finding> → that one is proposed for withdrawal;
     // MOCK_QUALITY_STUBBORN=<finding> → that one is kept although it over-claims.
     const items = JSON.parse(/<<<MR_QUALITY_REVIEW_ITEMS\n([\s\S]*?)\nMR_QUALITY_REVIEW_ITEMS>>>/.exec(prompt)[1]);
+    // MOCK_QUALITY_ANSWERS=<file> → the answers a real Agent gave earlier, repeated as they are (also when asked to correct).
+    const saved = process.env.MOCK_QUALITY_ANSWERS ? new Map(JSON.parse(require('node:fs').readFileSync(process.env.MOCK_QUALITY_ANSWERS, 'utf8')).audits.map((a) => [a.finding, a])) : null;
     const good = { contract: 'seo-ops.market-research-audit.v1', audits: items.map((it) => {
+      if (saved && saved.has(it.finding)) return saved.get(it.finding);
       if (it.finding === process.env.MOCK_QUALITY_WITHDRAW) return { finding: it.finding, verdict: 'withdrawn', reasoning: 'MOCK: trùng với phát hiện pháp lý khác.', evidence_refs: [], affects: [] };
-      if (!it.signals.length || it.finding === process.env.MOCK_QUALITY_STUBBORN) return { finding: it.finding, verdict: 'upheld', reasoning: 'MOCK: đúng mức.', evidence_refs: it.refs, affects: [] };
+      if (!((it.signals || []).length || (it.numbers || []).length) || it.finding === process.env.MOCK_QUALITY_STUBBORN) return { finding: it.finding, verdict: 'upheld', reasoning: 'MOCK: đúng mức.', evidence_refs: it.refs, affects: [] };
       return { finding: it.finding, verdict: 'revised', revised_statement: 'Trong mẫu đã đọc có tín hiệu này; chưa đủ bằng chứng để kết luận cho thị trường.', revised_claim_type: it.claim_type === 'assumption' ? 'assumption' : 'inference', revised_confidence: 'low', reasoning: 'MOCK: thu hẹp kết luận theo bằng chứng.', evidence_refs: it.refs, affects: [] };
     }) };
     s.auditGood = good;
     out = JSON.stringify(good);
+  } else if (prompt.includes('<<<MR_SUMMARY_ITEMS')) {
+    // Summary sync: the first sentence of each section's first finding, plus one figure no finding states (the host drops it).
+    const { sections } = JSON.parse(/<<<MR_SUMMARY_ITEMS\n([\s\S]*?)\nMR_SUMMARY_ITEMS>>>/.exec(prompt)[1]);
+    const line = (x) => (x.findings[0] ? `${x.label}: ${x.findings[0].s.split(/(?<=[.!?])\s/)[0].replace(/[.;]?$/, '.')}` : 'Mục này còn thiếu bằng chứng.');
+    out = process.env.MOCK_SUMMARY === 'garbage' ? 'không phải JSON' : JSON.stringify({ summary: `MOCK tóm tắt theo phát hiện hiện tại. Thị trường đạt 987654 đơn.`, sections: Object.fromEntries(sections.filter((x) => x.rewrite).map((x) => [x.section, line(x)])) });
+  } else if (prompt.includes('MR_QUALITY_REPAIR')) {
+    // Correction turn: only the named findings, narrowed. A stubborn one, and saved answers (unless first_only), stay as they were.
+    const saved = process.env.MOCK_QUALITY_ANSWERS ? JSON.parse(require('node:fs').readFileSync(process.env.MOCK_QUALITY_ANSWERS, 'utf8')) : { audits: [] };
+    const keep = new Set([process.env.MOCK_QUALITY_STUBBORN, ...(saved.first_only ? [] : saved.audits.map((a) => a.finding))]);
+    const keys = [...prompt.matchAll(/^- ([a-z_]+\/[^\s:]+):/gm)].map((m) => m[1]);
+    out = JSON.stringify({ audits: ((s.auditGood || {}).audits || []).filter((a) => keys.includes(a.finding)).map((a) => (keep.has(a.finding) ? a : { ...a, verdict: 'revised', revised_statement: 'Trong mẫu đã đọc có tín hiệu này; chưa đủ bằng chứng để kết luận cho thị trường.', revised_claim_type: a.revised_claim_type || 'inference', revised_confidence: 'low' })) });
   } else if (prompt.includes('MR_AUDIT_REPAIR')) {
     out = JSON.stringify(s.auditGood || s.last || {});
   } else if (prompt.includes('<<<MR_AUDIT_ITEMS')) {

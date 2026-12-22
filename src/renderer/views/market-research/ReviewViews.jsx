@@ -220,6 +220,7 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
                 </div>
                 {(open.has(key) || filtering) && <div className="mr-sec-body">
                   {sec.summary && !filtering && <div className="muted small">{sec.summary}</div>}
+                  {!sec.summary && !filtering && ((r.summary_state || {}).stale || []).includes(key) && <div className="muted small" data-mr-summary-stale={key}>Tóm tắt mục này chưa viết lại theo các phát hiện đã sửa.</div>}
                   {list.map((it) => <FindingRow key={it.finding.key} item={it} sectionKey={key} {...rowProps} />)}
                 </div>}
               </div>

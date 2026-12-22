@@ -18,6 +18,9 @@ const { WebResearch } = require('../src/main/research-tools/web-research');
 const { createMarketResearchFake } = require('./fake-market-research');
 const { researchAgentFactory } = require('../src/main/market-research/agent');
 
+const SIX_SITES = require('./fixtures/market-research-six-sites');
+const N = require('../src/shared/claim-numbers');
+const REAL_ANSWERS = path.join(__dirname, 'fixtures', 'market-research-49-real-answers.json');
 const FIXTURE = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'market-research-49-findings.json'), 'utf8'));
 const MOCK_AGENT = path.join(__dirname, 'fixtures', 'mock-research-agent.js');
 const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
@@ -25,7 +28,7 @@ const clone = (v) => JSON.parse(JSON.stringify(v));
 const OPPORTUNITY = /rPET|tái chế|phôi|nhiếp ảnh|máy ảnh|EDC|marketplace|sàn thương mại/i;
 
 async function setup() {
-  const fake = createMarketResearchFake({ gsc: true, singleVersion: true });
+  const fake = createMarketResearchFake({ gsc: true, singleVersion: true, sites: SIX_SITES });
   const calls = [];
   const call = async (action, method, data) => {
     if (method === 'POST') calls.push({ action, data });
@@ -92,10 +95,12 @@ test('one run settles the draft: no Owner queue, ids and history kept, old text 
   const after = findingsOf(session);
   assert.deepEqual([...after.keys()], [...first.keys()], 'same findings');
   let changed = 0;
+  let writes = 0;
   for (const [key, f] of after) {
     assert.equal(f.id, first.get(key).id, `${key} keeps its id`);
     if (f.revision > first.get(key).revision) {
       changed += 1;
+      writes += f.revision - first.get(key).revision;
       const h = s.revs[key].history;
       assert.equal(h[0].statement, first.get(key).statement, 'first text kept in history');
       assert.ok(f.evidence_refs.every((r) => first.get(key).evidence_refs.includes(r)), 'no evidence added');
@@ -103,9 +108,10 @@ test('one run settles the draft: no Owner queue, ids and history kept, old text 
   }
   assert.equal(changed, q.counts.fixed);
   const applied = calls.filter((c) => c.action === 'apply-audit');
-  assert.equal(applied.length, changed);
+  assert.equal(applied.length, writes, 'each revision is one recorded change');
   assert.ok(applied.every((c) => c.data.decision_source === 'auto'));
-  assert.ok(!calls.some((c) => c.action !== 'apply-audit'), 'no approval, no search, no other write');
+  assert.deepEqual(calls.filter((c) => c.action !== 'apply-audit').map((c) => c.action), ['sync-summary'], 'no approval, no search; the summaries follow once, at the end');
+  assert.equal(calls.at(-1).action, 'sync-summary');
   // Same evidence, same version: nothing to read again.
   await assert.rejects(review.qualityRevise(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid');
 });
@@ -130,6 +136,12 @@ test('real exceptions: withdraw and stubborn over-claim wait for one group decis
   assert.equal(q.counts.exception, 0);
   assert.equal(q.counts.decided, 1);
   assert.equal(calls.filter((c) => c.action === 'apply-audit').at(-1).data.decision_source, 'owner');
+  // The withdrawal outdated the summaries: the next run brings only those up to date, a kept finding is not re-read.
+  const batches = review.auditState(ref).batches.length;
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  assert.equal(review.auditState(ref).batches.length, batches);
+  assert.equal((await read()).session.result.summary_state.overall, 'current');
   await assert.rejects(review.qualityRevise(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid', 'a kept finding is not re-read');
 
   // Approved = fixed: no self-review, no exception decision, no server write.
@@ -144,12 +156,12 @@ test('real exceptions: withdraw and stubborn over-claim wait for one group decis
 // Read ledger: which finding versions the Agent was asked about, from the stored batches.
 const asked = (review, ref) => review.auditState(ref).batches.filter((b) => b.kind === 'quality' && b.status === 'completed').flatMap((b) => b.audited);
 
-test('coverage: all 49 are read once, also the ones no rule sees; the twelve missed by the rules are among them', async () => {
+test('coverage: all 49 are read once, also the ones no rule sees; those missed by the rules are among them', async () => {
   const { review, ref, read, wait } = await setup();
   const before = (await read()).q;
   const silent = before.rows.filter((r) => !r.flags.length && r.claim_type !== 'missing_evidence').map((r) => r.finding);
   const missedByRules = silent.filter((k) => FIXTURE.reference_audit[k] && FIXTURE.reference_audit[k] !== 'keep');
-  assert.equal(missedByRules.length, 12, 'the independent audit criticised twelve findings the rules do not signal');
+  assert.equal(missedByRules.length, 10, 'the independent audit criticised findings the rules do not signal');
   await review.qualityRevise(ref, { providerId: 'mock-acp' });
   await wait();
   const list = asked(review, ref);
@@ -190,8 +202,8 @@ test('resume: an interrupted run keeps what was read; the next run reads only th
   await review.qualityRevise(ref, { providerId: 'mock-acp' });
   await wait();
   let q = (await read()).q;
-  assert.deepEqual([q.counts.read, q.counts.unread, results[0].status, results[0].left], [24, 25, 'failed', 25]);
-  assert.match(results[0].detail, /Đã đọc 24\/49/);
+  assert.deepEqual([q.counts.read, q.counts.unread, results[0].status, results[0].left], [26, 23, 'failed', 23]);
+  assert.match(results[0].detail, /Đã đọc 26\/49/);
   // Second run: its first group is unusable, the others are still read.
   n = 0; mode = 'bad';
   await review.qualityRevise(ref, { providerId: 'mock-acp' });
@@ -221,6 +233,118 @@ test('coverage follows the version: a changed finding is unread again, a gap is 
   ({ q } = await read());
   assert.deepEqual([q.counts.unread, q.rows.find((r) => r.queued).finding], [1, one.finding]);
   assert.ok(s.output);
+});
+
+const byKey = (session, k) => findingsOf(session).get(k);
+const DEMAND = 'market_demand/owner_cluster_gsc_demand_concentration';
+const ROLES = 'business_implications/imp_assign_distinct_roles_across_six_domains';
+const THERMAL = 'market_trends/trend_fb_thermal_bag_specialization';
+const DATA_REQUEST = 'business_implications/imp_owner_inputs_needed_before_master_strategy';
+
+test('real answers repeated: wrong figures are put right from GSC, a contradiction is never written, one Owner item at most', async () => {
+  const { review, ref, read, wait } = await setup();
+  await withEnv({ MOCK_QUALITY_ANSWERS: REAL_ANSWERS }, async () => { await review.qualityRevise(ref, { providerId: 'mock-acp' }); await wait(); });
+  const { session, q } = await read();
+  // The Agent had copied the wrong CTR and shares into two findings: neither is left, whatever it answers.
+  for (const k of [DEMAND, ROLES]) assert.deepEqual(N.checkArithmetic(byKey(session, k).statement, SIX_SITES).issues, [], k);
+  assert.match(byKey(session, DEMAND).statement, /46\.024 lượt nhấp và 2\.535\.551 lượt hiển thị/);
+  assert.match(byKey(session, DEMAND).statement, /CTR cao nhất cụm 3,32%/);
+  // It also kept supplier figures that three other findings contradict: refused, and shown as one real exception.
+  const row = q.rows.find((r) => r.finding === THERMAL);
+  assert.deepEqual([row.bucket, row.reasons], ['exception', ['number_conflict']]);
+  assert.equal(byKey(session, THERMAL).revision, 1, 'nothing written');
+  // The request for data became an optional note: no withdrawal, no Owner decision, the six gaps are still six.
+  const note = byKey(session, DATA_REQUEST);
+  assert.deepEqual([note.claim_type, note.confidence, /tùy chọn/.test(note.statement)], ['assumption', 'low', true]);
+  assert.equal(q.rows.find((r) => r.finding === DATA_REQUEST).bucket, 'auto');
+  assert.deepEqual([q.counts.total, q.counts.missing, q.counts.unread], [49, 6, 0]);
+  const open = q.rows.filter((r) => r.bucket === 'exception').map((r) => [r.finding, r.reasons]);
+  assert.ok(open.every(([, why]) => why.every((c) => ['number_conflict', 'still_overclaims', 'new_number'].includes(c))), JSON.stringify(open));
+  // Same answers again would change nothing: the run is not offered twice.
+  await assert.rejects(review.qualityRevise(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid');
+});
+
+test('a figure dropped for lack of evidence in one group is read again where another group kept it, once', async () => {
+  const { review, ref, s, read, wait } = await setup();
+  const list = Object.entries(s.output.sections).flatMap(([sec, v]) => v.findings.filter((f) => f.claim_type !== 'missing_evidence' && f.evidence_refs.length && !Q.checkClaim({ ...f, section: sec }, Q.contextOf(s.output)).length).map((f) => ({ sec, f })));
+  const [a, b] = [list.at(-1), list[0]]; // the group that drops it comes after the group that kept it
+  a.f.statement = 'Một nhà cung cấp trong mẫu công bố giá 17.350 đồng cho túi rút.';
+  b.f.statement = 'Có thể thử trang báo giá túi rút quanh mức 17.350 đồng.';
+  const ka = `${a.sec}/${a.f.key}`;
+  const kb = `${b.sec}/${b.f.key}`;
+  const saved = path.join(tmp('mrq-ans-'), 'answers.json');
+  fs.writeFileSync(saved, JSON.stringify({ audits: [{ finding: ka, verdict: 'revised', revised_statement: 'Một nhà cung cấp trong mẫu có công bố giá túi rút.', revised_claim_type: 'inference', revised_confidence: 'low', reasoning: 'Giá không có trong bằng chứng.', rejected_numbers: ['17.350'] }] }));
+  await withEnv({ MOCK_QUALITY_ANSWERS: saved }, async () => { await review.qualityRevise(ref, { providerId: 'mock-acp' }); await wait(); });
+  const batches = review.auditState(ref).batches.filter((x) => x.kind === 'quality' && x.status === 'completed');
+  assert.notEqual(batches.find((x) => x.audited.includes(ka)).id, batches.find((x) => x.audited.includes(kb)).id, 'read in different groups');
+  assert.equal(batches.filter((x) => x.audited.includes(kb)).length, 2);
+  assert.ok(!/17\.350/.test(byKey((await read()).session, kb).statement));
+  assert.equal((await read()).q.counts.exception, 0);
+});
+
+test('repair: only the findings that need it are asked again, the others keep their first answer', async () => {
+  const { review, ref, s, read, wait } = await setup();
+  const [sec, f] = Object.entries(s.output.sections).flatMap(([k, v]) => v.findings.map((x) => [k, x])).find(([k, x]) => x.claim_type === 'inference' && x.evidence_refs.length && Q.checkClaim({ ...x, section: k }, Q.contextOf(s.output)).length);
+  const key = `${sec}/${f.key}`;
+  // First answer adds a figure that is nowhere in the evidence.
+  const saved = path.join(tmp('mrq-ans-'), 'answers.json');
+  fs.writeFileSync(saved, JSON.stringify({ first_only: true, audits: [{ finding: key, verdict: 'revised', revised_statement: 'Trong mẫu đã đọc có 987.123 đơn.', revised_claim_type: 'inference', revised_confidence: 'low', reasoning: 'x' }] }));
+  await withEnv({ MOCK_QUALITY_ANSWERS: saved }, async () => { await review.qualityRevise(ref, { providerId: 'mock-acp' }); await wait(); });
+  const hit = review.auditState(ref).batches.find((b) => b.kind === 'quality' && (b.repaired || []).length);
+  assert.deepEqual(hit.repaired, [key]);
+  const file = JSON.parse(fs.readFileSync(path.join(review.rootDir, 'audits', 'turns', `${hit.id}.turn-2.json`), 'utf8'));
+  assert.deepEqual(JSON.parse(file.answer).audits.map((a) => a.finding), [key]);
+  assert.ok(file.prompt.length < 1200, 'the evidence is not sent again');
+  const { session, q } = await read();
+  assert.ok(!/987/.test(byKey(session, key).statement));
+  assert.deepEqual([q.counts.read, q.counts.exception], [49, 0]);
+});
+
+test('summaries follow the findings: rewritten once, unknown figures dropped, a failed rewrite leaves none', async () => {
+  const { review, ref, calls, read, wait } = await setup();
+  const old = (await read()).session.result.summary;
+  await withEnv({ MOCK_SUMMARY: 'garbage' }, async () => { await review.qualityRevise(ref, { providerId: 'mock-acp' }); await wait(); });
+  let { session, q } = await read();
+  assert.deepEqual([session.result.summary, session.result.summary_state.overall, q.counts.unread], [null, 'stale', 0], 'the old text is not kept as if it were current');
+  // Only the summaries are left: the next run reads no finding again.
+  const n = review.auditState(ref).batches.length;
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  ({ session, q } = await read());
+  assert.equal(review.auditState(ref).batches.length, n);
+  assert.equal(session.result.summary_state.overall, 'current');
+  assert.notEqual(session.result.summary, old);
+  assert.ok(!/987654/.test(session.result.summary), 'a figure no finding states is dropped');
+  const all = [...findingsOf(session).values()].map((f) => f.statement).join('\n');
+  for (const sec of Object.values(session.result.sections)) for (const x of String(sec.summary || '').match(/\d+(?:[.,]\d+)*/g) || []) assert.ok(all.includes(x));
+  assert.equal(calls.filter((c) => c.action === 'sync-summary').length, 1);
+  await assert.rejects(review.qualityRevise(ref, { providerId: 'mock-acp' }), (e) => e.kind === 'invalid');
+});
+
+test('an older backend without summary state: no write is attempted', async () => {
+  const { review, ref, calls, wait } = await setup();
+  const real = review.research.session.bind(review.research);
+  review.research.session = async (r) => { const x = await real(r); delete x.result.summary_state; return x; };
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  assert.ok(!calls.some((c) => c.action === 'sync-summary'));
+});
+
+test('review prompt: evidence once, no foreign GSC series, a missing GSC block is no reason to lower a finding', async () => {
+  const { review, ref } = await setup();
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await review.running.get(ref).promise;
+  const dir = path.join(review.rootDir, 'audits', 'turns');
+  const prompts = fs.readdirSync(dir).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).prompt).filter((p) => p.startsWith('MR_QUALITY_REVIEW'));
+  assert.ok(prompts.length >= 4);
+  for (const p of prompts) {
+    assert.ok(!/available: ?false|không có dữ liệu GSC/i.test(p));
+    for (const line of p.split('\n').filter((l) => /^ {2}- site\d/.test(l))) assert.equal(p.split(line).length, 2, 'each website once');
+  }
+  const { idx } = await review.sessionData(ref);
+  idx.sites.get(5).gsc = { available: false };
+  const text = QC.reviewPrompt({ ctx: {}, work: [{ finding: DEMAND, original: byKey(FIXTURE.session, DEMAND), q: {}, fe: R.findingEvidence((await review.sessionData(ref)).session, idx, DEMAND) }], sites: idx.sites, renderEvidence: () => '' });
+  assert.match(text, /site5\.test: phiên này không kèm số GSC.*không hạ mức/);
 });
 
 test('self-check before submit: narrows, refuses promotion and new numbers, survives an unusable answer', () => {

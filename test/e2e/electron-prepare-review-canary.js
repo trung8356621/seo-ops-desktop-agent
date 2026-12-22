@@ -8,6 +8,7 @@
  *   PREPARE_CANARY_REAL_AGENT=1 node test/e2e/electron-prepare-review-canary.js <outDir>
  *       real Provider (uses quota): only after the Owner agreed. Uses the existing sign-in, never signs in or out.
  *       PREPARE_CANARY_PROVIDER (default google-antigravity) · PREPARE_CANARY_ONLY=keywords|research
+ *       PREPARE_CANARY_KEYWORDS=<file> another keyword set of the same shape · PREPARE_CANARY_KEYWORD_IDS=5,6 only these rows
  *
  * The result files hold every answer beside the independent audit. PASS means the run was complete and kept the
  * rules; whether the answers are right is for a reader to judge.
@@ -24,7 +25,11 @@ const PROVIDER = REAL ? process.env.PREPARE_CANARY_PROVIDER || 'google-antigravi
 const ONLY = process.env.PREPARE_CANARY_ONLY || '';
 const LIMIT = REAL ? 40 * 60000 : 90000;
 const fixture = (n) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', n), 'utf8'));
-const KW = fixture('keyword-semantic-review.json');
+const N = require('../../src/shared/claim-numbers');
+const SITES = require('../fixtures/market-research-six-sites');
+const KW = process.env.PREPARE_CANARY_KEYWORDS ? JSON.parse(fs.readFileSync(process.env.PREPARE_CANARY_KEYWORDS, 'utf8')) : fixture('keyword-semantic-review.json');
+const IDS = (process.env.PREPARE_CANARY_KEYWORD_IDS || '').split(',').filter(Boolean).map(Number);
+if (IDS.length) KW.items = KW.items.filter((i) => IDS.includes(i.ledger_id));
 const MR = fixture('market-research-49-findings.json');
 const SITE = 7;
 const RUN = 'fnd_canary0001';
@@ -51,7 +56,6 @@ function keywordBackend(server) {
 
 function seedResearch(mr) {
   const output = JSON.parse(JSON.stringify(MR.session.result));
-  for (const sec of Object.values(output.sections)) for (const f of sec.findings) f.site_ids = [...new Set((f.site_ids || []).map((n) => [5, 7][n % 2]))];
   const now = new Date().toISOString();
   mr.state.sessions.push({ ref: REF, status: 'review', trigger: 'manual', attempt: 1, language: 'vi', market: 'VN', notes: null, created_at: now, submitted_at: now,
     capabilities: { statuses: {}, verified: [], declared: [], missing: [], available: [], drive: { available: false }, required: [] }, decisions: [], exports: [], parent: null,
@@ -63,7 +67,7 @@ function seedResearch(mr) {
   const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'prepare-review-canary'));
   fs.mkdirSync(outDir, { recursive: true });
   const save = (n, v) => fs.writeFileSync(path.join(outDir, n), JSON.stringify(v, null, 2));
-  const server = await start(0, { log: [], marketResearch: { singleVersion: true } });
+  const server = await start(0, { log: [], marketResearch: { singleVersion: true, sites: SITES } }); // the report's own six websites, no other GSC series
   const kw = keywordBackend(server);
   const before = seedResearch(server.marketResearch);
   const mrCalls = server.marketResearch.state.calls;
@@ -84,12 +88,12 @@ function seedResearch(mr) {
       const report = await call((a) => window.agent.foundation.semanticReview(a), { siteId: SITE, runRef: RUN, dataLanguage: 'vi', provider: PROVIDER });
       const name = new Map(KW.topics.map((t) => [t.ref, t.name]));
       const answer = new Map(kw.answers.map((p) => [p.ref, p]));
-      const rows = KW.items.map((it) => { const p = answer.get(it.ref); return { phrase: it.phrase, audit_of_original: KW.reference_audit[it.ledger_id], original: it.decision === 'quarantine' ? 'quarantine' : name.get(it.topic_ref),
-        agent: p ? (p.doubt ? 'unsure' : p.decision === 'quarantine' ? 'quarantine' : p.topic_ref ? name.get(p.topic_ref) : 'keep, no Topic') : null, confidence: p ? p.confidence ?? null : null, basis: p ? p.semantic_review.basis : null }; });
+      const rows = KW.items.map((it) => { const p = answer.get(it.ref); return { phrase: it.phrase, audit_of_original: (KW.reference_audit || {})[it.ledger_id] || null, original: it.decision === 'quarantine' ? 'quarantine' : name.get(it.topic_ref),
+        agent: p ? (p.doubt ? 'unsure' : p.decision === 'quarantine' ? 'quarantine' : p.topic_ref ? name.get(p.topic_ref) : 'keep, no Topic') : null, topic_ref: p ? p.topic_ref || null : null, ledger_id: it.ledger_id, confidence: p ? p.confidence ?? null : null, basis: p ? p.semantic_review.basis : null }; });
       save('keywords.json', { report, rows });
       const damaged = rows.filter((r) => r.original === 'quarantine');
       pass('K1_every_keyword_answered_once', kw.waiting.size === 0 && kw.answers.length === KW.items.length && answer.size === KW.items.length, report);
-      pass('K2_damaged_text_is_not_quarantined', damaged.length > 0 && damaged.every((r) => r.agent && r.agent !== 'quarantine'), { damaged: damaged.map((r) => [r.phrase, r.agent]) });
+      pass('K2_damaged_text_is_not_quarantined', (IDS.length > 0 || !!process.env.PREPARE_CANARY_KEYWORDS || damaged.length > 0) && damaged.every((r) => r.agent && r.agent !== 'quarantine'), { damaged: damaged.map((r) => [r.phrase, r.agent]) });
       // For the reader: originals the audit called wrong and the Agent left as they were.
       R.keywords_for_reading = rows.filter((r) => r.audit_of_original === 'sai' && r.agent === r.original);
     }
@@ -111,6 +115,14 @@ function seedResearch(mr) {
       const raised = rows.filter((r) => rank.indexOf(r.type) > rank.indexOf(r.original_type)).map((r) => r.finding);
       pass('M1_every_finding_read', q.counts.total === 49 && q.counts.unread === 0 && rows.every((r) => r.read), q.counts);
       pass('M2_no_claim_raised_no_gap_closed', raised.length === 0 && q.counts.missing === 6, { raised });
+      const wrong = rows.flatMap((r) => N.checkArithmetic(r.now, SITES).issues.filter((x) => x.code === 'number_wrong').map((x) => [r.finding, x.text]));
+      pass('M4_no_figure_contradicts_gsc', wrong.length === 0, { wrong });
+      const statements = new Map(q.rows.map((r) => [r.finding, { statement: r.statement, claim_type: r.claim_type }]));
+      const conflicts = [...N.reviewNumbers(statements, {})].filter(([k, x]) => x.some((i) => i.code === 'number_conflict') && q.rows.find((r) => r.finding === k).bucket !== 'exception').map(([k]) => k);
+      pass('M5_contradictions_are_settled_or_shown', conflicts.length === 0, { conflicts });
+      const ss = session.result.summary_state || {};
+      save('summaries.json', { state: ss, overall: session.result.summary, sections: Object.fromEntries(Object.entries(session.result.sections).map(([k, v]) => [k, v.summary])) });
+      pass('M6_summaries_follow_the_findings', ss.overall === 'current' && !(ss.stale || []).length, ss);
       pass('M3_nothing_approved', !mrCalls.some((c) => c.action === 'approve'));
     }
   } catch (e) {
