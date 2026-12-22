@@ -252,6 +252,8 @@ contextBridge.exposeInMainWorld('agent', {
     topicProposals: (siteId, runRef) => call('fnd:topicProposals', siteId, runRef),
     review: (siteId, runRef, filter) => call('fnd:review', siteId, runRef, filter),
     reviewQueue: (siteId, runRef) => call('fnd:reviewQueue', siteId, runRef),
+    autoAllowPreview: (siteId, runRef) => call('fnd:autoAllowPreview', siteId, runRef),
+    autoAllow: (siteId, runRef) => call('fnd:autoAllow', siteId, runRef),
     decide: (siteId, runRef, sel, approve) => call('fnd:decide', siteId, runRef, sel, approve),
     reviewStructure: (siteId, runRef, mode) => call('fnd:review-structure', siteId, runRef, mode),
     auditExport: (siteId, runRef) => call('fnd:audit-export', siteId, runRef),

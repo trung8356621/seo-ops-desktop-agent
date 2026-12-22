@@ -1090,7 +1090,7 @@ function Review({ siteId, runRef, busy, act, refreshFoundation, refreshKey, cove
                     <td className="small">{topicCell(i)}</td>
                     <td><SkillCell i={i} /></td>
                     <td><Proposal i={i} /></td>
-                    <td><span className={`pill ${c}`}>{l}</span><div className="small muted">{i.decision_source === 'auto' ? 'Auto-approved' : i.decision_source === 'owner' ? 'Owner decision' : 'Pending Owner'}</div>{i.error && <div className="small danger-text">{ERR[i.error] || i.error}</div>}</td>
+                    <td><span className={`pill ${c}`}>{l}</span><div className="small muted">{i.decision_source === 'auto' ? 'Auto-approved' : i.decision_source === 'inherited' ? 'Theo quyết định cũ' : i.decision_source === 'owner' ? 'Owner decision' : 'Pending Owner'}</div>{i.error && <div className="small danger-text">{ERR[i.error] || i.error}</div>}</td>
                   </tr>
                 );
               })}{data && data.items.length === 0 && <tr><td colSpan={6} className="empty">Không có mục trong tab này.</td></tr>}</tbody>
@@ -1185,7 +1185,7 @@ export function CanonicalTags({ siteId, dataLanguage, provider }) {
   const reviewRunning = !!(reviewTask && reviewTask.status === 'running');
   const running = genRunning || reviewRunning;
   const generate = async (mode = 'missing') => {
-    if (mode === 'regenerate_review' && !window.confirm('Generate lại toàn bộ Canonical Tags để rà soát? Tag và mapping hiện tại được giữ nguyên; đề xuất mới phải qua Tag Review.')) return;
+    if (mode === 'regenerate_review' && !window.confirm('Generate lại toàn bộ Canonical Tags để rà soát? Tag và mapping hiện tại được giữ nguyên; Tag mới thông thường được tự cho phép; chỉ Tag gần trùng cần bạn quyết định. Tag đã gộp trước đây không hỏi lại.')) return;
     setBusy(true); setMsg(null);
     try { await unwrap(api.foundation.tagsGenerate({ siteId, dataLanguage, provider, mode })); } catch (e) {
       setMsg(e.message);

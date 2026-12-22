@@ -1281,6 +1281,14 @@ class Foundation {
   linkPreview(siteId, linkId, runRef = null) { return this.call('link-preview', 'GET', { site_id: siteId, link_id: linkId, ...(runRef ? { run_ref: runRef } : {}) }); }
 
   // ---- writes (Manager actions; the backend re-checks Manager scope on each) --------------------------
+  /** What the Auto Allow policy would do with the proposals still waiting for the Owner. Read-only. */
+  autoAllowPreview(siteId, runRef) { return this.call('auto-allow-preview', 'GET', { site_id: siteId, run_ref: runRef }); }
+  /** Applies that policy to the waiting proposals (approve ordinary, inherit earlier decisions). Never Apply to Keywords. */
+  async autoAllow(siteId, runRef) {
+    const r = await this.call('auto-allow', 'POST', { site_id: siteId, run_ref: runRef });
+    this.forget(siteId);
+    return r;
+  }
   async decide(siteId, runRef, selection, approve = true) {
     const r = await this.call('decide', 'POST', { site_id: siteId, run_ref: runRef, approve, ...selection });
     this.forget(siteId);

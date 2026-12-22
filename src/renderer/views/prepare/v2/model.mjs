@@ -542,6 +542,22 @@ export function ownerQueueState(res) {
 }
 
 /** Display text of the Owner-pending counter for a queue state (never a stale or fallback number). */
+/** Auto Allow preview (foundation.auto-allow-preview) as shown above the queue; null = nothing to offer. */
+export function autoAllowPlan(preview) {
+  const p = preview && typeof preview === 'object' ? preview : null;
+  if (!p || p.applied !== false) return null;
+  const auto = num(p.auto_allowed) || 0;
+  const kept = num(p.inherited_approved) || 0;
+  const refused = num(p.inherited_rejected) || 0;
+  const labels = p.reason_labels || {};
+  return {
+    handled: auto + kept + refused,
+    auto, kept, refused,
+    exceptions: num(p.exceptions) || 0,
+    reasons: Object.entries(p.by_reason || {}).map(([key, count]) => ({ key, count: num(count) || 0, label: labels[key] || key })).sort((a, b) => b.count - a.count),
+  };
+}
+
 export function ownerPendingText(oq, fmt = (n) => String(n)) {
   if (oq.state === 'ready') return fmt(oq.total);
   if (oq.state === 'idle') return '0';
@@ -574,6 +590,7 @@ export function kfCounts(status, queues, ownerQueue = null) {
     proposals: q ? b('topic', 'total') + b('quarantine', 'total') + b('doubt', 'total') : null,
     autoApproved: q ? b('topic', 'auto_approved') + b('quarantine', 'auto_approved') : null,
     caseStudyAuto: q ? b('case_study', 'auto_approved') : null,
+    inherited: q ? b('topic', 'inherited') + b('quarantine', 'inherited') : null,
     ownerPending,
     ownerApproved: q ? b('topic', 'owner_approved') + b('quarantine', 'owner_approved') + b('doubt', 'owner_approved') : null,
     quarantine: q ? b('quarantine', 'total') : null,

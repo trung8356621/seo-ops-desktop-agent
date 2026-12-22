@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Bar, Badge, Card, KV, LoadState, Rows, SiteSelect, Stat, Table, Title, day, fmt } from './ui';
-import { coverageSummary, kfCounts, kfFromStatus, ownerGroups, ownerPendingText, ownerQueueState, pct } from './model.mjs';
+import { autoAllowPlan, coverageSummary, kfCounts, kfFromStatus, ownerGroups, ownerPendingText, ownerQueueState, pct } from './model.mjs';
 import { applyFoundationUntilDone, withApplyLock } from '../../../foundation-apply';
 import { FoundationView } from '../../FoundationView';
 
@@ -99,8 +99,14 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId }) {
   );
 }
 
-function Queue({ ctx, queues: items, oq, crumbs, right, siteId }) {
+function Queue({ ctx, queues: items, oq, crumbs, right, siteId, runRef }) {
   const { go } = ctx;
+  const act = useAction();
+  const store = useStore();
+  // Read once per run, only while something waits. An older backend without the route simply shows no offer.
+  const preview = useResource(oq.state === 'ready' && oq.total > 0 && runRef ? `fnd:autoallow:${siteId}:${runRef}` : null, () => unwrap(api.foundation.autoAllowPreview(siteId, runRef)));
+  const plan = preview.status === 'error' ? null : autoAllowPlan(preview.data);
+  const runAuto = () => act.run('auto', async () => { const r = await unwrap(api.foundation.autoAllow(siteId, runRef)); store.invalidateSite(siteId); return r; }, 'Đã xử lý các đề xuất thông thường. Chưa áp dụng vào kho từ khóa.');
   const ready = oq.state === 'ready';
   const groups = useMemo(() => ownerGroups(ready ? items.data.items : null), [ready, items.data]);
   const total = ready ? oq.total : null;
@@ -111,9 +117,16 @@ function Queue({ ctx, queues: items, oq, crumbs, right, siteId }) {
       <Title crumbs={[...crumbs, { label: 'Cần bạn quyết định' }]} right={right} testId="keywords-queue" />
       <LoadState state={oq.state === 'loading' ? { status: 'loading' } : oq.state === 'error' ? items : null} what="hàng chờ" onRetry={items.reload} testId="keywords-pending" />
       {items.status === 'idle' && <Card><div className="p2-empty">Chưa có lượt khảo sát.</div></Card>}
+      {act.error && <div className="p2-inline-err" data-p2-error="auto-allow">{act.error}</div>}
+      {act.notice && <div className="p2-note" data-p2-notice="auto-allow">{act.notice}</div>}
+      {ready && plan && plan.handled > 0 && (
+        <ActionPanel title={`${fmt(plan.handled)} đề xuất thông thường không cần bạn duyệt từng mục`} testId="auto-allow"
+          text={[`Tự cho phép ${fmt(plan.auto)}`, plan.kept ? `giữ duyệt cũ ${fmt(plan.kept)}` : null, plan.refused ? `giữ từ chối cũ ${fmt(plan.refused)}` : null, `còn ${fmt(plan.exceptions)} ngoại lệ cần bạn`].filter(Boolean).join(' · ') + '. Chưa áp dụng vào kho từ khóa.'}
+          primary={{ label: act.busy === 'auto' ? 'Đang xử lý…' : 'Để hệ thống tự xử lý', onClick: runAuto, disabled: !!act.busy || !oq.usable, testId: 'auto-allow' }} />
+      )}
       {ready && (groups.groups.length === 0
         ? <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text="Các đề xuất hợp lệ đã được agent tự duyệt." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="queue-empty" />
-        : <ActionPanel title={`${fmt(total)} từ khóa được gom thành ${groups.groups.length} nhóm`} tone={partial ? 'warn' : ''} text={partial ? `Mới đọc được ${fmt(groups.total)}/${fmt(total)} từ khóa; các nhóm chưa đủ.` : 'Các đề xuất hợp lệ khác đã được agent tự duyệt.'} secondary={{ label: 'Lịch sử', onClick: () => { const el = document.querySelector('[data-p2-advanced="keywords-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } } }} primary={{ label: 'Xem nhóm đầu tiên', onClick: () => go('foundation', 'group', { siteId, group: groups.groups[0].key }), testId: 'queue-first' }} testId="queue" />)}
+        : <ActionPanel title={`${fmt(total)} từ khóa được gom thành ${groups.groups.length} nhóm`} tone={partial ? 'warn' : ''} text={partial ? `Mới đọc được ${fmt(groups.total)}/${fmt(total)} từ khóa; các nhóm chưa đủ.` : 'Các đề xuất hợp lệ khác đã được agent tự duyệt.'} secondary={{ label: 'Lịch sử', onClick: () => { const el = document.querySelector('[data-p2-advanced="keywords-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } } }} primary={{ label: 'Xem nhóm đầu tiên', ghost: !!(plan && plan.handled), onClick: () => go('foundation', 'group', { siteId, group: groups.groups[0].key }), testId: 'queue-first' }} testId="queue" />)}
       {ready && groups.groups.length > 0 && (
         <div className="p2-grid2">
           <Card title={`Lý do cần bạn quyết định · ${fmt(groups.total)} từ khóa`} testId="queue-reasons">
@@ -205,7 +218,7 @@ function Apply({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef }) {
             { label: 'Tổng số khảo sát', value: k.total != null ? `${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : null, empty: 'Chưa khảo sát' },
             { label: 'Tổng đề xuất', value: q ? fmt(q.proposals) : null, empty: '—', testId: 'apply-proposals' },
             { label: 'Đủ điều kiện áp dụng', value: fmt(k.approved), testId: 'apply-ready-count' },
-            { label: 'Agent tự duyệt', value: q ? fmt(q.autoApproved) : null, empty: '—' },
+            { label: 'Agent tự duyệt', value: q ? `${fmt(q.autoApproved)}${q.inherited ? ` · ${fmt(q.inherited)} theo quyết định cũ` : ''}` : null, empty: '—' },
             { label: 'Đề xuất cách ly', value: q ? fmt(q.quarantine) : null, empty: '—' },
             { label: 'Chờ Owner quyết định', value: ownerPendingText(oq, fmt), testId: 'apply-pending' },
             { label: 'Đã áp dụng', value: fmt(k.applied) },
