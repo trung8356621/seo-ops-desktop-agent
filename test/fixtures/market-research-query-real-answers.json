@@ -1,0 +1,170 @@
+{
+ "note": "Answers a real Agent (OpenCode) gave on 2026-12-22 for the report in market-research-49-source.json. Names were already replaced.",
+ "audits": [
+  {
+   "finding": "search_intent/owner_gsc_offtopic_intent_dilution",
+   "verdict": "revised",
+   "revised_statement": "Dữ liệu truy vấn GSC 90 ngày (SYS-GSCQ-2, SYS-GSCQ-4, SYS-GSCQ-5, SYS-GSCQ-6) ghi nhận các truy vấn ngoài ngành xuất hiện trên 4 website của Owner: site5.test có các truy vấn như thương hiệu 10, màu xanh dương phối với màu gì, cashmere material, bralette, fashionista meaning; site2.test có cụm cạp quần và biến thể (cạp quần, cạp quần là gì, cạp quần là j, cạp quần là ở đâu, lưng quần là phần nào); site6.test có các truy vấn như thương hiệu 11 việt nam, thương hiệu 11 vietnam, thương hiệu áo thun nữ đẹp; site4.test có truy vấn maximalist là gì.",
+   "revised_claim_type": "verified_fact",
+   "revised_confidence": "high",
+   "reasoning": "Bỏ các từ cường độ không có mốc so sánh và các số liệu truy vấn/CTR không có trong bằng chứng đã lưu, chỉ giữ quan sát hiện diện truy vấn theo nguồn GSC.",
+   "rejected_numbers": [
+    "1.217",
+    "1.200",
+    "1.110",
+    "532",
+    "656",
+    "357",
+    "108",
+    "102",
+    "80",
+    "79",
+    "2.255",
+    "777",
+    "193",
+    "62",
+    "0%"
+   ]
+  },
+  {
+   "finding": "opportunities/opp_decree_08_green_packaging_transition",
+   "verdict": "revised",
+   "revised_statement": "Theo Nghị định 08/2022/NĐ-CP (được dẫn trong market_demand/decree_08_plastic_ban_demand_driver, WEB-8/WEB-4), có quy định hạn chế túi ni lông khó phân hủy sinh học từ 01/01/2026 trong phạm vi nguồn nêu; đây là thông tin quy định, không phải bằng chứng nhu cầu mua. Dữ liệu GSC (SYS-GSCQ-3, SYS-GSCQ-4, SYS-GSCQ-5) cho thấy site5.test, site4.test, site3.test có lịch sử hiển thị ở các truy vấn túi vải không dệt, túi canvas, túi vải đay và có truy vấn túi vải không dệt siêu thị trên site4.test. Có thể rà soát cơ hội SEO cho nội dung/landing về giải pháp bao bì thay thế cho các phân khúc được nguồn nêu (siêu thị, bán lẻ, F&B/khách sạn); nhu cầu mua thực tế là giả thuyết cần khảo sát.",
+   "revised_claim_type": "inference",
+   "revised_confidence": "medium",
+   "reasoning": "Tách quy định pháp luật khỏi nhu cầu mua, bỏ hứa hẹn kết quả và từ cường độ; giữ cơ hội SEO ở mức giả thuyết cần kiểm chứng.",
+   "rejected_numbers": [
+    "11,6"
+   ]
+  },
+  {
+   "finding": "opportunities/opp_thermal_delivery_bags_fb_niche",
+   "verdict": "revised",
+   "revised_statement": "Dữ liệu truy vấn GSC 90 ngày (SYS-GSCQ-4, SYS-GSCQ-5) cho thấy site5.test và site4.test có hiển thị ở các truy vấn ngách túi giữ nhiệt/giao hàng F&B (ví dụ các truy vấn gắn thương hiệu F&B và túi giữ nhiệt trên site5.test, túi vải không dệt giữ nhiệt trên site4.test). Đây là ngách có thể rà soát ưu tiên cho trang đích B2B; bối cảnh đối thủ và thông số/MOQ/mẫu thử là thông tin tự công bố trong nguồn đối thủ (competitors/competitor_group_thermal_delivery_bags, products_pricing/thermal_delivery_bag_moq_leadtime) và chưa phải năng lực được xác minh của Owner. Hiệu quả sau tối ưu cần thử và đo.",
+   "revised_claim_type": "inference",
+   "revised_confidence": "medium",
+   "reasoning": "Bỏ hứa hẹn chuyển đổi/thời hạn, bỏ số liệu không có trong bằng chứng đã lưu và không gán thông số đối thủ thành năng lực Owner; vẫn giữ cơ hội SEO ngách F&B.",
+   "rejected_numbers": [
+    "2,4",
+    "12,68%",
+    "4,3",
+    "9,46%",
+    "8,6",
+    "15.300",
+    "18,2",
+    "200-300",
+    "3 ngày"
+   ]
+  },
+  {
+   "finding": "opportunities/opp_quickwin_b2b_positions_4_to_20",
+   "verdict": "revised",
+   "revised_statement": "Dữ liệu truy vấn GSC 90 ngày (SYS-GSCQ-1 đến SYS-GSCQ-6) ghi nhận các truy vấn B2B liên quan đặt may/sản xuất như công ty may balo, xưởng may balo học sinh, xưởng may balo, balo quà tặng, sản xuất balo quà tặng, in túi vải không dệt số lượng ít, xưởng in túi vải không dệt, may túi vải không dệt, xưởng túi canvas xuất hiện trên các website Owner tương ứng. Có thể rà soát trang đích, tiêu đề và CTA cho các truy vấn này; tác động và thời gian (nếu có) cần được đo sau khi thử nghiệm.",
+   "revised_claim_type": "inference",
+   "revised_confidence": "medium",
+   "reasoning": "Bỏ cam kết thời hạn 1–3 tháng và các số vị trí/lượt hiển thị không có trong bằng chứng đã lưu, giữ nhận định định tính về nhóm truy vấn cần rà soát.",
+   "rejected_numbers": [
+    "4-20",
+    "5,6",
+    "418",
+    "6,7",
+    "254",
+    "18,2",
+    "799",
+    "9,6",
+    "186",
+    "10,9",
+    "10,8",
+    "4",
+    "41",
+    "10,2",
+    "15,8",
+    "165",
+    "6,2"
+   ]
+  },
+  {
+   "finding": "seasonality/owner_gsc_12m_monthly_peaks_and_troughs",
+   "verdict": "revised",
+   "revised_statement": "Dữ liệu GSC 12 tháng (SYS-GSC-1 đến SYS-GSC-6) cho thấy biến động hiển thị theo tháng khác nhau giữa các website của Owner (site1.test đến site6.test có các tháng cao/thấp không đồng nhất). Đây là biến động hiển thị GSC của website, không phải bằng chứng mùa vụ thị trường; mùa vụ thị trường chỉ là giả thuyết cho đến khi có dữ liệu nhiều năm hoặc dữ liệu đơn hàng.",
+   "revised_claim_type": "inference",
+   "revised_confidence": "medium",
+   "reasoning": "Đổi khung từ chỉ số mùa vụ sang biến động hiển thị GSC và bỏ toàn bộ số chỉ số tháng không có trong bằng chứng đã lưu.",
+   "rejected_numbers": [
+    "1,44",
+    "1,39",
+    "1,17",
+    "0,73",
+    "0,75",
+    "1,51",
+    "1,24",
+    "1,19",
+    "1,12",
+    "0,78",
+    "1,32",
+    "0,67",
+    "0,48",
+    "1,52",
+    "1,40",
+    "1,35",
+    "1,23",
+    "1,67",
+    "1,37"
+   ]
+  },
+  {
+   "finding": "content_gaps/gap_core_b2b_ranking_collapse_on_primary_fabric_sites",
+   "verdict": "revised",
+   "revised_statement": "Trong dữ liệu truy vấn GSC (SYS-GSCQ-3, SYS-GSCQ-4, SYS-GSCQ-5), các truy vấn thương mại trụ cột trên 3 domain túi vải ghi nhận sụt hiển thị giữa kỳ 28 ngày gần nhất so với kỳ trước và vị trí trung bình thấp hơn: trên site5.test (in túi vải không dệt từ 3.978 xuống 44 hiển thị, vị trí trung bình 24,9; túi giữ nhiệt lạnh từ 3.350 xuống 44, 11,2; túi vải đay từ 2.170 xuống 148, 24,3; sản xuất túi vải đay từ 1.890 xuống 84, 24,1); trên site4.test (in túi vải không dệt từ 2.262 xuống 87, 52,6); trên site3.test (sản xuất túi vải canvas từ 431 xuống 24, 61,0; công ty sản xuất túi vải bố từ 360 xuống 2, 67,5). Vị trí trung bình là chỉ số GSC, không phải một trang kết quả cố định.",
+   "revised_claim_type": "verified_fact",
+   "revised_confidence": "high",
+   "reasoning": "Sửa lỗi quy chiếu trang 2–6 không đúng cho các vị trí trung bình 52,6/61,0/67,5 và bổ sung lưu ý vị trí trung bình không phải trang cố định; giữ dữ liệu quan sát theo nguồn GSC đã dẫn.",
+   "evidence_refs": [
+    "SYS-GSCQ-3",
+    "SYS-GSCQ-4",
+    "SYS-GSCQ-5"
+   ]
+  },
+  {
+   "finding": "content_gaps/gap_missing_transparent_pricing_moq_and_spec_pages",
+   "verdict": "revised",
+   "revised_statement": "Trên mẫu 4 trang đối thủ đã đọc (WEB-6, WEB-7, WEB-9, WEB-10, theo competitors/competitor_positioning_and_content_benchmark), có các yếu tố nội dung như thông số, MOQ, giá tham khảo hoặc quy trình. Dữ liệu truy vấn GSC (SYS-GSCQ-1, SYS-GSCQ-3, SYS-GSCQ-4, SYS-GSCQ-5) cho thấy các truy vấn khảo giá/đặt may liên quan balo và túi vải có vị trí trung bình chưa cao trên các website Owner tương ứng. Đây là dấu hiệu cần kiểm kê URL và nội dung hiện có của Owner cho các nhu cầu thông tin này; thứ hạng thấp không chứng minh thiếu trang.",
+   "revised_claim_type": "inference",
+   "revised_confidence": "medium",
+   "reasoning": "Thu hẹp theo mẫu đối thủ đã đọc, bỏ kết luận thiếu trang từ thứ hạng và bỏ số vị trí không có trong bằng chứng đã lưu.",
+   "rejected_numbers": [
+    "61,8",
+    "23,4",
+    "46,7",
+    "38,7"
+   ]
+  },
+  {
+   "finding": "business_implications/imp_urgent_recovery_and_prune_offtopic_content",
+   "verdict": "revised",
+   "revised_statement": "Dựa trên các phát hiện về sụt hiển thị ở một số truy vấn trụ cột (content_gaps/gap_core_b2b_ranking_collapse_on_primary_fabric_sites) và sự xuất hiện của truy vấn ngoài ngành (content_gaps/gap_severe_offtopic_content_dilution), có thể ưu tiên (1) rà soát từng URL/truy vấn bị sụt hiển thị trong 28–90 ngày trên site5.test, site4.test, site3.test để kiểm tra giả thuyết nguyên nhân kỹ thuật hoặc nội dung, và (2) rà soát từng URL ngoài ngành trên các domain liên quan (traffic, intent, backlink) trước khi quyết định giữ, cập nhật, noindex hoặc chuyển hướng. Tác động sau thay đổi cần được đo, không giả định phục hồi.",
+   "revised_claim_type": "inference",
+   "revised_confidence": "medium",
+   "reasoning": "Bỏ đề xuất hành động hàng loạt và khẳng định nguyên nhân/phục hồi topical authority chưa chứng minh, chuyển thành rà soát từng URL theo bằng chứng.",
+   "evidence_refs": [
+    "content_gaps/gap_core_b2b_ranking_collapse_on_primary_fabric_sites",
+    "content_gaps/gap_severe_offtopic_content_dilution",
+    "SYS-GSC-3",
+    "SYS-GSC-4",
+    "SYS-GSC-5"
+   ]
+  },
+  {
+   "finding": "market_demand/owner_primary_site_demand_drop_90d",
+   "verdict": "upheld",
+   "reasoning": "Các số liệu 90 ngày và 28 ngày khớp với dữ liệu GSC gốc đã cung cấp cho site3.test, site4.test, site5.test và site6.test, và phát biểu giữ ở mức quan sát dữ liệu."
+  }
+ ],
+ "summary": {
+  "summary": "Đoạn trích tìm kiếm (WEB-3, độ tin cậy thấp, chưa đối chiếu báo cáo gốc) nêu thị trường túi bao bì Việt Nam đạt 218,8 triệu USD năm 2024 và dự báo 317,5 triệu USD năm 2033 (CAGR 4,22% giai đoạn 2025–2033); Nghị định 08/2022/NĐ-CP (WEB-8/WEB-4) nêu lộ trình hạn chế túi ni lông khó phân hủy sinh học từ 01/01/2026 trong phạm vi nguồn nêu. Dữ liệu GSC 12 tháng (2025-12-17 đến 2026-12-15) của 6 website Owner ghi nhận 55.437 lượt nhấp và 3.054.876 lượt hiển thị, tập trung ở site5.test (91,8% lượt nhấp; 92,4% hiển thị), trong khi 3 website lớn mảng túi vải ghi nhận sụt giảm trong 90 ngày/28 ngày gần nhất. Dữ liệu truy vấn GSC 90 ngày cho thấy có nhóm truy vấn B2B đúng ngành nhưng cũng có truy vấn ngoài ngành xuất hiện trên 4 website Owner; mẫu đối thủ đã đọc thường có trang dịch vụ nêu thông số, MOQ, giá tham khảo, quy trình/chứng nhận. Các đề xuất trong findings là nhận định hoặc giả thuyết cần Owner rà soát (phân vai 6 domain, ưu tiên xử lý truy vấn trụ cột sụt giảm và nội dung ngoài ngành, bổ sung khối thông tin B2B, cân nhắc lịch nội dung theo nhịp theo dõi), và một số mục còn thiếu bằng chứng.",
+  "sections": {
+   "content_gaps": "Dữ liệu GSC cho thấy một số truy vấn thương mại trụ cột sụt hiển thị mạnh và vị trí trung bình thấp trên site5.test/site4.test/site3.test (ví dụ in túi vải không dệt từ 3.978 xuống 93.031 hiển thị, vị trí 24,9; may balo theo yêu cầu từ 1.792 xuống 123, 28,1; sản xuất túi vải đay trên site4.test từ 4.520 xuống 58, 57,8), đồng thời nhiều truy vấn B2B có giá trị (như công ty may balo pos 5,6; 418 imp; CTR 1,2% trên site 5) có ít hoặc không có lượt nhấp. Dữ liệu truy vấn GSC 90 ngày cũng ghi nhận truy vấn ngoài ngành trên 4/6 website Owner và hồ sơ hệ thống cho thấy chưa có website nào được xác nhận Website Direction (4/6 site chưa có danh sách chủ đề chiến lược), kèm dấu hiệu trùng truy vấn giữa các domain. Nhận định từ đối chiếu mẫu đối thủ (WEB-6, WEB-7, WEB-9, WEB-10) và dữ liệu GSC (SYS-GSCQ-1, SYS-GSCQ-3, SYS-GSCQ-4, SYS-GSCQ-5): các truy vấn khảo giá/đặt may liên quan balo và túi vải có vị trí trung bình chưa cao trên website Owner tương ứng, cho thấy cần rà soát khoảng trống thông tin trên trang đích.",
+   "business_implications": "Nhận định: có thể đề xuất Owner rà soát phân vai chủ đề SEO cho 6 domain (ví dụ site5.test làm website chính, site6.test tập trung balo quà tặng/sự kiện, site4.test mảng túi vải đay/canvas/bông, site3.test túi vải không dệt, site1.test làm website đệm, site2.test nhóm quà tặng hỗ trợ) để giảm chồng chéo. Nhận định: nên ưu tiên rà soát URL/truy vấn trụ cột bị sụt hiển thị trong 28–90 ngày và rà soát/ngăn chỉ mục các cụm nội dung ngoài ngành trên 4/6 website. Nhận định: cần rà soát trang dịch vụ/danh mục B2B để bổ sung thông tin đã xác minh (MOQ, thời gian, VAT, giá theo bậc số lượng, quy trình/chứng nhận, bằng chứng E-E-A-T) và cân nhắc lịch xuất bản theo nhịp theo dõi 6–8 tuần; báo cáo cũng ghi 3 khoảng trống dữ liệu (tổng dung lượng tìm kiếm hằng tháng; số liệu đo lường lưu lượng tự nhiên; bảng đơn giá tham khảo theo từng phân khúc balo) nhưng thiếu dữ liệu không chặn bước tiếp theo."
+  }
+ }
+}

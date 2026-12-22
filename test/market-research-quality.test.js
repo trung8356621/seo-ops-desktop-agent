@@ -327,7 +327,7 @@ test('summaries follow the findings: rewritten once, unknown figures dropped, a 
 });
 
 const DROP = 'market_demand/owner_primary_site_demand_drop_90d'; // finding #5 of the report
-const summaryPrompts = (review) => { const dir = path.join(review.rootDir, 'audits', 'turns'); return fs.readdirSync(dir).filter((f) => f.startsWith('aus_')).map((f) => ({ f, at: fs.statSync(path.join(dir, f)).mtimeMs, ...JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) })).sort((a, b) => a.at - b.at).map((x) => x.prompt); };
+const summaryPrompts = (review) => { const dir = path.join(review.rootDir, 'audits', 'turns'); return fs.readdirSync(dir).filter((f) => f.startsWith('aus_') && f.endsWith('.turn-1.json')).map((f) => ({ f, at: fs.statSync(path.join(dir, f)).mtimeMs, ...JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')) })).sort((a, b) => a.at - b.at).map((x) => x.prompt); };
 
 test('a withdrawn finding (#5) is in no summary, section or overall, and comes back only when the Owner keeps it', async () => {
   const { review, ref, calls, read, wait } = await setup({ report: sourceFixture(), sites: SOURCE_SITES });
@@ -383,8 +383,8 @@ test('the report with its own GSC data: true figures are neither corrected nor c
   const by = new Map(items.map((i) => [i.finding, i]));
   assert.equal(by.size, 49);
   const unsourced = Object.fromEntries(items.filter((i) => i.no_source && /SYS-GSC/.test(i.refs.join())).map((i) => [i.finding, i.no_source]));
-  // "hơn 15.300" is the Agent's own sum over the queries it lists; the host cannot tell which rows were added up.
-  assert.deepEqual(unsourced, { 'opportunities/opp_thermal_delivery_bags_fb_niche': ['15.300'] });
+  // "hơn 15.300" is the Agent's own sum over the three queries it lists: the host adds the rows up.
+  assert.deepEqual(unsourced, {});
   assert.match(by.get('market_demand/owner_cluster_gsc_demand_concentration').statement, /55\.437.*3\.054\.876/s);
   assert.ok(!items.some((i) => (i.numbers || []).some((n) => /tính từ dữ liệu ra/.test(n))), 'no figure is "put right"');
 });
@@ -458,4 +458,89 @@ test('auto allow offer: shown only when something ordinary waits; an unread or a
   assert.equal(m.autoAllowPlan({ applied: true, auto_allowed: 3 }), null);
   const p = m.autoAllowPlan({ applied: false, total: 223, auto_allowed: 220, inherited_approved: 0, inherited_rejected: 0, exceptions: 3, by_reason: { doubt: 1, live_seo_target: 2 }, reason_labels: { doubt: 'Nghi vấn' } });
   assert.deepEqual([p.handled, p.exceptions, p.reasons[0]], [220, 3, { key: 'live_seo_target', count: 2, label: 'live_seo_target' }]);
+});
+
+// ---- Figures of queries, and summaries that neither lose nor harden a finding -------------------------------------
+const REAL = require('./fixtures/market-research-query-real-answers.json');
+const COLLAPSE = 'content_gaps/gap_core_b2b_ranking_collapse_on_primary_fabric_sites'; // finding #40
+const TEN = ['owner_cluster_gsc_demand_concentration', 'owner_gsc_intent_mix_b2b_vs_informational', 'owner_gsc_offtopic_intent_dilution', 'opp_decree_08_green_packaging_transition', 'opp_thermal_delivery_bags_fb_niche', 'opp_quickwin_b2b_positions_4_to_20', 'trend_fb_thermal_bag_specialization', 'gap_core_b2b_ranking_collapse_on_primary_fabric_sites', 'gap_missing_transparent_pricing_moq_and_spec_pages', 'gap_low_ctr_b2b_near_page_one_queries'];
+const turnsOf = (review, prefix) => { const dir = path.join(review.rootDir, 'audits', 'turns'); return fs.readdirSync(dir).filter((f) => f.startsWith(prefix)).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'))); };
+
+test('regression #40: the 44 impressions of a query are saved as the Agent wrote them, not as the 93.031 of the website', async () => {
+  const { review, ref, read, wait } = await setup({ report: sourceFixture(), sites: SOURCE_SITES });
+  const answer = REAL.audits.find((a) => a.finding === COLLAPSE);
+  assert.match(answer.revised_statement, /3\.978 xuống 44/);
+  const saved = path.join(tmp('mrq-real-'), 'answers.json');
+  fs.writeFileSync(saved, JSON.stringify({ audits: [answer] }));
+  await withEnv({ MOCK_QUALITY_ANSWERS: saved }, async () => { await review.qualityRevise(ref, { providerId: 'mock-acp' }); await wait(); });
+  const f = byKey((await read()).session, COLLAPSE);
+  assert.equal(f.statement, answer.revised_statement);
+  assert.ok(!/93\.031/.test(f.statement));
+});
+
+test('the review prompt holds the raw figures of the queries a finding names, on the websites it names', async () => {
+  const { review, ref, wait } = await setup({ report: sourceFixture(), sites: SOURCE_SITES });
+  await review.qualityRevise(ref, { providerId: 'mock-acp' });
+  await wait();
+  const prompts = turnsOf(review, 'aub_').map((x) => x.prompt).filter((p) => p.startsWith('MR_QUALITY_REVIEW'));
+  // The group that reviews a finding; other groups may cite it as context.
+  const promptOf = (key) => prompts.find((x) => x.split('<<<MR_QUALITY_REVIEW_ITEMS')[1].includes(`${key}","statement"`));
+  for (const key of TEN) {
+    const p = promptOf(key);
+    const [evidence, rest] = p.split('<<<MR_QUALITY_REVIEW_ITEMS\n');
+    const item = JSON.parse(rest.split('\nMR_QUALITY_REVIEW_ITEMS>>>')[0]).find((x) => x.finding.endsWith(`/${key}`));
+    assert.equal(item.no_source, undefined, key);
+    // Figures the host matched with a stored row are readable there, not only vouched for.
+    const rows = N.checkArithmetic(item.statement, SOURCE_SITES).checked.filter((x) => x.level === 'query').map((x) => x.raw);
+    for (const n of rows) assert.ok(new RegExp(`(?<![\\d.,])${n.replace(/\./g, '\\.')}`).test(evidence), `${key}: ${n}`);
+  }
+  assert.match(promptOf(COLLAPSE), /in túi vải không dệt: 597 nhấp, 14\.444 hiển thị, CTR 4,13%, vị trí 24,9; 28 ngày hiển thị 3\.978→44, nhấp 121→0/);
+  assert.match(promptOf('owner_gsc_12m_monthly_peaks_and_troughs'), /site6\.test: .*2026-05 1,44/);
+});
+
+test('a figure the host matched is asked back when the Agent calls it unsourced', async () => {
+  const { review, ref, wait } = await setup({ report: sourceFixture(), sites: SOURCE_SITES });
+  const key = 'opportunities/opp_quickwin_b2b_positions_4_to_20';
+  const saved = path.join(tmp('mrq-lost-'), 'answers.json');
+  fs.writeFileSync(saved, JSON.stringify({ audits: [{ finding: key, verdict: 'revised', revised_statement: 'Có tín hiệu ở vài truy vấn B2B, cần rà soát trang đích.', revised_claim_type: 'inference', revised_confidence: 'medium', reasoning: 'x', rejected_numbers: ['418'] }] }));
+  await withEnv({ MOCK_QUALITY_ANSWERS: saved }, async () => { await review.qualityRevise(ref, { providerId: 'mock-acp' }); await wait(); });
+  const repair = turnsOf(review, 'aub_').map((x) => x.prompt).find((p) => p.startsWith('MR_QUALITY_REPAIR') && p.includes(key));
+  assert.match(repair, /Các số 418 khớp dữ liệu gốc/);
+});
+
+const gapsResult = () => {
+  const result = clone(sourceFixture().session.result);
+  for (const a of REAL.audits) { const [s, k] = a.finding.split('/'); const f = result.sections[s].findings.find((x) => x.key === k); if (f && a.verdict === 'revised') Object.assign(f, { statement: a.revised_statement, claim_type: a.revised_claim_type || f.claim_type }); }
+  return result;
+};
+const SECS = ['content_gaps', 'business_implications'];
+
+test('summary: the real answer that hardened a finding and lost the content gaps is sent back, then completed', () => {
+  const result = gapsResult();
+  const opts = { result, sections: SECS, sites: SOURCE_SITES };
+  const first = QC.readSummary(REAL.summary, opts);
+  assert.match(first.problems.get('business_implications').join(), /ngăn chỉ mục/);
+  assert.ok(!/ngăn chỉ mục/.test(first.sections.business_implications));
+  // The main sentence stays, only its example with foreign figures goes.
+  assert.match(first.sections.content_gaps, /truy vấn thương mại trụ cột sụt hiển thị/);
+  assert.match(QC.summaryRepairPrompt(first.problems), /- content_gaps: .*thiếu f/);
+  // Findings the text leaves out are added in their own words once no turn is left, never before.
+  const some = { summary: REAL.summary.summary, sections: { content_gaps: [{ t: 'Nhiều truy vấn B2B ở vị trí 4–20 gần như không tạo ra lượt nhấp.', f: [1] }] } };
+  const early = QC.readSummary(some, { ...opts, sections: ['content_gaps'] });
+  assert.match(early.problems.get('content_gaps').join(), /chưa nêu phát hiện/);
+  assert.deepEqual(early.added, []);
+  const last = QC.readSummary(some, { ...opts, sections: ['content_gaps'], last: true });
+  assert.ok(last.added.includes(COLLAPSE));
+  assert.match(last.sections.content_gaps, /đồng loạt mất hiển thị|ghi nhận sụt hiển thị/);
+});
+
+test('summary: reviewing URLs may be summed up, acting on them may not; what is no fact is not told as one', () => {
+  const f = (key, statement, claim_type) => ({ key, statement, claim_type, confidence: 'medium', evidence_refs: [] });
+  const result = { sources: [], sections: { content_gaps: { label: 'x', findings: [f('a', 'Có thể rà soát từng URL ngoài ngành trước khi quyết định giữ hoặc noindex.', 'inference'), f('b', 'Giả thuyết: trang giá còn thiếu trên website.', 'assumption')] } } };
+  const read = (items) => QC.readSummary({ summary: 'Báo cáo có vài nhận định.', sections: { content_gaps: items } }, { result, sections: ['content_gaps'] });
+  const good = read([{ t: 'Rà soát từng URL ngoài ngành trước khi quyết định.', f: [1] }, { t: 'Trang giá còn thiếu trên website.', f: [2] }]);
+  assert.equal(good.problems.size, 0);
+  assert.equal(good.sections.content_gaps, 'Nhận định: Rà soát từng URL ngoài ngành trước khi quyết định. Giả thuyết: Trang giá còn thiếu trên website.');
+  for (const t of ['Ngăn chỉ mục các cụm nội dung ngoài ngành.', 'Nên noindex nội dung ngoài ngành.', 'Chuyển hướng các URL ngoài ngành.']) assert.ok(read([{ t, f: [1] }]).problems.has('content_gaps'), t);
+  assert.match(read([{ t: 'Thời tiết hôm nay đẹp.', f: [1, 2] }]).problems.get('content_gaps').join(), /chưa nêu phát hiện 1 .*2 /, 'naming a finding is not covering it');
 });

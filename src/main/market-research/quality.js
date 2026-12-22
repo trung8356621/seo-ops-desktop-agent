@@ -97,9 +97,46 @@ function gscLine(site) {
   const name = site.domain || `site ${site.site_id}`;
   const p = site.gsc && site.gsc.available !== false && site.gsc.performance;
   if (!p || !p.total_12m) return `  - ${name}: phiên này không kèm số GSC để đối chiếu. Đây là giới hạn của bản dữ liệu gửi bạn, KHÔNG phải dấu hiệu số sai: không hạ mức và không ghi chú vì lý do này.`;
-  const w = (k) => { const c = p.windows && p.windows[k] && p.windows[k].change; return c ? `nhấp ${pct(c.clicks_pct)}, hiển thị ${pct(c.impressions_pct)}` : '—'; };
+  const w = (k) => {
+    const x = p.windows && p.windows[k];
+    const move = (m) => `${x.previous && x.previous[m] != null ? `${vn(x.previous[m])}→` : ''}${vn(x.current && x.current[m])}${x.change && x.change[`${m}_pct`] != null ? ` (${pct(x.change[`${m}_pct`])})` : ''}`;
+    return x && x.current ? `nhấp ${move('clicks')}, hiển thị ${move('impressions')}` : '—';
+  };
   const t = p.total_12m;
-  return `  - ${name}: 12 tháng ${vn(t.clicks)} nhấp / ${vn(t.impressions)} hiển thị; 90 ngày so kỳ trước ${w('last_90')}; 28 ngày ${w('last_28')}`;
+  return `  - ${name}: 12 tháng ${vn(t.clicks)} nhấp / ${vn(t.impressions)} hiển thị${rate(t.clicks, t.impressions)}; 90 ngày ${w('last_90')}; 28 ngày ${w('last_28')}`;
+}
+const dec = (v, d) => Number(v).toFixed(d).replace('.', ',');
+const rate = (clicks, impressions) => (Number(impressions) ? `, CTR ${dec((Number(clicks) / Number(impressions)) * 100, 2)}%` : '');
+/** One stored row of a query, every value with its window. */
+function queryRow(q) {
+  const move = (m) => (q[`${m}_28d`] == null && q[`${m}_prev_28d`] == null ? null : `${vn(q[`${m}_prev_28d`])}→${vn(q[`${m}_28d`])}`);
+  const recent = [['hiển thị', move('impressions')], ['nhấp', move('clicks')]].filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(', ');
+  return `${q.query}: ${vn(q.clicks)} nhấp, ${vn(q.impressions)} hiển thị${rate(q.clicks, q.impressions)}, vị trí ${q.position == null ? '?' : dec(q.position, 1)}${recent ? `; 28 ngày ${recent}` : ''}`;
+}
+/** Months of a website against its own 12-month mean. */
+function monthLine(site) {
+  const s = site.gsc && site.gsc.performance && site.gsc.performance.seasonality;
+  const rows = Object.entries((s && s.index) || {}).sort(([a], [b]) => (a < b ? -1 : 1));
+  return rows.length ? `  - ${site.domain || `site ${site.site_id}`}: ${rows.map(([m, v]) => `${m} ${dec(v, 2)}`).join(', ')}` : null;
+}
+const SEASONAL = /mùa vụ|đỉnh|tháng\s\d{1,2}(?!\d)|theo tháng/iu;
+/** Raw rows behind the figures of a group: only the queries its findings name, on the websites they cite, each once. */
+function rowLines(work, sites) {
+  const byQuery = new Map();
+  const months = new Set();
+  for (const w of work) {
+    const refs = w.fe.evidence.map((e) => /^SYS-(GSCQ?)-(\d+)/.exec(e.ref)).filter(Boolean);
+    const text = [w.original.statement];
+    const own = new Set(refs.filter((m) => m[1] === 'GSCQ').map((m) => Number(m[2])));
+    if (own.size) for (const [id, rows] of N.namedRows(text.join(' '), sites, own)) { const seen = byQuery.get(id) || new Map(); rows.forEach((q) => seen.set(q.query, q)); byQuery.set(id, seen); }
+    if (SEASONAL.test(text.join(' '))) refs.filter((m) => m[1] === 'GSC').forEach((m) => months.add(Number(m[2])));
+  }
+  const name = (id) => (sites.get(id) || {}).domain || `site ${id}`;
+  const monthly = [...months].sort((a, b) => a - b).map((id) => sites.get(id)).filter(Boolean).map(monthLine).filter(Boolean);
+  return [
+    ...(byQuery.size ? ['- Số gốc theo từng truy vấn (90 ngày; phần 28 ngày ghi kỳ trước→gần nhất; vị trí là trung bình 90 ngày). Số của truy vấn không phải số của cả website:', ...[...byQuery].sort(([a], [b]) => a - b).map(([id, rows]) => `  - Truy vấn trên ${name(id)}:\n${[...rows.values()].map((q) => `    · ${queryRow(q)}`).join('\n')}`)] : []),
+    ...(monthly.length ? ['- Chỉ số hiển thị/ngày theo tháng (1,00 = trung bình 12 tháng của chính website):', ...monthly] : []),
+  ];
 }
 
 /** Evidence of one group, each item once. Findings are context, not sources; those in the group are not repeated. */
@@ -118,10 +155,14 @@ function evidenceLines(work, sites, renderEvidence) {
     else web.push(renderEvidence(e));
   }
   const label = { 'SYS-GSC': 'GSC tổng của website', 'SYS-GSCQ': 'truy vấn GSC 90 ngày của website', 'SYS-WEB': 'hồ sơ website trên hệ thống' };
+  // The cluster total only when every website of the cluster is cited and has data: a partial sum is no total.
+  const whole = gsc.size > 1 && gsc.size === sites.size ? [...sites.values()].map((x) => x.gsc && x.gsc.available !== false && x.gsc.performance && x.gsc.performance.total_12m) : [];
+  const sum = (m) => whole.reduce((a, x) => a + Number(x[m] || 0), 0);
   return [
     ...web,
     ...[...own].map(([k, refs]) => `- ${refs.join(', ')}: ${label[k] || 'dữ liệu nội bộ'}`),
-    ...(gsc.size ? ['- Số GSC gốc:', ...[...gsc].sort((a, b) => a - b).map((id) => sites.get(id)).filter(Boolean).map(gscLine)] : []),
+    ...(gsc.size ? ['- Số GSC gốc:', ...[...gsc].sort((a, b) => a - b).map((id) => sites.get(id)).filter(Boolean).map(gscLine), ...(whole.length && whole.every(Boolean) ? [`  - Cả ${whole.length} website: 12 tháng ${vn(sum('clicks'))} nhấp / ${vn(sum('impressions'))} hiển thị${rate(sum('clicks'), sum('impressions'))}`] : [])] : []),
+    ...rowLines(work, sites),
     ...(other.length ? ['- Phát hiện khác được dẫn (chỉ là ngữ cảnh, không phải nguồn):', ...other.map((x) => `  ${x}`)] : []),
   ];
 }
@@ -131,6 +172,7 @@ const REVIEW_RULES = [
   '- "signals" (mã, xem bảng dưới) là dấu hiệu tự động, có thể nhầm. Không có signals vẫn tự đánh giá theo nguyên tắc.',
   '- "numbers" là lỗi số liệu máy đã tính lại từ dữ liệu gốc, hoặc mâu thuẫn với phát hiện khác: phải xử lý. Hai số của cùng nhà cung cấp chỉ cùng đúng khi khác sản phẩm, thời điểm hoặc cấu hình và câu nêu rõ điều đó; nếu không thì bỏ số chưa có nguồn, giữ phần còn lại.',
   '- "no_source" là số không thấy trong bằng chứng đã lưu: bỏ số, hoặc ghi rõ nguồn tự công bố và chưa đối chiếu. Nếu bạn bỏ một số vì nó không có bằng chứng, liệt kê số đó trong rejected_numbers để các phát hiện khác cũng được sửa.',
+  '- Số KHÔNG nằm trong "no_source" và "numbers" đã được máy tìm thấy trong bằng chứng đã lưu, kể cả khi đoạn trích ở đây không in lại: giữ nguyên số, đúng website, truy vấn và khoảng thời gian của nó. Không đổi số của truy vấn thành tổng của website và không bỏ số với lý do thiếu nguồn.',
   '- upheld: đã đúng mức. revised: viết lại hẹp hơn hoặc hạ mức, giữ phần có giá trị. Không thêm số, không nâng mức, không thêm nguồn.',
   '- withdrawn chỉ khi trùng hoàn toàn với phát hiện khác hoặc không còn phần nào có giá trị; nêu rõ phát hiện trùng. Cơ hội SEO hợp lý phải được giữ.',
   '- missing_evidence: chỉ đọc và giữ (upheld). Phát hiện chỉ đòi thêm dữ liệu: viết thành ghi chú tùy chọn, giữ assumption, confidence low.',
@@ -169,45 +211,137 @@ function mergeAnswers(first, second, keys) {
 // ---------------------------------------------------------------------------------------------------------------
 
 const clip = (v, n) => { const s = String(v || ''); return s.length > n ? `${s.slice(0, s.lastIndexOf(' ', n))}…` : s; };
+const usable = (v) => (v.findings || []).filter((f) => f.claim_type !== 'missing_evidence' && !f.withdrawn);
+/** Findings in effect with the number the prompt gives them: [{ n, section, f }]. */
+function numbered(result) {
+  let n = 0;
+  return Object.entries(result.sections).flatMap(([section, v]) => usable(v).map((f) => ({ n: (n += 1), section, f })));
+}
+const SUMMARY_SHAPE = '{"summary":[{"t":"<câu>","f":[1,2]}],"sections":{"<section>":[{"t":"<câu>","f":[3]}]}}';
 /** `without`: findings withdrawn by the Agent. They are not in the prompt, and neither is an old summary that may tell them. */
 function summaryPrompt({ result: draft, sections, sessionRef, without = [] }) {
   const result = Q.withoutFindings(draft, without);
   const kept = (k, v) => v.summary && !v.partial && !sections.includes(k);
-  const active = Object.entries(result.sections).map(([k, v]) => ({ section: k, label: v.label, rewrite: sections.includes(k), ...(kept(k, v) ? { summary: v.summary } : {}), findings: kept(k, v) ? [] : (v.findings || []).filter((f) => f.claim_type !== 'missing_evidence').map((f) => ({ s: clip(f.statement, 420), t: f.claim_type, c: f.confidence })), gaps: (v.findings || []).filter((f) => f.claim_type === 'missing_evidence').length })).filter((x) => x.findings.length || x.summary || x.gaps);
+  const list = numbered(result);
+  const active = Object.entries(result.sections).map(([k, v]) => ({ section: k, label: v.label, rewrite: sections.includes(k), ...(kept(k, v) ? { summary: v.summary } : {}), findings: kept(k, v) ? [] : list.filter((x) => x.section === k).map(({ n, f }) => ({ n, s: f.statement, t: f.claim_type, c: f.confidence })), gaps: (v.findings || []).filter((f) => f.claim_type === 'missing_evidence').length })).filter((x) => x.findings.length || x.summary || x.gaps);
   return [
     `MR_SUMMARY_SYNC — các phát hiện của phiên ${sessionRef} đã được sửa. Viết lại tóm tắt theo đúng nội dung HIỆN TẠI. Không dùng công cụ, không thêm thông tin.`,
-    `## Quy tắc\n- Chỉ tóm tắt điều có trong findings (s = câu, t = loại khẳng định, c = độ tin cậy); mục có sẵn summary là mục không đổi, chỉ dùng cho tóm tắt chung. Mỗi số phải có nguyên văn trong một finding.\n- Giữ mức khẳng định: inference và assumption viết là nhận định hoặc giả thuyết, không viết như dữ kiện.\n- Khoảng trống (gaps) chỉ nêu là còn thiếu bằng chứng, không suy đoán.\n- Mỗi mục 1–3 câu; tóm tắt chung 3–6 câu.`,
+    `## Quy tắc\n${[
+      '- Chỉ tóm tắt điều có trong findings (n = số thứ tự, s = câu, t = loại khẳng định, c = độ tin cậy); mục có sẵn summary là mục không đổi, chỉ dùng cho tóm tắt chung.',
+      '- Mỗi câu ghi f = số n của các phát hiện mà câu đó tóm tắt (câu lấy từ mục có sẵn summary: ghi tên mục).',
+      '- Mục có rewrite = true: MỌI phát hiện của mục phải được nêu ý chính, gộp các ý gần nhau vào một câu. Không bỏ sót khoảng trống nội dung nào.',
+      '- Không mạnh hơn phát hiện gốc: inference và assumption viết là nhận định hoặc giả thuyết. Phát hiện chỉ đề nghị rà soát từng URL trước khi quyết định thì tóm tắt cũng chỉ nói rà soát, không nói noindex, ngăn chỉ mục, chuyển hướng hay xóa.',
+      '- Chỉ nêu số thật cần thiết. Mỗi số chép nguyên văn từ finding, đúng website, truy vấn và khoảng thời gian.',
+      '- Khoảng trống (gaps) chỉ nêu là còn thiếu bằng chứng, không suy đoán.',
+      '- Mỗi mục 1–5 câu ngắn; tóm tắt chung 3–6 câu.',
+    ].join('\n')}`,
     `<<<MR_SUMMARY_ITEMS\n${JSON.stringify({ sections: active })}\nMR_SUMMARY_ITEMS>>>`,
-    'Trả lời DUY NHẤT một JSON, sections chỉ gồm các mục có rewrite = true: {"summary":"...","sections":{"<section>":"..."}}',
+    `Trả lời DUY NHẤT một JSON, sections chỉ gồm các mục có rewrite = true: ${SUMMARY_SHAPE}`,
   ].join('\n\n');
 }
 
-/** Sentences of a summary that the current findings do not carry: a number none of them states, or an over-claim. */
-function unsupportedSentences(text, findings) {
-  const stated = findings.map((f) => f.statement);
+const HEDGE = /nhận định|giả thuyết|có thể|cân nhắc|đề xuất|dự kiến|chưa|dấu hiệu|tham khảo|tự công bố|ghi chú|cần (?:được )?(?:rà soát|kiểm|đối chiếu|xác minh|khảo sát)/iu;
+const GUESS = /giả thuyết|giả định|chưa|ghi chú/iu;
+/** A sentence resting on no verified finding says so. */
+function hedged(text, from) {
+  if (!from.length || from.some((f) => f.claim_type === 'verified_fact')) return text;
+  if (from.every((f) => f.claim_type === 'assumption')) return GUESS.test(text) ? text : `Giả thuyết: ${text}`;
+  return HEDGE.test(text) ? text : `Nhận định: ${text}`;
+}
+/** What the current findings do not carry in one sentence: numbers none of them states, and why else it cannot stand. */
+function sentenceProblems(line, findings, sites) {
+  const stated = findings.map((f) => String(f.statement).normalize('NFC'));
+  const numbers = (line.match(/\d+(?:[.,]\d+)*/g) || []).filter((n) => !stated.some((s) => new RegExp(`(?<![\\d.,])${n.replace(/[.]/g, '\\.')}(?![\\d]|[.,]\\d)`, 'u').test(s)));
+  const why = Q.labelsOf(Q.checkClaim({ section: 'summary', key: 'summary', statement: line, claim_type: 'inference', confidence: 'medium', evidence_refs: [] }, { sources: new Map(), findings: new Map() }));
+  const wrong = sites ? N.checkArithmetic(line, sites).issues.filter((x) => Q.HARD_NUMBER.has(x.code)).map(N.describe) : [];
+  return { numbers, why: [...why, ...wrong] };
+}
+const split = (text) => String(text || '').normalize('NFC').split(/(?<=[.!?])\s+/u).map((x) => x.trim()).filter(Boolean);
+/** Sentences the findings carry; an example in brackets with an unknown number is left out instead of the whole sentence. */
+function unsupportedSentences(text, findings, sites = null) {
   const keep = [];
   const drop = [];
-  for (const line of String(text || '').normalize('NFC').split(/(?<=[.!?])\s+/u)) {
-    if (!line.trim()) continue;
-    const f = { section: 'summary', key: 'summary', statement: line, claim_type: 'inference', confidence: 'medium', evidence_refs: [] };
-    const exact = (line.match(/\d+(?:[.,]\d+)*/g) || []).every((n) => stated.some((s) => new RegExp(`(?<![\\d.,])${n.replace(/[.]/g, '\\.')}(?![\\d]|[.,]\\d)`, 'u').test(String(s).normalize('NFC'))));
-    (exact && !Q.checkClaim(f, { sources: new Map(), findings: new Map() }).length ? keep : drop).push(line.trim());
+  const problems = [];
+  for (const line of split(text)) {
+    const p = sentenceProblems(line, findings, sites);
+    if (!p.numbers.length && !p.why.length) { keep.push(line); continue; }
+    problems.push(`"${clip(line, 140)}": ${[p.numbers.length ? `số ${p.numbers.join(', ')} không có trong phát hiện nào` : '', ...p.why].filter(Boolean).join('; ')}`);
+    const bare = line.replace(/\s*\((?:[^()]|\([^()]*\))*\)/gu, (g) => (sentenceProblems(g, findings, sites).numbers.length || (p.why.length && !p.numbers.length) ? '' : g));
+    const q = bare !== line ? sentenceProblems(bare, findings, sites) : p;
+    if (bare !== line && !q.numbers.length && !q.why.length) keep.push(bare); else drop.push(line);
   }
-  return { text: keep.join(' '), drop };
+  return { text: keep.join(' '), drop, problems };
 }
 
-/** Agent answer → what may be stored. A section the answer left out, or left empty, stays without a summary. */
-function readSummary(answer, { result: draft, sections, without = [] }) {
-  const result = Q.withoutFindings(draft, without);
-  const usable = (v) => (v.findings || []).filter((f) => f.claim_type !== 'missing_evidence');
-  const every = Object.values(result.sections).flatMap(usable);
-  if (!answer || typeof answer.summary !== 'string') return null;
-  const top = unsupportedSentences(answer.summary, every);
+const pairs = (text) => { const w = String(text).normalize('NFC').toLowerCase().match(/\p{L}+/gu) || []; return new Set(w.slice(1).map((x, i) => `${w[i]} ${x}`)); };
+/** Does the sentence speak of this finding at all? A bare claim of having covered it is not enough. */
+const speaksOf = (text, f) => { const own = pairs(f.statement); let n = 0; for (const p of pairs(text)) if (own.has(p) && (n += 1) >= 2) return true; return false; };
+/** The finding in its own words, short: its first sentence without examples, never stronger than the finding. */
+function ownWords(f) {
+  let s = split(f.statement)[0] || '';
+  const colon = s.indexOf(':', 60);
+  if (s.length > 280 && colon > 0 && colon <= 280) s = s.slice(0, colon);
+  if (s.length > 280) s = s.replace(/\s*\((?:[^()]|\([^()]*\))*\)/gu, '');
+  if (s.length > 280) { const cut = Math.max(s.lastIndexOf(':', 280), s.lastIndexOf(';', 280)); s = cut > 60 ? s.slice(0, cut) : clip(s, 280); }
+  return hedged(/[.!?…]$/.test(s) ? s : `${s}.`, [f]);
+}
+
+/** One text of the answer: [{ t, f }] (or plain text from an Agent that ignored the shape). */
+function readText(value, scope, sites) {
+  const items = Array.isArray(value) ? value.filter((x) => x && typeof x.t === 'string') : null;
+  const all = scope.map((x) => x.f);
+  const out = { text: '', drop: [], problems: [], covered: items ? new Set() : null };
+  const parts = [];
+  for (const it of items || [{ t: typeof value === 'string' ? value : '', f: [] }]) {
+    const from = scope.filter((x) => (Array.isArray(it.f) ? it.f : [it.f]).map(Number).includes(x.n));
+    const r = unsupportedSentences(it.t, all, sites);
+    out.drop.push(...r.drop);
+    out.problems.push(...r.problems);
+    if (!r.text) continue;
+    const text = hedged(r.text, from.map((x) => x.f));
+    parts.push(/[.!?…]$/.test(text) ? text : `${text}.`);
+    if (out.covered) from.filter((x) => speaksOf(text, x.f)).forEach((x) => out.covered.add(x.n));
+  }
+  out.text = parts.join(' ');
+  return out;
+}
+
+/**
+ * Agent answer → { summary, sections, dropped, problems }. `problems` is what one correction turn may ask for.
+ * `last`: no turn is left, so a finding the text of its section leaves out is added in its own words.
+ */
+function readSummary(answer, { result: draft, sections, without = [], sites = null, last = false }) {
+  if (!answer || (typeof answer.summary !== 'string' && !Array.isArray(answer.summary))) return null;
+  const list = numbered(Q.withoutFindings(draft, without));
+  const top = readText(answer.summary, list, sites);
   if (!top.text) return null;
+  const problems = new Map(top.problems.length ? [['summary', top.problems]] : []);
   const out = {};
+  const added = [];
   const dropped = [...top.drop];
-  for (const k of sections) { const r = unsupportedSentences((answer.sections || {})[k], usable(result.sections[k] || {})); out[k] = r.text || null; dropped.push(...r.drop); }
-  return { summary: top.text, sections: out, dropped };
+  for (const k of sections) {
+    const scope = list.filter((x) => x.section === k);
+    const r = readText((answer.sections || {})[k], scope, sites);
+    dropped.push(...r.drop);
+    const left = r.covered || !r.text ? scope.filter((x) => !(r.covered && r.covered.has(x.n))) : [];
+    const why = [...r.problems, ...(left.length ? [`chưa nêu phát hiện ${left.map((x) => `${x.n} (${clip(x.f.statement, 90)})`).join('; ')}`] : []), ...(r.covered || !scope.length ? [] : ['thiếu f cho từng câu'])];
+    if (why.length) problems.set(k, why);
+    const own = last && (answer.sections || {})[k] != null ? left.filter((x) => !Q.checkClaim({ ...x.f, section: k }, Q.contextOf(draft)).some(Q.isHard)) : [];
+    added.push(...own.map((x) => `${k}/${x.f.key}`));
+    out[k] = [r.text, ...own.map((x) => ownWords(x.f))].filter(Boolean).join(' ') || null;
+  }
+  return { summary: top.text, sections: out, dropped, problems, added };
 }
 
-module.exports = { selfCheckPrompt, applySelfCheck, reviewPrompt, repairPrompt, mergeAnswers, batches, summaryPrompt, readSummary, unsupportedSentences, principlesText, REVIEW_CHUNK };
+/** The one correction turn of a summary: only the texts that need it. */
+function summaryRepairPrompt(problems) {
+  return `MR_SUMMARY_REPAIR — các đoạn sau chưa đạt. Viết lại CHỈ các đoạn này theo đúng quy tắc trên, trả lời DUY NHẤT một JSON cùng cấu trúc (bỏ "summary" hoặc mục không có trong danh sách), không giải thích:\n${[...problems].map(([k, why]) => `- ${k}: ${why.join(' | ')}`).join('\n')}`;
+}
+function mergeSummaries(first, second, keys) {
+  if (!second) return first;
+  const from = { summary: second.summary, ...(second.sections || {}) };
+  const ok = (k) => keys.has(k) && (Array.isArray(from[k]) ? from[k].length : typeof from[k] === 'string' && from[k].trim());
+  return { summary: ok('summary') ? from.summary : first.summary, sections: { ...(first.sections || {}), ...Object.fromEntries([...keys].filter((k) => k !== 'summary' && ok(k)).map((k) => [k, from[k]])) } };
+}
+
+module.exports = { selfCheckPrompt, applySelfCheck, reviewPrompt, repairPrompt, mergeAnswers, batches, summaryPrompt, readSummary, summaryRepairPrompt, mergeSummaries, unsupportedSentences, principlesText, REVIEW_CHUNK };

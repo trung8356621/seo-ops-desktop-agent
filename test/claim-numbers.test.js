@@ -69,3 +69,32 @@ test('a figure one finding dropped is signalled elsewhere, unless that finding h
   assert.deepEqual([...N.reviewNumbers(r, { rejected })].map(([k, x]) => [k, x[0].code]), [['s/f1', 'number_rejected']], '200 says too little to be the same figure');
   assert.equal(N.reviewNumbers(r, { rejected, sourced: () => true }).size, 0);
 });
+
+const q = (query, impressions, clicks, position, now, prev) => ({ query, impressions, clicks, position, impressions_28d: now, impressions_prev_28d: prev, clicks_28d: 0, clicks_prev_28d: 5 });
+const QSITES = [site(1, 300, 10000, { queries: { lists: { top: [q('túi vải', 900, 9, 12.4, 40, 700), q('in túi vải', 600, 3, 24.9, 44, 390)] } } }), site(2, 100, 10000, { queries: { lists: { top: [q('túi vải', 80, 0, 51.2, 30, 20)] } } })];
+const look = (text) => { const a = N.checkArithmetic(text, QSITES); return { bad: a.issues.map((x) => x.claimed), ok: a.checked.filter((x) => x.level === 'query').map((x) => x.raw), fixed: N.fixNumbers(text, a.issues) }; };
+
+test('a figure of a query is compared with that query only, never with or by the website total', () => {
+  // The total of web1.vn in 28 days is 500 impressions.
+  for (const text of [
+    'Trong 28 ngày gần nhất, trên web1.vn (in túi vải từ 390 xuống 44 hiển thị, vị trí trung bình 24,9; túi vải từ 700 xuống 40, 12,4).',
+    'Trong 28 ngày gần nhất, web1.vn: in túi vải tụt từ 390 xuống 44 hiển thị (pos 24,9), túi vải tụt từ 700 xuống 40 hiển thị (pos 12,4).',
+  ]) assert.deepEqual([look(text).bad, look(text).fixed], [[], null], text);
+  assert.deepEqual(look('Trên web1.vn, in túi vải từ 390 xuống 44 hiển thị (pos 24,9).').ok.sort(), ['24,9', '390', '44']);
+});
+
+test('website, query, metric and window all have to match; a mismatch is a question, not a replacement', () => {
+  const wrong = look('Trong 28 ngày gần nhất, trên web1.vn, in túi vải từ 390 xuống 45 hiển thị.');
+  assert.deepEqual([wrong.bad, wrong.fixed], [['45'], null]);
+  assert.deepEqual(look('Trên web2.vn, túi vải (pos 12,4; 80 hiển thị).').bad, ['12,4'], 'the position of the other website');
+  assert.deepEqual(look('Trong 90 ngày, trên web1.vn, túi vải đạt 40 hiển thị.').bad, ['40'], 'the 28-day value under a 90-day label');
+  assert.deepEqual(look('Trên web1.vn, túi vải (pos 12,4; 9 hiển thị).').bad, ['9'], 'clicks called impressions');
+});
+
+test('a figure without a known query or website is left alone; a movement against its own direction is not', () => {
+  assert.deepEqual(look('Trong 28 ngày, trên web1.vn, truy vấn khác lạ đạt 44 hiển thị.'), { bad: [], ok: [], fixed: null });
+  assert.deepEqual(look('Trong 28 ngày, web1.vn có nhóm truy vấn này đạt 44 hiển thị.').fixed, null);
+  assert.deepEqual(look('Trên web1.vn, in túi vải từ 390 xuống 500 hiển thị.').bad[0], 'từ 390 xuống 500');
+  // Really the website: still put right.
+  assert.equal(look('Trong 28 ngày, web1.vn đạt 510 hiển thị.').fixed, 'Trong 28 ngày, web1.vn đạt 500 hiển thị.');
+});

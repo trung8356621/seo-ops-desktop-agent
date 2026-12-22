@@ -114,7 +114,7 @@ function hostFix(finding, flags) {
  * stronger, or adds a number stays with the Owner.
  */
 /** Number problems (claim-numbers) that must never be written by an automatic change. */
-const HARD_NUMBER = new Set(['number_wrong', 'number_conflict', 'number_rejected']);
+const HARD_NUMBER = new Set(['number_wrong', 'number_direction', 'number_conflict', 'number_rejected']);
 const isHard = (code) => !!(RULE_BY[code] && RULE_BY[code].hard);
 function exceptionReasons(audit, flagsAfter = []) {
   const hard = flagsAfter.filter((c) => RULE_BY[c] && RULE_BY[c].hard);

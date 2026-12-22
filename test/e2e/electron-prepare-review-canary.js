@@ -72,7 +72,8 @@ function seedResearch(mr) {
   const kw = keywordBackend(server);
   const before = seedResearch(server.marketResearch);
   const mrCalls = server.marketResearch.state.calls;
-  const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, DESKTOP_AGENT_USER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-canary-')),
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-canary-'));
+  const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, DESKTOP_AGENT_USER_DATA: userData,
     ...(REAL ? {} : { DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_MR_MOCK_AGENT: path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js') }) } });
   const R = { started_at: new Date().toISOString(), agent: REAL ? `REAL ${PROVIDER}` : 'MOCK (no AI)', data: 'sanitized fixtures, fake server', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 500)); };
@@ -117,8 +118,19 @@ function seedResearch(mr) {
       const raised = rows.filter((r) => rank.indexOf(r.type) > rank.indexOf(r.original_type)).map((r) => r.finding);
       pass('M1_every_finding_read', q.counts.total === 49 && q.counts.unread === 0 && rows.every((r) => r.read), q.counts);
       pass('M2_no_claim_raised_no_gap_closed', raised.length === 0 && q.counts.missing === 6, { raised });
-      const wrong = rows.flatMap((r) => N.checkArithmetic(r.now, SITES).issues.filter((x) => x.code === 'number_wrong').map((x) => [r.finding, x.text]));
+      const wrong = rows.flatMap((r) => N.checkArithmetic(r.now, SITES).issues.filter((x) => ['number_wrong', 'number_direction'].includes(x.code)).map((x) => [r.finding, N.describe(x)]));
       pass('M4_no_figure_contradicts_gsc', wrong.length === 0, { wrong });
+      // Independent of the checker above: a saved figure is in the original or in what the Agent answered, else the host wrote it.
+      const dir = path.join(userData, 'market-research', 'audits', 'turns');
+      const said = new Map();
+      for (const f of fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => x.startsWith('aub_')) : []) {
+        let a = null;
+        try { a = JSON.parse(/\{[\s\S]*\}/.exec(JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).answer)[0]); } catch { /* unusable answer: nothing of it was saved */ }
+        for (const x of (a && a.audits) || []) said.set(x.finding, `${said.get(x.finding) || ''} ${x.revised_statement || ''}`);
+      }
+      const figures = (t) => String(t).match(/\d+(?:[.,]\d+)*/g) || [];
+      const foreign = rows.flatMap((r) => { const known = new Set(figures(`${r.original} ${said.get(r.finding) || ''}`)); return figures(r.now).filter((n) => !known.has(n)).map((n) => [r.finding, n]); });
+      pass('M7_no_figure_written_by_the_host', foreign.length === 0, { foreign });
       const statements = new Map(q.rows.map((r) => [r.finding, { statement: r.statement, claim_type: r.claim_type }]));
       const conflicts = [...N.reviewNumbers(statements, {})].filter(([k, x]) => x.some((i) => i.code === 'number_conflict') && q.rows.find((r) => r.finding === k).bucket !== 'exception').map(([k]) => k);
       pass('M5_contradictions_are_settled_or_shown', conflicts.length === 0, { conflicts });

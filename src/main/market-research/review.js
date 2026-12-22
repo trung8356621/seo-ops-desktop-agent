@@ -485,6 +485,12 @@ const numbersOutside = (statement, claim, values) => C.traceNumbers({ sections: 
 /** Is the figure in the stored evidence? Each end of a range counts. */
 const inEvidence = (raw, values) => numbersOutside(`${String(raw).replace(/[–—-]/g, ' cái, ')} cái`, 'inference', values).length === 0 && values.length > 0;
 
+/** Figures of a finding that are not in its evidence; one the host recomputed from the stored rows counts as found. */
+function unsourcedOf(f, values, sites) {
+  const seen = new Set(N.checkArithmetic(f.statement, sites).checked.map((x) => x.raw));
+  return numbersOutside(f.statement, f.claim_type, values).filter((n) => !seen.has(String(n).replace(/%$/, '')));
+}
+
 /** Websites whose GSC a finding needs: its own (any number), or every cluster website when it is market-wide. */
 function gscScope(idx, siteIds) {
   const ids = siteIds && siteIds.length ? siteIds.map(Number) : [...idx.sites.keys()];
@@ -1645,6 +1651,9 @@ class MarketResearchReview {
       if (wrong.length) add(a.finding, `${Q.labelsOf(wrong).join('; ')}. ${Q.fixesOf(wrong).join(' ')}`);
       const nums = numbers.get(a.finding) || [];
       if (nums.length) add(a.finding, `Số liệu: ${nums.map(N.describe).join('; ')}. Sửa theo dữ liệu gốc hoặc bỏ số, giữ phần còn lại.`);
+      const known = new Set(N.checkArithmetic(w.original.statement, idx.sites).checked.map((x) => x.raw));
+      const lost = a.verdict === 'revised' ? (a.rejected_numbers || []).filter((n) => known.has(String(n).replace(/%$/, ''))) : [];
+      if (lost.length) add(a.finding, `Các số ${lost.join(', ')} khớp dữ liệu gốc của đúng website và truy vấn, không thiếu nguồn: giữ lại và bỏ khỏi rejected_numbers.`);
       if (a.untraced_numbers.length) add(a.finding, `Số không có trong bằng chứng: ${a.untraced_numbers.join(', ')}. Bỏ các số này.`);
       if (a.verdict === 'revised' && Q.loweredObservation(original, a.revised, ctx)) add(a.finding, 'Đã hạ cả phát hiện dù số quan sát được có nguồn. Giữ claim_type và confidence cũ cho phần quan sát, chỉ ghi phần diễn giải là giả thuyết.');
     }
@@ -1773,13 +1782,27 @@ class MarketResearchReview {
       agent = this.research.createAgent({ providerId: provider.id, web: false, mcp: null });
       agentSession = await agent.createSession({ providerId: provider.id, profile: 'skill-porting', background: true, externalRunId: `mra:${sessionRef}:${batchId}`, budget: AUDIT_BUDGET });
       entry.session = agentSession;
-      const r = await agentSession.run({ prompt, model: provider.model || null, signal: entry.controller.signal });
-      writeJson(path.join(this.rootDir, 'audits', 'turns', `${batchId}.turn-1.json`), { prompt, answer: r && r.text != null ? String(r.text) : null });
-      if (r && r.outcome && r.outcome.status && r.outcome.status !== 'completed') return { status: 'failed', detail: r.outcome.status };
-      const text = QC.readSummary(parseJson(r.text), { result: session.result, sections, without });
+      let turns = 0;
+      const turn = async (p) => {
+        const r = await agentSession.run({ prompt: p, model: provider.model || null, signal: entry.controller.signal });
+        writeJson(path.join(this.rootDir, 'audits', 'turns', `${batchId}.turn-${(turns += 1)}.json`), { prompt: p, answer: r && r.text != null ? String(r.text) : null });
+        if (r && r.outcome && r.outcome.status && r.outcome.status !== 'completed') throw tagged(r.outcome.status, r.outcome.status);
+        return parseJson(r.text);
+      };
+      const sites = (await this.sessionData(sessionRef)).idx.sites;
+      const read = (a, last) => QC.readSummary(a, { result: session.result, sections, without, sites, last });
+      const first = await turn(prompt);
+      let text = read(first, false);
+      // One correction turn for sentences the findings do not carry and findings left out; what is still open the host settles.
+      if (text && text.problems.size) {
+        const keys = new Set(text.problems.keys());
+        let second = null;
+        try { second = await turn(QC.summaryRepairPrompt(text.problems)); } catch (e) { if (entry.controller.signal.aborted) throw e; }
+        text = read(QC.mergeSummaries(first, second, keys), true);
+      }
       if (!text) return { status: 'failed', detail: 'câu trả lời không dùng được' };
       await this.research.syncSummary(sessionRef, { draft_hash: session.actions && session.actions.draft_hash, summary: text.summary, sections: text.sections, rewrite: sections, without, provider: provider.id, model: provider.model || null });
-      return { status: 'updated', dropped: text.dropped.length };
+      return { status: 'updated', dropped: text.dropped.length, added: text.added, turns };
     } catch (e) {
       return { status: 'failed', detail: clip(e && e.message, 200) };
     } finally {
@@ -1986,7 +2009,7 @@ class MarketResearchReview {
         work.push({ q, fe, ctxItems, report, allowed, deps: deps.get(q.finding) || [], finding: q.finding, original: fe.finding, findingKeys: new Set(all.keys()),
           // Other findings are no source: their own stored evidence is.
           evidenceText: [fe.evidence.filter((e) => e.kind !== 'finding'), rawEvidence(idx, all, q.finding), ctxItems.map((c) => c.text), fe.finding.statement, (q.numbers || []).map((x) => x.expected || null)], reportText: report ? report.text : null,
-          ...(kind === 'quality' ? { noSource: rawEvidence(idx, all, q.finding).some((v) => typeof v !== 'string' || v.length > 200) ? numbersOutside(fe.finding.statement, fe.finding.claim_type, rawEvidence(idx, all, q.finding)).slice(0, 12) : [] } : {}),
+          ...(kind === 'quality' ? { noSource: rawEvidence(idx, all, q.finding).some((v) => typeof v !== 'string' || v.length > 200) ? unsourcedOf(fe.finding, rawEvidence(idx, all, q.finding), idx.sites).slice(0, 12) : [] } : {}),
           ...(evidenceMode ? { kind, newRefs: linkedEvidence.map((e) => e.ref), notes: q.notes || null } : {}) });
       }
       for (const q of stale) q.last_error = 'Phát hiện không còn trong kết quả hiện tại (phiên đã chạy lại).';

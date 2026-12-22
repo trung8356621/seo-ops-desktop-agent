@@ -44,8 +44,8 @@
       "label": "Đề xuất noindex, redirect hoặc xóa hàng loạt",
       "fix": "Đổi thành rà soát từng URL (traffic, intent, backlink). Hành động chỉ nêu sau khi có kết quả rà soát.",
       "hard": true,
-      "all": ["no-?index|redirect|chuyển hướng|cắt bỏ|(xóa|gỡ|dọn) (bỏ |sạch )?[^.;]{0,30}(bài|url|trang|nội dung)"],
-      "unless": "(sau khi|chỉ khi|trước khi)[^.;]{0,60}(url|intent)|không (đề xuất|thực hiện|tự)[^.;]{0,40}(noindex|redirect|chuyển hướng|xóa)"
+      "all": ["no-?index|(ngăn|chặn) (lập )?chỉ mục|redirect|chuyển hướng|cắt bỏ|(xóa|gỡ|dọn) (bỏ |sạch )?[^.;]{0,30}(bài|url|trang|nội dung)"],
+      "unless": "(sau khi|chỉ khi|trước khi)[^.;]{0,60}(url|intent)|không (đề xuất|thực hiện|tự)[^.;]{0,40}(noindex|(ngăn|chặn) (lập )?chỉ mục|redirect|chuyển hướng|xóa)"
     },
     {
       "code": "legal_to_demand",

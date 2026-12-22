@@ -176,10 +176,15 @@ async function onRequest(msg) {
     s.auditGood = good;
     out = JSON.stringify(good);
   } else if (prompt.includes('<<<MR_SUMMARY_ITEMS')) {
-    // Summary sync: the first sentence of each section's first finding, plus one figure no finding states (the host drops it).
+    // Summary sync: the first sentence of every finding, plus one figure no finding states (the host drops it).
+    // MOCK_SUMMARY_ANSWERS=<file> → the replies [first, correction] a real Agent gave, as they are.
     const { sections } = JSON.parse(/<<<MR_SUMMARY_ITEMS\n([\s\S]*?)\nMR_SUMMARY_ITEMS>>>/.exec(prompt)[1]);
-    const line = (x) => (x.findings[0] ? `${x.label}: ${x.findings[0].s.split(/(?<=[.!?])\s/)[0].replace(/[.;]?$/, '.')}` : 'Mục này còn thiếu bằng chứng.');
-    out = process.env.MOCK_SUMMARY === 'garbage' ? 'không phải JSON' : JSON.stringify({ summary: `MOCK tóm tắt theo phát hiện hiện tại. Thị trường đạt 987654 đơn.`, sections: Object.fromEntries(sections.filter((x) => x.rewrite).map((x) => [x.section, line(x)])) });
+    const line = (x) => (x.findings.length ? x.findings.map((f) => ({ t: f.s.split(/(?<=[.!?])\s/)[0].replace(/[.;]?$/, '.'), f: [f.n] })) : [{ t: 'Mục này còn thiếu bằng chứng.', f: [] }]);
+    s.summaryReplies = process.env.MOCK_SUMMARY_ANSWERS ? JSON.parse(require('node:fs').readFileSync(process.env.MOCK_SUMMARY_ANSWERS, 'utf8')) : null;
+    const good = { summary: [{ t: 'MOCK tóm tắt theo phát hiện hiện tại.', f: [1] }, { t: 'Thị trường đạt 987654 đơn.', f: [1] }], sections: Object.fromEntries(sections.filter((x) => x.rewrite).map((x) => [x.section, line(x)])) };
+    out = process.env.MOCK_SUMMARY === 'garbage' ? 'không phải JSON' : JSON.stringify(s.summaryReplies ? s.summaryReplies[0] : good);
+  } else if (prompt.startsWith('MR_SUMMARY_REPAIR')) {
+    out = JSON.stringify((s.summaryReplies && s.summaryReplies[1]) || {});
   } else if (prompt.includes('MR_QUALITY_REPAIR')) {
     // Correction turn: only the named findings, narrowed. A stubborn one, and saved answers (unless first_only), stay as they were.
     const saved = process.env.MOCK_QUALITY_ANSWERS ? JSON.parse(require('node:fs').readFileSync(process.env.MOCK_QUALITY_ANSWERS, 'utf8')) : { audits: [] };

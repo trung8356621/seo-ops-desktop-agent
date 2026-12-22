@@ -8,6 +8,9 @@
  *  2. Report-wide consistency: two findings that state different values for the same supplier (or website), the same
  *     attribute and the same product contradict each other, whichever batch the Agent read them in.
  *
+ * A figure is compared only with the stored value of the same website, query, metric and window. A figure of a query is
+ * never judged by, or replaced with, a total of its website: a mismatch there is a question for the Agent (no `fix`).
+ *
  * Conservative on purpose: a number whose website, window or supplier is not clear from the sentence is left alone.
  * Another finding is never a source: it can show a contradiction, it cannot prove a value.
  */
@@ -43,6 +46,13 @@ function all(re, text) { return [...text.matchAll(new RegExp(re, 'giud'))]; }
 // Reading a sentence
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Query names of the session data, longest first. */
+function queryNames(sites) {
+  const names = new Set();
+  for (const s of sites) for (const rows of Object.values((s.gsc && s.gsc.queries && s.gsc.queries.lists) || {})) for (const q of rows || []) if (q && q.query) names.add(String(q.query).normalize('NFC').toLowerCase());
+  return [...names].sort((a, b) => b.length - a.length);
+}
+
 function reader(statement, sites) {
   const text = String(statement || '').normalize('NFC');
   const groups = [];
@@ -63,12 +73,25 @@ function reader(statement, sites) {
   }
   for (const m of all('(?:site|website)\\s(\\d+)(?![\\d.,]*\\d|\\s*(?:site|website|domain))', text)) if (sites.some((s) => s.site_id === Number(m[1]))) named.push({ site: Number(m[1]), start: m.index, end: m.index + m[0].length });
   named.sort((a, b) => a.start - b.start);
-  return { text, groupOf, startOf, flat, named };
+  // Queries of the session data named in the text; of two that overlap the longer one is meant.
+  const queries = [];
+  const lower = text.toLowerCase();
+  for (const q of queryNames(sites)) {
+    if (!lower.includes(q)) continue;
+    for (const m of all(`(?<![\\p{L}\\d])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}${END}`, text)) if (!queries.some((x) => m.index < x.end && x.start < m.index + m[0].length)) queries.push({ query: q, start: m.index, end: m.index + m[0].length });
+  }
+  queries.sort((a, b) => a.start - b.start);
+  return { text, groupOf, startOf, flat, named, queries };
 }
 
 /** Words that may stand between a website and its own figure. Anything else means the figure is about something else. */
 const FILLER = new RegExp(`chiếm|đạt|có|còn|giữ|ghi nhận|mang lại|tổng|số|lượt|nhấp|clicks?|hiển thị|ctr|tỷ lệ|tỷ trọng|cao nhất|thấp nhất|cụm|hiện|đang|theo|dữ liệu|gsc|search console|giai đoạn|trong|gần nhất|tháng|ngày|tới|đến|từ|và|với|là|khoảng|hơn|gần|giảm|tăng|mạnh|nhẹ|thêm|trung bình|toàn|website|so|trước|[^\\p{L}]`, 'giu');
 const onlyFiller = (s) => s.replace(FILLER, '') === '';
+/** The same between a query and its figure: also the movement, the position and the website it is measured on. */
+const QUERY_FILLER = /xuống|lên|tụt|sụt|kỳ|vị trí|pos|imp(?:ressions?)?|trên|tại|ở|site|domain|chỉ/giu;
+const onlyQueryFiller = (s, names) => onlyFiller(names.reduce((t, n) => (n ? t.split(n).join(' ') : t), s).replace(QUERY_FILLER, ' '));
+/** Words after a figure that say it belongs to something smaller than the website. */
+const NARROWER = /truy vấn|từ khóa|nhóm|cụm từ|trang|url|bài|danh mục|chủ đề|mục/iu;
 
 function metricMentions(r) {
   const out = [];
@@ -87,20 +110,62 @@ function metricMentions(r) {
   for (const m of all(`(${NUM})\\s*(?:lượt\\s+)?(?:nhấp|clicks?)${END}`, r.text)) add('count', m, { metric: 'clicks' });
   for (const m of all(`(${NUM})\\s*(?:lượt\\s+)?(?:hiển thị|imp(?:ressions?)?)${END}`, r.text)) add('count', m, { metric: 'impressions' });
   for (const m of [...all(`CTR[^\\d%;,.()]{0,30}(${NUM})\\s*%`, r.text), ...all(`(${NUM})\\s*%\\s*CTR${END}`, r.text)]) if (!out.some((x) => x.kind === 'ctr' && x.start === m.indices[1][0])) add('ctr', m);
+  for (const m of all(`(?:pos|vị trí(?:\\strung bình)?)\\s(${NUM})(?!\\s?${DASH}\\s?\\d|\\d|[.,]\\d)`, r.text)) add('position', m);
+  // "từ 900 xuống 40 (hiển thị)": the first value is the previous window, the second the current one.
+  for (const m of all(`từ\\s(${NUM})\\s*(?:lượt\\s+)?(?:hiển thị|nhấp|imp)?\\s*(?:xuống|lên|còn)(?:\\scòn)?(?:\\schỉ)?\\s(?<to>${NUM})(?!\\s*%|\\d|[.,]\\d)`, r.text)) {
+    const to = out.find((x) => x.kind === 'count' && x.start === m.indices.groups.to[0]);
+    if (to) to.moved = true;
+    else out.push({ kind: 'count', metric: null, moved: true, raw: m.groups.to, value: parseNumber(m.groups.to), start: m.indices.groups.to[0], end: m.indices.groups.to[1] });
+    add('count', m, { metric: to ? to.metric : null, previous: true });
+  }
+  // "giảm 1.200 hiển thị" is a difference, not a level.
+  for (const m of out) if (m.kind === 'count' && !m.moved && !m.previous && /(?:giảm|tăng|thêm|mất|sụt|hụt)(?:\s(?:mạnh|nhẹ|thêm|khoảng|gần|hơn|tới|đến))*\s$/iu.test(r.text.slice(Math.max(0, m.start - 30), m.start))) m.delta = true;
   // "chiếm 91% tổng lượt nhấp (42.238)": the figure in brackets is the website's own count.
   for (const m of all(`%\\s*(?:tổng\\s+)?(?:số\\s+)?(?:lượt\\s+)?(?<metric>nhấp|clicks?|hiển thị)\\s*\\((?<n>${NUM})\\)`, r.text)) out.push({ kind: 'count', metric: METRIC[m.groups.metric.toLowerCase()], raw: m.groups.n, value: parseNumber(m.groups.n), start: m.indices.groups.n[0], end: m.indices.groups.n[1], outside: m.index });
   return out;
 }
 
+/** The query a figure belongs to: named before it with nothing else in between, or right behind it ("40 hiển thị ở truy vấn x"). */
+function queryOf(m, r) {
+  const names = r.named.map((n) => r.text.slice(n.start, n.end)).sort((a, b) => b.length - a.length);
+  const i = r.queries.findLastIndex((q) => q.end <= m.start);
+  const before = r.queries[i];
+  if (before && !/[;\n]/.test(r.flat(before.end, m.start)) && r.startOf(before.start) === r.startOf(m.start) && onlyQueryFiller(r.text.slice(before.end, m.start), names)) {
+    const g = r.groupOf(before.start);
+    if (!g || m.start < g[1]) return { q: before, to: r.queries[i + 1] ? r.queries[i + 1].start : r.text.length };
+  }
+  const after = r.queries.find((q) => q.start >= m.end);
+  if (after && /^[^.;,()\d]{0,60}(?:truy vấn|từ khóa)[^.;,()\d]{0,20}$/iu.test(r.text.slice(m.end, after.start))) return { q: after, to: after.end };
+  return null;
+}
+/** Websites a query figure may be measured on: named with the figure, else the last one before it in the sentence. */
+function sitesOfQuery({ q, to }, r) {
+  const g = r.groupOf(q.start);
+  const from = r.startOf(q.start);
+  let end = g ? Math.min(to, g[1]) : to;
+  for (let k = q.end; k < end; k += 1) if (/[;\n]/.test(r.text[k]) && r.groupOf(k) === g) { end = k; break; }
+  const close = r.named.filter((n) => n.start >= q.end && n.end <= end);
+  // "a trên site 1; trên site 2 (b ...)": a website that opens the next list is not this query's.
+  const own = close.filter((n) => !(r.text.slice(n.end).match(/^\s*[(:,]/) && !r.groupOf(n.start)));
+  if (own.length) return [...new Set(own.map((n) => n.site))];
+  const prev = r.named.filter((n) => n.end <= q.start && n.start >= from && (!r.groupOf(n.start) || r.groupOf(n.start) === g)).at(-1);
+  return prev ? [prev.site] : [];
+}
+
 /** What a figure is about: { site } · { cluster: n } · { query, site } · null when the sentence does not say. */
 function subjectOf(m, r, sites) {
+  const hit = m.outside == null ? queryOf(m, r) : null;
+  if (hit) { const on = sitesOfQuery(hit, r); return { query: hit.q.query, site: on.length === 1 ? on[0] : null, sites: on, stored: true }; }
+  if (m.kind === 'position' || (m.kind === 'count' && (m.delta || m.metric == null))) return null;
+  const tail = /^[^.;,()]{0,60}/u.exec(r.text.slice(m.end))[0];
+  if (m.kind === 'count' && NARROWER.test(tail)) return null;
   const at = m.outside ?? m.start;
   const g = m.outside != null ? null : r.groupOf(m.start);
   const before = (pos, from) => r.named.filter((n) => n.end <= pos && n.start >= from && !r.groupOf(n.start)).at(-1);
   if (g) {
     const inside = r.named.filter((n) => n.start > g[0] && n.end < g[1]);
     const prev = r.named.filter((n) => n.end <= g[0]).at(-1);
-    if (!inside.length && prev && !r.text.slice(prev.end, g[0]).trim()) return { site: prev.site };
+    if (!inside.length && prev && !r.text.slice(prev.end, g[0]).trim()) return onlyFiller(r.text.slice(g[0] + 1, m.start)) ? { site: prev.site } : null;
     const label = (/([^,;:()]+)$/u.exec(r.text.slice(r.startOf(g[0]), g[0])) || ['', ''])[1].replace(/^\s*(?:và|như|gồm|là)\s+/iu, '').trim().toLowerCase();
     const s = inside.find((n) => n.start >= m.end) || inside.at(-1) || before(g[0], r.startOf(g[0]));
     return label ? { query: label, site: s ? s.site : null } : null;
@@ -141,11 +206,47 @@ function gscTable(sites) {
   /** Sum over the whole cluster; null when one website has no data (a partial sum is no total). */
   const total = (win, metric) => { let n = 0; for (const s of list) { const x = row(s.site_id, win); if (!x || x[metric] == null) return null; n += Number(x[metric]); } return list.length ? n : null; };
   const query = (id, name) => { const l = byId.get(id) && byId.get(id).gsc && byId.get(id).gsc.queries && byId.get(id).gsc.queries.lists; for (const rows of Object.values(l || {})) { const hit = (rows || []).find((q) => q && String(q.query || '').toLowerCase() === name); if (hit) return hit; } return null; };
-  return { list, row, change, total, query, has: (id) => !!perf(byId.get(id)) };
+  /** Values stored for one query: window → value. A website lists a query once per view, always with the same numbers. */
+  const stored = (id, name, kind, metric) => {
+    const q = query(id, name);
+    if (!q) return null;
+    const n = (v) => (v == null ? null : Number(v));
+    const rate = (c, i) => (n(i) ? (n(c) / n(i)) * 100 : null);
+    const v = kind === 'position' ? { last_90: n(q.position) }
+      : kind === 'ctr' ? { last_90: q.ctr != null && !q.impressions ? n(q.ctr) * 100 : rate(q.clicks, q.impressions), last_28: rate(q.clicks_28d, q.impressions_28d), prev_28: rate(q.clicks_prev_28d, q.impressions_prev_28d) }
+        : { last_90: n(q[metric]), last_28: n(q[`${metric}_28d`]), prev_28: n(q[`${metric}_prev_28d`]) };
+    return Object.fromEntries(Object.entries(v).filter(([, x]) => x != null));
+  };
+  /** Is the value one of a query of this website? Then a sentence that does not name the query cannot be put right by code. */
+  const ofQuery = (id, raw, metric) => Object.values((byId.get(id) && byId.get(id).gsc && byId.get(id).gsc.queries && byId.get(id).gsc.queries.lists) || {}).some((rows) => (rows || []).some((q) => q && [q[metric], q[`${metric}_28d`], q[`${metric}_prev_28d`]].some((x) => x != null && Number(x) === parseNumber(raw))));
+  return { list, row, change, total, query, stored, ofQuery, has: (id) => !!perf(byId.get(id)) };
 }
 
-const WIN_LABEL = { last_28: '28 ngày', last_90: '90 ngày', total_12m: '12 tháng' };
+const WIN_LABEL = { prev_28: '28 ngày kỳ trước', last_28: '28 ngày', last_90: '90 ngày', total_12m: '12 tháng' };
 const M_LABEL = { clicks: 'lượt nhấp', impressions: 'lượt hiển thị' };
+
+/**
+ * A figure of a named query against the stored values of that query on that website, for the same metric and window.
+ * { ok } = it is the stored value · { issue } = it is not (never with a `fix`) · {} = nothing stored to compare with.
+ */
+function queryIssue(m, t, siteName) {
+  const { query, sites } = m.on;
+  const metrics = m.kind !== 'count' ? [null] : m.metric ? [m.metric] : ['impressions', 'clicks'];
+  // The stored position is the 90-day average whatever window the sentence is about.
+  const wins = m.kind === 'position' ? ['last_90'] : m.previous ? ['prev_28'] : m.moved ? ['last_28'] : m.win === 'last_28' ? ['last_28', 'prev_28'] : m.win === 'last_90' ? ['last_90'] : ['last_90', 'last_28', 'prev_28'];
+  const known = [];
+  for (const id of sites) for (const metric of metrics) {
+    const v = t.stored(id, query, m.kind, metric);
+    for (const [w, x] of Object.entries(v || {})) known.push({ id, metric, w, x });
+  }
+  const inWindow = known.filter((k) => wins.includes(k.w));
+  if (!inWindow.length) return {};
+  if (inWindow.some((k) => same(m.raw, k.x))) return { ok: true };
+  const label = m.kind === 'position' ? 'vị trí trung bình' : m.kind === 'ctr' ? 'CTR' : m.metric ? M_LABEL[m.metric] : 'lượt';
+  const show = (k) => `${WIN_LABEL[k.w]}${sites.length > 1 ? ` ${siteName(k.id)}` : ''}${m.metric || !k.metric ? '' : ` ${M_LABEL[k.metric]}`}: ${Number.isInteger(k.x) && m.kind === 'count' ? vn(k.x) : k.x.toFixed(m.kind === 'ctr' ? 2 : 1).replace('.', ',')}`;
+  const unit = m.kind === 'ctr' ? '%' : '';
+  return { issue: { code: 'number_wrong', level: 'query', claimed: `${m.raw}${unit}`, expected: null, message: `${label} ${m.raw}${unit} của truy vấn "${query}" trên ${sites.map(siteName).join(', ')} không khớp dữ liệu gốc (${known.map(show).join('; ')})` } };
+}
 
 /** Arithmetic of one statement. `fix` = the one right value, known from the raw data. */
 function checkArithmetic(statement, sites) {
@@ -153,25 +254,53 @@ function checkArithmetic(statement, sites) {
   const r = reader(statement, t.list);
   const ms = metricMentions(r).map((m) => ({ ...m, on: subjectOf(m, r, t.list), win: windowOf(m, r) }));
   const issues = [];
+  const checked = [];
   const report = (m, expected, formula, certain) => issues.push({ code: 'number_wrong', claimed: `${m.raw}${m.kind === 'count' ? '' : '%'}`, expected: `${formatLike(expected, m.raw)}${m.kind === 'count' ? '' : '%'}`, formula,
     ...(certain ? { fix: { start: m.start, end: m.end, text: formatLike(expected, m.raw) } } : {}) });
   const siteName = (id) => (t.list.find((s) => s.site_id === id) || {}).domain || `site ${id}`;
   const wins = (m) => (m.win ? [m.win] : ['total_12m', 'last_90', 'last_28']);
 
   // Without session data the counts written in the sentence itself still have to add up (nothing is certain then).
+  // "hơn 15.000 hiển thị ở nhóm a, b, c": the Agent's own sum over the queries it lists.
+  for (const m of ms) {
+    if (m.kind !== 'count' || !m.metric || (m.on && m.on.stored)) continue;
+    const list = [];
+    for (const q of r.queries) { if (q.start < m.end) continue; const gap = r.text.slice(list.length ? list.at(-1).end : m.end, q.start); if (list.length ? !/^\s*(?:,|và|,\s*và)\s*$/iu.test(gap) : !/^[^.;()\d]{0,60}$/u.test(gap)) break; list.push(q); }
+    const at = r.named.filter((n) => n.end <= m.start && n.start >= r.startOf(m.start) && !r.groupOf(n.start)).at(-1);
+    if (list.length < 2 || !at) continue;
+    const v = list.map((q) => (t.stored(at.site, q.query, 'count', m.metric) || {}).last_90);
+    if (v.some((x) => x == null)) continue;
+    const sum = v.reduce((a, b) => a + b, 0);
+    if (same(m.raw, sum) || (/(?:hơn|trên|gần|khoảng)\s$/iu.test(r.text.slice(0, m.start)) && Math.abs(sum - m.value) <= sum * 0.05)) { m.on = { site: at.site, stored: true, sum: true }; checked.push({ raw: m.raw, level: 'sum', kind: 'count' }); }
+  }
+
   const own = (metric) => { const by = new Map(); for (const m of ms) if (m.kind === 'count' && m.metric === metric && m.on && m.on.site != null && !m.on.query) by.set(m.on.site, m.value); return by.size === t.list.length && by.size > 1 ? by : null; };
 
+  // "từ A xuống B" with B above A is wrong whatever the source says.
+  for (const m of all(`(giảm|sụt|tụt|tăng)?[^.;()\\d]{0,30}từ\\s(${NUM})\\s*%?[^.;()\\d]{0,20}(xuống|lên)(?:\\s(?:còn|chỉ|tới|đến))*\\s(${NUM})`, r.text)) {
+    const [a, b] = [parseNumber(m[2]), parseNumber(m[4])];
+    if (a != null && b != null && (m[3].toLowerCase() === 'xuống' ? b >= a : b <= a) && !/vị trí|pos|hạng/iu.test(m[0])) issues.push({ code: 'number_direction', claimed: `từ ${m[2]} ${m[3]} ${m[4]}`, message: `"từ ${m[2]} ${m[3]} ${m[4]}" tự mâu thuẫn về chiều tăng giảm` });
+  }
   for (const m of ms) {
     if (!m.on) continue;
     const { site, cluster, query } = m.on;
+    if (m.on.sum) continue;
+    if (m.on.stored) {
+      const seen = queryIssue(m, t, siteName);
+      if (seen.issue) issues.push(seen.issue);
+      if (seen.ok) checked.push({ raw: m.raw, level: 'query', query, kind: m.kind });
+      if (seen.issue || seen.ok) continue;
+      if (m.kind !== 'ctr') continue; // no stored value for this website and window: nothing to compare with
+    }
     if (m.kind === 'count' && cluster) {
       const raw = wins(m).map((w) => t.total(w, m.metric)).filter((v) => v != null);
       const listed = own(m.metric);
-      if (raw.length) { if (!raw.some((v) => same(m.raw, v))) report(m, raw[0], `tổng ${M_LABEL[m.metric]} của ${t.list.length} website${m.win ? ` (${WIN_LABEL[m.win]})` : ''}`, raw.length === 1); }
+      if (raw.length) { if (!raw.some((v) => same(m.raw, v))) report(m, raw[0], `tổng ${M_LABEL[m.metric]} của ${t.list.length} website${m.win ? ` (${WIN_LABEL[m.win]})` : ''}`, raw.length === 1); else checked.push({ raw: m.raw, level: 'cluster', kind: m.kind }); }
       else if (listed) { const sum = [...listed.values()].reduce((a, b) => a + b, 0); if (!same(m.raw, sum)) report(m, sum, `cộng ${t.list.length} website nêu trong câu`, false); }
     } else if (m.kind === 'count' && site != null && !query && t.has(site)) {
       const raw = wins(m).map((w) => t.row(site, w)).filter((x) => x && x[m.metric] != null).map((x) => Number(x[m.metric]));
-      if (m.win && raw.length && !raw.some((v) => same(m.raw, v))) report(m, raw[0], `${M_LABEL[m.metric]} ${WIN_LABEL[m.win]} của ${siteName(site)}`, true);
+      if (m.win && raw.length && !raw.some((v) => same(m.raw, v))) report(m, raw[0], `${M_LABEL[m.metric]} ${WIN_LABEL[m.win]} của ${siteName(site)}`, !t.ofQuery(site, m.raw, m.metric));
+      else if (m.win && raw.length) checked.push({ raw: m.raw, level: 'site', kind: m.kind });
     } else if (m.kind === 'share' && site != null && !query) {
       const opts = wins(m).map((w) => { const a = t.row(site, w); const b = t.total(w, m.metric); return a && b ? { v: (Number(a[m.metric]) / b) * 100, f: `${vn(Number(a[m.metric]))} / ${vn(b)}` } : null; }).filter(Boolean);
       const listed = own(m.metric);
@@ -212,13 +341,13 @@ function checkArithmetic(statement, sites) {
   const page = new RegExp(`trang\\s(\\d{1,2})\\s?${DASH}\\s?(\\d{1,2})${END}`, 'iu').exec(r.text);
   const far = page ? pos.filter((x) => x.v <= (Number(page[1]) - 1) * 10 || x.v > Number(page[2]) * 10) : [];
   if (far.length) issues.push({ code: 'outside_range', claimed: `trang ${page[1]}–${page[2]}`, message: `vị trí trung bình ${far.map((x) => x.raw).join('; ')} không thuộc trang ${page[1]}–${page[2]}; vị trí trung bình cũng không phải một trang cố định` });
-  return { issues, mentions: ms, unchecked: ms.filter((m) => m.on && m.on.site != null && !t.has(m.on.site)).map((m) => m.on.site) };
+  return { issues, mentions: ms, checked, unchecked: ms.filter((m) => m.on && m.on.site != null && !t.has(m.on.site)).map((m) => m.on.site) };
 }
 
 /** Puts the certain values into the text (last position first). Returns null when there is nothing certain to fix. */
 function fixNumbers(statement, issues) {
   let text = String(statement || '').normalize('NFC');
-  const fixes = issues.filter((x) => x.fix).sort((a, b) => b.fix.start - a.fix.start);
+  const fixes = issues.filter((x) => x.fix && x.level !== 'query').sort((a, b) => b.fix.start - a.fix.start);
   for (const x of fixes) text = text.slice(0, x.fix.start) + x.fix.text + text.slice(x.fix.end);
   return fixes.length ? text : null;
 }
@@ -380,4 +509,22 @@ function linked(issues) {
   return groups;
 }
 
-module.exports = { parseNumber, checkArithmetic, fixNumbers, supplierNames, supplierFacts, contradictions, reviewNumbers, linked, describe };
+/** Rows of the queries a text names: website → rows, each once. A query tied to a website brings the row of that one only. */
+function namedRows(text, sites, only = null) {
+  const t = gscTable(sites);
+  const r = reader(text, t.list);
+  const on = new Map(); // query → websites, null = the text names none
+  r.queries.forEach((q, i) => {
+    const at = sitesOfQuery({ q, to: r.queries[i + 1] ? r.queries[i + 1].start : r.text.length }, r).filter((id) => t.query(id, q.query));
+    on.set(q.query, !at.length || on.get(q.query) === null ? null : new Set([...(on.get(q.query) || []), ...at]));
+  });
+  const out = new Map();
+  for (const s of t.list) {
+    if (only && !only.has(s.site_id)) continue;
+    const rows = [...on].filter(([, ids]) => !ids || ids.has(s.site_id)).map(([q]) => t.query(s.site_id, q)).filter(Boolean);
+    if (rows.length) out.set(s.site_id, rows);
+  }
+  return out;
+}
+
+module.exports = { namedRows, parseNumber, checkArithmetic, fixNumbers, supplierNames, supplierFacts, contradictions, reviewNumbers, linked, describe };
