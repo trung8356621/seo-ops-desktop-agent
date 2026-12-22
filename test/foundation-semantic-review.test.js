@@ -22,7 +22,7 @@ function rig(items, reply) {
       if (action === 'auto-allow' || action === 'auto-allow-preview') return { applied: action === 'auto-allow', agent_items: [...waiting.values()], agent_review: waiting.size, topics: TOPICS, reason_labels: { topic_from_tag_only: 'Topic được suy từ một Tag' } };
       if (action === 'overview') return { site_context: { company: 'X', industry_context: { name: 'Balo' } } };
       if (action === 'propose') {
-        return { results: data.items.map((p) => { waiting.delete(p.ref); return { ref: p.ref, state: p.doubt ? 'evaluated' : p.topic_ref ? 'approved' : 'evaluated' }; }) };
+        return { results: data.items.map((p) => { waiting.delete(p.ref); return { ref: p.ref, state: p.doubt ? 'evaluated' : p.topic_ref ? 'approved' : 'evaluated', ...(p.doubt ? { semantic: 'parked' } : {}) }; }) };
       }
       return {};
     },
@@ -53,6 +53,15 @@ describe('Agent semantic review (Keyword Foundation)', () => {
     assert.deepEqual(out.invalid.map((x) => x.reason), ['unknown_topic', 'basis_missing', 'confidence_missing', 'unknown_id']);
   });
 
+  it('the product prompt carries the parent Topic rule and the facts a move depends on', () => {
+    const p = ctx.SEMANTIC_REVIEW_PROMPT_V2;
+    for (const need of [/broader parent Topic that covers the same product or service AND the same search intent/, /Never a specific Topic of a different product, feature, audience or price segment/, /never "quarantine"/, /nobody is asked/, /owner_history/]) assert.match(p, need);
+    const files = ctx.semanticReviewFiles([item(1, { live_target: true, topic_locked: true, owner_history: { state: 'rejected', decision: 'keep', topic_ref: 'topic:2' } }), item(2)], { topics: TOPICS });
+    const [a, b] = JSON.parse(files[0].content).items;
+    assert.deepEqual([a.is_seo_target, a.topic_locked, a.owner_history], [true, true, { state: 'rejected', decision: 'keep', topic: { ref: 'topic:2', name: 'Vải dù' } }]);
+    assert.deepEqual(['is_seo_target', 'topic_locked', 'owner_history'].filter((k) => k in b), []);
+  });
+
   it('works in parts, saves each part, and a run after quota takes only what is left', async () => {
     const items = Array.from({ length: 95 }, (_, i) => item(i + 1));
     let quota = true;
@@ -62,17 +71,17 @@ describe('Agent semantic review (Keyword Foundation)', () => {
     assert.equal(r.waiting.size, 55);
     assert.equal(r.f.taskStatus({ siteId: 2, kind: 'semantic-review' }).status, 'failed');
     quota = false;
-    assert.deepEqual(await run(), { total: 55, answered: 55, allowed: 55, kept: 0, owner: 0, left: 0 });
+    assert.deepEqual(await run(), { total: 55, answered: 55, allowed: 55, kept: 0, parked: 0, owner: 0, left: 0 });
     const asked = r.tasks.flatMap(idsOf);
     assert.equal(asked.length, 95 + 40, 'only the interrupted part is read again');
-    assert.deepEqual(await run(), { total: 0, answered: 0, allowed: 0, kept: 0, owner: 0, left: 0 });
+    assert.deepEqual(await run(), { total: 0, answered: 0, allowed: 0, kept: 0, parked: 0, owner: 0, left: 0 });
     assert.equal(r.tasks.length, 4, 'nothing left: no Provider call');
   });
 
   it('unanswered Keywords stay with the Agent and are not asked again in the same run', async () => {
     const r = rig([item(1), item(2), item(3)], (req) => answer([{ id: 1, action: 'topic', topic_ref: 'topic:1', confidence: 0.7, basis }, { id: 2, action: 'unsure', basis }]));
     const report = await r.f.semanticReview({ siteId: 2, runRef: 'fnd_x', provider: 'mock' });
-    assert.deepEqual(report, { total: 3, answered: 2, allowed: 1, kept: 0, owner: 1, left: 1 });
+    assert.deepEqual(report, { total: 3, answered: 2, allowed: 1, kept: 0, parked: 1, owner: 0, left: 1 });
     assert.deepEqual([[...r.waiting.keys()], r.tasks.length], [['keyword:1003'], 1]);
   });
 
@@ -87,7 +96,7 @@ describe('Agent semantic review (Keyword Foundation)', () => {
     const m = await import('../src/renderer/views/prepare/v2/model.mjs');
     const plan = m.autoAllowPlan({ applied: false, auto_allowed: 160, corrected: 4, agent_review: 53, exceptions: 3, by_reason: { doubt: 1 }, agent_by_reason: { too_broad: 1, topic_from_tag_only: 12 }, reason_labels: { too_broad: 'Quá rộng', topic_from_tag_only: 'Từ Tag' } });
     assert.deepEqual([plan.handled, plan.corrected, plan.agent, plan.exceptions, plan.agentReasons.map((x) => x.count)], [164, 4, 53, 3, [12, 1]]);
-    const q = m.kfCounts({}, { topic: { pending_agent: 50, pending_owner: 1 }, quarantine: { pending_agent: 3, pending_owner: 2 }, doubt: {} }, { total: 3 });
-    assert.deepEqual([q.agentPending, q.ownerPending], [53, 3]);
+    const q = m.kfCounts({}, { topic: { pending_agent: 50, pending_owner: 1 }, quarantine: { pending_agent: 3, pending_owner: 2 }, doubt: { pending_agent: 1 }, parked: { total: 4 } }, { total: 3 });
+    assert.deepEqual([q.agentPending, q.ownerPending, q.parked], [54, 3, 4]);
   });
 });

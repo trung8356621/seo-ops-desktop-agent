@@ -51,13 +51,13 @@ function seed(mr) {
       industry_init: { step0_ready: true, ready: true, catalog_ready: true, can_start_strategy: true, state: 'confirmed' }, strategy_init: { state: 'confirmed', confirmed_version: 1, can_start_keyword_audit: true },
       strategy: { active_version: 1, draft_version: null, topics_summary: { total: 2, active: 2, paused: 0 } }, counts: {} }),
     'foundation/review': (i) => { const all = waiting(i.site_id); return { items: all, total: all.length, page: 1, per_page: Number(i.per_page || 50),
-      queues: { topic: { total: 5, auto_approved: applied ? 3 : 0, pending_owner: all.length, pending_agent: 2, owner_approved: 0 }, quarantine: { total: 0, pending_owner: 0 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 0 } } }; },
+      queues: { topic: { total: 5, auto_approved: applied ? 3 : 0, pending_owner: all.length, pending_agent: 2, owner_approved: 0 }, quarantine: { total: 0, pending_owner: 0 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 0 }, parked: { total: 4 } } }; },
     'foundation/auto-allow-preview': () => autoAllow(false),
     'foundation/auto-allow': (i) => { writes.push(i); applied = true; return autoAllow(true); },
   };
 
   const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-auto-')),
-    DESKTOP_AGENT_MR_MOCK_AGENT: path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js'), DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1', MOCK_QUALITY_WITHDRAW: withdraw, MOCK_QUALITY_STUBBORN: stubborn } });
+    DESKTOP_AGENT_MR_MOCK_AGENT: path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js'), DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1', MOCK_QUALITY_WITHDRAW: withdraw, MOCK_QUALITY_STUBBORN: stubborn, MOCK_SUMMARY: 'garbage' } });
   const R = { started_at: new Date().toISOString(), data: 'SYNTHETIC (fake server, mock agent)', scenarios: {} };
   const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 700)); };
   const errors = [];
@@ -100,6 +100,12 @@ function seed(mr) {
     await shot('2-sau-khi-agent-ra');
     pass('A2_agent_settles_and_only_real_exceptions_remain', b['rq-total'] === 49 && !b['rq-todo'] && b['rq-exception'] === 2 && b['rq-missing'] === 6 && b['rq-auto'] === 41 && called('approve') === 0, { b, auto_writes: called('apply-audit') });
 
+    // ── The Agent's new summary was unusable: the outdated one is hidden, named, and one click tries again ──────────
+    const stale = await page.locator('[data-p2-action="research-summary-stale"]').innerText();
+    const oldSummary = output.summary ? (await page.locator('.p2').innerText()).includes(output.summary.slice(0, 60)) : false;
+    const canRetry = await page.locator('[data-p2-primary="summary-sync"]').isEnabled();
+    pass('A9_outdated_summary_is_hidden_and_can_be_rewritten', /Tóm tắt chưa khớp/.test(stale) && !oldSummary && canRetry, { stale: stale.slice(0, 200) });
+
     // ── The approval is open while exceptions wait ────────────────────────────────────────────────────────────
     await go({ module: 'market-research', screen: 'approve' });
     const canApprove = await page.locator('[data-p2-primary="approve"]').isEnabled();
@@ -122,6 +128,13 @@ function seed(mr) {
     pass('A5_one_approval', called('approve') === 1 && called('acknowledge-gaps') === 0 && mr.snapshots.length === 1 && mr.sessions.find((s) => s.ref === REF).status === 'approved', { approve: called('approve') });
     await go({ module: 'market-research' });
     pass('A6_approved_report_offers_no_quality_work', (await page.locator('[data-p2-primary="quality-run"], [data-p2-action="research-exceptions"]').count()) === 0);
+
+    // ── Keywords the Agent could not settle are counted apart and ask nothing of the Owner ──────────────────────────
+    await go({ module: 'foundation', params: { siteId: 7 } });
+    await page.locator('[data-p2-stat="kw-parked"]').waitFor({ timeout: 20000 });
+    const kwStats = await stats('keywords-review');
+    await shot('4-tu-khoa-tong-quan');
+    pass('A10_parked_keywords_are_not_owner_work', kwStats['kw-parked'] === 4 && kwStats['kw-owner'] === 5 && kwStats['kw-agent'] === 2, kwStats);
 
     // ── Keyword queue ─────────────────────────────────────────────────────────────────────────────────────────
     await go({ module: 'foundation', screen: 'queue', params: { siteId: 7 } });

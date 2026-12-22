@@ -88,6 +88,7 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId }) {
               <Stat label="Tổng đề xuất" value={q.proposals} display={`${fmt(q.proposals)} mục`} testId="kw-proposals" />
               <Stat label="Cần bạn quyết định" value={q.ownerPending} display={<Badge tone={q.ownerPending ? 'warn' : ''}>{fmt(q.ownerPending)} mục</Badge>} onClick={q.ownerPending ? () => go('foundation', 'queue', { siteId }) : null} testId="kw-owner" />
               {q.agentPending > 0 && <Stat label="Agent cần phân tích thêm" value={q.agentPending} display={<Badge>{fmt(q.agentPending)} mục</Badge>} onClick={() => go('foundation', 'queue', { siteId })} testId="kw-agent" />}
+              {q.parked > 0 && <Stat label="Tạm chưa sử dụng" value={q.parked} display={<Badge>{fmt(q.parked)} mục</Badge>} testId="kw-parked" />}
               <Stat label="Agent tự duyệt" value={q.autoApproved} display={<Badge tone="ok">{fmt(q.autoApproved)} mục</Badge>} testId="kw-auto" />
               {(q.caseStudyAuto > 0 || q.caseStudyPending > 0) && <Stat label="Case Study tự duyệt" value={q.caseStudyAuto} display={<Badge tone="ok">{fmt(q.caseStudyAuto)} mục</Badge>} testId="kw-case" />}
               <Stat label="Bạn đã duyệt" value={q.ownerApproved} display={`${fmt(q.ownerApproved)} mục`} testId="kw-owner-approved" />
@@ -133,7 +134,7 @@ function AgentReview({ plan, review, provider, blocked }) {
   if (!plan || !plan.agent) return null;
   return (
     <ActionPanel testId="agent-review" title={`Agent cần phân tích thêm ${fmt(plan.agent)} từ khóa`}
-      text={<>{plan.agentReasons.slice(0, 3).map((r) => `${r.label} (${fmt(r.count)})`).join(' · ')}. Không cần bạn duyệt; Agent chỉ chuyển cho bạn khi đã đối chiếu mà vẫn không xác định được.{t && t.status === 'failed' && t.error ? <span className="p2-inline-err" data-p2-error="agent-review"> {t.error}</span> : null}</>}
+      text={<>{plan.agentReasons.slice(0, 3).map((r) => `${r.label} (${fmt(r.count)})`).join(' · ')}. Không cần bạn duyệt; mục nào Agent đối chiếu xong vẫn chưa rõ sẽ tạm chưa sử dụng, kèm lý do.{t && t.status === 'failed' && t.error ? <span className="p2-inline-err" data-p2-error="agent-review"> {t.error}</span> : null}</>}
       primary={{ label: provider ? 'Để Agent phân tích tiếp' : 'Chọn Provider để tiếp tục', onClick: review.run, disabled: !provider || blocked, testId: 'agent-review' }} />
   );
 }
@@ -162,7 +163,7 @@ function Queue({ ctx, queues: items, oq, crumbs, right, siteId, runRef }) {
       {act.notice && <div className="p2-note" data-p2-notice="auto-allow">{act.notice}</div>}
       {ready && plan && plan.handled > 0 && (
         <ActionPanel title={`${fmt(plan.handled)} đề xuất đã đủ căn cứ, không cần bạn duyệt từng mục`} testId="auto-allow"
-          text={[`Tự cho phép ${fmt(plan.auto)}`, plan.corrected ? `tự sửa ${fmt(plan.corrected)}` : null, plan.kept ? `giữ duyệt cũ ${fmt(plan.kept)}` : null, plan.refused ? `giữ từ chối cũ ${fmt(plan.refused)}` : null, plan.agent ? `Agent cần phân tích thêm ${fmt(plan.agent)}` : null, `còn ${fmt(plan.exceptions)} ngoại lệ cần bạn`].filter(Boolean).join(' · ') + '. Chưa áp dụng vào kho từ khóa.'}
+          text={[`Tự cho phép ${fmt(plan.auto)}`, plan.corrected ? `tự sửa ${fmt(plan.corrected)}` : null, plan.kept ? `giữ duyệt cũ ${fmt(plan.kept)}` : null, plan.refused ? `giữ từ chối cũ ${fmt(plan.refused)}` : null, plan.parked ? `tạm chưa sử dụng ${fmt(plan.parked)}` : null, plan.agent ? `Agent cần phân tích thêm ${fmt(plan.agent)}` : null, `còn ${fmt(plan.exceptions)} ngoại lệ cần bạn`].filter(Boolean).join(' · ') + '. Chưa áp dụng vào kho từ khóa.'}
           primary={{ label: act.busy === 'auto' ? 'Đang xử lý…' : 'Để hệ thống tự xử lý', onClick: runAuto, disabled: !!act.busy || !oq.usable, testId: 'auto-allow' }} />
       )}
       {ready && <AgentReview plan={plan} review={review} provider={ctx.provider} blocked={!!act.busy} />}

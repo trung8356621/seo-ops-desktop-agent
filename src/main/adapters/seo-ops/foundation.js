@@ -1305,7 +1305,7 @@ class Foundation {
       const plan = settle ? await this.autoAllow(siteId, runRef) : await this.autoAllowPreview(siteId, runRef);
       const items = ((plan && plan.agent_items) || []).filter((it) => settle || it.waiting === true);
       const topics = (plan && plan.topics) || [];
-      const report = { total: items.length, answered: 0, allowed: 0, kept: 0, owner: 0, left: items.length };
+      const report = { total: items.length, answered: 0, allowed: 0, kept: 0, parked: 0, owner: 0, left: items.length };
       const show = () => this.setTaskState('semantic-review', siteId, { ...(this.taskStatus({ siteId, kind: 'semantic-review' }) || {}), progress: { ...report } });
       if (!items.length) return report;
       show();
@@ -1318,7 +1318,7 @@ class Foundation {
           siteId, dataLanguage, provider,
           kind: 'foundation.semantic.review',
           title: `Agent phân tích lại · ${chunk.length} từ khóa`,
-          prompt: mappingV5.SEMANTIC_REVIEW_PROMPT_V1,
+          prompt: mappingV5.SEMANTIC_REVIEW_PROMPT_V2,
           workspaceFiles: mappingV5.semanticReviewFiles(chunk, { topics, labels: plan.reason_labels || {}, siteContext }),
           sessionConfig: selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null),
           workspaceScope: 'kf-semantic-review',
@@ -1336,6 +1336,7 @@ class Foundation {
           if (r.reason === 'not_awaiting_agent' || r.reason === 'semantic_review_basis_required') continue;
           report.answered += 1;
           if (r.state === 'approved') report.allowed += 1;
+          else if (r.semantic === 'parked') report.parked += 1; // read again, still not settled: unused, nobody has to act
           else if (r.state === 'proposed' || (parsed.proposals[n] && parsed.proposals[n].doubt)) report.owner += 1;
           else report.kept += 1;
         }

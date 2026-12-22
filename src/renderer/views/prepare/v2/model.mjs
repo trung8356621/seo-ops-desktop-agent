@@ -554,13 +554,14 @@ export function autoAllowPlan(preview) {
   const labels = p.reason_labels || {};
   const rows = (o) => Object.entries(o || {}).map(([key, count]) => ({ key, count: num(count) || 0, label: labels[key] || key })).sort((a, b) => b.count - a.count);
   return {
-    handled: auto + corrected + kept + refused,
+    handled: auto + corrected + kept + refused + (num(p.parked) || 0),
     auto, corrected, kept, refused,
     exceptions: num(p.exceptions) || 0,
     reasons: rows(p.by_reason),
     // Still with the Agent: neither allowed nor the Owner's to decide.
     agent: num(p.agent_review) || 0,
     agentReasons: rows(p.agent_by_reason),
+    parked: num(p.parked) || 0,
   };
 }
 
@@ -599,7 +600,8 @@ export function kfCounts(status, queues, ownerQueue = null) {
     inherited: q ? b('topic', 'inherited') + b('quarantine', 'inherited') : null,
     caseStudyAuto: q ? b('case_study', 'auto_approved') : null,
     ownerPending,
-    agentPending: q ? b('topic', 'pending_agent') + b('quarantine', 'pending_agent') : null,
+    agentPending: q ? b('topic', 'pending_agent') + b('quarantine', 'pending_agent') + b('doubt', 'pending_agent') : null,
+    parked: q ? b('parked', 'total') : null, // read twice, not settled: unused, nobody has to act
     ownerApproved: q ? b('topic', 'owner_approved') + b('quarantine', 'owner_approved') + b('doubt', 'owner_approved') : null,
     quarantine: q ? b('quarantine', 'total') : null,
     readyToApply: k.approved,
