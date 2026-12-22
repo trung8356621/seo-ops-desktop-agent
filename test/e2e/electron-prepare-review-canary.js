@@ -49,7 +49,7 @@ function keywordBackend(server) {
     'foundation/propose': (i) => ({ results: i.items.map((p) => {
       const known = waiting.delete(p.ref);
       if (known) answers.push(p);
-      return known ? { ref: p.ref, state: p.topic_ref ? 'approved' : 'evaluated' } : { ref: p.ref, state: 'unchanged', reason: 'not_awaiting_agent' };
+      return known ? { ref: p.ref, state: p.topic_ref ? 'approved' : 'evaluated', ...(p.doubt ? { semantic: 'parked' } : {}) } : { ref: p.ref, state: 'unchanged', reason: 'not_awaiting_agent' };
     }) }),
   };
   return { waiting, answers };
@@ -94,6 +94,7 @@ function seedResearch(mr) {
       save('keywords.json', { report, rows });
       const damaged = rows.filter((r) => r.original === 'quarantine');
       pass('K1_every_keyword_answered_once', kw.waiting.size === 0 && kw.answers.length === KW.items.length && answer.size === KW.items.length, report);
+      pass('K3_an_unsettled_keyword_is_parked_not_owner_work', report.owner === 0 && report.parked === rows.filter((r) => r.agent === 'unsure').length, report);
       pass('K2_damaged_text_is_not_quarantined', (IDS.length > 0 || !!process.env.PREPARE_CANARY_KEYWORDS || damaged.length > 0) && damaged.every((r) => r.agent && r.agent !== 'quarantine'), { damaged: damaged.map((r) => [r.phrase, r.agent]) });
       // For the reader: originals the audit called wrong and the Agent left as they were.
       R.keywords_for_reading = rows.filter((r) => r.audit_of_original === 'sai' && r.agent === r.original);
