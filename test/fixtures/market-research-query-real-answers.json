@@ -166,5 +166,112 @@
    "content_gaps": "Dữ liệu GSC cho thấy một số truy vấn thương mại trụ cột sụt hiển thị mạnh và vị trí trung bình thấp trên site5.test/site4.test/site3.test (ví dụ in túi vải không dệt từ 3.978 xuống 93.031 hiển thị, vị trí 24,9; may balo theo yêu cầu từ 1.792 xuống 123, 28,1; sản xuất túi vải đay trên site4.test từ 4.520 xuống 58, 57,8), đồng thời nhiều truy vấn B2B có giá trị (như công ty may balo pos 5,6; 418 imp; CTR 1,2% trên site 5) có ít hoặc không có lượt nhấp. Dữ liệu truy vấn GSC 90 ngày cũng ghi nhận truy vấn ngoài ngành trên 4/6 website Owner và hồ sơ hệ thống cho thấy chưa có website nào được xác nhận Website Direction (4/6 site chưa có danh sách chủ đề chiến lược), kèm dấu hiệu trùng truy vấn giữa các domain. Nhận định từ đối chiếu mẫu đối thủ (WEB-6, WEB-7, WEB-9, WEB-10) và dữ liệu GSC (SYS-GSCQ-1, SYS-GSCQ-3, SYS-GSCQ-4, SYS-GSCQ-5): các truy vấn khảo giá/đặt may liên quan balo và túi vải có vị trí trung bình chưa cao trên website Owner tương ứng, cho thấy cần rà soát khoảng trống thông tin trên trang đích.",
    "business_implications": "Nhận định: có thể đề xuất Owner rà soát phân vai chủ đề SEO cho 6 domain (ví dụ site5.test làm website chính, site6.test tập trung balo quà tặng/sự kiện, site4.test mảng túi vải đay/canvas/bông, site3.test túi vải không dệt, site1.test làm website đệm, site2.test nhóm quà tặng hỗ trợ) để giảm chồng chéo. Nhận định: nên ưu tiên rà soát URL/truy vấn trụ cột bị sụt hiển thị trong 28–90 ngày và rà soát/ngăn chỉ mục các cụm nội dung ngoài ngành trên 4/6 website. Nhận định: cần rà soát trang dịch vụ/danh mục B2B để bổ sung thông tin đã xác minh (MOQ, thời gian, VAT, giá theo bậc số lượng, quy trình/chứng nhận, bằng chứng E-E-A-T) và cân nhắc lịch xuất bản theo nhịp theo dõi 6–8 tuần; báo cáo cũng ghi 3 khoảng trống dữ liệu (tổng dung lượng tìm kiếm hằng tháng; số liệu đo lường lưu lượng tự nhiên; bảng đơn giá tham khảo theo từng phân khúc balo) nhưng thiếu dữ liệu không chặn bước tiếp theo."
   }
+ },
+ "second_run": {
+  "audits": [
+   {
+    "finding": "search_intent/owner_gsc_offtopic_intent_dilution",
+    "verdict": "revised",
+    "revised_statement": "Dữ liệu GSC 90 ngày cho thấy bốn website trong cụm Owner nhận hiển thị từ các truy vấn ngoài nhóm balo/túi xách trong mẫu được liệt kê, với CTR 0,00%: site5.test có các truy vấn thời trang/thuật ngữ (thương hiệu 10 1.217 hiển thị, màu xanh dương phối với màu gì 1.200, cashmere material 1.110, bralette 532, fashionista meaning 656); site2.test có cụm cạp quần và biến thể (cạp quần 357, cạp quần là gì 108, cạp quần là j 102, cạp quần là ở đâu 80, lưng quần là phần nào 79); site6.test có nhóm truy vấn bán lẻ hàng hiệu (thương hiệu 11 việt nam 2.255, thương hiệu 11 vietnam 777, thương hiệu áo thun nữ đẹp 193); site4.test có truy vấn maximalist là gì (62 hiển thị).",
+    "revised_claim_type": "verified_fact",
+    "revised_confidence": "high",
+    "reasoning": "Bỏ các từ chỉ mức độ mạnh không có mốc so sánh ('lượng lớn', 'tăng đột biến', 'dẫn đầu') và giữ nguyên số liệu GSC theo từng truy vấn."
+   },
+   {
+    "finding": "opportunities/opp_thermal_delivery_bags_fb_niche",
+    "verdict": "revised",
+    "revised_statement": "Trong GSC 90 ngày, site5.test ghi nhận các truy vấn gắn thương hiệu F&B: túi thương hiệu 1 (vị trí trung bình 2,4; CTR 12,68%), túi giữ nhiệt thương hiệu 2 (vị trí trung bình 4,3; CTR 9,46%), túi giữ nhiệt thương hiệu 3 (vị trí trung bình 8,6); nhóm túi giữ nhiệt lạnh/túi giữ nhiệt/túi giữ nhiệt giao hàng có tổng 15.329 lượt hiển thị (10.665 + 4.299 + 365) trên site5.test. Site4.test có truy vấn túi vải không dệt giữ nhiệt (vị trí trung bình 18,2; 17 hiển thị; 0 nhấp). Giả thuyết: ngách túi giữ nhiệt/giao hàng F&B có thể là cơ hội SEO để thử tối ưu hoặc khôi phục trang đích B2B; hiệu quả cần đo bằng nhấp chuột, truy vấn và lead, không gán MOQ/thời gian mẫu/khả năng đối đầu từ đối thủ cho Owner.",
+    "revised_claim_type": "inference",
+    "revised_confidence": "medium",
+    "reasoning": "Bỏ hứa hẹn chuyển đổi nhanh, bỏ thông số/MOQ/thời gian mẫu lấy từ đối thủ và tách quan sát GSC khỏi giả thuyết cơ hội."
+   },
+   {
+    "finding": "content_gaps/gap_core_b2b_ranking_collapse_on_primary_fabric_sites",
+    "verdict": "revised",
+    "revised_statement": "Trong GSC 28 ngày gần nhất so với 28 ngày trước đó, các truy vấn thương mại được liệt kê giảm hiển thị trên 3 domain túi vải: trên site5.test, in túi vải không dệt giảm từ 3.978 xuống 44 hiển thị (vị trí trung bình 90 ngày 24,9), túi giữ nhiệt lạnh từ 3.350 xuống 44 (11,2), túi vải đay từ 2.170 xuống 148 (24,3), sản xuất túi vải đay từ 1.890 xuống 84 (24,1); trên site4.test, in túi vải không dệt từ 2.262 xuống 87 (52,6); trên site3.test, sản xuất túi vải canvas từ 431 xuống 24 (61,0) và công ty sản xuất túi vải bố từ 360 xuống 2 (67,5). Vị trí nêu trên là vị trí trung bình 90 ngày, không phải trang kết quả cố định.",
+    "revised_claim_type": "verified_fact",
+    "revised_confidence": "high",
+    "reasoning": "Sửa lỗi quy chiếu trang 2–6 cho các vị trí trung bình 61,0/67,5 và làm rõ vị trí trung bình không phải trang kết quả cố định, đồng thời giữ nguyên số liệu GSC."
+   }
+  ],
+  "summary": [
+   {
+    "summary": [
+     {
+      "t": "Bằng chứng hiện có cho thấy thị trường túi bao bì có số liệu tham khảo mức đoạn trích, còn quy định Nghị định 08/2022/NĐ-CP và dữ liệu GSC cho thấy các tín hiệu cần theo dõi cho nhóm túi vải/balo; vẫn còn thiếu bằng chứng độc lập về quy mô cầu B2B và dữ liệu tách riêng balo/túi vải.",
+      "f": [
+       "market_demand"
+      ]
+     },
+     {
+      "t": "Các phân khúc khách hàng và ý định tìm kiếm nổi bật trong mẫu nguồn/GSC gồm quà tặng doanh nghiệp, trường học, F&B và nhóm truy vấn khảo giá B2B, nhưng cũng có nhiều truy vấn ngoài ngành; các nhận định về phân khúc trọng tâm hay cơ hội chuyển đổi cần được kiểm chứng thêm.",
+      "f": [
+       "customer_segments",
+       "search_intent"
+      ]
+     },
+     {
+      "t": "Mẫu đối thủ cho thấy nhiều nhà cung cấp tự công bố năng lực, giá/MOQ tham khảo và các khối nội dung thông số; đây là cơ sở tham chiếu, chưa phải bằng chứng thị trường toàn diện hay năng lực đã xác minh của Owner.",
+      "f": [
+       "competitors",
+       "products_pricing"
+      ]
+     },
+     {
+      "t": "Các cơ hội và khoảng trống nội dung tập trung ở nhóm truy vấn B2B có hiển thị nhưng CTR thấp/0%, truy vấn ngoài ngành và thiếu định hướng chủ đề rõ giữa các domain; các đề xuất đều là giả thuyết cần rà soát URL/dữ liệu và đo tác động.",
+      "f": [
+       "opportunities",
+       "content_gaps",
+       "business_implications"
+      ]
+     },
+     {
+      "t": "Biến động hiển thị GSC 12 tháng và bối cảnh quy định/chất liệu là cơ sở để giả thuyết về mùa vụ và xu hướng, nhưng cần dữ liệu nhiều năm, dữ liệu đơn hàng hoặc dữ liệu thị trường ngoài GSC để xác nhận.",
+      "f": [
+       "seasonality",
+       "market_trends"
+      ]
+     }
+    ],
+    "sections": {
+     "seasonality": [
+      {
+       "t": "Dữ liệu GSC 12 tháng (SYS-GSC-1 đến SYS-GSC-6) cho thấy biến động hiển thị/ngày khác nhau giữa các website: site6.test đỉnh tháng 5 (1,44), tháng 1 (1,39), tháng 11 (1,17); site2.test đỉnh tháng 1 (1,51), tháng 11 (1,24), tháng 5 (1,19); site5.test đỉnh tháng 1 (1,32), tháng 5 (1,32), tháng 2 (1,19); site4.test đỉnh tháng 9 (1,52), tháng 2 (1,40), tháng 8 (1,35); site3.test và site1.test cao ở tháng 9 (1,67 và 1,37) và site1.test cao tháng 11 (1,40). Đây là biến động hiển thị GSC, chưa đủ để kết luận mùa vụ thị trường.",
+       "f": [
+        28
+       ]
+      },
+      {
+       "t": "Giả thuyết lập kế hoạch nội dung (cần đối chiếu dữ liệu đơn hàng thực tế hoặc dữ liệu nhiều năm): nhu cầu đặt may B2B có thể tập trung quanh tháng 11 – tháng 1, tháng 5 – tháng 7 và tháng 8 – tháng 9 dựa trên đối chiếu biến động hiển thị GSC 12 tháng và bối cảnh ngành trong Industry Context; hiện chưa đo được mùa vụ thị trường.",
+       "f": [
+        29
+       ]
+      }
+     ]
+    }
+   },
+   {
+    "summary": [
+     {
+      "t": "Nhóm cơ hội và khoảng trống nổi bật trong GSC là truy vấn B2B có hiển thị nhưng CTR thấp/0% và truy vấn ngoài ngành; chưa có Website Direction được xác nhận và có dấu hiệu truy vấn trùng giữa domain, nhưng cần rà soát URL/dữ liệu trước khi kết luận độ phủ hoặc xung đột, và mọi đề xuất cần đo tác động.",
+      "f": [
+       "opportunities",
+       "content_gaps",
+       "business_implications"
+      ]
+     }
+    ],
+    "sections": {
+     "seasonality": [
+      {
+       "t": "Dữ liệu GSC 12 tháng (SYS-GSC-1 đến SYS-GSC-6) cho thấy biến động hiển thị/ngày khác nhau giữa các website: site6.test đỉnh tháng 5 (1,44), tháng 1 (1,39), tháng 11 (1,17); site2.test đỉnh tháng 1 (1,51), tháng 11 (1,24), tháng 5 (1,19); site5.test đỉnh tháng 1 (1,32), tháng 5 (1,32), tháng 2 (1,19); site4.test đỉnh tháng 9 (1,52), tháng 2 (1,40), tháng 8 (1,35); site3.test và site1.test cao ở tháng 9 (1,67 và 1,37) và site1.test cao tháng 11 (1,40). Đây là biến động hiển thị GSC của website; không dùng dữ liệu này để suy ra mùa vụ thị trường.",
+       "f": [
+        28
+       ]
+      }
+     ]
+    }
+   }
+  ]
  }
 }

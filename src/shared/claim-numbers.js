@@ -110,7 +110,7 @@ function metricMentions(r) {
   for (const m of all(`(${NUM})\\s*(?:lượt\\s+)?(?:nhấp|clicks?)${END}`, r.text)) add('count', m, { metric: 'clicks' });
   for (const m of all(`(${NUM})\\s*(?:lượt\\s+)?(?:hiển thị|imp(?:ressions?)?)${END}`, r.text)) add('count', m, { metric: 'impressions' });
   for (const m of [...all(`CTR[^\\d%;,.()]{0,30}(${NUM})\\s*%`, r.text), ...all(`(${NUM})\\s*%\\s*CTR${END}`, r.text)]) if (!out.some((x) => x.kind === 'ctr' && x.start === m.indices[1][0])) add('ctr', m);
-  for (const m of all(`(?:pos|vị trí(?:\\strung bình)?)\\s(${NUM})(?!\\s?${DASH}\\s?\\d|\\d|[.,]\\d)`, r.text)) add('position', m);
+  for (const m of all(`(?:pos|vị trí(?:\\strung bình)?)(?:\\s\\d+\\s(?:ngày|tháng))?\\s(${NUM})(?!\\s(?:ngày|tháng)|\\s?${DASH}\\s?\\d|\\d|[.,]\\d)`, r.text)) add('position', m);
   // "từ 900 xuống 40 (hiển thị)": the first value is the previous window, the second the current one.
   for (const m of all(`từ\\s(${NUM})\\s*(?:lượt\\s+)?(?:hiển thị|nhấp|imp)?\\s*(?:xuống|lên|còn)(?:\\scòn)?(?:\\schỉ)?\\s(?<to>${NUM})(?!\\s*%|\\d|[.,]\\d)`, r.text)) {
     const to = out.find((x) => x.kind === 'count' && x.start === m.indices.groups.to[0]);
@@ -125,12 +125,23 @@ function metricMentions(r) {
   return out;
 }
 
+const LIST_GAP = /^\s*(?:,|\/|và|,\s*và)\s*$/iu;
+/** The run of queries listed one after another that ends with the i-th named query. */
+function listBefore(r, i) {
+  const out = [r.queries[i]];
+  for (let k = i - 1; k >= 0 && LIST_GAP.test(r.text.slice(r.queries[k].end, r.queries[k + 1].start)); k -= 1) out.unshift(r.queries[k]);
+  return out;
+}
 /** The query a figure belongs to: named before it with nothing else in between, or right behind it ("40 hiển thị ở truy vấn x"). */
 function queryOf(m, r) {
   const names = r.named.map((n) => r.text.slice(n.start, n.end)).sort((a, b) => b.length - a.length);
   const i = r.queries.findLastIndex((q) => q.end <= m.start);
   const before = r.queries[i];
-  if (before && !/[;\n]/.test(r.flat(before.end, m.start)) && r.startOf(before.start) === r.startOf(m.start) && onlyQueryFiller(r.text.slice(before.end, m.start), names)) {
+  if (before && /tổng|cộng/iu.test(r.text.slice(before.end, m.start)) && listBefore(r, i).length > 1) return null; // a sum, see sumOf
+  const gap = before ? r.flat(before.end, m.start) : '';
+  // Inside brackets ";" may part the figures of one query; with a website after it, it opens the next item.
+  const parted = /\n/.test(gap) || (gap.includes(';') && r.named.some((n) => n.start > before.end && n.end <= m.start && r.text.slice(before.end, n.start).includes(';')));
+  if (before && !parted && r.startOf(before.start) === r.startOf(m.start) && onlyQueryFiller(r.text.slice(before.end, m.start), names)) {
     const g = r.groupOf(before.start);
     if (!g || m.start < g[1]) return { q: before, to: r.queries[i + 1] ? r.queries[i + 1].start : r.text.length };
   }
@@ -156,6 +167,9 @@ function sitesOfQuery({ q, to }, r) {
 function subjectOf(m, r, sites) {
   const hit = m.outside == null ? queryOf(m, r) : null;
   if (hit) { const on = sitesOfQuery(hit, r); return { query: hit.q.query, site: on.length === 1 ? on[0] : null, sites: on, stored: true }; }
+  // Behind a query, but not clearly its figure: it is not the website's either.
+  const box = r.groupOf(m.start);
+  if (box && r.queries.some((q) => q.start > box[0] && q.end <= m.start)) return null;
   if (m.kind === 'position' || (m.kind === 'count' && (m.delta || m.metric == null))) return null;
   const tail = /^[^.;,()]{0,60}/u.exec(r.text.slice(m.end))[0];
   if (m.kind === 'count' && NARROWER.test(tail)) return null;
@@ -265,13 +279,32 @@ function checkArithmetic(statement, sites) {
   for (const m of ms) {
     if (m.kind !== 'count' || !m.metric || (m.on && m.on.stored)) continue;
     const list = [];
-    for (const q of r.queries) { if (q.start < m.end) continue; const gap = r.text.slice(list.length ? list.at(-1).end : m.end, q.start); if (list.length ? !/^\s*(?:,|và|,\s*và)\s*$/iu.test(gap) : !/^[^.;()\d]{0,60}$/u.test(gap)) break; list.push(q); }
+    for (const q of r.queries) { if (q.start < m.end) continue; const gap = r.text.slice(list.length ? list.at(-1).end : m.end, q.start); if (list.length ? !LIST_GAP.test(gap) : !/^[^.;()\d]{0,60}$/u.test(gap)) break; list.push(q); }
+    // "a, b và c có tổng 15.329 hiển thị"
+    const i = r.queries.findLastIndex((q) => q.end <= m.start);
+    if (!list.length && i >= 0 && /^[^.;()\d]{0,30}(?:tổng|cộng)[^.;()\d]{0,20}$/iu.test(r.text.slice(r.queries[i].end, m.start))) list.push(...listBefore(r, i));
     const at = r.named.filter((n) => n.end <= m.start && n.start >= r.startOf(m.start) && !r.groupOf(n.start)).at(-1);
     if (list.length < 2 || !at) continue;
     const v = list.map((q) => (t.stored(at.site, q.query, 'count', m.metric) || {}).last_90);
     if (v.some((x) => x == null)) continue;
     const sum = v.reduce((a, b) => a + b, 0);
     if (same(m.raw, sum) || (/(?:hơn|trên|gần|khoảng)\s$/iu.test(r.text.slice(0, m.start)) && Math.abs(sum - m.value) <= sum * 0.05)) { m.on = { site: at.site, stored: true, sum: true }; checked.push({ raw: m.raw, level: 'sum', kind: 'count' }); }
+  }
+
+  // "các truy vấn với CTR 0%: a, b, c": said of every query listed behind it, so each one has to have no click.
+  for (const m of all(`(CTR|không có|không tạo ra)[^\\d.;,()]{0,20}?(?:(0(?:[.,]0+)?)\\s*%|(?:lượt\\s)?(?:nhấp|clicks?)${END})`, r.text)) {
+    if (/^ctr/iu.test(m[1]) !== (m[2] != null) || /gần|hoặc|tới|đến|dưới|khoảng|thấp|hầu/iu.test(r.text.slice(Math.max(0, m.index - 12), m.index + m[0].length))) continue;
+    const at = m.index;
+    if (r.groupOf(at) || queryOf({ start: at, end: at + m[0].length }, r)) continue;
+    const stop = /[.](?=\s|$)/g; stop.lastIndex = at + m[0].length;
+    let end = r.text.length;
+    for (let x; (x = stop.exec(r.text));) if (!r.groupOf(x.index)) { end = x.index; break; }
+    const hits = [];
+    r.queries.forEach((q, i) => {
+      if (q.start < at || q.end > end) return;
+      for (const id of sitesOfQuery({ q, to: r.queries[i + 1] ? r.queries[i + 1].start : end }, r)) { const x = t.query(id, q.query); if (x && Number(x.clicks) > 0) hits.push(`"${q.query}" có ${vn(Number(x.clicks))} nhấp trên ${siteName(id)}`); }
+    });
+    if (hits.length) issues.push({ code: 'number_wrong', level: 'query', claimed: m[0], expected: null, message: `"${m[0]}" không đúng cho cả nhóm: ${hits.slice(0, 5).join('; ')}` });
   }
 
   const own = (metric) => { const by = new Map(); for (const m of ms) if (m.kind === 'count' && m.metric === metric && m.on && m.on.site != null && !m.on.query) by.set(m.on.site, m.value); return by.size === t.list.length && by.size > 1 ? by : null; };

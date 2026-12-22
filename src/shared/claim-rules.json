@@ -2,7 +2,7 @@
   "contract": "market-research.claim-rules.v1",
   "version": 2,
   "note": "Signals that a Market Research statement goes beyond its evidence. A signal asks the Agent to re-read the finding; it never deletes, downgrades or blocks one. Patterns: case-insensitive, unicode. A rule fires when every `all` pattern matches and `unless` does not; with `scope: sentence` both are read sentence by sentence, so a limit stated elsewhere does not excuse the claim. The same file ships in the addons repository.",
-  "limiter": "giả thuyết|chưa (đủ|có) (bằng chứng|dữ liệu|cơ sở)|chưa (thể )?(kết luận|xác minh|chứng minh|kiểm chứng|đại diện)|không (chứng minh|đại diện|suy ra|đồng nghĩa)|cần (kiểm chứng|xác minh|kiểm tra)",
+  "limiter": "giả thuyết|chưa (đủ|có) (bằng chứng|dữ liệu|cơ sở|căn cứ)|chưa đủ để|chưa (thể )?(kết luận|xác minh|chứng minh|kiểm chứng|đại diện)|không (chứng minh|đại diện|suy ra|đồng nghĩa)|cần (kiểm chứng|xác minh|kiểm tra)",
   "rules": [
     {
       "code": "sample_generalization",

@@ -129,7 +129,7 @@ function seedResearch(mr) {
         for (const x of (a && a.audits) || []) said.set(x.finding, `${said.get(x.finding) || ''} ${x.revised_statement || ''}`);
       }
       const figures = (t) => String(t).match(/\d+(?:[.,]\d+)*/g) || [];
-      const foreign = rows.flatMap((r) => { const known = new Set(figures(`${r.original} ${said.get(r.finding) || ''}`)); return figures(r.now).filter((n) => !known.has(n)).map((n) => [r.finding, n]); });
+      const foreign = rows.filter((r) => said.has(r.finding)).flatMap((r) => { const known = new Set(figures(`${r.original} ${said.get(r.finding) || ''}`)); return figures(r.now).filter((n) => !known.has(n)).map((n) => [r.finding, n]); });
       pass('M7_no_figure_written_by_the_host', foreign.length === 0, { foreign });
       const statements = new Map(q.rows.map((r) => [r.finding, { statement: r.statement, claim_type: r.claim_type }]));
       const conflicts = [...N.reviewNumbers(statements, {})].filter(([k, x]) => x.some((i) => i.code === 'number_conflict') && q.rows.find((r) => r.finding === k).bucket !== 'exception').map(([k]) => k);

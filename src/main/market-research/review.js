@@ -75,7 +75,11 @@ function parseJson(text) {
   const body = fence ? fence[1] : s;
   const a = body.indexOf('{'); const b = body.lastIndexOf('}');
   if (a < 0 || b <= a) return null;
-  try { return JSON.parse(body.slice(a, b + 1)); } catch { return null; }
+  try { return JSON.parse(body.slice(a, b + 1)); } catch { /* below */ }
+  // An answer that broke off and was started again: the last start counts.
+  const again = body.lastIndexOf(body.slice(a, a + 11));
+  if (again <= a) return null;
+  try { return JSON.parse(body.slice(again, b + 1)); } catch { return null; }
 }
 function flat(v, n = 400) {
   if (v == null) return '';
@@ -1791,14 +1795,14 @@ class MarketResearchReview {
       };
       const sites = (await this.sessionData(sessionRef)).idx.sites;
       const read = (a, last) => QC.readSummary(a, { result: session.result, sections, without, sites, last });
-      const first = await turn(prompt);
+      let first = await turn(prompt);
       let text = read(first, false);
+      if (!text) { first = await turn(QC.SUMMARY_AGAIN); text = read(first, true); }
       // One correction turn for sentences the findings do not carry and findings left out; what is still open the host settles.
-      if (text && text.problems.size) {
-        const keys = new Set(text.problems.keys());
+      if (text && turns < AUDIT_BUDGET.maxTurns && text.problems.size) {
         let second = null;
         try { second = await turn(QC.summaryRepairPrompt(text.problems)); } catch (e) { if (entry.controller.signal.aborted) throw e; }
-        text = read(QC.mergeSummaries(first, second, keys), true);
+        text = read(QC.mergeSummaries(first, second, text), true);
       }
       if (!text) return { status: 'failed', detail: 'câu trả lời không dùng được' };
       await this.research.syncSummary(sessionRef, { draft_hash: session.actions && session.actions.draft_hash, summary: text.summary, sections: text.sections, rewrite: sections, without, provider: provider.id, model: provider.model || null });

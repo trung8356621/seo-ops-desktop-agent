@@ -544,3 +544,26 @@ test('summary: reviewing URLs may be summed up, acting on them may not; what is 
   for (const t of ['Ngăn chỉ mục các cụm nội dung ngoài ngành.', 'Nên noindex nội dung ngoài ngành.', 'Chuyển hướng các URL ngoài ngành.']) assert.ok(read([{ t, f: [1] }]).problems.has('content_gaps'), t);
   assert.match(read([{ t: 'Thời tiết hôm nay đẹp.', f: [1, 2] }]).problems.get('content_gaps').join(), /chưa nêu phát hiện 1 .*2 /, 'naming a finding is not covering it');
 });
+
+test('second real run: a false "CTR 0,00%" of a whole group is caught, a right sum and "90 ngày" are not', () => {
+  const of = (k) => N.checkArithmetic(REAL.second_run.audits.find((a) => a.finding.endsWith(k)).revised_statement, SOURCE_SITES);
+  const zero = of('owner_gsc_offtopic_intent_dilution');
+  assert.equal(zero.issues.length, 1);
+  assert.match(N.describe(zero.issues[0]), /thương hiệu 11 việt nam" có 12 nhấp trên site6\.test/);
+  assert.equal(N.fixNumbers('x', zero.issues), null);
+  assert.deepEqual(of('opp_thermal_delivery_bags_fb_niche').issues, [], '"tổng 15.329" of the three queries before it');
+  assert.deepEqual(of('gap_core_b2b_ranking_collapse_on_primary_fabric_sites').issues, [], '"vị trí trung bình 90 ngày 24,9"');
+});
+
+test('second real run: a correction of one sentence replaces that sentence, the rest of the summary stays', () => {
+  const [first, second] = REAL.second_run.summary;
+  const opts = { result: gapsResult(), sections: ['seasonality'], sites: SOURCE_SITES };
+  const read = QC.readSummary(first, opts);
+  assert.ok(read.problems.has('summary'));
+  const merged = QC.mergeSummaries(first, second, read);
+  assert.deepEqual(merged.summary.map((x) => x.t), first.summary.map((x, i) => (i === 3 ? second.summary[0].t : x.t)));
+  assert.equal(merged.sections.seasonality.length, 2);
+  assert.match(QC.readSummary(merged, { ...opts, last: true }).summary, /quà tặng doanh nghiệp, trường học.*mùa vụ và xu hướng/s);
+  // Nothing usable came back: the first text stays, minus what cannot stand.
+  assert.deepEqual(QC.mergeSummaries(first, null, read), first);
+});

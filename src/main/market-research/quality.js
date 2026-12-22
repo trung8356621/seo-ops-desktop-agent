@@ -233,7 +233,7 @@ function summaryPrompt({ result: draft, sections, sessionRef, without = [] }) {
       '- Không mạnh hơn phát hiện gốc: inference và assumption viết là nhận định hoặc giả thuyết. Phát hiện chỉ đề nghị rà soát từng URL trước khi quyết định thì tóm tắt cũng chỉ nói rà soát, không nói noindex, ngăn chỉ mục, chuyển hướng hay xóa.',
       '- Chỉ nêu số thật cần thiết. Mỗi số chép nguyên văn từ finding, đúng website, truy vấn và khoảng thời gian.',
       '- Khoảng trống (gaps) chỉ nêu là còn thiếu bằng chứng, không suy đoán.',
-      '- Mỗi mục 1–5 câu ngắn; tóm tắt chung 3–6 câu.',
+      '- Mỗi mục 1–5 câu, mỗi câu dưới 300 ký tự; tóm tắt chung 3–6 câu, phủ đủ các mục.',
     ].join('\n')}`,
     `<<<MR_SUMMARY_ITEMS\n${JSON.stringify({ sections: active })}\nMR_SUMMARY_ITEMS>>>`,
     `Trả lời DUY NHẤT một JSON, sections chỉ gồm các mục có rewrite = true: ${SUMMARY_SHAPE}`,
@@ -276,13 +276,14 @@ function unsupportedSentences(text, findings, sites = null) {
 const pairs = (text) => { const w = String(text).normalize('NFC').toLowerCase().match(/\p{L}+/gu) || []; return new Set(w.slice(1).map((x, i) => `${w[i]} ${x}`)); };
 /** Does the sentence speak of this finding at all? A bare claim of having covered it is not enough. */
 const speaksOf = (text, f) => { const own = pairs(f.statement); let n = 0; for (const p of pairs(text)) if (own.has(p) && (n += 1) >= 2) return true; return false; };
-/** The finding in its own words, short: its first sentence without examples, never stronger than the finding. */
+/** The finding in its own words, short: its first sentences, without examples when long, never stronger than the finding. */
 function ownWords(f) {
-  let s = split(f.statement)[0] || '';
-  const colon = s.indexOf(':', 60);
-  if (s.length > 280 && colon > 0 && colon <= 280) s = s.slice(0, colon);
-  if (s.length > 280) s = s.replace(/\s*\((?:[^()]|\([^()]*\))*\)/gu, '');
-  if (s.length > 280) { const cut = Math.max(s.lastIndexOf(':', 280), s.lastIndexOf(';', 280)); s = cut > 60 ? s.slice(0, cut) : clip(s, 280); }
+  const LIMIT = 420;
+  const lines = split(f.statement);
+  let s = '';
+  for (const x of lines) { if (s && s.length + x.length > LIMIT) break; s = s ? `${s} ${x}` : x; }
+  if (s.length > LIMIT) s = s.replace(/\s*\((?:[^()]|\([^()]*\))*\)/gu, '').replace(/\s+([,;.:])/gu, '$1');
+  if (s.length > LIMIT) { const cut = Math.max(s.lastIndexOf(';', LIMIT), s.lastIndexOf(', ', LIMIT)); s = cut > 60 ? s.slice(0, cut) : clip(s, LIMIT); }
   return hedged(/[.!?…]$/.test(s) ? s : `${s}.`, [f]);
 }
 
@@ -290,13 +291,14 @@ function ownWords(f) {
 function readText(value, scope, sites) {
   const items = Array.isArray(value) ? value.filter((x) => x && typeof x.t === 'string') : null;
   const all = scope.map((x) => x.f);
-  const out = { text: '', drop: [], problems: [], covered: items ? new Set() : null };
+  const out = { text: '', drop: [], problems: [], bad: new Set(), covered: items ? new Set() : null };
   const parts = [];
-  for (const it of items || [{ t: typeof value === 'string' ? value : '', f: [] }]) {
+  for (const [i, it] of (items || [{ t: typeof value === 'string' ? value : '', f: [] }]).entries()) {
     const from = scope.filter((x) => (Array.isArray(it.f) ? it.f : [it.f]).map(Number).includes(x.n));
     const r = unsupportedSentences(it.t, all, sites);
     out.drop.push(...r.drop);
     out.problems.push(...r.problems);
+    if (r.problems.length) out.bad.add(i);
     if (!r.text) continue;
     const text = hedged(r.text, from.map((x) => x.f));
     parts.push(/[.!?…]$/.test(text) ? text : `${text}.`);
@@ -316,6 +318,7 @@ function readSummary(answer, { result: draft, sections, without = [], sites = nu
   const top = readText(answer.summary, list, sites);
   if (!top.text) return null;
   const problems = new Map(top.problems.length ? [['summary', top.problems]] : []);
+  const bad = new Map([['summary', top.bad]]);
   const out = {};
   const added = [];
   const dropped = [...top.drop];
@@ -323,6 +326,7 @@ function readSummary(answer, { result: draft, sections, without = [], sites = nu
     const scope = list.filter((x) => x.section === k);
     const r = readText((answer.sections || {})[k], scope, sites);
     dropped.push(...r.drop);
+    bad.set(k, r.bad);
     const left = r.covered || !r.text ? scope.filter((x) => !(r.covered && r.covered.has(x.n))) : [];
     const why = [...r.problems, ...(left.length ? [`chưa nêu phát hiện ${left.map((x) => `${x.n} (${clip(x.f.statement, 90)})`).join('; ')}`] : []), ...(r.covered || !scope.length ? [] : ['thiếu f cho từng câu'])];
     if (why.length) problems.set(k, why);
@@ -330,18 +334,36 @@ function readSummary(answer, { result: draft, sections, without = [], sites = nu
     added.push(...own.map((x) => `${k}/${x.f.key}`));
     out[k] = [r.text, ...own.map((x) => ownWords(x.f))].filter(Boolean).join(' ') || null;
   }
-  return { summary: top.text, sections: out, dropped, problems, added };
+  return { summary: top.text, sections: out, dropped, problems, added, bad };
 }
 
-/** The one correction turn of a summary: only the texts that need it. */
+/** The one correction turn of a summary: only the sentences that need it; the others stay as they are. */
 function summaryRepairPrompt(problems) {
-  return `MR_SUMMARY_REPAIR — các đoạn sau chưa đạt. Viết lại CHỈ các đoạn này theo đúng quy tắc trên, trả lời DUY NHẤT một JSON cùng cấu trúc (bỏ "summary" hoặc mục không có trong danh sách), không giải thích:\n${[...problems].map(([k, why]) => `- ${k}: ${why.join(' | ')}`).join('\n')}`;
+  return `MR_SUMMARY_REPAIR — các câu sau chưa đạt. Trả lời DUY NHẤT một JSON cùng cấu trúc, CHỈ gồm câu thay thế cho câu bị nêu và câu cho phát hiện chưa nêu. Câu khác đã nhận, giữ nguyên và không gửi lại. Không giải thích:\n${[...problems].map(([k, why]) => `- ${k}: ${why.join(' | ')}`).join('\n')}`;
 }
-function mergeSummaries(first, second, keys) {
-  if (!second) return first;
-  const from = { summary: second.summary, ...(second.sections || {}) };
-  const ok = (k) => keys.has(k) && (Array.isArray(from[k]) ? from[k].length : typeof from[k] === 'string' && from[k].trim());
-  return { summary: ok('summary') ? from.summary : first.summary, sections: { ...(first.sections || {}), ...Object.fromEntries([...keys].filter((k) => k !== 'summary' && ok(k)).map((k) => [k, from[k]])) } };
+const SUMMARY_AGAIN = 'MR_SUMMARY_REPAIR — câu trả lời không đọc được. Trả lại TOÀN BỘ JSON đúng cấu trúc trên, mỗi câu dưới 300 ký tự, không giải thích.';
+/** Share of the word pairs two sentences have in common, seen from the shorter one. */
+function likeness(a, b) { const [x, y] = [pairs(a), pairs(b)].sort((p, q) => p.size - q.size); let n = 0; for (const p of x) if (y.has(p)) n += 1; return x.size ? n / x.size : 0; }
+/** Corrected sentences take the place of the ones they correct. A sentence that was fine is never lost, sent again or not. */
+function mergeSummaries(first, second, { problems, bad }) {
+  const again = { summary: second && second.summary, ...((second && second.sections) || {}) };
+  const merge = (k, was) => {
+    if (!problems.has(k)) return was;
+    const fresh = (Array.isArray(again[k]) ? again[k] : typeof again[k] === 'string' && again[k].trim() ? [{ t: again[k], f: [] }] : []).filter((x) => x && typeof x.t === 'string' && x.t.trim());
+    if (!fresh.length) return was;
+    if (!Array.isArray(was)) return fresh;
+    const refs = (x) => (Array.isArray(x.f) ? x.f : [x.f]).map(String);
+    const wrong = bad.get(k) || new Set();
+    const out = [];
+    const put = new Set();
+    was.filter((x) => x && typeof x.t === 'string').forEach((x, i) => {
+      const by = fresh.filter((y) => likeness(x.t, y.t) >= 0.6 || (wrong.has(i) && refs(y).some((f) => refs(x).includes(f))));
+      if (!by.length) out.push(x);
+      for (const y of by) if (!put.has(y)) { put.add(y); out.push(y); }
+    });
+    return [...out, ...fresh.filter((y) => !put.has(y))];
+  };
+  return { summary: merge('summary', first.summary), sections: Object.fromEntries([...new Set([...Object.keys(first.sections || {}), ...[...problems.keys()].filter((k) => k !== 'summary')])].map((k) => [k, merge(k, (first.sections || {})[k])])) };
 }
 
-module.exports = { selfCheckPrompt, applySelfCheck, reviewPrompt, repairPrompt, mergeAnswers, batches, summaryPrompt, readSummary, summaryRepairPrompt, mergeSummaries, unsupportedSentences, principlesText, REVIEW_CHUNK };
+module.exports = { selfCheckPrompt, applySelfCheck, reviewPrompt, repairPrompt, mergeAnswers, batches, summaryPrompt, readSummary, summaryRepairPrompt, SUMMARY_AGAIN, mergeSummaries, unsupportedSentences, principlesText, REVIEW_CHUNK };
