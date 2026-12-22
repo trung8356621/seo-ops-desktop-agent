@@ -117,16 +117,50 @@ export function missingCount(map, capability) {
   return map.has(capability) ? map.get(capability).size : 0;
 }
 
-/** The capability rows to show: every row with a count or a connection, red ones first, then the fixed order. */
-export function sourceRows(session, tools = null) {
+/** Capabilities that are an API connection; the others need none (web tools of the agent, imported files). */
+const NO_CONNECTION = new Set(['web_search', 'web_fetch', 'imported_research']);
+
+/**
+ * Connection of a capability: verified | connected | none (read, and there is none) | loading | unknown (could not be
+ * read) | not_needed. "none" is only said after a successful read of the connections.
+ */
+function connectionOf(key, tool, tools, toolsState) {
+  if (NO_CONNECTION.has(key)) return 'not_needed';
+  if (tool && (tool.connections || []).some((x) => x.active)) return tool.tool_verified ? 'verified' : 'connected';
+  if (!tools) return toolsState === 'error' ? 'unknown' : 'loading';
+  return tools.tools_error || !tool ? 'unknown' : 'none';
+}
+
+/** Findings of a capability by what happened to them (evidence re-audit), from the shared lifecycle rule. */
+function workOf(key, review) {
+  if (!review) return null;
+  const rows = review.rows.filter((r) => r.needs.includes(key) || r.capabilities.includes(key));
+  const n = (...states) => rows.filter((r) => states.includes(r.state)).length;
+  return { pending: n('pending', 'stale', 'failed'), evaluated: n('proposed', 'unchanged', 'updated'), skipped: n('skipped'), waiting: n('untouched', 'awaiting_evidence') };
+}
+
+/**
+ * The capability rows to show: every row with a count, a connection or stored evidence, red ones first, then the
+ * fixed order. Four separate facts, none derived from another:
+ *   connection  see connectionOf            stored  evidence kept for this session (local state + imports), null = not read
+ *   missing     findings still without enough evidence (session only: no connection, evidence or Skip lowers it)
+ *   work        what was done with the evidence (workOf), null = not read
+ * @param opts { toolsState: status of the tools read, review: researchReview() }
+ */
+export function sourceRows(session, tools = null, { toolsState = null, review = null } = {}) {
   const map = missingByCapability(session);
   const items = new Map(((tools && tools.items) || []).map((t) => [t.key, t]));
   const rows = CAPABILITY_ROWS.map((c, i) => {
     const t = items.get(c.key) || null;
-    const missing = missingCount(map, c.key);
-    return { ...c, order: i, missing, tool: t, connected: !!(t && (t.connections || []).some((x) => x.active)), verified: !!(t && t.tool_verified), evidence: t && t.coverage ? t.coverage.level : null };
+    const connection = connectionOf(c.key, t, tools, toolsState);
+    const local = c.key === 'serp_snapshot' || c.key === 'trend_tool';
+    const kept = local ? (review ? (review.by_capability[c.key] || { stored: 0, new: 0, expired: 0 }) : null) : null;
+    const imports = t && t.coverage ? num(t.coverage.imports) || 0 : null;
+    const stored = local ? (kept ? kept.stored + (imports || 0) : null) : imports;
+    return { ...c, order: i, missing: missingCount(map, c.key), tool: t, connection, connected: connection === 'connected' || connection === 'verified', verified: connection === 'verified',
+      stored, fresh: kept ? kept.new : 0, expired: kept ? kept.expired : 0, tracked: local || c.key === 'imported_research' || (stored || 0) > 0, work: workOf(c.key, review) };
   });
-  const relevant = rows.filter((r) => r.missing > 0 || r.connected || (r.tool && r.tool.required) || ['serp_snapshot', 'trend_tool', 'keyword_volume_tool', 'competitor_traffic_tool', 'imported_research'].includes(r.key));
+  const relevant = rows.filter((r) => r.missing > 0 || r.connected || r.stored > 0 || (r.tool && r.tool.required) || ['serp_snapshot', 'trend_tool', 'keyword_volume_tool', 'competitor_traffic_tool', 'imported_research'].includes(r.key));
   return relevant.sort((a, b) => ((b.missing || 0) > 0) - ((a.missing || 0) > 0) || a.order - b.order);
 }
 
@@ -209,9 +243,17 @@ const dirDraft = (row) => !!(row.assets['website-strategy'] && row.assets['websi
 const strategyEffective = (row) => !!(row.assets['master-strategy'] && row.assets['master-strategy'].effective);
 const keywordsApplied = (row) => !!(row.assets.foundation && row.assets.foundation.effective);
 
+/** 'loading' | 'failed' when any of these rows' asset was not read (loading wins); null when all were. */
+const loadOf = (rows, id) => {
+  const loads = rows.map((r) => r.assets[id] && r.assets[id].load).filter(Boolean);
+  return loads.includes('loading') ? 'loading' : loads.length ? 'failed' : null;
+};
+
 /**
  * Current preparation cycle of a cluster (buildWorkspace cluster). A step counts as done only when every earlier step
  * is done: an effective strategy or applied keywords from an earlier cycle never advance the new cycle.
+ * `open` is the first step not known to be done; `load` says the source that decides it is still loading or failed,
+ * so `current` is unknown.
  */
 export function cycleOf(cluster) {
   const sites = (cluster && cluster.sites) || [];
@@ -230,8 +272,15 @@ export function cycleOf(cluster) {
     { id: 'strategy', done: strategyDone, count: directionDone ? stratOk : 0, total: n },
     { id: 'keywords', done: keywordsDone, count: strategyDone ? kwOk : 0, total: n },
   ].map((s) => ({ ...s, label: CYCLE_STEPS.find((x) => x.id === s.id).label }));
-  const current = steps.find((s) => !s.done) || null;
-  return { steps, current: current ? current.id : null, currentLabel: current ? current.label : null, doneCount: steps.filter((s) => s.done).length };
+  const firstOpen = steps.find((s) => !s.done) || null;
+  // One website read as not done settles the step; otherwise the unread ones decide it.
+  const unreadStep = (id, ok) => { const a = loadOf(sites, id); return a && ok + sites.filter((r) => r.assets[id] && r.assets[id].load).length >= n ? a : null; };
+  const load = !firstOpen ? null
+    : firstOpen.id === 'research' ? (cluster && cluster.researchLoad) || null
+      : firstOpen.id === 'direction' ? unreadStep('website-strategy', dirOk)
+        : firstOpen.id === 'strategy' ? unreadStep('master-strategy', stratOk) : unreadStep('foundation', kwOk);
+  const current = load ? null : firstOpen;
+  return { steps, current: current ? current.id : null, currentLabel: current ? current.label : null, open: firstOpen ? firstOpen.id : null, load, doneCount: steps.filter((s) => s.done).length };
 }
 
 /** Assets in effect (any cycle), as the overview bars show them. */
@@ -243,6 +292,11 @@ export function assetBars(cluster) {
     strategy: sites.filter(strategyEffective).length,
     keywords: sites.filter(keywordsApplied).length,
     directionDrafts: sites.filter(dirDraft).length,
+    // Websites whose state is not known yet: { loading, failed } per bar, so a partial count is never read as final.
+    unread: Object.fromEntries([['direction', 'website-strategy'], ['strategy', 'master-strategy'], ['keywords', 'foundation']].map(([k, id]) => {
+      const loads = sites.map((r) => r.assets[id] && r.assets[id].load);
+      return [k, { loading: loads.filter((x) => x === 'loading').length, failed: loads.filter((x) => x === 'failed').length }];
+    })),
   };
 }
 
@@ -256,6 +310,7 @@ const researchLabel = (r) => {
 /**
  * Work that needs the Owner, for one cluster, in cycle order. Later steps only appear once the cycle reaches them,
  * so an old strategy or keyword set never asks for a decision that the current cycle has not prepared yet.
+ * A source that is loading or failed produces no task (see tasksLoad), never a "start from nothing" one.
  * Each task: { id, step, title, text, action, go: { module, screen, params } }.
  */
 export function ownerTasks(cluster, extra = {}) {
@@ -263,10 +318,10 @@ export function ownerTasks(cluster, extra = {}) {
   if (!cluster) return tasks;
   const r = cluster.research || null;
   const cyc = cycleOf(cluster);
-  const reached = (id) => CYCLE_STEPS.findIndex((s) => s.id === id) <= CYCLE_STEPS.findIndex((s) => s.id === (cyc.current || 'keywords'));
+  const reached = (id) => CYCLE_STEPS.findIndex((s) => s.id === id) <= CYCLE_STEPS.findIndex((s) => s.id === (cyc.open || 'keywords'));
   const findings = extra.findings != null ? extra.findings : (r && r.latest_session ? num(r.latest_session.findings) : null);
   const st = researchLabel(r);
-  if (r && r.open_session && r.open_session.status === 'review') {
+  if (cluster.researchLoad) { /* research state unknown */ } else if (r && r.open_session && r.open_session.status === 'review') {
     tasks.push({ id: 'research-review', step: 'research', title: 'Duyệt nghiên cứu thị trường', text: `${findings != null ? `${findings} phát hiện` : 'Kết quả mới'} chờ bạn duyệt một lần cho cả báo cáo.`, action: 'Xem kết quả', go: { module: 'research', screen: 'main' } });
   } else if (!r || (!r.current_snapshot && !r.open_session && !r.latest_session)) {
     tasks.push({ id: 'research-start', step: 'research', title: 'Chạy nghiên cứu thị trường', text: 'Cụm chưa có báo cáo nghiên cứu. Định hướng website cần báo cáo đã duyệt.', action: 'Nghiên cứu mới', go: { module: 'research', screen: 'new' } });
@@ -277,15 +332,16 @@ export function ownerTasks(cluster, extra = {}) {
   if (drafts.length) tasks.push({ id: 'direction-drafts', step: 'direction', title: `So sánh định hướng của ${drafts.length} website`, text: cluster.research && cluster.research.current_snapshot ? 'Các bản nháp cần xác nhận một lần cho cả cụm.' : 'Bản nháp chờ xác nhận chung. Xác nhận cần báo cáo nghiên cứu đã duyệt.', action: 'So sánh bản nháp', go: { module: 'direction', screen: 'main' } });
   const review = cluster.sites.filter((row) => row.assets['website-strategy'] && row.assets['website-strategy'].review);
   if (review.length && reached('direction')) tasks.push({ id: 'direction-review', step: 'direction', title: `Xem lại định hướng của ${review.length} website`, text: 'Có nghiên cứu mới hơn. Bạn có thể giữ bản đang dùng hoặc cập nhật.', action: 'Xem định hướng', go: { module: 'direction', screen: 'main' } });
-  if (reached('strategy') && cyc.current !== 'research' && cyc.current !== 'direction') {
+  if (cyc.open !== 'research' && cyc.open !== 'direction') {
     for (const row of cluster.sites) {
       const a = row.assets['master-strategy'];
+      if (a && a.load) continue;
       const p = a && (a.pending || []).find((x) => x.kind === 'draft' || x.kind === 'proposal');
       if (p) tasks.push({ id: `strategy-${row.site_id}`, step: 'strategy', title: `Chiến lược · ${row.domain}`, text: p.label, action: 'Xem chiến lược', go: { module: 'strategy', screen: p.kind === 'proposal' ? 'expand' : 'compare', siteId: row.site_id } });
       else if (!strategyEffective(row)) tasks.push({ id: `strategy-new-${row.site_id}`, step: 'strategy', title: `Tạo chiến lược · ${row.domain}`, text: 'Định hướng đã xác nhận. Agent có thể đề xuất bộ chủ đề ban đầu.', action: 'Tạo nền ban đầu', go: { module: 'strategy', screen: 'initial', siteId: row.site_id } });
     }
   }
-  if (cyc.current === 'keywords') {
+  if (cyc.open === 'keywords') {
     for (const row of cluster.sites) {
       const t = keywordOwnerTask(row);
       if (t) tasks.push(t);
@@ -294,11 +350,20 @@ export function ownerTasks(cluster, extra = {}) {
   return tasks;
 }
 
+/** Whether the task list can still grow: 'loading' | 'failed' while a source it needs has no data; null when final. */
+export function tasksLoad(cluster) {
+  if (!cluster) return null;
+  const loads = [cluster.researchLoad, loadOf(cluster.sites, 'website-strategy'), loadOf(cluster.sites, 'master-strategy')].filter(Boolean);
+  return loads.includes('loading') ? 'loading' : loads.length ? 'failed' : null;
+}
+
 export function fmtDay(v) {
   if (!v) return '';
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
   return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v).slice(0, 10);
 }
+
+const UNREAD = { loading: { label: 'Đang tải…', tone: '', load: 'loading' }, failed: { label: 'Không đọc được', tone: 'err', load: 'failed' } };
 
 /** Per website: assets in effect and the current-cycle progress (Sites table 6 and website detail 6a). */
 export function siteState(row, cluster) {
@@ -308,17 +373,19 @@ export function siteState(row, cluster) {
   const kw = row.assets.foundation;
   const k = kfFromStatus(row.status);
   const missing = [];
-  if (cluster && !(cluster.research && cluster.research.current_snapshot)) missing.push('Nghiên cứu thị trường chưa được duyệt');
-  if (dir && !dir.effective) missing.push('Định hướng chưa xác nhận');
+  if (cluster && !cluster.researchLoad && !(cluster.research && cluster.research.current_snapshot)) missing.push('Nghiên cứu thị trường chưa được duyệt');
+  if (dir && dir.load) { /* unknown */ } else if (dir && !dir.effective) missing.push('Định hướng chưa xác nhận');
   else if (dir && dir.pending) missing.push('Định hướng có bản nháp chưa xác nhận');
-  if (!strat || !strat.effective) missing.push('Chưa có chiến lược được duyệt');
+  if (!(strat && strat.load) && (!strat || !strat.effective)) missing.push('Chưa có chiến lược được duyệt');
   return {
     site_id: row.site_id,
     domain: row.domain,
     error: row.error ? row.error.message : null,
-    direction: dir ? { effective: !!dir.effective, label: dir.effective ? (dir.pending ? 'Đang dùng · có bản nháp' : 'Đã xác nhận') : dir.pending ? 'Bản nháp' : 'Chưa có', tone: dir.effective && !dir.pending ? 'ok' : dir.pending ? 'warn' : '' } : { effective: false, label: 'Chưa gán cụm', tone: '' },
-    strategy: strat && strat.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : strat && strat.effective ? { label: `Đang dùng v${strat.effective.version}`, tone: 'ok', version: strat.effective.version, pending: (strat.pending || []).map((p) => p.label) } : strat && strat.pending ? { label: 'Nháp tham khảo', tone: 'warn' } : { label: 'Chưa có', tone: '' },
-    keywords: kw && kw.load === 'failed' ? { label: 'Không đọc được', tone: 'err' } : k.applied > 0 ? { label: `${k.applied.toLocaleString('vi-VN')} đã áp dụng`, tone: 'ok', ...k } : k.unappliedProposals > 0 ? { label: `${k.unappliedProposals.toLocaleString('vi-VN')} đề xuất chưa áp dụng`, tone: 'warn', ...k } : { label: 'Chưa có', tone: '', ...k },
+    // A source still loading or failed: the row says so instead of listing what is missing.
+    load: ['loading', 'failed'].find((x) => [dir, strat, kw].some((a) => a && a.load === x)) || null,
+    direction: dir && dir.load ? { effective: false, ...UNREAD[dir.load] } : dir ? { effective: !!dir.effective, label: dir.effective ? (dir.pending ? 'Đang dùng · có bản nháp' : 'Đã xác nhận') : dir.pending ? 'Bản nháp' : 'Chưa có', tone: dir.effective && !dir.pending ? 'ok' : dir.pending ? 'warn' : '' } : { effective: false, label: 'Chưa gán cụm', tone: '' },
+    strategy: strat && strat.load ? UNREAD[strat.load] : strat && strat.effective ? { label: `Đang dùng v${strat.effective.version}`, tone: 'ok', version: strat.effective.version, pending: (strat.pending || []).map((p) => p.label) } : strat && strat.pending ? { label: 'Nháp tham khảo', tone: 'warn' } : { label: 'Chưa có', tone: '' },
+    keywords: kw && kw.load ? UNREAD[kw.load] : k.applied > 0 ? { label: `${k.applied.toLocaleString('vi-VN')} đã áp dụng`, tone: 'ok', ...k } : k.unappliedProposals > 0 ? { label: `${k.unappliedProposals.toLocaleString('vi-VN')} đề xuất chưa áp dụng`, tone: 'warn', ...k } : { label: 'Chưa có', tone: '', ...k },
     ownerWork: k.ownerPending > 0 || (k.ownerPending == null && k.ownerSignal) ? 1 : 0,
     missing,
     cycle: cyc,
@@ -330,7 +397,7 @@ export function siteState(row, cluster) {
     },
     drafts: [
       dir && dir.pending ? { module: 'website-strategy', label: 'Định hướng', value: 'Bản nháp chờ xác nhận cả cụm' } : null,
-      strat && strat.load !== 'failed' && strat.pending && strat.pending.length ? { module: 'master-strategy', label: 'Chiến lược chủ đề', value: strat.pending.map((p) => p.label).join(' · ') } : null,
+      strat && !strat.load && strat.pending && strat.pending.length ? { module: 'master-strategy', label: 'Chiến lược chủ đề', value: strat.pending.map((p) => p.label).join(' · ') } : null,
       k.unappliedProposals > 0 ? { module: 'foundation', label: 'Kho từ khóa', value: `${k.unappliedProposals.toLocaleString('vi-VN')} đề xuất chưa áp dụng` } : null,
     ].filter(Boolean),
   };
@@ -568,9 +635,9 @@ export { expansionGate };
 
 /** Phase A (initial strategy) conditions from foundation.status().strategy_init. */
 /** All websites of the cluster have a confirmed direction without a pending draft (same rows as the Overview); null = unknown. */
-function clusterDirectionsConfirmed(cluster) {
+export function clusterDirectionsConfirmed(cluster) {
   const rows = cluster && Array.isArray(cluster.sites) ? cluster.sites : null;
-  if (!rows || !rows.length) return null;
+  if (!rows || !rows.length || loadOf(rows, 'website-strategy')) return null;
   return rows.every((r) => r.assets && r.assets['website-strategy'] && r.assets['website-strategy'].effective && !r.assets['website-strategy'].pending);
 }
 

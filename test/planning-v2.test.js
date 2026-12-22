@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { PlanningV2, parseTaskResult } = require('../src/main/adapters/seo-ops/planning-v2');
+const { PlanningV2, parseTaskResult, writesPlan } = require('../src/main/adapters/seo-ops/planning-v2');
 
 test('Planning V2 adapter forwards workflow calls and surfaces backend errors', async () => {
   const calls = [];
@@ -353,4 +353,52 @@ test('Draft staff plan: approval never assigns staff; month assignment waits for
   const overview = adapter.slice(adapter.indexOf('async analyzeOverview'), adapter.indexOf('async runSessionAgent'));
   assert.doesNotMatch(overview, /context_ref/, 'the legacy overview validation is unchanged');
   assert.match(main, /'session-work-plan', 'GET'/);
+});
+
+test('Prepare gate for content plans: every plan write is refused before it is sent, reads are not', async () => {
+  const { writesPlan: w } = { writesPlan };
+  for (const a of ['plan-create', 'plan-add-items', 'plan-approve-item', 'plan-approve-bulk', 'plan-save-proposal', 'execution-preview', 'execution-confirm', 'standalone-deploy']) assert.equal(w(a, {}), true, a);
+  assert.equal(w('ideas-generate', { plan_ref: 'p' }), true, 'write defaults to true');
+  assert.equal(w('ideas-generate', { plan_ref: 'p', write: false }), false);
+  assert.equal(w('ideas-propose', { plan_ref: 'p' }), true);
+  assert.equal(w('ideas-propose', {}), false);
+  assert.equal(w('ideas-add', {}), false);
+  assert.equal(w('plan-remove-item', { plan_ref: 'p' }), false);
+
+  const sent = [];
+  let ready = { status: 200, body: { ready: false, message: 'Prepare của cụm chưa hoàn tất.', steps: [] } };
+  const adapter = { workflow: async (_w, action, method) => { sent.push(`${method} ${action}`); return action === 'prepare-readiness' ? ready : { status: 200, body: { plan_ref: 'p1' } }; } };
+  let agentRuns = 0;
+  const planning = new PlanningV2({ adapter, runTask: async () => { agentRuns += 1; return {}; } });
+  await assert.rejects(() => planning.call('plan-create', 'POST', { standalone: true, plan_group: 'new' }), (e) => e.kind === 'foundation_required' && e.status === 423);
+  await assert.rejects(() => planning.call('plan-create', 'POST', { standalone: true, plan_group: 'rewrite' }), { kind: 'foundation_required' });
+  await assert.rejects(() => planning.call('ideas-generate', 'POST', { plan_ref: 'p1', idea_refs: ['i'] }), { kind: 'foundation_required' });
+  await assert.rejects(() => planning.generateIdeas({ provider: 'mock', siteId: 1, planRef: 'p1', ideas: [] }), { kind: 'foundation_required' });
+  assert.equal(agentRuns, 0, 'no paid Agent run for a result that could not be saved');
+  assert.ok(sent.every((x) => x === 'GET prepare-readiness'), sent.join());
+  // Readiness that cannot be read blocks as well.
+  ready = { status: 500, body: { error: { message: 'down' } } };
+  await assert.rejects(() => planning.call('plan-create', 'POST', {}), { kind: 'unavailable', code: 'planning_prepare_unknown' });
+  // History stays readable.
+  sent.length = 0;
+  await planning.call('plans', 'GET', {});
+  await planning.call('plan', 'GET', { plan_ref: 'p1' });
+  assert.deepEqual(sent, ['GET plans', 'GET plan']);
+  // Ready: one check, then the write.
+  ready = { status: 200, body: { ready: true } };
+  sent.length = 0;
+  await planning.call('plan-create', 'POST', { standalone: true });
+  assert.deepEqual(sent, ['GET prepare-readiness', 'POST plan-create']);
+});
+
+test('Standalone plans screen: plan actions are locked by the gate, lists and details are not', () => {
+  const tab = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'planning', 'StandalonePlansTab.jsx'), 'utf8');
+  for (const act of ['standalone-new', 'standalone-rewrite', 'standalone-candidates', 'standalone-add', 'standalone-approve', 'standalone-approve-all', 'standalone-deploy', 'ideas-generate', 'agent-ideas']) {
+    const i = tab.indexOf(`data-act="${act}"`);
+    assert.ok(i > 0, act);
+    const tag = tab.slice(tab.lastIndexOf('<button', i), i + 400);
+    assert.match(tag, /gate\.locked/, act);
+  }
+  assert.match(tab, /const locked = state\.status !== 'ready'/, 'loading and unreadable are locked');
+  assert.doesNotMatch(tab, /setInterval/);
 });

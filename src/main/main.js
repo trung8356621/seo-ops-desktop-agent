@@ -920,6 +920,7 @@ app.whenReady().then(() => {
   handle('mr:start', (siteId, o) => marketResearch.start(int(siteId), mrOpts(o)));
   handle('mr:resume', (ref, siteId, o) => marketResearch.resume(mrRef(ref), int(siteId), mrOpts(o)));
   handle('mr:stop', (ref) => marketResearch.stopLocal(mrRef(ref), 'cancelled'));
+  handle('mr:clusters', () => marketResearch.clusters());
   handle('mr:session', (ref) => marketResearch.session(mrRef(ref)));
   handle('mr:runs', (ref) => marketResearch.runs(mrRef(ref)));
   handle('mr:runState', (ref) => marketResearch.runState(mrRef(ref)));

@@ -672,7 +672,7 @@ export function PlanningApp({ transport, siteId, monthDefault, provider, provide
       )}
 
       {tab === 'content' && (
-        <StandalonePlansTab transport={transport} sites={sites} filter={filter} provider={provider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} />
+        <StandalonePlansTab transport={transport} sites={sites} filter={filter} provider={provider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onGoPrepare={onGoPrepare} />
       )}
 
       {tab === 'schedule' && <ScheduleTab transport={transport} monthDefault={month} onOpenProjects={onOpenProjects} />}

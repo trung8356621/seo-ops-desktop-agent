@@ -3,6 +3,8 @@
  *   - A read runs once; screens reuse it (no duplicate calls when switching screens); reload is explicit.
  *   - Every read settles: success → ready; failure or timeout → error with a kind (rate_limited for HTTP 429), and the
  *     last good data is kept, so a spinner can never stay forever and Retry always works.
+ *   - Reads of one lane share a small concurrency limit (the backend has few workers). Waiting in the lane does not
+ *     count against the read's timeout, and one failed or slow read never fails the others.
  */
 const READ_TIMEOUT_MS = 45000;
 
@@ -20,10 +22,30 @@ export const errKind = (e) => {
   return 'error';
 };
 
-export function createStore(onChange = () => {}, { timeoutMs = READ_TIMEOUT_MS } = {}) {
+/** Lane by key prefix → how many of its reads run at once. */
+const LANES = { 'fnd:status:': 2, 'ind:summary:': 2 };
+
+export function createStore(onChange = () => {}, { timeoutMs = READ_TIMEOUT_MS, lanes = LANES } = {}) {
   const entries = new Map();
   const loaders = new Map();
   const inflight = new Map();
+  const started = new Set();
+  const running = new Map();
+  const waiting = new Map();
+  const inLane = (key, start) => {
+    const lane = Object.keys(lanes).find((p) => key.startsWith(p));
+    if (!lane) return start();
+    const next = () => {
+      const q = waiting.get(lane) || [];
+      if (!q.length || (running.get(lane) || 0) >= lanes[lane]) return;
+      running.set(lane, (running.get(lane) || 0) + 1);
+      q.shift()();
+    };
+    return new Promise((resolve, reject) => {
+      waiting.set(lane, [...(waiting.get(lane) || []), () => start().then(resolve, reject).finally(() => { running.set(lane, running.get(lane) - 1); next(); })]);
+      next();
+    });
+  };
   const set = (key, v) => { entries.set(key, v); onChange(); };
   const load = (key, loader, force = false) => {
     if (loader) loaders.set(key, loader);
@@ -33,19 +55,23 @@ export function createStore(onChange = () => {}, { timeoutMs = READ_TIMEOUT_MS }
     const cur = entries.get(key);
     if (cur && cur.status === 'ready' && !force) return Promise.resolve(cur.data);
     set(key, { status: 'loading', data: cur ? cur.data : null, error: null, kind: null });
-    const p = withTimeout(Promise.resolve().then(fn), timeoutMs)
+    const p = inLane(key, () => { started.add(key); return withTimeout(Promise.resolve().then(fn), timeoutMs); })
       .then((data) => { set(key, { status: 'ready', data, error: null, kind: null, at: Date.now() }); return data; })
       .catch((e) => { set(key, { status: 'error', data: cur ? cur.data : null, message: String((e && e.message) || e), kind: errKind(e) }); return null; })
-      .finally(() => inflight.delete(key));
+      .finally(() => { inflight.delete(key); started.delete(key); });
     inflight.set(key, p);
     return p;
   };
+  // A read already running may predate the change that asks for the refresh: read once more when it ends.
+  const refresh = (key) => (started.has(key) ? inflight.get(key).then(() => load(key, null, true)) : load(key, null, true));
   return {
     entry: (key) => entries.get(key) || null,
     has: (key) => entries.has(key),
     load,
     /** Reload every cached read whose key starts with one of the prefixes (only reads already made). */
-    invalidate: (...prefixes) => { for (const key of [...entries.keys()]) if (prefixes.some((p) => key.startsWith(p))) load(key, null, true); },
+    invalidate: (...prefixes) => { for (const key of [...entries.keys()]) if (prefixes.some((p) => key.startsWith(p))) refresh(key); },
+    /** Reload the per-website reads (`fnd:<read>:<siteId>…`) of one website only. */
+    invalidateSite: (siteId) => { for (const key of [...entries.keys()]) if (key.startsWith('fnd:') && key.split(':')[2] === String(siteId)) refresh(key); },
     peek: (key) => (entries.get(key) || {}).data || null,
   };
 }

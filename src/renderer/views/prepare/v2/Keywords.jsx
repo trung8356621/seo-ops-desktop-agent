@@ -137,7 +137,7 @@ function Group({ ctx, queues: items, oq, crumbs, right, siteId, runRef }) {
   const [excluded, setExcluded] = useState(() => new Set());
   const act = useAction();
   const store = useStore();
-  const done = () => { store.invalidate('fnd:', 'ws:'); };
+  const done = () => { store.invalidateSite(siteId); };
   const ids = g ? g.items.filter((it) => !excluded.has(it.ledger_id)).map((it) => it.ledger_id) : [];
   const decide = (approve, list = ids) => act.run(approve ? 'approve' : 'reject', async () => {
     // The IPC accepts up to 1000 ids per call; a group of any size is decided in chunks.
@@ -185,10 +185,10 @@ function Apply({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef }) {
   const activeV = s.strategy && s.strategy.active_version;
   const apply = () => withApplyLock(lock, () => act.run('apply', async () => {
     const r = await applyFoundationUntilDone({ apply: () => unwrap(api.foundation.apply(siteId, runRef)), refresh: () => unwrap(api.foundation.status(siteId)), initialStatus: s, onProgress: setProgress });
-    store.invalidate('fnd:', 'ws:');
+    store.invalidateSite(siteId);
     return r;
   }, 'Đã áp dụng. Xác minh chạy tự động khi áp dụng xong.'));
-  const verify = () => act.run('verify', async () => { await unwrap(api.foundation.verify(siteId, runRef)); store.invalidate('fnd:', 'ws:'); }, 'Đã chạy xác minh.');
+  const verify = () => act.run('verify', async () => { await unwrap(api.foundation.verify(siteId, runRef)); store.invalidateSite(siteId); }, 'Đã chạy xác minh.');
   const n = k.approved;
   return (
     <>

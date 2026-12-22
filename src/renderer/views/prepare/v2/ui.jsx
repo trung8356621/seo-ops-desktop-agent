@@ -184,6 +184,31 @@ export function LoadState({ state, what, onRetry = null, testId = null }) {
   );
 }
 
+/**
+ * Sources of the workspace that are not complete, one short line each, each error with its own Retry. Shows nothing
+ * once everything is read; the content below stays on screen all the time.
+ */
+export function SourceStrip({ sources }) {
+  const open = sources.filter((s) => (s.status === 'loading' && (s.data == null || s.total > s.done + s.failed)) || s.status === 'error' || s.failed > 0);
+  if (!open.length) return null;
+  const count = (s) => (s.total > 1 ? ` (${s.done}/${s.total})` : '');
+  return (
+    <div className="p2-sources" data-p2-sources={open.length}>
+      {open.map((s) => {
+        const bad = s.status === 'error' || s.failed > 0;
+        return (
+          <div key={s.id} className={bad ? 'err' : ''} data-p2-source={s.id} data-p2-source-state={bad ? 'error' : 'loading'}>
+            <span title={bad ? s.message || undefined : undefined}>
+              {bad ? `${s.kind === 'rate_limited' ? 'SEO-OPS đang giới hạn số lượt gọi, chưa tải được' : 'Không tải được'} ${s.label}${s.total > 1 ? ` của ${s.failed}/${s.total}` : ''}${s.data != null && !(s.total > 1) ? '; đang hiện dữ liệu đã tải trước đó' : ''}.` : `Đang tải ${s.label}${count(s)}…`}
+            </span>
+            {bad && <button type="button" className="p2-link" onClick={s.reload} data-p2-retry={`source-${s.id}`}>Thử lại</button>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Earlier versions, collapsed. */
 export function History({ title = 'Lịch sử', items, empty = 'Chưa có phiên bản trước.', testId = null }) {
   return (

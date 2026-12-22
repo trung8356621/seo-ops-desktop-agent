@@ -337,6 +337,7 @@ contextBridge.exposeInMainWorld('agent', {
     start: (siteId, options) => call('mr:start', siteId, options || {}),
     resume: (ref, siteId, options) => call('mr:resume', ref, siteId, options || {}),
     stop: (ref) => call('mr:stop', ref),
+    clusters: () => call('mr:clusters'),
     session: (ref) => call('mr:session', ref),
     runs: (ref) => call('mr:runs', ref),
     runState: (ref) => call('mr:runState', ref),

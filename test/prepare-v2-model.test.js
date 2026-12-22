@@ -344,14 +344,16 @@ test('14 · switching website keeps cluster data: one read per key, no duplicate
   // Screens key per-website reads by site id and cluster reads by cluster.
   assert.match(src('Strategy.jsx'), /`fnd:status:\$\{siteId\}`/);
   assert.match(src('Keywords.jsx'), /`fnd:status:\$\{siteId\}`/);
-  assert.match(src('PrepareShell.jsx'), /`ws:\$\{siteKey\}`/);
+  // The shell shares the keys of the module screens: one read serves both.
+  for (const k of [/'ws:industry'/, /'ws:research'/, /`ind:summary:\$\{key\}`/, /`fnd:status:\$\{s\.id\}`/]) assert.match(src('PrepareShell.jsx'), k);
   assert.doesNotMatch(src('PrepareShell.jsx'), /setInterval/, 'no polling');
 });
 
 test('15 · statistics are clickable and open the matching screen and filter', async () => {
   const ov = src('Overview.jsx');
   assert.match(ov, /onClick=\{\(\) => go\('market-research', 'list', \{ claim: c\.key \}\)\}/);
-  assert.match(ov, /testId="bar-direction"/);
+  assert.match(ov, /testId=\{`bar-\$\{key\}`\}/);
+  assert.match(ov, /bar\('direction', /);
   assert.match(ov, /go\('website-strategy'\)/);
   assert.match(ov, /go\('sites', 'main', \{ filter: 'strategy' \}\)/);
   assert.match(ov, /go\('sites', 'main', \{ filter: 'keywords' \}\)/);
@@ -707,4 +709,136 @@ test('re-audit lifecycle in the screens: same shared rule as main; Quick Audit b
   assert.equal(n.expand, true);
   state.serp_audits.unshift({ id: 'sqa_2', status: 'failed' });
   assert.equal(nextSearchView(researchReview(session, state)).mode, 'retry');
+});
+
+// ───────────────────── Per-source loading ─────────────────────
+
+const entry = { ready: (data) => ({ status: 'ready', data }), loading: () => ({ status: 'loading', data: null }), failed: (kind = 'error') => ({ status: 'error', data: null, kind, message: 'lỗi' }) };
+const OVERVIEW = { industries: [{ key: 'bags', name: 'Balo', sites: [{ site_id: 1, domain: DOMAINS[1] }, { site_id: 2, domain: DOMAINS[2] }] }] };
+const RESEARCH = { gate_mode: 'advisory', clusters: [{ industry_context_key: 'bags', name: 'Balo', sites: [{ site_id: 1 }, { site_id: 2 }] }] };
+const SUMMARY = { available: true, key: 'bags', skill_catalog: { status: 'active', catalog_revision: 1 }, cluster_direction: { total_sites: 2, confirmed_count: 2, ready: true }, sites: [confirmedDir(1), confirmedDir(2)] };
+async function composed(over = {}) {
+  const { composeWorkspace } = require('../src/shared/prepare-sources');
+  const { buildWorkspace } = await loadPrep('workspaceModel.mjs');
+  const raw = composeWorkspace({ sites: [{ id: 1, label: 'a' }, { id: 2, label: 'b' }], overview: entry.ready(OVERVIEW), research: entry.ready(RESEARCH), summaries: { bags: entry.ready(SUMMARY) }, statuses: { 1: entry.ready(STATUS[1]), 2: entry.ready(STATUS[2]) }, ...over });
+  return { raw, ws: buildWorkspace(raw, deriveLifecycle) };
+}
+
+test('per-source loading: one slow or failed source marks only what depends on it, never "nothing there"', async () => {
+  // Overview slow: the clusters come from the research read, the module keeps its content.
+  let r = await composed({ overview: entry.loading() });
+  assert.equal(r.raw.clusters_load, 'loading');
+  assert.deepEqual(r.ws.clusters.map((c) => [c.key, c.sites.length]), [['bags', 2]]);
+  // Overview failed and no other cluster list: binding is unknown, not "unbound".
+  r = await composed({ overview: entry.failed(), research: entry.failed('rate_limited') });
+  assert.deepEqual(r.raw.sites.map((s) => [s.binding, s.binding_load]), [['unknown', 'failed'], ['unknown', 'failed']]);
+  assert.equal(r.raw.errors.research.kind, 'rate_limited');
+  assert.equal((r.ws.unassigned || []).length, 0, 'an unread binding is not reported as an unassigned website');
+  // One website's status fails: only that website.
+  r = await composed({ statuses: { 1: entry.ready(STATUS[1]), 2: entry.failed() } });
+  assert.deepEqual(r.raw.sites.map((s) => s.status_load), [null, 'failed']);
+  assert.ok(r.raw.sites[0].status && r.raw.sites[0].status.strategy.active_version === 1);
+  // A failed reload keeps the data already read.
+  r = await composed({ research: { status: 'error', data: RESEARCH, kind: 'timeout', message: 'x' } });
+  assert.equal(r.raw.research_load, null);
+  assert.equal(r.raw.research.clusters.length, 1);
+});
+
+test('per-source loading: unread sources create no Owner tasks and no false counts', async () => {
+  const { ownerTasks, assetBars, clusterDirectionsConfirmed } = await load('model.mjs');
+  const r = await composed({ research: entry.loading(), summaries: { bags: entry.loading() }, statuses: { 1: entry.loading(), 2: entry.loading() } });
+  const c = r.ws.clusters[0];
+  assert.deepEqual(ownerTasks(c), []);
+  assert.equal(clusterDirectionsConfirmed(c), null, 'unread is not "not confirmed"');
+  const bars = assetBars(c);
+  assert.ok(Object.values(bars.unread).some((n) => JSON.stringify(n) !== '0'), 'the bars know what was not read');
+  const shell = src('PrepareShell.jsx');
+  assert.match(shell, /<SourceStrip /);
+  assert.doesNotMatch(shell, /setInterval|setTimeout\(/, 'no polling');
+  assert.match(src('ui.jsx'), /data-p2-retry=\{`source-\$\{s\.id\}`\}/, 'every source has its own retry');
+});
+
+test('store lanes: bounded concurrency, a failed read frees its slot, refresh during a read re-reads once, one website only', async () => {
+  const { createStore } = await load('store.mjs');
+  const store = createStore();
+  let running = 0; let peak = 0; const calls = [];
+  const slow = (k, fail) => async () => { calls.push(k); running += 1; peak = Math.max(peak, running); await new Promise((r) => setTimeout(r, 5)); running -= 1; if (fail) throw new Error('x'); return k; };
+  await Promise.all([1, 2, 3, 4, 5].map((i) => store.load(`fnd:status:${i}`, slow(`s${i}`, i === 2))));
+  assert.equal(peak, 2);
+  assert.deepEqual([1, 2, 3, 4, 5].map((i) => store.entry(`fnd:status:${i}`).status), ['ready', 'error', 'ready', 'ready', 'ready']);
+  // Waiting in the lane does not use up the timeout.
+  const tight = createStore(() => {}, { timeoutMs: 40, lanes: { 'q:': 1 } });
+  await Promise.all([1, 2, 3, 4].map((i) => tight.load(`q:${i}`, () => new Promise((r) => setTimeout(() => r(i), 20)))));
+  assert.deepEqual([1, 2, 3, 4].map((i) => tight.entry(`q:${i}`).status), Array(4).fill('ready'));
+  // invalidateSite: only this website's reads.
+  calls.length = 0;
+  await store.load('fnd:strategy:3', slow('st3'));
+  await store.load('mr:session:x', slow('mr'));
+  calls.length = 0;
+  store.invalidateSite(3);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.deepEqual(calls.sort(), ['s3', 'st3']);
+  // A change while a read is running: exactly one more read, whose answer wins.
+  let n = 0;
+  const first = store.load('z', () => new Promise((r) => { const v = ++n; setTimeout(() => r(v), 10); }));
+  await new Promise((r) => setTimeout(r, 2));
+  store.invalidate('z'); store.invalidate('z');
+  await first; await new Promise((r) => setTimeout(r, 40));
+  assert.equal(n, 2);
+  assert.equal(store.entry('z').data, 2);
+});
+
+// ───────────────────── Sources & tools: four separate facts ─────────────────────
+
+const evidenceState = () => {
+  const until = new Date(Date.now() + 86400000).toISOString(); const at = new Date().toISOString();
+  return { serp: [{ ref: 'SERP-a', query: 'a', retrieved_at: at, fresh_until: until }], trends: [{ ref: 'TRD-b', query: 'b', retrieved_at: at, fresh_until: until }], serp_audits: [], batches: [], audits: [] };
+};
+
+test('sources: stored SERP/Trends evidence shows whatever the connection read says; "Kết nối API" only when really absent', async () => {
+  const { sourceRows, researchReview } = await load('model.mjs');
+  const s = session();
+  const review = researchReview(s, evidenceState());
+  const row = (tools, opts, k = 'serp_snapshot') => sourceRows(s, tools, { review, ...opts }).find((r) => r.key === k);
+  const seen = [
+    [row(null, { toolsState: 'loading' }), 'loading'],
+    [row(null, { toolsState: 'error' }), 'unknown'],
+    [row({ tools_error: { message: 'x' }, items: [{ key: 'serp_snapshot', connections: [] }] }, { toolsState: 'ready' }), 'unknown'],
+    [row({ items: [{ key: 'serp_snapshot', connections: [] }] }, { toolsState: 'ready' }), 'none'],
+    [row({ items: [{ key: 'serp_snapshot', connections: [{ active: true }] }] }, { toolsState: 'ready' }), 'connected'],
+    [row({ items: [{ key: 'serp_snapshot', connections: [{ active: true }], tool_verified: true }] }, { toolsState: 'ready' }), 'verified'],
+  ];
+  for (const [r, connection] of seen) { assert.equal(r.connection, connection); assert.equal(r.stored, 1, connection); assert.equal(r.missing, 1, connection); }
+  assert.equal(row(null, { toolsState: 'loading' }, 'trend_tool').stored, 1);
+  assert.equal(sourceRows(s, null, { toolsState: 'loading' }).find((r) => r.key === 'serp_snapshot').stored, null, 'evidence not read yet is unknown, not 0');
+  const ui = src('Research.jsx');
+  assert.match(ui, /r\.connection === 'none' && !r\.stored \? <button[^>]*onClick=\{\(\) => ta\.configure\(\)\}/);
+  assert.match(ui, /Thiếu công cụ chỉ là cảnh báo/);
+});
+
+test('sources: Skip changes the work column only, never the missing-evidence warning; missing tools never block approval', async () => {
+  const { sourceRows, researchReview, sessionState } = await load('model.mjs');
+  const s = session();
+  const state = evidenceState();
+  const at = (st) => sourceRows(s, null, { review: researchReview(s, st) }).find((r) => r.key === 'serp_snapshot');
+  const before = at(state);
+  assert.equal(before.work.pending, 1);
+  const rows = researchReview(s, state).rows;
+  const after = at({ ...state, skips: Object.fromEntries(rows.map((r) => [r.finding, { at: new Date().toISOString(), evidence_refs: r.refs }])) });
+  assert.equal(after.work.skipped, 1);
+  assert.equal(after.work.pending, 0);
+  assert.equal(after.missing, before.missing);
+  assert.equal(after.stored, before.stored);
+  assert.equal(sessionState(s).reviewable, true);
+  const approve = src('Research.jsx').slice(src('Research.jsx').indexOf('function Approve('));
+  assert.doesNotMatch(approve, /useTools|useEvidenceReview|sourceRows/, 'approval reads no tool or re-audit state');
+});
+
+test('re-audit without proposed changes: continue to the approval is primary, Skip all is secondary and optional', () => {
+  const ui = src('Research.jsx');
+  const screen = ui.slice(ui.indexOf('function ReauditScreen'), ui.indexOf('function Approve('));
+  assert.match(screen, /'Tiếp tục duyệt báo cáo'/);
+  assert.match(screen, /open\(st\.reviewable \? 'approve' : 'main'\)/);
+  assert.match(screen, /skipAll \? 'Bỏ qua tất cả'/);
+  assert.doesNotMatch(screen, /reaudit-skip-all|Bỏ qua tất cả và tiếp tục/);
 });

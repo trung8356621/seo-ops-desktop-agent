@@ -168,6 +168,9 @@
 .p2-skel { height: 14px; border-radius: 6px; background: linear-gradient(90deg, #eef0f6, #f6f7fb, #eef0f6); background-size: 200% 100%; animation: p2-skel 1.2s infinite linear; }
 @keyframes p2-skel { 0% { background-position: 0 0; } 100% { background-position: -200% 0; } }
 .p2-empty { padding: 18px 0 6px; color: var(--p2-muted); }
+.p2-sources { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--p2-muted); font-size: 13.5px; }
+.p2-sources > div { display: flex; gap: 8px; align-items: baseline; }
+.p2-sources .err { color: var(--p2-red-ink); }
 .p2-note { color: var(--p2-muted); font-size: 13.5px; }
 .p2-inline-err { color: var(--p2-red-ink); font-size: 13.5px; }
 

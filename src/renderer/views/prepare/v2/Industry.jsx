@@ -149,7 +149,7 @@ function Diff({ ctx, ws }) {
   const diff = useMemo(() => (br && br.draft ? industryDiff(br.active && br.active.context, br.draft.context) : null), [br && br.draft, br && br.active]); // eslint-disable-line react-hooks/exhaustive-deps
   const save = () => act.run('activate', async () => {
     await unwrap(api.industry.activate(br.draft.id));
-    store.invalidate('ind:', 'ws:');
+    store.invalidate('ind:', 'ws:', 'fnd:status:');
     go('industry');
   }, 'Đã lưu phiên bản mới. Bản trước vẫn nằm trong lịch sử.');
   const crumbs = [{ label: 'Kiến thức ngành', onClick: () => go('industry') }, { label: 'So sánh thay đổi' }];

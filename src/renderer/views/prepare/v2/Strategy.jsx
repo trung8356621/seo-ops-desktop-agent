@@ -1,7 +1,7 @@
 import React from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Badge, Card, KV, LoadState, Rows, SiteSelect, Table, Title, day } from './ui';
-import { compareTopics, expansionGate, initialConditions } from './model.mjs';
+import { clusterDirectionsConfirmed, compareTopics, expansionGate, initialConditions } from './model.mjs';
 import { MasterStrategyView } from '../../MasterStrategyView';
 
 /**
@@ -71,7 +71,7 @@ function StrategyMain({ ctx, row, st, strat, crumbs, right, siteId }) {
   const gate = expansionGate(st.data);
   const si = st.data.strategy_init || {};
   const proposals = ((si.proposed_additions && si.proposed_additions.new) || []).length;
-  const dirOk = cluster ? cluster.sites.every((r) => r.assets['website-strategy'] && r.assets['website-strategy'].effective && !r.assets['website-strategy'].pending) : null;
+  const dirOk = cluster ? clusterDirectionsConfirmed(cluster) : null;
   const topics = topicsOf(active).filter((d) => d.status !== 'withdrawn');
   let panel;
   if (!active) panel = <ActionPanel title="Chưa có chiến lược được duyệt" text="Tạo bộ chủ đề ban đầu khi đủ điều kiện." primary={{ label: 'Tạo nền ban đầu', onClick: () => go('master-strategy', 'initial', { siteId }), testId: 'strategy-initial' }} testId="strategy-none" />;
@@ -99,14 +99,15 @@ function Compare({ ctx, st, strat, crumbs, right, siteId }) {
   const store = useStore();
   const s = strat.data;
   const rows = compareTopics(s.active, s.draft);
-  const dirOk = cluster ? cluster.sites.every((r) => r.assets['website-strategy'] && r.assets['website-strategy'].effective && !r.assets['website-strategy'].pending) : true;
+  const dirOk = cluster ? clusterDirectionsConfirmed(cluster) : ctx.sources.clusters.data == null ? null : true;
   const history = (s.history || []);
-  const activate = () => act.run('activate', async () => { await unwrap(api.foundation.strategyActivate(siteId, s.draft.version)); store.invalidate('fnd:', 'ws:'); go('master-strategy', 'main', { siteId }); }, `Đã dùng bản v${s.draft && s.draft.version}.`);
+  const activate = () => act.run('activate', async () => { await unwrap(api.foundation.strategyActivate(siteId, s.draft.version)); store.invalidateSite(siteId); go('master-strategy', 'main', { siteId }); }, `Đã dùng bản v${s.draft && s.draft.version}.`);
   return (
     <>
       <Title crumbs={[...crumbs, { label: nav.params.history ? 'Lịch sử phiên bản' : 'So sánh phiên bản' }]} right={right} sub={nav.params.history || !s.draft ? [`${history.length} phiên bản`] : [`Đang dùng v${s.active ? s.active.version : '—'}`, `Bản nháp v${s.draft.version}`, `${rows.filter((r) => r.change !== 'same').length} thay đổi`]} testId="strategy-compare" />
       {s.draft && !nav.params.history && (dirOk
         ? <ActionPanel title={`Bản nháp v${s.draft.version} sẵn sàng`} text="Chủ đề đã duyệt giữ nguyên ID; liên kết với kho từ khóa và kế hoạch được giữ." secondary={{ label: 'Xem lịch sử', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} primary={{ label: act.busy ? 'Đang áp dụng…' : `Dùng bản v${s.draft.version}`, onClick: activate, disabled: !!act.busy, testId: 'strategy-activate' }} testId="compare-ready" />
+        : dirOk == null ? <ActionPanel title="Chưa biết định hướng cả cụm đã xác nhận chưa" text="Có thể xem thay đổi bên dưới. Nút dùng bản nháp mở khi đọc được định hướng của cụm." secondary={{ label: 'Xem lịch sử', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} testId="compare-direction-unknown" />
         : <ActionPanel tone="warn" title="Định hướng cả cụm chưa được xác nhận" text="Bạn cần xác nhận định hướng trước khi dùng chiến lược mới." secondary={{ label: 'Xem lịch sử', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} primary={{ label: 'Mở định hướng', onClick: () => go('website-strategy'), testId: 'compare-direction' }} testId="compare-blocked" />)}
       {act.error && <div className="p2-inline-err">{act.error}</div>}
       {!nav.params.history && s.draft && (
@@ -144,7 +145,7 @@ function Initial({ ctx, st, strat, crumbs, right, siteId }) {
   const confirmed = si.state === 'confirmed';
   const approve = () => act.run('confirm', async () => {
     await unwrap(api.foundation.orientationConfirm(siteId, { directions: draft.directions, skill_node_ids: draft.skill_node_ids || [], skill_node_reasons: draft.skill_node_reasons || [] }));
-    store.invalidate('fnd:', 'ws:');
+    store.invalidateSite(siteId);
     go('master-strategy', 'main', { siteId });
   }, `Đã duyệt ${dirs.length} chủ đề ban đầu.`);
   const ok = cond.conds.filter((c) => c.ok).length;
@@ -188,9 +189,9 @@ function Expand({ ctx, st, crumbs, right, siteId }) {
   const idx = Math.min(Number(ctx.nav.params.idx || 0), Math.max(0, fresh.length - 1));
   const d = fresh[idx] || null;
   const total = (st.data.strategy && st.data.strategy.topics_summary && st.data.strategy.topics_summary.total) ?? null;
-  const add = () => act.run('add', async () => { await unwrap(api.foundation.orientationConfirm(siteId)); store.invalidate('fnd:', 'ws:'); go('master-strategy', 'main', { siteId }); }, `Đã thêm ${fresh.length} chủ đề mới. Chủ đề đã duyệt giữ nguyên.`);
-  const dismiss = () => act.run('dismiss', async () => { await unwrap(api.foundation.orientationDismissAdditions(siteId)); store.invalidate('fnd:', 'ws:'); }, 'Đã bỏ đề xuất. Chiến lược giữ nguyên.');
-  const propose = () => act.run('propose', async () => { await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage: ctx.dataLanguage, provider: ctx.provider, additions: true, current: [] })); store.invalidate('fnd:'); }, 'Agent đã đề xuất chủ đề bổ sung (chưa thêm vào chiến lược).');
+  const add = () => act.run('add', async () => { await unwrap(api.foundation.orientationConfirm(siteId)); store.invalidateSite(siteId); go('master-strategy', 'main', { siteId }); }, `Đã thêm ${fresh.length} chủ đề mới. Chủ đề đã duyệt giữ nguyên.`);
+  const dismiss = () => act.run('dismiss', async () => { await unwrap(api.foundation.orientationDismissAdditions(siteId)); store.invalidateSite(siteId); }, 'Đã bỏ đề xuất. Chiến lược giữ nguyên.');
+  const propose = () => act.run('propose', async () => { await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage: ctx.dataLanguage, provider: ctx.provider, additions: true, current: [] })); store.invalidateSite(siteId); }, 'Agent đã đề xuất chủ đề bổ sung (chưa thêm vào chiến lược).');
   let panel;
   if (!gate.allowed) panel = <ActionPanel tone="warn" title="Chưa thể mở rộng chủ đề" text={`Cần: ${gate.missing.join('; ').toLowerCase()}.`} primary={!gate.verified ? { label: 'Mở kho từ khóa', onClick: () => go('foundation', 'main', { siteId }), testId: 'expand-keywords' } : { label: 'Tạo nền ban đầu', onClick: () => go('master-strategy', 'initial', { siteId }) }} testId="expand-locked" />;
   else if (!fresh.length) panel = <ActionPanel title="Chưa có đề xuất bổ sung" text="Agent đề xuất chủ đề mới từ nghiên cứu và kho từ khóa; chủ đề đã duyệt giữ nguyên." primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : 'Đề xuất bổ sung', onClick: propose, disabled: !!act.busy || !ctx.provider, title: !ctx.provider ? 'Chưa chọn Agent Provider' : undefined, testId: 'expand-propose' }} testId="expand-empty" />;

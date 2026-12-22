@@ -189,9 +189,11 @@ test('mapLimit keeps order', async () => {
 });
 
 test('Prepare overview is the Owner workspace, independent of the website selector; steps keep their own views', () => {
-  // Redesign V2: the cluster workspace is read once for all websites (keyed by the site list, not the selected site).
+  // Redesign V2: the cluster workspace is read once for all websites, source by source (keys never depend on the selected site).
   const shell = read('src/renderer/views/prepare/v2/PrepareShell.jsx');
-  assert.match(shell, /useResource\(`ws:\$\{siteKey\}`, \(\) => unwrap\(api\.prepare\.workspace\(/);
+  assert.match(shell, /useResource\('ws:industry', \(\) => unwrap\(api\.industry\.overview\(\)\)\)/);
+  assert.match(shell, /useResource\('ws:research', \(\) => unwrap\(api\.marketResearch\.clusters\(\)\)\)/);
+  assert.doesNotMatch(shell, /api\.prepare\.workspace/, 'no single read every module waits for');
   assert.match(shell, /deriveLifecycle/);
   const ov = read('src/renderer/views/prepare/v2/Overview.jsx');
   assert.doesNotMatch(ov, /api\.marketResearch\.(approve|start|cancel|reject)|api\.industry\.(confirm|save)/, 'read only: actions open the modules');

@@ -66,7 +66,7 @@ export function MasterPlanTab({ transport, sites, provider, providers, setProvid
 const GATE_STATE = (step) => (step.ready === true ? ['PASS', 'pill-ok'] : step.required ? ['BLOCKED', 'pill-danger'] : ['CHƯA TRIỂN KHAI', '']);
 
 /** "Chưa sẵn sàng lập kế hoạch": what is missing, which websites, and where to fix it. Data from the backend gate. */
-function PrepareGateCard({ prepare, onGoPrepare, onReload, busy, compact }) {
+export function PrepareGateCard({ prepare, onGoPrepare, onReload, busy, compact, note }) {
   const steps = prepare.steps || [];
   const cta = prepare.cta || {};
   const sitesBlocked = (prepare.sites || []).filter((s) => !s.ready);
@@ -78,9 +78,9 @@ function PrepareGateCard({ prepare, onGoPrepare, onReload, busy, compact }) {
         <span className="pill pill-danger" data-field="prepare-count">{prepare.ready_site_count}/{prepare.site_count} website hoàn tất Prepare</span>
       </div>
       <div>{prepare.message}</div>
-      <div className="muted small">{compact
+      <div className="muted small">{note || (compact
         ? 'Phiên không chạy tiếp, không chạy Agent, không duyệt hay giao bài cho đến khi Prepare hoàn tất. Dữ liệu đã có được giữ nguyên.'
-        : 'Kế hoạch tổng quan chỉ được tạo khi toàn bộ website đủ điều kiện Prepare. Hệ thống không tạo phiên, không chạy Agent.'}</div>
+        : 'Kế hoạch tổng quan chỉ được tạo khi toàn bộ website đủ điều kiện Prepare. Hệ thống không tạo phiên, không chạy Agent.')}</div>
       <table className="dt" data-panel="prepare-steps">
         <thead><tr><th>Bước</th><th>Trạng thái</th><th>Website đạt</th><th>Website còn thiếu</th></tr></thead>
         <tbody>

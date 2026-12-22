@@ -21,7 +21,7 @@ export const STEP_NUMBERS = { industry: '1', 'market-research': '1.5', 'website-
 export const STEP_SCOPE = { industry: 'cluster', 'market-research': 'cluster', 'website-strategy': 'site', 'master-strategy': 'site', foundation: 'site' };
 
 export const STATE_LABELS = {
-  pass: 'PASS', review: 'CHỜ DUYỆT', running: 'ĐANG CHẠY', pending: 'PENDING', advisory: 'KHUYẾN NGHỊ', blocked: 'BLOCKED',
+  pass: 'PASS', review: 'CHỜ DUYỆT', running: 'ĐANG CHẠY', pending: 'PENDING', loading: 'ĐANG TẢI', advisory: 'KHUYẾN NGHỊ', blocked: 'BLOCKED',
   needs_update: 'CẦN CẬP NHẬT', unavailable: 'KHÔNG ĐỌC ĐƯỢC', unassigned: 'CHƯA GÁN CỤM',
 };
 
@@ -87,19 +87,27 @@ export function buildWorkspace(raw, derive) {
     const rc = site.industry_key ? researchBy.get(site.industry_key) : null;
     const st = site.status || {};
     const cells = {};
+    // Not read yet is neither "not in a cluster" nor "nothing there".
+    const unread = (load, message) => (load === 'loading' ? { state: 'loading', detail: 'Đang tải' } : { state: 'unavailable', detail: message || 'Không đọc được' });
+    const clusterUnknown = site.binding === 'unknown';
+    const noCluster = clusterUnknown ? unread(site.binding_load, 'Không đọc được danh sách cụm') : { state: 'unassigned', detail: 'Cần gán cụm trước' };
     // 1 · Industry Context (shared by the cluster)
-    if (!assigned) cells.industry = { state: 'unassigned', detail: site.binding === 'bound_missing_core' ? 'Cụm đã gán nhưng Industry Context chưa có Core hiệu lực' : 'Website chưa thuộc cụm ngành nào' };
+    if (clusterUnknown) cells.industry = noCluster;
+    else if (!assigned) cells.industry = { state: 'unassigned', detail: site.binding === 'bound_missing_core' ? 'Cụm đã gán nhưng Industry Context chưa có Core hiệu lực' : 'Website chưa thuộc cụm ngành nào' };
     else if (site.binding === 'bound_missing_core') cells.industry = { state: 'needs_update', detail: 'Industry Context chưa có Core hiệu lực' };
     else if (site.binding === 'bound_unconfirmed') cells.industry = { state: 'pending', detail: 'Đã gán cụm, chưa xác nhận website' };
     else if (life && life.phase !== 'unknown') cells.industry = life.industryReady ? { state: 'pass', detail: 'Industry Context đã sẵn sàng' } : { state: 'pending', detail: 'Industry Context chưa hoàn tất' };
     else cells.industry = { state: 'pass', detail: 'Đã thuộc cụm (trạng thái website chưa đọc được)' };
     // 1.5 · Market Research (cluster-wide, advisory unless the backend enforces it)
-    cells['market-research'] = assigned ? researchCell(rc, gateMode) : { state: 'unassigned', detail: 'Cần gán cụm trước' };
+    cells['market-research'] = !assigned ? noCluster : raw.research_load ? unread(raw.research_load, 'Không đọc được trạng thái nghiên cứu') : researchCell(rc, gateMode);
     // 2 · Direction (per website)
-    cells['website-strategy'] = assigned ? directionCell(site.direction) : { state: 'unassigned', detail: 'Cần gán cụm trước' };
+    cells['website-strategy'] = !assigned ? noCluster : site.direction_load ? unread(site.direction_load, 'Không đọc được định hướng') : directionCell(site.direction);
     const dirReady = cells['website-strategy'].state === 'pass';
     // 3 · Master Strategy and 4 · Keyword Foundation (per website, lifecycle source)
-    if (site.error || !life || life.phase === 'unknown') {
+    if (site.status_load === 'loading') {
+      cells['master-strategy'] = unread('loading');
+      cells.foundation = unread('loading');
+    } else if (site.error || !life || life.phase === 'unknown') {
       const why = site.error ? site.error.message : 'Backend chưa trả trạng thái';
       cells['master-strategy'] = { state: 'unavailable', detail: why };
       cells.foundation = { state: 'unavailable', detail: why };
@@ -122,11 +130,12 @@ export function buildWorkspace(raw, derive) {
     if (topics && topics.proposed_pending > 0 && cells['master-strategy']) cells['master-strategy'] = { ...cells['master-strategy'], review: 'proposal_pending', detail: `${cells['master-strategy'].detail} · ${topics.proposed_pending} chủ đề mới được đề xuất` };
     const passCount = STEP_IDS.filter((id) => cells[id].state === 'pass').length;
     // Owner-facing state: the same asset definitions the module details use (assetModel.mjs).
-    const failed = site.error ? { load: 'failed', loadError: site.error.message } : null;
+    const notRead = site.error ? { load: 'failed', loadError: site.error.message } : site.status_load ? { load: site.status_load } : null;
+    const directionLoad = clusterUnknown ? site.binding_load : site.direction_load;
     const assets = {
-      'website-strategy': assigned ? directionAsset(site.direction) : null,
-      'master-strategy': failed || strategyAsset(site.status, clusterDirection(site.industry_key)),
-      foundation: failed || keywordAsset(site.status, life && life.phase !== 'unknown' ? life : null),
+      'website-strategy': directionLoad ? { load: directionLoad } : assigned ? directionAsset(site.direction) : null,
+      'master-strategy': notRead || strategyAsset(site.status, clusterDirection(site.industry_key)),
+      foundation: notRead || keywordAsset(site.status, life && life.phase !== 'unknown' ? life : null),
     };
     return {
       site_id: site.site_id,
@@ -159,6 +168,8 @@ export function buildWorkspace(raw, derive) {
       name: ind.name || ind.key,
       summary: ind.summary || { available: false },
       research,
+      // Why the research state is unknown ('loading' | 'failed'); null once it was read.
+      researchLoad: (raw && raw.research_load) || null,
       researchCell: researchCell(research, gateMode),
       assets: { industry: industryAsset(ind.summary || { available: false }, sites.length), 'market-research': researchAsset(research) },
       sites,
@@ -169,7 +180,7 @@ export function buildWorkspace(raw, derive) {
       hiddenSiteIds: (ind.site_ids || []).filter((id) => !rows.some((r) => r.site_id === Number(id))),
     };
   }).filter((c) => c.sites.length || c.hiddenSiteIds.length);
-  const unassigned = rows.filter((r) => !r.industry_key);
+  const unassigned = rows.filter((r) => !r.industry_key && r.binding !== 'unknown');
   const reviewQueue = clusters.filter((c) => c.research && c.research.open_session && c.research.open_session.status === 'review');
   return {
     gateMode,

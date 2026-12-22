@@ -13,6 +13,9 @@ import { useAudit, FindingTools, AuditQueue, useContexts } from '../../market-re
  * Statistics are recomputed from the findings of the version on screen; nothing is expanded by default.
  */
 
+/** What a research decision changes: the session, the cluster's research state and the direction review hints. */
+const RESEARCH_READS = ['mr:', 'ws:research', 'ind:summary:'];
+
 const SECTION = { market_demand: 'Nhu cầu thị trường', customer_segments: 'Phân khúc khách hàng', search_intent: 'Ý định tìm kiếm', competitors: 'Đối thủ cạnh tranh', products_pricing: 'Sản phẩm & giá', opportunities: 'Cơ hội', seasonality: 'Tính mùa vụ', market_trends: 'Xu hướng thị trường', content_gaps: 'Khoảng trống nội dung', business_implications: 'Hàm ý kinh doanh' };
 const CLAIM_TONE = { verified_fact: { label: 'Dữ kiện đã kiểm chứng', tone: 'mr-c-fact' }, inference: { label: 'Nhận định', tone: 'mr-c-inf' }, assumption: { label: 'Giả định', tone: 'mr-c-asm' }, missing_evidence: { label: 'Thiếu bằng chứng', tone: 'mr-c-miss' } };
 const DOWN = { yes: ['Có', 'ok'], conditional: ['Có điều kiện', 'warn'], no: ['Loại khỏi đầu vào', 'err'] };
@@ -111,7 +114,7 @@ function ResearchMain({ ctx, sess, open }) {
   const ev = useEvidenceReview(st.ref, session);
   const reopen = () => act.run('reopen', async () => {
     await unwrap(api.marketResearch.reopen(st.ref, null));
-    store.invalidate('mr:', 'ws:');
+    store.invalidate(...RESEARCH_READS);
   }, 'Đã mở lại báo cáo để xem xét. Phát hiện và lịch sử giữ nguyên; agent không chạy lại.');
 
   let panel;
@@ -240,7 +243,20 @@ const TOOL_LABEL = { serp_search: 'Kết quả Google (SerpApi)', trend_search: 
 const GL = { vn: 'Việt Nam', us: 'Hoa Kỳ' };
 const HL = { vi: 'tiếng Việt', en: 'tiếng Anh' };
 const DEVICE = { desktop: 'máy tính', mobile: 'điện thoại' };
-const EVIDENCE = { sample: ['Có mẫu, chưa đủ', 'warn'], none: ['Chưa có', ''], full: ['Đủ', 'ok'] };
+const CONNECTION = { verified: ['Đã xác minh', 'ok'], connected: ['Đã kết nối', 'info'], none: ['Chưa kết nối', ''], loading: ['Đang tải…', null], unknown: ['Không đọc được', null], not_needed: ['Không cần kết nối', null] };
+
+/** What was done with the evidence of one capability; never a statement about how much evidence is missing. */
+function SourceWork({ row, state, open }) {
+  const w = row.work;
+  if (!w) return <span className="p2-note" data-p2-work={row.key}>{state === 'error' ? 'Không đọc được' : 'Đang tải…'}</span>;
+  const parts = [w.evaluated ? `${w.evaluated} đã đánh giá` : null, w.skipped ? `${w.skipped} đã bỏ qua` : null, w.waiting ? `${w.waiting} chờ bằng chứng` : null].filter(Boolean);
+  return (
+    <span data-p2-work={row.key} data-p2-new-ev={row.key} data-p2-new-ev-value={row.stored ? row.fresh : ''}>
+      {w.pending > 0 && <button type="button" className="p2-link" onClick={() => open('reaudit')}><Badge tone="warn">{w.pending} chờ đánh giá lại</Badge></button>}
+      {(parts.length > 0 || !w.pending) && <span className="p2-note">{w.pending > 0 ? ' · ' : ''}{parts.join(' · ') || '—'}</span>}
+    </span>
+  );
+}
 
 function Sources({ ctx, sess, open }) {
   const session = sess.data;
@@ -249,15 +265,15 @@ function Sources({ ctx, sess, open }) {
   const tools = useTools(anchor, st.ref, ctx.provider);
   const ta = toolActions({ tools, onGo: (t) => ctx.go(t), setQa: () => open('audit') });
   const map = missingByCapability(session);
-  const rows = sourceRows(session, tools.data);
   const redFindings = new Set(); if (map) for (const set of map.values()) for (const u of set) redFindings.add(u);
   const qa = tools.data && tools.data.quick_audit && tools.data.quick_audit.agent;
-  const serp = rows.find((r) => r.key === 'serp_snapshot');
   const hi = ctx.nav.params.capability || null;
   const ev = useEvidenceReview(st.ref, session);
   const rv = ev.review;
   const next = nextSearchView(rv);
-  const byCap = (rv && rv.by_capability) || {};
+  const toolsState = tools.error ? 'error' : tools.loading || !tools.data ? 'loading' : 'ready';
+  const rows = sourceRows(session, tools.data, { toolsState, review: rv });
+  const serp = rows.find((r) => r.key === 'serp_snapshot');
   return (
     <>
       <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Nguồn bằng chứng' }]} sub={[`${redFindings.size} phát hiện thiếu bằng chứng`, 'Một nguồn có thể phục vụ nhiều phát hiện']} testId="sources" />
@@ -267,16 +283,18 @@ function Sources({ ctx, sess, open }) {
         ? <ActionPanel title={`${rv.counts.proposed} đề xuất cập nhật chờ bạn xem`} text="Agent đã đánh giá lại các phát hiện có bằng chứng mới." primary={{ label: 'Xem đề xuất', onClick: () => open('reaudit'), testId: 'reaudit' }} testId="sources-proposals" />
         : next.allowed && next.mode !== 'expand' && serp && serp.connected
         ? <ActionPanel title="Agent có thể bổ sung mẫu kết quả Google" text={`Ưu tiên dữ liệu đã lưu. Tối đa ${(qa && qa.max_requests) || 3} lượt tìm kiếm mới cho các phát hiện liên quan.`} secondary={{ label: 'Nhập báo cáo', onClick: ta.importData, testId: 'import' }} primary={{ label: 'Xem phạm vi kiểm tra', onClick: () => open('audit'), testId: 'audit' }} testId="sources-qa" />
-        : <ActionPanel title={redFindings.size ? 'Bổ sung nguồn cho các phát hiện còn thiếu' : 'Không có phát hiện nào thiếu bằng chứng'} text={redFindings.size ? 'Kết nối công cụ hoặc nhập báo cáo; agent chỉ dùng bằng chứng có thật.' : null} secondary={{ label: 'Nhập báo cáo', onClick: ta.importData, testId: 'import' }} testId="sources-plain" />}
+        : <ActionPanel title={redFindings.size ? 'Bổ sung nguồn cho các phát hiện còn thiếu' : 'Không có phát hiện nào thiếu bằng chứng'} text={redFindings.size ? 'Không bắt buộc. Có thể kết nối công cụ hoặc nhập báo cáo; agent chỉ dùng bằng chứng có thật.' : null} secondary={{ label: 'Nhập báo cáo', onClick: ta.importData, testId: 'import' }} testId="sources-plain" />}
       <Card title="Nguồn dữ liệu" testId="sources-table" link={{ label: 'Cài đặt kết nối', onClick: () => ta.configure(), testId: 'configure' }}>
-        {!tools.data && tools.error && <div className="p2-inline-err" data-p2-error="tools">Không đọc được trạng thái công cụ: {tools.error} <button type="button" className="p2-link" onClick={() => tools.reload()}>Thử lại</button></div>}
+        {(tools.error || (tools.data && tools.data.tools_error)) && <div className="p2-inline-err" data-p2-error="tools">Không đọc được trạng thái kết nối: {tools.error || tools.data.tools_error.message}. Bằng chứng đã lưu vẫn dùng được. <button type="button" className="p2-link" disabled={tools.loading} onClick={() => tools.reload({ refresh: true })} data-p2-retry="tools">Thử lại</button></div>}
+        {ev.status === 'error' && !rv && <div className="p2-inline-err" data-p2-error="sources-evidence">Không đọc được bằng chứng đã lưu trên máy này. <button type="button" className="p2-link" onClick={ev.reload} data-p2-retry="sources-evidence">Thử lại</button></div>}
+        {redFindings.size > 0 && <div className="p2-note" style={{ margin: '6px 0 12px' }} data-p2-tools-advisory="1">Thiếu công cụ chỉ là cảnh báo: bạn vẫn duyệt được báo cáo và hoàn tất Prepare. Kết nối công cụ hay bỏ qua phát hiện không làm giảm số phát hiện thiếu bằng chứng.</div>}
         <Table testId="sources" rowKey={(r) => r.key} rows={rows} columns={[
           { key: 'label', label: 'Khả năng', strong: true, render: (r) => <span data-p2-cap={r.key} style={hi === r.key ? { color: 'var(--p2-brand)' } : null}>{r.label}</span> },
-          { key: 'conn', label: 'Kết nối', render: (r) => (!tools.data ? <span className="p2-note">—</span> : r.connected ? <Badge tone={r.verified ? 'ok' : 'warn'}>{r.verified ? 'Đã xác minh' : 'Đã kết nối'}</Badge> : <span className="p2-note">Chưa kết nối</span>) },
-          { key: 'ev', label: 'Bằng chứng', render: (r) => { const e = EVIDENCE[r.evidence] || null; return e ? <Badge tone={e[1]}>{e[0]}</Badge> : <span className="p2-note">—</span>; } },
-          { key: 'new', label: 'Bằng chứng mới', render: (r) => { const c = byCap[r.key]; if (!c || !c.stored) return <span className="p2-note" data-p2-new-ev={r.key} data-p2-new-ev-value="">—</span>; return c.new > 0 ? <button type="button" className="p2-link" onClick={() => open('reaudit')} data-p2-new-ev={r.key} data-p2-new-ev-value={c.new}><Badge tone="warn">{c.new} chờ đánh giá</Badge></button> : <span className="p2-note" data-p2-new-ev={r.key} data-p2-new-ev-value="0">{c.stored} đã đánh giá{c.expired ? ` · ${c.expired} hết hạn` : ''}</span>; } },
-          { key: 'miss', label: 'Thiếu bằng chứng', render: (r) => <MissBadge value={r.missing} testId={r.key} onClick={() => open('list', { capability: r.key })} /> },
-          { key: 'act', label: 'Thao tác', render: (r) => (r.key === 'serp_snapshot' || r.key === 'trend_tool') && r.connected ? <button type="button" className="p2-link" onClick={() => open('audit')} data-p2-cap-act={r.key}>Quick Audit ›</button> : r.key === 'imported_research' ? <button type="button" className="p2-link" onClick={ta.importData} data-p2-cap-act={r.key}>Nhập dữ liệu ›</button> : !r.connected && r.key !== 'web_search' && r.key !== 'web_fetch' ? <button type="button" className="p2-link" onClick={() => ta.configure()} data-p2-cap-act={r.key}>Kết nối API ›</button> : <span className="p2-note">—</span> },
+          { key: 'conn', label: 'Kết nối', render: (r) => { const [text, tone] = CONNECTION[r.connection]; return <span data-p2-conn={r.key} data-p2-conn-state={r.connection}>{tone == null || r.connection === 'none' ? <span className="p2-note">{text}</span> : <Badge tone={tone}>{text}</Badge>}</span>; } },
+          { key: 'ev', label: 'Bằng chứng đã lưu', render: (r) => <span className={r.stored ? '' : 'p2-note'} data-p2-stored={r.key} data-p2-stored-value={r.stored == null ? '' : r.stored}>{!r.tracked ? '—' : r.stored == null ? ((r.key === 'imported_research' ? toolsState : ev.status) === 'error' ? 'Không đọc được' : 'Đang tải…') : r.stored ? `${r.stored} mẫu${r.expired ? ` · ${r.expired} hết hạn` : ''}` : 'Chưa có'}</span> },
+          { key: 'miss', label: 'Phát hiện thiếu bằng chứng', render: (r) => <MissBadge value={r.missing} testId={r.key} onClick={() => open('list', { capability: r.key })} /> },
+          { key: 'work', label: 'Xử lý', render: (r) => <SourceWork row={r} state={ev.status} open={open} /> },
+          { key: 'act', label: 'Thao tác', render: (r) => (r.key === 'serp_snapshot' || r.key === 'trend_tool') && r.connected ? <button type="button" className="p2-link" onClick={() => open('audit')} data-p2-cap-act={r.key}>Quick Audit ›</button> : r.key === 'imported_research' ? <button type="button" className="p2-link" onClick={ta.importData} data-p2-cap-act={r.key}>Nhập dữ liệu ›</button> : r.connection === 'none' && !r.stored ? <button type="button" className="p2-link" onClick={() => ta.configure()} data-p2-cap-act={r.key}>Kết nối API ›</button> : <span className="p2-note">—</span> },
         ]} />
       </Card>
     </>
@@ -423,7 +441,7 @@ function ReauditPanel({ ev, st, open }) {
   if (running) return <ActionPanel title={`Agent đang đánh giá lại ${ev.state.running.items} phát hiện`} text="Chỉ dùng bằng chứng đã lưu." secondary={{ label: 'Xem', onClick: () => open('reaudit') }} testId="research-reaudit-running" />;
   if (pending) return <ActionPanel title={`${pending} phát hiện có bằng chứng mới, chờ đánh giá lại`} text="Agent đánh giá lại trong một lượt, không tốn lượt tìm kiếm." primary={{ label: 'Đánh giá lại', onClick: () => open('reaudit'), testId: 'research-reaudit' }} testId="research-reaudit-pending" />;
   if (c.proposed) return <ActionPanel title={`${c.proposed} đề xuất thay đổi chờ bạn quyết định`} text={st.reviewable ? 'Áp dụng hoặc bỏ qua theo nhóm.' : st.status === 'rejected' ? 'Báo cáo đã bị từ chối: mở lại báo cáo trước khi áp dụng.' : 'Chỉ áp dụng được khi báo cáo đang chờ duyệt.'} primary={{ label: 'Xem đề xuất', onClick: () => open('reaudit'), testId: 'research-reaudit-proposals' }} testId="research-reaudit-proposed" />;
-  if (c.unchanged) return <ActionPanel title={`${c.unchanged} phát hiện đã đánh giá, giữ nguyên kết luận`} text="Không có thay đổi để áp dụng." primary={{ label: 'Xem kết quả', onClick: () => open('reaudit'), testId: 'research-reaudit-unchanged' }} testId="research-reaudit-unchanged" />;
+  if (c.unchanged) return <ActionPanel title={`${c.unchanged} phát hiện đã đánh giá, giữ nguyên kết luận`} text={st.reviewable ? 'Không có thay đổi để áp dụng. Có thể duyệt báo cáo ngay, không cần bỏ qua trước.' : 'Không có thay đổi để áp dụng.'} secondary={{ label: 'Xem kết quả', onClick: () => open('reaudit'), testId: 'research-reaudit-unchanged' }} testId="research-reaudit-unchanged" />;
   return null;
 }
 
@@ -452,7 +470,7 @@ function useReviewOps(st, ctx, ev) {
     reaudit: (findings = null) => (sel ? act.run('reaudit', async () => { await unwrap(api.marketResearch.evidenceReaudit(st.ref, { providerId: sel.id, ...(findings ? { findings } : {}) })); store.invalidate(key); }) : act.setError('Chưa chọn Agent Provider ở thanh trên cùng.')),
     skip: (findings) => act.run('skip', async () => { const r = await unwrap(api.marketResearch.skipFindings(st.ref, findings)); store.invalidate(key); return r; }, `Đã bỏ qua ${findings.length} phát hiện trong chu kỳ này. Phát hiện được giữ nguyên.`),
     reopen: (finding) => act.run('reopen', async () => { await unwrap(api.marketResearch.reopenFinding(st.ref, finding)); store.invalidate(key); }, 'Đã mở lại phát hiện.'),
-    applied: () => store.invalidate('mr:', 'ws:'),
+    applied: () => store.invalidate(...RESEARCH_READS),
     reload: ev.reload,
   };
 }
@@ -492,16 +510,17 @@ function ReauditScreen({ ctx, sess, open }) {
     return r;
   });
   const skipChosen = async () => { await ops.skip(chosenRows.map((r) => r.finding)); setPicked(null); };
-  const skipAllContinue = async () => { const r = await ops.skip(unchanged.map((r) => r.finding)); if (r) open('main'); };
   const notApplicable = !canApply ? (st.status === 'rejected' ? 'Báo cáo đã bị từ chối. Mở lại báo cáo trước khi áp dụng.' : st.status === 'approved' ? 'Báo cáo đã duyệt là bản cố định.' : 'Chỉ áp dụng khi báo cáo đang chờ duyệt.') : null;
   const R = rv.results;
-  const allKept = !proposed.length && unchanged.length > 0 && !pending.length;
+  // Nothing for the Owner to apply: the next step is the report itself. Skipping is offered, never required.
+  const noChange = !proposed.length && !pending.length;
+  const skipAll = noChange && unchanged.length > 0 && chosenRows.length === unchanged.length;
 
   let primary = null;
   if (running) primary = { label: act.busy === 'stop' ? 'Đang dừng…' : 'Dừng', onClick: () => act.run('stop', async () => { await unwrap(api.marketResearch.stopAudit(st.ref)); ev.reload(); }), disabled: !!act.busy, testId: 'reaudit-stop' };
   else if (pending.length) primary = { label: act.busy === 'reaudit' ? 'Đang khởi động…' : `${pending.some((r) => r.state === 'failed') ? 'Thử lại' : 'Đánh giá lại'} (${pending.length})`, onClick: () => ops.reaudit(pending.map((r) => r.finding)), disabled: !ops.sel || !!act.busy, title: ops.sel ? null : 'Chưa chọn Agent Provider ở thanh trên cùng.', testId: 'reaudit-run' };
   else if (applyIds.length) primary = { label: act.busy === 'apply' ? 'Đang áp dụng…' : `Áp dụng ${applyIds.length} thay đổi`, onClick: apply, disabled: !canApply || !!act.busy, title: notApplicable, testId: 'reaudit-apply' };
-  else if (allKept) primary = { label: act.busy === 'skip' ? 'Đang lưu…' : 'Bỏ qua tất cả và tiếp tục', onClick: skipAllContinue, disabled: !!act.busy, testId: 'reaudit-skip-all' };
+  else if (noChange) primary = { label: st.reviewable ? 'Tiếp tục duyệt báo cáo' : 'Về báo cáo', onClick: () => open(st.reviewable ? 'approve' : 'main'), disabled: false, testId: 'reaudit-continue' };
 
   const Item = ({ r }) => {
     const a = r.audit || {};
@@ -546,11 +565,12 @@ function ReauditScreen({ ctx, sess, open }) {
         </div>
         <div className="p2-stickybar-acts">
           <span className="p2-note" data-p2-picked={chosenRows.length}>Đã chọn {chosenRows.length}</span>
-          <button type="button" className="p2-btn ghost" disabled={!chosenRows.length || !!act.busy || !!running} onClick={skipChosen} data-p2-sticky-skip="1">Bỏ qua{chosenRows.length ? ` (${chosenRows.length})` : ''}</button>
+          <button type="button" className="p2-btn ghost" disabled={!chosenRows.length || !!act.busy || !!running} onClick={skipChosen} data-p2-sticky-skip={skipAll ? 'all' : '1'}>{act.busy === 'skip' ? 'Đang lưu…' : skipAll ? 'Bỏ qua tất cả' : `Bỏ qua${chosenRows.length ? ` (${chosenRows.length})` : ''}`}</button>
           {applyIds.length > 0 && primary && primary.testId !== 'reaudit-apply' && <button type="button" className="p2-btn ghost" disabled={!canApply || !!act.busy} title={notApplicable} onClick={apply} data-p2-sticky-apply="1">Áp dụng {applyIds.length} thay đổi</button>}
           {primary && <button type="button" className="p2-btn" disabled={primary.disabled} title={primary.title || null} onClick={primary.onClick} data-p2-primary={primary.testId}>{primary.label} →</button>}
         </div>
       </div>
+      {noChange && !running && unchanged.length > 0 && <div className="p2-note" data-p2-note="reaudit-skip-optional">Agent không đề xuất thay đổi nào. Bỏ qua là tùy chọn, chỉ lưu trên máy này và không làm giảm số phát hiện thiếu bằng chứng.</div>}
       {notApplicable && proposed.length > 0 && <div className="p2-inline-err" data-p2-error="reaudit-apply">{notApplicable}{st.status === 'rejected' && <> <button type="button" className="p2-link" onClick={() => open('main')} data-p2-go="reaudit-reopen">Mở lại báo cáo ›</button></>}</div>}
       {act.error && <div className="p2-inline-err" data-p2-error="reaudit">{act.error}</div>}
       {act.notice && <div className="p2-note" data-p2-notice="reaudit-act">{act.notice}</div>}
@@ -575,11 +595,11 @@ function Approve({ ctx, sess, open }) {
   const [note, setNote] = useState('');
   const approve = () => act.run('approve', async () => {
     await unwrap(api.marketResearch.approve(st.ref, [], null, st.draftHash));
-    store.invalidate('mr:', 'ws:');
+    store.invalidate(...RESEARCH_READS, 'fnd:status:');
     open('main');
   }, 'Đã duyệt báo cáo.');
-  const changes = () => act.run('changes', async () => { await unwrap(api.marketResearch.requestChanges(st.ref, note.trim())); store.invalidate('mr:', 'ws:'); open('main'); }, 'Đã gửi yêu cầu chỉnh sửa.');
-  const reject = () => act.run('reject', async () => { await unwrap(api.marketResearch.reject(st.ref, note.trim())); store.invalidate('mr:', 'ws:'); open('main'); }, 'Đã từ chối. Phát hiện vẫn được lưu và có thể mở lại.');
+  const changes = () => act.run('changes', async () => { await unwrap(api.marketResearch.requestChanges(st.ref, note.trim())); store.invalidate(...RESEARCH_READS); open('main'); }, 'Đã gửi yêu cầu chỉnh sửa.');
+  const reject = () => act.run('reject', async () => { await unwrap(api.marketResearch.reject(st.ref, note.trim())); store.invalidate(...RESEARCH_READS); open('main'); }, 'Đã từ chối. Phát hiện vẫn được lưu và có thể mở lại.');
   const canApprove = st.reviewable && st.canApprove && st.singleVersion;
   return (
     <>
@@ -650,7 +670,7 @@ function NewResearch({ ctx, open }) {
   const start = () => act.run('start', async () => {
     const anchor = o.anchor_site_id ?? (cluster.sites[0] && cluster.sites[0].site_id);
     await unwrap(api.marketResearch.start(anchor, { web: true, skill: true, skillId: (disc.skills && disc.skills.selected && disc.skills.selected.id) || null, market: 'VN', notes, datasetIds: datasets.map((d) => d.id), refresh: !!snap, providerId: ctx.provider || null, industryName: cluster.name }));
-    store.invalidate('ws:', 'mr:');
+    store.invalidate(...RESEARCH_READS);
     open('main');
   }, 'Agent bắt đầu nghiên cứu.');
   const sel = ctx.provider ? (ctx.providers.find((p) => p.id === ctx.provider) || { label: ctx.provider }) : null;

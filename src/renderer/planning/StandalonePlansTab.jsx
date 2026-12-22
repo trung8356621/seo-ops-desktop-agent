@@ -1,18 +1,46 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { StatusLine, dayLabel, siteLabel, useAction } from './shared';
+import { StatusLine, dayLabel, errText, siteLabel, useAction } from './shared';
+import { PrepareGateCard } from './MasterPlanTab';
 
 const KIND = { new: 'Viết mới', rewrite: 'Viết lại' };
 
 /**
+ * Cluster readiness for this tab: read once on open, again on "Kiểm tra lại" and after the backend refuses a write.
+ * Plan writes stay off until it says ready; loading and unreadable count as not ready.
+ */
+function usePrepareGate(transport) {
+  const [state, setState] = useState({ status: 'loading', prepare: null, error: null });
+  const reload = useCallback(async () => {
+    try {
+      const prepare = await transport.prepareReadiness();
+      setState({ status: prepare && prepare.ready === true ? 'ready' : 'blocked', prepare: prepare || {}, error: null });
+      return prepare;
+    } catch (e) {
+      setState({ status: 'error', prepare: null, error: e });
+      return null;
+    }
+  }, [transport]);
+  useEffect(() => { reload(); }, [reload]);
+  const locked = state.status !== 'ready';
+  const why = { loading: 'Đang kiểm tra Prepare', error: 'Chưa đọc được trạng thái Prepare', blocked: 'Hoàn tất Prepare toàn cụm trước' }[state.status] || '';
+  return { ...state, locked, why, reload };
+}
+
+/**
  * Kế hoạch lẻ: plans outside the Owner-wide session. No session needed, never shows child plans.
  * Shares Owner capacity at transfer time, but never the part an approved overview plan still needs.
+ * Creating or changing a plan needs Prepare of the whole cluster; existing plans stay readable without it.
  */
-export function StandalonePlansTab({ transport, sites, filter, provider, dataLanguage, onOpenProjects }) {
+export function StandalonePlansTab({ transport, sites, filter, provider, dataLanguage, onOpenProjects, onGoPrepare }) {
   const [plans, setPlans] = useState(null);
   const [selected, setSelected] = useState('');
   const [plan, setPlan] = useState(null);
   const [creating, setCreating] = useState(null);
-  const { busy, error, notice, run } = useAction();
+  const { busy, error, notice, run: runAction } = useAction();
+  const gate = usePrepareGate(transport);
+  const run = (name, fn, ok) => runAction(name, async () => {
+    try { return await fn(); } catch (e) { if (e && e.kind === 'foundation_required') await gate.reload(); throw e; }
+  }, ok);
 
   const loadPlans = useCallback(async () => {
     const r = await transport.plansScoped('standalone', filter);
@@ -35,6 +63,16 @@ export function StandalonePlansTab({ transport, sites, filter, provider, dataLan
   return (
     <div className="stack" data-panel="standalone">
       <StatusLine error={error} notice={notice} busy={busy} />
+      <div data-panel="standalone-gate" data-gate={gate.status}>
+        {gate.status === 'loading' && <div className="muted small">Đang kiểm tra Prepare của cụm…</div>}
+        {gate.status === 'error' && (
+          <div className="banner warn row between">
+            <span>Chưa đọc được trạng thái Prepare nên chưa tạo hay sửa được kế hoạch. {errText(gate.error)}</span>
+            <button className="link" data-act="prepare-recheck" disabled={!!busy} onClick={() => runAction('gate', gate.reload)}>Kiểm tra lại</button>
+          </div>
+        )}
+        {gate.status === 'blocked' && <PrepareGateCard prepare={gate.prepare} onGoPrepare={onGoPrepare} onReload={() => runAction('gate', gate.reload)} busy={busy} note="Chưa tạo, duyệt hay chuyển được kế hoạch viết mới và viết lại. Kế hoạch đã có vẫn xem được." />}
+      </div>
       <section className="card stack">
         <div className="row between">
           <div>
@@ -42,8 +80,8 @@ export function StandalonePlansTab({ transport, sites, filter, provider, dataLan
             <div className="muted small">Kế hoạch ngoài phiên tổng quan. Kế hoạch con của phiên tổng quan nằm ở tab Kế hoạch tổng quan.</div>
           </div>
           <div className="row">
-            <button data-act="standalone-new" disabled={!!busy} onClick={() => setCreating({ group: 'new', title: '', siteIds: sites.slice(0, 1).map((s) => s.id) })}>Tạo kế hoạch viết mới</button>
-            <button data-act="standalone-rewrite" disabled={!!busy} onClick={() => setCreating({ group: 'rewrite', title: '', siteIds: sites.slice(0, 1).map((s) => s.id) })}>Tạo kế hoạch viết lại</button>
+            <button data-act="standalone-new" disabled={!!busy || gate.locked} title={gate.why} onClick={() => setCreating({ group: 'new', title: '', siteIds: sites.slice(0, 1).map((s) => s.id) })}>Tạo kế hoạch viết mới</button>
+            <button data-act="standalone-rewrite" disabled={!!busy || gate.locked} title={gate.why} onClick={() => setCreating({ group: 'rewrite', title: '', siteIds: sites.slice(0, 1).map((s) => s.id) })}>Tạo kế hoạch viết lại</button>
           </div>
         </div>
         {creating && (
@@ -59,7 +97,7 @@ export function StandalonePlansTab({ transport, sites, filter, provider, dataLan
               ))}
             </div>
             <div className="row">
-              <button className="primary" disabled={!!busy || !creating.title.trim() || creating.siteIds.length === 0} title={!creating.title.trim() ? 'Nhập tên kế hoạch' : (creating.siteIds.length === 0 ? 'Chọn website' : '')} onClick={() => run('create', async () => {
+              <button className="primary" disabled={!!busy || gate.locked || !creating.title.trim() || creating.siteIds.length === 0} title={gate.why || (!creating.title.trim() ? 'Nhập tên kế hoạch' : (creating.siteIds.length === 0 ? 'Chọn website' : ''))} onClick={() => run('create', async () => {
                 const p = await transport.createPlan({ standalone: true, plan_group: creating.group, title: creating.title.trim(), site_ids: creating.siteIds, data_language: dataLanguage || undefined });
                 setCreating(null);
                 await loadPlans();
@@ -92,13 +130,13 @@ export function StandalonePlansTab({ transport, sites, filter, provider, dataLan
         )}
       </section>
 
-      {plan && <PlanDetail key={plan.plan_ref} plan={plan} sites={sites} transport={transport} busy={busy} run={run} refresh={refresh} provider={provider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} />}
-      <IdeaWarehouse transport={transport} sites={sites} filter={filter} busy={busy} run={run} planRef={plan && plan.plan_kind === 'standalone' ? plan.plan_ref : ''} provider={provider} dataLanguage={dataLanguage} refresh={refresh} />
+      {plan && <PlanDetail key={plan.plan_ref} gate={gate} plan={plan} sites={sites} transport={transport} busy={busy} run={run} refresh={refresh} provider={provider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} />}
+      <IdeaWarehouse gate={gate} transport={transport} sites={sites} filter={filter} busy={busy} run={run} planRef={plan && plan.plan_kind === 'standalone' ? plan.plan_ref : ''} provider={provider} dataLanguage={dataLanguage} refresh={refresh} />
     </div>
   );
 }
 
-function PlanDetail({ plan, sites, transport, busy, run, refresh, onOpenProjects }) {
+function PlanDetail({ gate, plan, sites, transport, busy, run, refresh, onOpenProjects }) {
   const [candidates, setCandidates] = useState(null);
   const [picked, setPicked] = useState([]);
   const [q, setQ] = useState('');
@@ -117,7 +155,7 @@ function PlanDetail({ plan, sites, transport, busy, run, refresh, onOpenProjects
       {editable && (
         <div className="row">
           <input placeholder={plan.plan_group === 'rewrite' ? 'Tìm bài cần viết lại' : 'Tìm keyword'} value={q} onChange={(e) => setQ(e.target.value)} />
-          <button disabled={!!busy} onClick={() => run('cand', async () => { const c = await transport.planCandidates(plan.plan_ref, q); setCandidates(c); setPicked([]); return c; })} data-act="standalone-candidates">{plan.plan_group === 'rewrite' ? 'Tìm bài viết lại' : 'Tìm keyword'}</button>
+          <button disabled={!!busy || gate.locked} title={gate.why} onClick={() => run('cand', async () => { const c = await transport.planCandidates(plan.plan_ref, q); setCandidates(c); setPicked([]); return c; })} data-act="standalone-candidates">{plan.plan_group === 'rewrite' ? 'Tìm bài viết lại' : 'Tìm keyword'}</button>
         </div>
       )}
       {candidates && (
@@ -130,7 +168,7 @@ function PlanDetail({ plan, sites, transport, busy, run, refresh, onOpenProjects
             </label>
           ))}
           {(candidates.items || []).length > 0 && (
-            <div><button disabled={!!busy || picked.length === 0} title={picked.length === 0 ? 'Chọn ít nhất một mục' : ''} onClick={() => run('add', async () => {
+            <div><button data-act="standalone-add" disabled={!!busy || gate.locked || picked.length === 0} title={gate.why || (picked.length === 0 ? 'Chọn ít nhất một mục' : '')} onClick={() => run('add', async () => {
               const items = (candidates.items || []).filter((c) => picked.includes(keyOf(c))).map((c) => ({
                 site_id: c.site_id, kind: plan.plan_group || 'new', object_type: c.object_type, object_id: c.object_id,
                 proposal: { title: c.title || c.phrase, primary_keyword: c.phrase || c.focus_keyword || c.title },
@@ -148,7 +186,7 @@ function PlanDetail({ plan, sites, transport, busy, run, refresh, onOpenProjects
           <li key={it.ref}>
             <span>{siteLabel(sites, it.site_id)} · {(it.proposal && (it.proposal.title || it.proposal.primary_keyword)) || 'Chưa có tiêu đề'}</span>
             <span className="muted small"> · {it.task_id ? 'đã chuyển' : it.approved_at ? 'đã duyệt' : 'chờ duyệt'}</span>
-            {editable && !it.approved_at && !it.task_id && <button className="link" disabled={!!busy} onClick={() => run('approve', async () => { await transport.approveItem(plan.plan_ref, it.ref); await refresh(); })}>Duyệt</button>}
+            {editable && !it.approved_at && !it.task_id && <button className="link" data-act="standalone-approve" disabled={!!busy || gate.locked} title={gate.why} onClick={() => run('approve', async () => { await transport.approveItem(plan.plan_ref, it.ref); await refresh(); })}>Duyệt</button>}
             {editable && !it.task_id && <button className="link" disabled={!!busy} onClick={() => run('remove', async () => { await transport.removeItem(plan.plan_ref, it.ref); await refresh(); })}>Gỡ</button>}
           </li>
         ))}
@@ -156,8 +194,8 @@ function PlanDetail({ plan, sites, transport, busy, run, refresh, onOpenProjects
       </ul>
       {editable && (
         <div className="row">
-          <button disabled={!!busy || !(plan.items || []).some((it) => !it.approved_at && !it.task_id)} onClick={() => run('bulk', async () => { await transport.approveBulk(plan.plan_ref, plan.items.filter((it) => !it.approved_at && !it.task_id).map((it) => it.ref)); await refresh(); }, 'Đã duyệt tất cả mục.')}>Duyệt tất cả</button>
-          <button className="primary" data-act="standalone-deploy" disabled={!!busy || approved === 0} title={approved === 0 ? 'Chưa có mục đã duyệt' : 'Chuyển sang Content Project tháng này'} onClick={() => run('deploy', async () => {
+          <button data-act="standalone-approve-all" title={gate.why} disabled={!!busy || gate.locked || !(plan.items || []).some((it) => !it.approved_at && !it.task_id)} onClick={() => run('bulk', async () => { await transport.approveBulk(plan.plan_ref, plan.items.filter((it) => !it.approved_at && !it.task_id).map((it) => it.ref)); await refresh(); }, 'Đã duyệt tất cả mục.')}>Duyệt tất cả</button>
+          <button className="primary" data-act="standalone-deploy" disabled={!!busy || gate.locked || approved === 0} title={gate.why || (approved === 0 ? 'Chưa có mục đã duyệt' : 'Chuyển sang Content Project tháng này')} onClick={() => run('deploy', async () => {
             const r = await transport.standaloneDeploy(plan.plan_ref);
             setLastProjects(r.project_ids || []);
             await refresh();
@@ -171,7 +209,7 @@ function PlanDetail({ plan, sites, transport, busy, run, refresh, onOpenProjects
   );
 }
 
-function IdeaWarehouse({ transport, sites, filter, busy, run, planRef, provider, dataLanguage, refresh }) {
+function IdeaWarehouse({ gate, transport, sites, filter, busy, run, planRef, provider, dataLanguage, refresh }) {
   const [site, setSite] = useState(String(filter || (sites[0] && sites[0].id) || ''));
   const [ideas, setIdeas] = useState(null);
   const [kw, setKw] = useState('');
@@ -211,8 +249,8 @@ function IdeaWarehouse({ transport, sites, filter, busy, run, planRef, provider,
         </div>
       )}
       <div className="row">
-        <button disabled={!!busy || !planRef || picked.length === 0} title={!planRef ? 'Mở một kế hoạch lẻ trước' : (picked.length === 0 ? 'Chọn Idea' : '')} onClick={() => run('gen', async () => { const r = await transport.ideasGenerate({ plan_ref: planRef, target_site_id: Number(site), site_id: Number(site), ideas: chosen(), write: true }); await refresh(); return r; }, 'Đã đưa Idea vào kế hoạch, không tạo Draft.')}>Generate Ideas vào kế hoạch</button>
-        <button disabled={!!busy || !provider || !planRef || picked.length === 0} title={!provider ? 'Chọn Agent Provider trước' : (!planRef ? 'Mở một kế hoạch lẻ trước' : '')} onClick={() => run('agent-ideas', () => transport.agentIdeas({ provider, siteId: Number(site), dataLanguage, planRef, ideas: chosen() }), 'Agent đã gợi ý Ideas. Owner xem rồi lưu.')}>Agent gợi ý Ideas</button>
+        <button data-act="ideas-generate" disabled={!!busy || gate.locked || !planRef || picked.length === 0} title={gate.why || (!planRef ? 'Mở một kế hoạch lẻ trước' : (picked.length === 0 ? 'Chọn Idea' : ''))} onClick={() => run('gen', async () => { const r = await transport.ideasGenerate({ plan_ref: planRef, target_site_id: Number(site), site_id: Number(site), ideas: chosen(), write: true }); await refresh(); return r; }, 'Đã đưa Idea vào kế hoạch, không tạo Draft.')}>Generate Ideas vào kế hoạch</button>
+        <button data-act="agent-ideas" disabled={!!busy || gate.locked || !provider || !planRef || picked.length === 0} title={gate.why || (!provider ? 'Chọn Agent Provider trước' : (!planRef ? 'Mở một kế hoạch lẻ trước' : ''))} onClick={() => run('agent-ideas', () => transport.agentIdeas({ provider, siteId: Number(site), dataLanguage, planRef, ideas: chosen() }), 'Agent đã gợi ý Ideas. Owner xem rồi lưu.')}>Agent gợi ý Ideas</button>
       </div>
     </section>
   );

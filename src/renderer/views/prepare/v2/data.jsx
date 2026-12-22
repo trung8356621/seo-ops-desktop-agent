@@ -35,6 +35,24 @@ export function useResource(key, loader) {
   return useMemo(() => ({ status: key ? (e ? e.status : 'loading') : 'idle', data: e ? e.data : null, message: e ? e.message : null, kind: e ? e.kind : null, reload }), [key, e, reload]);
 }
 
+/**
+ * Several reads whose list can change (one per website, one per cluster): key → entry. Each settles on its own; a key
+ * already read, loading or failed is not read again until its own reload. The map only changes when an entry does.
+ * @param reqs [{ key, load }]
+ */
+export function useResources(reqs) {
+  const { store } = useContext(StoreCtx);
+  const rref = useRef(reqs);
+  rref.current = reqs;
+  const keys = reqs.map((r) => r.key).join('|');
+  useEffect(() => { for (const r of rref.current) if (!store.has(r.key)) store.load(r.key, r.load); }, [keys, store]);
+  const last = useRef({});
+  const next = Object.fromEntries(reqs.map((r) => [r.key, store.entry(r.key)]));
+  const names = Object.keys(next);
+  if (names.length !== Object.keys(last.current).length || names.some((k) => last.current[k] !== next[k])) last.current = next;
+  return last.current;
+}
+
 /** A mutation with its busy / error / notice state. */
 export function useAction() {
   const [busy, setBusy] = useState(null);

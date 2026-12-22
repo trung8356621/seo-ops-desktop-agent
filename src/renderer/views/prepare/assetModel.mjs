@@ -11,7 +11,7 @@
  *   review    — an advisory suggestion to look again (never invalidates anything), or null;
  *   freshness — data age where it matters (research), or null;
  *   blocked   — which new-generation action is unavailable and why (existing assets stay visible), or null.
- * A loading or failed read is reported as `load`, never as a business state.
+ * A loading or failed read is reported as `load` ('loading' | 'failed'), never as a business state.
  */
 
 export const MODULES = {
@@ -197,6 +197,7 @@ export function researchAsset(cluster, notices = null) {
 /** Industry Context of one cluster (industry.summary() or the workspace's compact summary). */
 export function industryAsset(summary, siteCount = null) {
   if (!summary) return null;
+  if (summary.load === 'loading') return { module: 'industry', effective: null, pending: null, review: null, freshness: null, blocked: null, load: 'loading' };
   if (summary.available === false) return { module: 'industry', effective: null, pending: null, review: null, freshness: null, blocked: null, load: 'failed', loadError: (summary.error && summary.error.message) || summary.reason || null };
   const cat = summary.skill_catalog || {};
   const active = cat.status === 'active' || cat.semantic_ready || (cat.active && cat.active.status === 'active');
@@ -216,7 +217,7 @@ export function industryAsset(summary, siteCount = null) {
 
 /** One-line summary for navigation and matrix cells (effective first, then the first pending item). */
 export function assetLines(a) {
-  if (!a) return { main: 'Đang tải…', sub: null, tone: 'loading' };
+  if (!a || a.load === 'loading') return { main: 'Đang tải…', sub: null, tone: 'loading' };
   if (a.load === 'failed') return { main: 'Không đọc được', sub: a.loadError || null, tone: 'error' };
   const main = a.effective ? a.effective.label : (a.pending && a.pending[0] ? a.pending[0].label : 'Chưa có');
   const rest = a.effective ? (a.pending || []) : (a.pending || []).slice(1);

@@ -170,7 +170,25 @@ class PlanningV2 {
     };
   }
 
+  /**
+   * Fresh cluster readiness before a plan write. The backend enforces the same rule; this check keeps an older backend
+   * from accepting the write and stops Agent work (paid) that could not be saved. Unreadable readiness blocks.
+   */
+  async assertPrepareReady() {
+    let r;
+    try {
+      r = await this.call('prepare-readiness', 'GET', {});
+    } catch (err) {
+      throw tagged(err.kind === 'permission_denied' ? err.kind : 'unavailable', `Chưa đọc được trạng thái Prepare nên chưa thể ghi kế hoạch: ${err.message}`, { code: 'planning_prepare_unknown' });
+    }
+    if (!r || r.ready !== true) {
+      throw tagged('foundation_required', (r && r.message) || 'Prepare của cụm chưa hoàn tất.', { code: 'planning_prepare_required', status: 423, body: { prepare: r || null } });
+    }
+    return r;
+  }
+
   async call(action, method = 'GET', data = {}) {
+    if (method !== 'GET' && writesPlan(action, data)) await this.assertPrepareReady();
     const res = await this.adapter.workflow('planning', action, method, data);
     if (res.status >= 200 && res.status < 300) return res.body;
     const err = (res.body && res.body.error) || {};
@@ -325,6 +343,7 @@ class PlanningV2 {
   async generateIdeas({ provider, siteId, dataLanguage, planRef, ideas }) {
     if (!provider) throw tagged('rejected', 'Chọn provider trước khi Generate Ideas.');
     if (typeof this.runTask !== 'function') throw tagged('unavailable', 'Agent runtime chưa sẵn sàng.');
+    if (planRef) await this.assertPrepareReady();
     const warehouse = await this.call('ideas', 'GET', siteId ? { site_id: siteId } : {});
     const prompt = taskPrompt('planning.ideas', {
       plan_ref: planRef || null,
@@ -353,6 +372,15 @@ class PlanningV2 {
   }
 }
 
+/** Writes that create, grow, approve or execute a content plan (same list as PlanningWorkflow::guardLegacyRoutes). */
+const PLAN_WRITES = new Set(['plan-create', 'plan-add-items', 'plan-approve-item', 'plan-approve-bulk', 'plan-save-proposal', 'execution-preview', 'execution-confirm', 'standalone-deploy']);
+function writesPlan(action, data) {
+  if (PLAN_WRITES.has(action)) return true;
+  if (!data || !data.plan_ref) return false;
+  // `write` defaults to true on the backend; only an explicit other value keeps the result a proposal.
+  return action === 'ideas-propose' || (action === 'ideas-generate' && (data.write === undefined || data.write === null || data.write === true));
+}
+
 /** Tool calls and permission decisions from Core events (no tool output). */
 function captureToolEvent(rec, e) {
   if (!e || typeof e !== 'object') return;
@@ -370,4 +398,4 @@ function captureToolEvent(rec, e) {
   else if (e.type !== 'tool.allowed' && ev.status) call.status = ev.status;
 }
 
-module.exports = { PlanningV2, parseTaskResult, taskPrompt };
+module.exports = { PlanningV2, parseTaskResult, taskPrompt, writesPlan };

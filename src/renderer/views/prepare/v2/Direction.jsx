@@ -94,9 +94,9 @@ function Edit({ ctx, sum, rows, crumbs }) {
   const save = () => act.run('save', async () => {
     const all = rows.map((r) => (r.site_id === draft.site_id ? draft : r));
     await unwrap(api.industry.saveDirectionDrafts(cluster.key, payload(all)));
-    store.invalidate('ind:', 'ws:');
+    store.invalidate('ind:');
   }, 'Đã lưu bản nháp. Xác nhận nằm ở màn xem trước cả cụm.');
-  const keep = () => act.run('keep', async () => { await unwrap(api.industry.keepDirections(cluster.key, [base.site_id])); store.invalidate('ind:', 'ws:'); }, 'Đã giữ định hướng đang dùng.');
+  const keep = () => act.run('keep', async () => { await unwrap(api.industry.keepDirections(cluster.key, [base.site_id])); store.invalidate('ind:'); }, 'Đã giữ định hướng đang dùng.');
   const setCrit = (id, field, v) => setDraft((d) => ({ ...d, criteria: d.criteria.map((c) => (c.id === id ? { ...c, [field]: v } : c)) }));
   const review = base.confirmed && reviewState(base) === 'review_suggested';
   const versions = (hist.data && hist.data.versions) || null;
@@ -150,7 +150,7 @@ function Preview({ ctx, rows, crumbs }) {
   const confirm = () => act.run('confirm', async () => {
     const r = await unwrap(api.industry.confirmDirections(cluster.key, payload(rows)));
     if (!r || !Array.isArray(r.confirmed) || r.confirmed.length !== rows.length) throw new Error('Máy chủ chưa xác nhận đủ các website.');
-    store.invalidate('ind:', 'ws:');
+    store.invalidate('ind:', 'fnd:status:');
     go('website-strategy');
   }, `Đã xác nhận định hướng ${rows.length} website.`);
   return (
