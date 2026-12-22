@@ -1,0 +1,127 @@
+'use strict';
+/*
+ * Isolated canary of the two Prepare self-reviews: Keyword semantic review (53 proposals) and Market Research
+ * (49 findings). Real Electron main process + the synthetic SEO-OPS fake server + a temporary Desktop profile:
+ * production data, the Owner's Desktop profile and paid search tools are never reached.
+ *
+ *   node test/e2e/electron-prepare-review-canary.js <outDir>                       wiring check, mock agents, no AI
+ *   PREPARE_CANARY_REAL_AGENT=1 node test/e2e/electron-prepare-review-canary.js <outDir>
+ *       real Provider (uses quota): only after the Owner agreed. Uses the existing sign-in, never signs in or out.
+ *       PREPARE_CANARY_PROVIDER (default google-antigravity) · PREPARE_CANARY_ONLY=keywords|research
+ *
+ * The result files hold every answer beside the independent audit. PASS means the run was complete and kept the
+ * rules; whether the answers are right is for a reader to judge.
+ */
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { _electron: electron } = require('playwright-core');
+const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
+const Q = require('../../src/shared/claim-quality');
+
+const REAL = process.env.PREPARE_CANARY_REAL_AGENT === '1';
+const PROVIDER = REAL ? process.env.PREPARE_CANARY_PROVIDER || 'google-antigravity' : 'mock-acp';
+const ONLY = process.env.PREPARE_CANARY_ONLY || '';
+const LIMIT = REAL ? 40 * 60000 : 90000;
+const fixture = (n) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'fixtures', n), 'utf8'));
+const KW = fixture('keyword-semantic-review.json');
+const MR = fixture('market-research-49-findings.json');
+const SITE = 7;
+const RUN = 'fnd_canary0001';
+const REF = 'mrs_0123456789ab';
+
+/** A backend that behaves like foundation.auto-allow / propose for these rows. */
+function keywordBackend(server) {
+  const waiting = new Map(KW.items.map((i) => [i.ref, i]));
+  const answers = [];
+  const plan = (applied) => ({ run_ref: RUN, applied, total: waiting.size, agent_review: waiting.size, agent_items: [...waiting.values()], exceptions: 0, by_reason: {}, agent_by_reason: {}, reason_labels: {}, topics: KW.topics });
+  server.workflowFixtures = {
+    'foundation/status': (i) => ({ site_id: Number(i.site_id), state: 'review', run_ref: RUN, gate: true, unlocked: false, industry_init: { state: 'confirmed', step0_ready: true }, strategy_init: { state: 'confirmed' }, counts: {} }),
+    'foundation/overview': () => ({ site_context: KW.site_context }),
+    'foundation/auto-allow-preview': () => plan(false),
+    'foundation/auto-allow': () => plan(true),
+    'foundation/propose': (i) => ({ results: i.items.map((p) => {
+      const known = waiting.delete(p.ref);
+      if (known) answers.push(p);
+      return known ? { ref: p.ref, state: p.topic_ref ? 'approved' : 'evaluated' } : { ref: p.ref, state: 'unchanged', reason: 'not_awaiting_agent' };
+    }) }),
+  };
+  return { waiting, answers };
+}
+
+function seedResearch(mr) {
+  const output = JSON.parse(JSON.stringify(MR.session.result));
+  for (const sec of Object.values(output.sections)) for (const f of sec.findings) f.site_ids = [...new Set((f.site_ids || []).map((n) => [5, 7][n % 2]))];
+  const now = new Date().toISOString();
+  mr.state.sessions.push({ ref: REF, status: 'review', trigger: 'manual', attempt: 1, language: 'vi', market: 'VN', notes: null, created_at: now, submitted_at: now,
+    capabilities: { statuses: {}, verified: [], declared: [], missing: [], available: [], drive: { available: false }, required: [] }, decisions: [], exports: [], parent: null,
+    output, validated: { sources: new Map(), warnings: [], stats: {} }, validation: { ok: true, issues: [], warnings: [] } });
+  return output;
+}
+
+(async () => {
+  const outDir = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'prepare-review-canary'));
+  fs.mkdirSync(outDir, { recursive: true });
+  const save = (n, v) => fs.writeFileSync(path.join(outDir, n), JSON.stringify(v, null, 2));
+  const server = await start(0, { log: [], marketResearch: { singleVersion: true } });
+  const kw = keywordBackend(server);
+  const before = seedResearch(server.marketResearch);
+  const mrCalls = server.marketResearch.state.calls;
+  const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, DESKTOP_AGENT_USER_DATA: fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-canary-')),
+    ...(REAL ? {} : { DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_MR_MOCK_AGENT: path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js') }) } });
+  const R = { started_at: new Date().toISOString(), agent: REAL ? `REAL ${PROVIDER}` : 'MOCK (no AI)', data: 'sanitized fixtures, fake server', scenarios: {} };
+  const pass = (id, ok, detail = {}) => { R.scenarios[id] = { result: ok ? 'PASS' : 'FAIL', ...detail }; console.log(`${ok ? 'PASS' : 'FAIL'} ${id}`, JSON.stringify(detail).slice(0, 500)); };
+  try {
+    const page = await app.firstWindow();
+    const call = async (fn, arg) => { const r = await page.evaluate(fn, arg); if (!r.ok) throw new Error(`${r.error && r.error.kind}: ${r.error && r.error.message}`); return r.data; };
+    await page.locator('[data-nav="settings"]').click({ timeout: 30000 });
+    await page.locator('.settings input').nth(0).fill(`http://127.0.0.1:${server.address().port}`);
+    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
+    await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
+
+    if (ONLY !== 'research') {
+      const report = await call((a) => window.agent.foundation.semanticReview(a), { siteId: SITE, runRef: RUN, dataLanguage: 'vi', provider: PROVIDER });
+      const name = new Map(KW.topics.map((t) => [t.ref, t.name]));
+      const answer = new Map(kw.answers.map((p) => [p.ref, p]));
+      const rows = KW.items.map((it) => { const p = answer.get(it.ref); return { phrase: it.phrase, audit_of_original: KW.reference_audit[it.ledger_id], original: it.decision === 'quarantine' ? 'quarantine' : name.get(it.topic_ref),
+        agent: p ? (p.doubt ? 'unsure' : p.decision === 'quarantine' ? 'quarantine' : p.topic_ref ? name.get(p.topic_ref) : 'keep, no Topic') : null, confidence: p ? p.confidence ?? null : null, basis: p ? p.semantic_review.basis : null }; });
+      save('keywords.json', { report, rows });
+      const damaged = rows.filter((r) => r.original === 'quarantine');
+      pass('K1_every_keyword_answered_once', kw.waiting.size === 0 && kw.answers.length === KW.items.length && answer.size === KW.items.length, report);
+      pass('K2_damaged_text_is_not_quarantined', damaged.length > 0 && damaged.every((r) => r.agent && r.agent !== 'quarantine'), { damaged: damaged.map((r) => [r.phrase, r.agent]) });
+      // For the reader: originals the audit called wrong and the Agent left as they were.
+      R.keywords_for_reading = rows.filter((r) => r.audit_of_original === 'sai' && r.agent === r.original);
+    }
+
+    if (ONLY !== 'keywords') {
+      await call((a) => window.agent.marketResearch.qualityRevise(a.ref, { providerId: a.provider }), { ref: REF, provider: PROVIDER });
+      const t0 = Date.now();
+      let state;
+      do {
+        await page.waitForTimeout(REAL ? 3000 : 300);
+        state = await call((ref) => window.agent.marketResearch.auditState(ref), REF);
+      } while (state.running && Date.now() - t0 < LIMIT);
+      const session = await call((ref) => window.agent.marketResearch.session(ref), REF); // carries the finding revisions
+      const q = Q.qualityReview({ result: session.result, state });
+      const old = new Map(Object.entries(before.sections).flatMap(([sec, v]) => v.findings.map((f) => [`${sec}/${f.key}`, f])));
+      const rows = q.rows.map((r) => ({ finding: r.finding, audit_of_original: MR.reference_audit[r.finding] || null, bucket: r.bucket, read: r.read, flags_left: r.flags, original: old.get(r.finding).statement, original_type: old.get(r.finding).claim_type, now: r.statement, type: r.claim_type, reasons: r.reasons || [] }));
+      save('research.json', { counts: q.counts, rows });
+      const rank = ['missing_evidence', 'hypothesis', 'inference', 'verified_fact'];
+      const raised = rows.filter((r) => rank.indexOf(r.type) > rank.indexOf(r.original_type)).map((r) => r.finding);
+      pass('M1_every_finding_read', q.counts.total === 49 && q.counts.unread === 0 && rows.every((r) => r.read), q.counts);
+      pass('M2_no_claim_raised_no_gap_closed', raised.length === 0 && q.counts.missing === 6, { raised });
+      pass('M3_nothing_approved', !mrCalls.some((c) => c.action === 'approve'));
+    }
+  } catch (e) {
+    pass('run', false, { error: String((e && e.stack) || e).slice(0, 900) });
+  } finally {
+    R.finished_at = new Date().toISOString();
+    save('canary-result.json', R);
+    await app.close().catch(() => {});
+    server.close();
+  }
+  const failed = Object.entries(R.scenarios).filter(([, v]) => v.result !== 'PASS');
+  console.log(failed.length ? `FAILED: ${failed.map(([k]) => k).join(', ')}` : `ALL PASS (${R.agent})`);
+  process.exit(failed.length ? 1 : 0);
+})();

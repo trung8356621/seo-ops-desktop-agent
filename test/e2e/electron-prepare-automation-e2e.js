@@ -44,14 +44,14 @@ function seed(mr) {
     { ledger_id: 4, phrase: 'tư vấn kích thước', topic: 1, doubt: true }, { ledger_id: 5, phrase: 'balo in logo', topic: 2 },
   ].map((x) => ({ ledger_id: x.ledger_id, phrase: x.phrase, state: 'proposed', decision_source: null, categories: ['all', 'topic'], proposal: x.doubt ? { doubt: { reason: 'multiple_nodes' } } : { topic_ref: `topic:${x.topic}` }, agent_proposal: { topic_ref: `topic:${x.topic}`, topic_name: x.topic === 1 ? 'Balo laptop' : 'Balo học sinh' } }));
   const waiting = (s) => (Number(s) === 7 ? items.filter((x) => !applied || x.ledger_id > 3) : []);
-  const autoAllow = (done) => ({ total: 5, auto_allowed: 3, inherited_approved: 0, inherited_rejected: 0, exceptions: 2, by_reason: { doubt: 1, live_seo_target: 1 }, reason_labels: { doubt: 'Agent còn nghi vấn', live_seo_target: 'Đụng trang SEO đang chạy' }, exception_items: [], applied: done, policy: 'kf.auto_allow.v2' });
+  const autoAllow = (done) => ({ total: 5, auto_allowed: 3, inherited_approved: 0, inherited_rejected: 0, corrected: 0, agent_review: 2, agent_by_reason: { topic_from_tag_only: 2 }, agent_items: [], exceptions: 2, by_reason: { doubt: 1, live_seo_target: 1 }, reason_labels: { doubt: 'Agent còn nghi vấn', live_seo_target: 'Đụng trang SEO đang chạy', topic_from_tag_only: 'Topic được suy từ một Tag' }, exception_items: [], applied: done, policy: 'kf.auto_allow.v3' });
   const writes = [];
   server.workflowFixtures = {
     'foundation/status': (i) => ({ site_id: Number(i.site_id), state: 'review', run_ref: `fnd_runsite${i.site_id}`, gate: true, unlocked: true, unlocked_at: '2026-12-01T00:00:00Z',
       industry_init: { step0_ready: true, ready: true, catalog_ready: true, can_start_strategy: true, state: 'confirmed' }, strategy_init: { state: 'confirmed', confirmed_version: 1, can_start_keyword_audit: true },
       strategy: { active_version: 1, draft_version: null, topics_summary: { total: 2, active: 2, paused: 0 } }, counts: {} }),
     'foundation/review': (i) => { const all = waiting(i.site_id); return { items: all, total: all.length, page: 1, per_page: Number(i.per_page || 50),
-      queues: { topic: { total: 5, auto_approved: applied ? 3 : 0, pending_owner: all.length, owner_approved: 0 }, quarantine: { total: 0, pending_owner: 0 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 0 } } }; },
+      queues: { topic: { total: 5, auto_approved: applied ? 3 : 0, pending_owner: all.length, pending_agent: 2, owner_approved: 0 }, quarantine: { total: 0, pending_owner: 0 }, doubt: { pending_owner: 0 }, case_study: { auto_approved: 0 } } }; },
     'foundation/auto-allow-preview': () => autoAllow(false),
     'foundation/auto-allow': (i) => { writes.push(i); applied = true; return autoAllow(true); },
   };
@@ -89,7 +89,7 @@ function seed(mr) {
     const c0 = start0.counts;
     const approveFirst = await page.locator('[data-p2-owner-actions] button').allInnerTexts();
     await shot('1-truoc');
-    pass('A1_overview_numbers', a['rq-total'] === 49 && a['rq-auto'] === c0.auto && a['rq-todo'] === c0.agent_todo && a['rq-exception'] === 0 && a['rq-missing'] === 6 && Object.values(caps).every((n) => n > 0 && n <= 6), { a, caps, approveFirst });
+    pass('A1_overview_numbers', a['rq-total'] === 49 && a['rq-auto'] === 0 && a['rq-todo'] === 43 && c0.unread === 49 && a['rq-exception'] === 0 && a['rq-missing'] === 6 && Object.values(caps).every((n) => n > 0 && n <= 6), { a, caps, approveFirst });
 
     // ── One action; the Agent settles the rest ────────────────────────────────────────────────────────────────
     await page.locator('[data-p2-primary="quality-run"]').click();
@@ -134,6 +134,10 @@ function seed(mr) {
     await shot('5-tu-khoa-sau');
     const after = await page.locator('.p2').innerText();
     pass('A7_auto_allow_one_action', /3/.test(offer) && /2/.test(offer) && before === 0 && writes.length === 1 && /2 từ khóa/.test(after), { offer: offer.slice(0, 300), writes: writes.length });
+    // What the Agent still has to analyse is shown apart, with its own action, and never as Owner work.
+    const agent = await page.locator('[data-p2-action="agent-review"]').innerText();
+    const agentOn = await page.locator('[data-p2-primary="agent-review"]').isEnabled();
+    pass('A8_agent_work_is_not_owner_work', /2 từ khóa/.test(agent) && /Không cần bạn duyệt/.test(agent) && /Topic được suy từ một Tag \(2\)/.test(agent) && agentOn && /Agent cần phân tích thêm 2/.test(offer), { agent: agent.slice(0, 300) });
     pass('no_console_errors', errors.filter((e) => !/Failed to load resource|429|^planning\./.test(e)).length === 0, { errors: errors.slice(0, 5) });
   } catch (e) {
     pass('run', false, { error: String((e && e.stack) || e).slice(0, 1200) });

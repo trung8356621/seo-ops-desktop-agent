@@ -38,7 +38,15 @@ function groupDirectionsFence(p) {
   });
 }
 
+/** Keyword semantic review: the first candidate Topic when the task offers one, otherwise keep without a Topic. */
+function semanticReviewFence(cwd) {
+  const { items } = JSON.parse(fs.readFileSync(path.join(cwd, 'review-keywords.json'), 'utf8'));
+  const basis = 'Căn cứ giả lập của mock agent.';
+  return `${FENCE}manager-task\n${items.map((it) => JSON.stringify(it.candidate_topics.length ? { id: it.id, action: 'topic', topic_ref: it.candidate_topics[0].ref, confidence: 0.8, basis } : { id: it.id, action: 'keep', confidence: 0.6, basis })).join('\n')}\n${FENCE}`;
+}
+
 function taskReply(text, cwd = null) {
+  if (cwd && /Read \.\/review-keywords\.json/.test(String(text))) return semanticReviewFence(cwd);
   const filePayload = /industry\.group_directions/.test(String(text)) ? loadGroupDirectionsPayload(text, cwd) : null;
   if (filePayload) return groupDirectionsFence(filePayload);
   const m = String(text).match(/<manager_task kind="([a-z_.]+)"[^>]*>\n([\s\S]*?)\n<\/manager_task>/);

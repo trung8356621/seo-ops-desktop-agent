@@ -1,0 +1,1230 @@
+{
+ "note": "Sanitized copy of the proposals the semantic check left to the Agent in the offline replay of one website. Domain and customer names are replaced. `reference_audit` is the independent audit class of the ORIGINAL proposal, kept for comparison; it is not a set of expected answers.",
+ "site_context": {
+  "company": "Xưởng may mẫu",
+  "website_type": "manufacturer",
+  "industry": "Sản xuất balo, túi xách",
+  "products_services": [
+   "Gia công balo",
+   "Gia công túi xách",
+   "In, thêu logo"
+  ]
+ },
+ "topics": [
+  {
+   "ref": "topic:37",
+   "name": "In ấn logo"
+  },
+  {
+   "ref": "topic:38",
+   "name": "Xưởng May Cặp"
+  },
+  {
+   "ref": "topic:39",
+   "name": "Gia công balo"
+  },
+  {
+   "ref": "topic:40",
+   "name": "May balo dây rút"
+  },
+  {
+   "ref": "topic:41",
+   "name": "Xưởng may túi xách"
+  },
+  {
+   "ref": "topic:42",
+   "name": "Xưởng May Cặp Laptop"
+  },
+  {
+   "ref": "topic:43",
+   "name": "Xưởng May Túi Canvas"
+  },
+  {
+   "ref": "topic:44",
+   "name": "Xưởng may balo laptop"
+  },
+  {
+   "ref": "topic:45",
+   "name": "Xưởng may túi du lịch"
+  },
+  {
+   "ref": "topic:46",
+   "name": "Xưởng may túi đeo chéo"
+  },
+  {
+   "ref": "topic:47",
+   "name": "Xưởng May Balo Mầm Non"
+  },
+  {
+   "ref": "topic:48",
+   "name": "Xưởng may balo anh văn"
+  },
+  {
+   "ref": "topic:49",
+   "name": "Xưởng May Balo Du Lịch"
+  },
+  {
+   "ref": "topic:50",
+   "name": "Xưởng may balo học sinh"
+  },
+  {
+   "ref": "topic:51",
+   "name": "Xưởng may balo quà tặng"
+  },
+  {
+   "ref": "topic:52",
+   "name": "Xưởng Sản Xuất Vali Kéo"
+  },
+  {
+   "ref": "topic:53",
+   "name": "Xưởng may túi giao hàng"
+  },
+  {
+   "ref": "topic:54",
+   "name": "Xưởng May Túi Giữ Nhiệt"
+  },
+  {
+   "ref": "topic:55",
+   "name": "Xưởng May Cặp Giáo Viên"
+  },
+  {
+   "ref": "topic:56",
+   "name": "Xưởng May Balo Quảng Cáo"
+  },
+  {
+   "ref": "topic:57",
+   "name": "Xưởng may balo thời trang"
+  },
+  {
+   "ref": "topic:58",
+   "name": "Xưởng may túi đựng mỹ phẩm"
+  },
+  {
+   "ref": "topic:59",
+   "name": "Xưởng May Túi Vải Không Dệt"
+  },
+  {
+   "ref": "topic:60",
+   "name": "Xưởng may balo giá rẻ tphcm"
+  },
+  {
+   "ref": "topic:61",
+   "name": "Xưởng May Túi Xách Quảng Cáo"
+  },
+  {
+   "ref": "topic:62",
+   "name": "Xưởng may cặp học sinh cấp 1 - 2"
+  },
+  {
+   "ref": "topic:63",
+   "name": "Xưởng May Túi Xách Nhựa Dẻo Uy Tín"
+  },
+  {
+   "ref": "topic:64",
+   "name": "Xưởng May Khẩu Trang Vải"
+  },
+  {
+   "ref": "topic:65",
+   "name": "Xưởng May Khẩu Trang"
+  },
+  {
+   "ref": "topic:66",
+   "name": "May túi xách nhựa dẻo"
+  },
+  {
+   "ref": "topic:67",
+   "name": "Cặp sách học sinh"
+  },
+  {
+   "ref": "topic:68",
+   "name": "Xưởng may túi xách du lịch"
+  },
+  {
+   "ref": "topic:69",
+   "name": "Cặp học sinh"
+  },
+  {
+   "ref": "topic:70",
+   "name": "Sản xuất balo túi xách"
+  },
+  {
+   "ref": "topic:71",
+   "name": "Balo laptop quà tặng"
+  },
+  {
+   "ref": "topic:72",
+   "name": "Xưởng may balo dây rút"
+  },
+  {
+   "ref": "topic:73",
+   "name": "Dịch vụ may balo quà tặng"
+  },
+  {
+   "ref": "topic:74",
+   "name": "Xưởng may balo anh ngữ"
+  },
+  {
+   "ref": "topic:75",
+   "name": "Balo Adidas chính hãng"
+  },
+  {
+   "ref": "topic:76",
+   "name": "Balo Da"
+  },
+  {
+   "ref": "topic:77",
+   "name": "Balo in hình theo yêu cầu"
+  },
+  {
+   "ref": "topic:78",
+   "name": "Balo Kanken"
+  },
+  {
+   "ref": "topic:79",
+   "name": "Balo laptop"
+  },
+  {
+   "ref": "topic:80",
+   "name": "Balo mcm"
+  },
+  {
+   "ref": "topic:81",
+   "name": "Balo Underwater"
+  },
+  {
+   "ref": "topic:82",
+   "name": "Cách làm túi dây rút"
+  },
+  {
+   "ref": "topic:83",
+   "name": "Cách may ba lô đi học"
+  },
+  {
+   "ref": "topic:84",
+   "name": "Dây khóa kéo"
+  },
+  {
+   "ref": "topic:85",
+   "name": "Dây rút may balo"
+  },
+  {
+   "ref": "topic:86",
+   "name": "Hướng dẫn móc balo"
+  },
+  {
+   "ref": "topic:87",
+   "name": "Kích thước balo"
+  },
+  {
+   "ref": "topic:88",
+   "name": "Kiểm hàng may mặc"
+  },
+  {
+   "ref": "topic:89",
+   "name": "Local Brand"
+  },
+  {
+   "ref": "topic:90",
+   "name": "May Cặp Laptop"
+  },
+  {
+   "ref": "topic:91",
+   "name": "May Túi Dây Rút"
+  },
+  {
+   "ref": "topic:92",
+   "name": "Phối đồ mùa đông"
+  },
+  {
+   "ref": "topic:93",
+   "name": "Phối đồ với chân váy xếp ly"
+  },
+  {
+   "ref": "topic:94",
+   "name": "Phối đồ với quần jean"
+  },
+  {
+   "ref": "topic:95",
+   "name": "Phối đồ với quần ống rộng"
+  },
+  {
+   "ref": "topic:96",
+   "name": "Túi xách"
+  },
+  {
+   "ref": "topic:97",
+   "name": "Vải 1000d Cordura"
+  },
+  {
+   "ref": "topic:98",
+   "name": "Vải bố"
+  },
+  {
+   "ref": "topic:99",
+   "name": "Vải cordura"
+  },
+  {
+   "ref": "topic:100",
+   "name": "Vải cotton"
+  },
+  {
+   "ref": "topic:101",
+   "name": "Vải không dệt"
+  },
+  {
+   "ref": "topic:102",
+   "name": "Vải lót"
+  },
+  {
+   "ref": "topic:103",
+   "name": "Vải nỉ"
+  },
+  {
+   "ref": "topic:104",
+   "name": "Vải oxford là gì"
+  },
+  {
+   "ref": "topic:105",
+   "name": "Vải polyamide"
+  },
+  {
+   "ref": "topic:106",
+   "name": "Vải Polyester là gì"
+  },
+  {
+   "ref": "topic:107",
+   "name": "Vải thun"
+  },
+  {
+   "ref": "topic:108",
+   "name": "Vải tuyết mưa"
+  },
+  {
+   "ref": "topic:109",
+   "name": "Balo cho bé"
+  },
+  {
+   "ref": "topic:110",
+   "name": "Cách phối đồ"
+  },
+  {
+   "ref": "topic:111",
+   "name": "Cặp laptop"
+  }
+ ],
+ "items": [
+  {
+   "ledger_id": 1,
+   "ref": "keyword:1001",
+   "waiting": true,
+   "phrase": "Màu be phối với màu gì",
+   "decision": "keep",
+   "topic_ref": "topic:110",
+   "reason": "Canonical Tag #120 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "no_industry_link",
+    "other_subject"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 2,
+   "ref": "keyword:1002",
+   "waiting": true,
+   "phrase": "Đi biển mặc gì",
+   "decision": "keep",
+   "topic_ref": "topic:110",
+   "reason": "Canonical Tag #120 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 3,
+   "ref": "keyword:1003",
+   "waiting": true,
+   "phrase": "in chuyển nhiệt",
+   "decision": "keep",
+   "topic_ref": "topic:37",
+   "reason": "phù hợp chủ đề in ấn logo",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 4,
+   "ref": "keyword:1004",
+   "waiting": true,
+   "phrase": "Khóa YKK",
+   "decision": "keep",
+   "topic_ref": "topic:84",
+   "reason": "Khớp trực tiếp chủ đề Dây khóa kéo",
+   "confidence": 0.9,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 5,
+   "ref": "keyword:1005",
+   "waiting": true,
+   "phrase": "Máy cắt vải balo du lịch",
+   "decision": "keep",
+   "topic_ref": "topic:49",
+   "reason": "thuộc chủ đề xưởng may balo du lịch",
+   "confidence": 0.85,
+   "codes": [
+    "other_subject"
+   ],
+   "page_title": "Máy Cắt Vải Balo Du Lịch: Công Nghệ Hiện Đại 2025",
+   "live_target": true,
+   "candidate_topic_refs": [
+    "topic:49",
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 6,
+   "ref": "keyword:1006",
+   "waiting": true,
+   "phrase": "Balo Canvas",
+   "decision": "keep",
+   "topic_ref": "topic:43",
+   "reason": "balo canvas",
+   "confidence": 0.85,
+   "codes": [
+    "different_product"
+   ],
+   "page_title": "Balo Canvas",
+   "live_target": true,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 7,
+   "ref": "keyword:1007",
+   "waiting": true,
+   "phrase": "Sản Xuất Balo Số Lượng Lớn VIỆT TÂN",
+   "decision": "keep",
+   "topic_ref": "topic:70",
+   "reason": "Đặt sản xuất balo số lượng lớn cho doanh nghiệp",
+   "confidence": 0.85,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "page_title": "Sản Xuất Balo Số Lượng Lớn VIỆT TÂN",
+   "live_target": true,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 8,
+   "ref": "keyword:1008",
+   "waiting": true,
+   "phrase": "Thêu Logo Công Ty AN BÌNH BANK",
+   "decision": "keep",
+   "topic_ref": "topic:37",
+   "reason": "Kỹ thuật thêu logo doanh nghiệp",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "page_title": "Thêu Logo Công Ty AN BÌNH BANK",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 9,
+   "ref": "keyword:1009",
+   "waiting": true,
+   "phrase": "Balo Có Cổng USB",
+   "decision": "keep",
+   "topic_ref": "topic:79",
+   "reason": "Canonical Tag #34 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "page_title": "Balo Có Cổng USB",
+   "live_target": true,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 10,
+   "ref": "keyword:1010",
+   "waiting": true,
+   "phrase": "Yoshida Kogyo Kabushiki Kaisha",
+   "decision": "keep",
+   "topic_ref": "topic:84",
+   "reason": "Canonical Tag #96 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 11,
+   "ref": "keyword:1011",
+   "waiting": true,
+   "phrase": "Non-Woven Fabric",
+   "decision": "keep",
+   "topic_ref": "topic:101",
+   "reason": "Vật liệu vải không dệt may túi",
+   "confidence": 0.85,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 12,
+   "ref": "keyword:1012",
+   "waiting": true,
+   "phrase": "Túi đựng laptop",
+   "decision": "keep",
+   "topic_ref": "topic:111",
+   "reason": "Sản phẩm túi và cặp đựng laptop",
+   "confidence": 0.9,
+   "codes": [
+    "different_product",
+    "other_subject"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 13,
+   "ref": "keyword:1013",
+   "waiting": true,
+   "phrase": "cặp các loại",
+   "decision": "keep",
+   "topic_ref": "topic:38",
+   "reason": "Canonical Tag #56 → Website Topic",
+   "confidence": 0.75,
+   "codes": [
+    "too_broad"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:38"
+   ]
+  },
+  {
+   "ledger_id": 14,
+   "ref": "keyword:1014",
+   "waiting": true,
+   "phrase": "cặp túi",
+   "decision": "keep",
+   "topic_ref": "topic:96",
+   "reason": "Canonical Tag #106 → Website Topic",
+   "confidence": 0.75,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:38"
+   ]
+  },
+  {
+   "ledger_id": 15,
+   "ref": "keyword:1015",
+   "waiting": true,
+   "phrase": "cách xóa logo trên balo",
+   "decision": "keep",
+   "topic_ref": "topic:37",
+   "reason": "Canonical Tag #5 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 16,
+   "ref": "keyword:1016",
+   "waiting": true,
+   "phrase": "14 inch bằng bao nhiêu cm",
+   "decision": "keep",
+   "topic_ref": "topic:87",
+   "reason": "quy đổi kích thước 14 inch cho balo laptop",
+   "confidence": 0.85,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "page_title": "14 inch bằng bao nhiêu cm? Địa chỉ may balo laptop 14 inch uy tín",
+   "live_target": true,
+   "candidate_topic_refs": [
+    "topic:79",
+    "topic:44",
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 17,
+   "ref": "keyword:1017",
+   "waiting": true,
+   "phrase": "Cách check code balo Adidas",
+   "decision": "keep",
+   "topic_ref": "topic:75",
+   "reason": "kiểm tra mã code balo Adidas chính hãng",
+   "confidence": 0.8,
+   "codes": [
+    "other_subject"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 18,
+   "ref": "keyword:1018",
+   "waiting": true,
+   "phrase": "Công ty May HK",
+   "decision": "keep",
+   "topic_ref": "topic:39",
+   "reason": "Canonical Tag #57 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 19,
+   "ref": "keyword:1019",
+   "waiting": true,
+   "phrase": "Sợi chất polyester",
+   "decision": "keep",
+   "topic_ref": "topic:106",
+   "reason": "Matches website topic Vải Polyester là gì",
+   "confidence": 0.85,
+   "codes": [
+    "other_subject"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 20,
+   "ref": "keyword:1020",
+   "waiting": true,
+   "phrase": "May Túi Đựng Ipad Simili",
+   "decision": "keep",
+   "topic_ref": "topic:41",
+   "reason": "Canonical Tag #59 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "page_url": "https://site.example/may-tui-dung-ipad-simili/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 21,
+   "ref": "keyword:1021",
+   "waiting": true,
+   "phrase": "May Túi Ipab Adidas",
+   "decision": "keep",
+   "topic_ref": "topic:41",
+   "reason": "Canonical Tag #59 → Website Topic",
+   "confidence": 0.8,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 22,
+   "ref": "keyword:1022",
+   "waiting": true,
+   "phrase": "May Túi Đựng Chăn Drap Gối Nệm LINH DRAP",
+   "decision": "keep",
+   "topic_ref": "topic:41",
+   "reason": "May túi đựng chăn drap gia công",
+   "confidence": 0.85,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "page_url": "https://site.example/may-tui-dung-chan-drap-goi-nem-linh-drap/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 23,
+   "ref": "keyword:1023",
+   "waiting": true,
+   "phrase": "May Khẩu Trang Kháng Khuẩn",
+   "decision": "keep",
+   "topic_ref": "topic:65",
+   "reason": "May khẩu trang vải kháng khuẩn",
+   "confidence": 0.9,
+   "codes": [
+    "no_industry_link"
+   ],
+   "page_url": "https://site.example/may-khau-trang-khang-khuan/",
+   "live_target": true,
+   "candidate_topic_refs": [
+    "topic:65"
+   ]
+  },
+  {
+   "ledger_id": 24,
+   "ref": "keyword:1024",
+   "waiting": true,
+   "phrase": "MAY TÚI ĐI SANH MẸ BÉ",
+   "decision": "keep",
+   "topic_ref": "topic:41",
+   "reason": "Canonical Tag #59 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "page_url": "https://site.example/may-tui-di-sanh-me-be/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 25,
+   "ref": "keyword:1025",
+   "waiting": true,
+   "phrase": "MAY TÚI ĐỰNG ĐỒ NGHỀ HẢI ÂU",
+   "decision": "keep",
+   "topic_ref": "topic:41",
+   "reason": "Canonical Tag #59 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "page_url": "https://site.example/may-tui-dung-do-nghe-hai-au/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 26,
+   "ref": "keyword:1026",
+   "waiting": true,
+   "phrase": "MAY TÚI ĐỰNG ÁO CƯỚI MINH TÂM",
+   "decision": "keep",
+   "topic_ref": "topic:41",
+   "reason": "Canonical Tag #59 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 27,
+   "ref": "keyword:1027",
+   "waiting": true,
+   "phrase": "MAY TÚI NHỰA TRONG PVC",
+   "decision": "keep",
+   "topic_ref": "topic:63",
+   "reason": "Xưởng May Túi Xách Nhựa Dẻo Uy Tín",
+   "confidence": 0.85,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "page_url": "https://site.example/may-tui-nhua-trong-pvc/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 28,
+   "ref": "keyword:1028",
+   "waiting": true,
+   "phrase": "MAY TÚI ĐỰNG DỤNG CỤ XANH ĐEN",
+   "decision": "keep",
+   "topic_ref": "topic:41",
+   "reason": "Canonical Tag #59 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "page_url": "https://site.example/may-tui-dung-dung-cu-xanh-den/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 29,
+   "ref": "keyword:1029",
+   "waiting": true,
+   "phrase": "MAY ĐAI ĐIỆU EM BÉ QUẢNG CÁO BABYDRY",
+   "decision": "keep",
+   "topic_ref": "topic:56",
+   "reason": "Canonical Tag #74 → Website Topic",
+   "confidence": 0.8,
+   "codes": [
+    "no_industry_link",
+    "other_subject"
+   ],
+   "page_url": "https://site.example/may-dai-dieu-em-be-quang-cao-babydry/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 30,
+   "ref": "keyword:1030",
+   "waiting": true,
+   "phrase": "MAY ĐAI ĐIỆU EM BÉ BABYDRY",
+   "decision": "keep",
+   "topic_ref": "topic:56",
+   "reason": "Canonical Tag #74 → Website Topic",
+   "confidence": 0.8,
+   "codes": [
+    "no_industry_link",
+    "other_subject"
+   ],
+   "page_url": "https://site.example/may-dai-dieu-em-be-babydry/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 31,
+   "ref": "keyword:1031",
+   "waiting": true,
+   "phrase": "MAY TÚI ĐỰNG DỤNG CỤ Y TẾ",
+   "decision": "keep",
+   "topic_ref": "topic:41",
+   "reason": "Canonical Tag #59 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "page_url": "https://site.example/may-tui-dung-dung-cu-y-te/",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 32,
+   "ref": "keyword:1032",
+   "waiting": true,
+   "phrase": "xưởng may balo TPHCM",
+   "decision": "keep",
+   "topic_ref": "topic:60",
+   "reason": "Phù hợp chủ đề xưởng may balo giá rẻ TPHCM",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 33,
+   "ref": "keyword:1033",
+   "waiting": true,
+   "phrase": "May Balo Mèo Con",
+   "decision": "keep",
+   "topic_ref": "topic:47",
+   "reason": "May balo trẻ em mầm non theo mẫu",
+   "confidence": 0.85,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 34,
+   "ref": "keyword:1034",
+   "waiting": true,
+   "phrase": "xưởng may túi đựng đồ trang điểm",
+   "decision": "keep",
+   "topic_ref": "topic:58",
+   "reason": "Phù hợp chủ đề xưởng may túi đựng mỹ phẩm",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 35,
+   "ref": "keyword:1035",
+   "waiting": true,
+   "phrase": "In PET Chuyển Nhiệt",
+   "decision": "keep",
+   "topic_ref": "topic:37",
+   "reason": "Canonical Tag #5 → Website Topic",
+   "confidence": 0.95,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "page_title": "In PET Chuyển Nhiệt Là Gì? Giải Pháp In Ấn Kỹ Thuật Số Đột Phá Ngành May Mặc",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 36,
+   "ref": "keyword:1036",
+   "waiting": true,
+   "phrase": "Balo chống sốc",
+   "decision": "keep",
+   "topic_ref": "topic:79",
+   "reason": "Canonical Tag #34 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "topic_from_tag_only"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 37,
+   "ref": "keyword:1037",
+   "waiting": true,
+   "phrase": "Vải Spunbond",
+   "decision": "keep",
+   "topic_ref": "topic:101",
+   "reason": "Vải Spunbond là loại vải không dệt phổ biến",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "page_title": "Vải Spunbond",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 38,
+   "ref": "keyword:1038",
+   "waiting": true,
+   "phrase": "in sublimation",
+   "decision": "keep",
+   "topic_ref": "topic:37",
+   "reason": "Canonical Tag #5 → Website Topic",
+   "confidence": 0.95,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 39,
+   "ref": "keyword:1039",
+   "waiting": true,
+   "phrase": "Đồng phục công ty",
+   "decision": "keep",
+   "topic_ref": "topic:39",
+   "reason": "Canonical Tag #57 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 40,
+   "ref": "keyword:1040",
+   "waiting": true,
+   "phrase": "PP spunbond",
+   "decision": "keep",
+   "topic_ref": "topic:101",
+   "reason": "vải không dệt PP",
+   "confidence": 0.85,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 41,
+   "ref": "keyword:1041",
+   "waiting": true,
+   "phrase": "Final Quality Control",
+   "decision": "keep",
+   "topic_ref": "topic:88",
+   "reason": "kiểm hàng QC",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 42,
+   "ref": "keyword:1042",
+   "waiting": true,
+   "phrase": "In kỹ thuật số",
+   "decision": "keep",
+   "topic_ref": "topic:37",
+   "reason": "công nghệ in ấn",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "page_title": "In kỹ thuật số là gì? Cách hoạt động, ưu nhược điểm và khi nào nên dùng",
+   "live_target": true,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 43,
+   "ref": "keyword:1043",
+   "waiting": true,
+   "phrase": "Chọn xưởng may cặp học sinh",
+   "decision": "keep",
+   "topic_ref": "topic:38",
+   "reason": "Chọn xưởng may cặp học sinh",
+   "confidence": 0.85,
+   "codes": [
+    "other_topic_fits_better"
+   ],
+   "page_title": "Cách chọn xưởng may cặp học sinh",
+   "live_target": true,
+   "candidate_topic_refs": [
+    "topic:69",
+    "topic:38"
+   ]
+  },
+  {
+   "ledger_id": 44,
+   "ref": "keyword:1044",
+   "waiting": true,
+   "phrase": "quà tặng sự kiện",
+   "decision": "keep",
+   "topic_ref": "topic:73",
+   "reason": "quà tặng sự kiện",
+   "confidence": 0.9,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 45,
+   "ref": "keyword:1045",
+   "waiting": true,
+   "phrase": "Acceptable Quality Level",
+   "decision": "keep",
+   "topic_ref": "topic:88",
+   "reason": "kiểm hàng AQL",
+   "confidence": 0.9,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 46,
+   "ref": "keyword:1046",
+   "waiting": true,
+   "phrase": "xưởng sản xuất balo chuyên nghiệp",
+   "decision": "keep",
+   "topic_ref": "topic:70",
+   "reason": "xưởng sản xuất balo",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 47,
+   "ref": "keyword:1047",
+   "waiting": true,
+   "phrase": "may balo trung tâm",
+   "decision": "keep",
+   "topic_ref": "topic:74",
+   "reason": "may balo trung tâm",
+   "confidence": 0.9,
+   "codes": [
+    "topic_not_supported"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 48,
+   "ref": "keyword:1048",
+   "waiting": true,
+   "phrase": "cách đặt logo ở mẫu Anh Ngữ ABE",
+   "decision": "keep",
+   "topic_ref": "topic:37",
+   "reason": "đặt logo trên balo",
+   "confidence": 0.85,
+   "codes": [
+    "no_industry_link"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 49,
+   "ref": "keyword:1049",
+   "waiting": true,
+   "phrase": "in hình trên balo",
+   "decision": "keep",
+   "topic_ref": "topic:37",
+   "reason": "Canonical Tag #5 → Website Topic",
+   "confidence": 0.85,
+   "codes": [
+    "other_topic_fits_better"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": [
+    "topic:77",
+    "topic:39"
+   ]
+  },
+  {
+   "ledger_id": 50,
+   "ref": "keyword:1050",
+   "waiting": true,
+   "phrase": "backpackin logo",
+   "analysis_text": "backpack in logo",
+   "decision": "quarantine",
+   "reason": "malformed spacing in phrase",
+   "confidence": 0.9,
+   "codes": [
+    "text_error_not_junk"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 51,
+   "ref": "keyword:1051",
+   "waiting": true,
+   "phrase": "xu hướnggreen gifting",
+   "analysis_text": "xu hướng green gifting",
+   "decision": "quarantine",
+   "reason": "malformed spacing in phrase",
+   "confidence": 0.9,
+   "codes": [
+    "text_error_not_junk"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 52,
+   "ref": "keyword:1052",
+   "waiting": true,
+   "phrase": "chất liệuan toàncho trẻ em",
+   "analysis_text": "chất liệu an toàn cho trẻ em",
+   "decision": "quarantine",
+   "reason": "malformed spacing in phrase",
+   "confidence": 0.9,
+   "codes": [
+    "text_error_not_junk"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  },
+  {
+   "ledger_id": 53,
+   "ref": "keyword:1053",
+   "waiting": true,
+   "phrase": "Gia côngsỉ",
+   "analysis_text": "gia công sỉ",
+   "decision": "quarantine",
+   "reason": "malformed spacing in phrase",
+   "confidence": 0.9,
+   "codes": [
+    "text_error_not_junk"
+   ],
+   "live_target": false,
+   "candidate_topic_refs": []
+  }
+ ],
+ "reference_audit": {
+  "1": "sai",
+  "2": "sai",
+  "3": "dung",
+  "4": "dung",
+  "5": "chua_du",
+  "6": "chua_du",
+  "7": "chua_du",
+  "8": "chua_du",
+  "9": "chua_du",
+  "10": "dung",
+  "11": "dung",
+  "12": "dung",
+  "13": "chua_du",
+  "14": "chua_du",
+  "15": "chua_du",
+  "16": "chua_du",
+  "17": "chua_du",
+  "18": "dung",
+  "19": "dung",
+  "20": "sai",
+  "21": "sai",
+  "22": "chua_du",
+  "23": "chua_du",
+  "24": "chua_du",
+  "25": "chua_du",
+  "26": "dung",
+  "27": "chua_du",
+  "28": "chua_du",
+  "29": "sai",
+  "30": "sai",
+  "31": "chua_du",
+  "32": "chua_du",
+  "33": "dung",
+  "34": "dung",
+  "35": "chua_du",
+  "36": "dung",
+  "37": "chua_du",
+  "38": "dung",
+  "39": "sai",
+  "40": "dung",
+  "41": "chua_du",
+  "42": "chua_du",
+  "43": "chua_du",
+  "44": "chua_du",
+  "45": "chua_du",
+  "46": "dung",
+  "47": "chua_du",
+  "48": "dung",
+  "49": "dung",
+  "50": "sai",
+  "51": "sai",
+  "52": "sai",
+  "53": "sai"
+ }
+}
