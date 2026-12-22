@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Bar, Badge, Card, KV, LoadState, Rows, SiteSelect, Stat, Table, Title, day, fmt } from './ui';
 import { autoAllowPlan, coverageSummary, kfCounts, kfFromStatus, ownerGroups, ownerPendingText, ownerQueueState, pct } from './model.mjs';
@@ -65,6 +65,7 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId }) {
   if (!unlocked && !k.applied) panel = <ActionPanel tone="warn" title="Cần chiến lược đã xác nhận" text="Kho từ khóa khảo sát và phân loại theo chiến lược chủ đề của website." primary={{ label: 'Mở chiến lược', onClick: () => go('master-strategy', 'main', { siteId }) }} testId="keywords-locked" />;
   else if (pending == null) panel = null; // the review card shows Đang tải… or the error with Retry
   else if (pending > 0) panel = <ActionPanel title={`${fmt(pending)} từ khóa cần bạn quyết định`} text="Agent đã gom các trường hợp cần bạn thành nhóm." primary={{ label: 'Xem nhóm cần duyệt', onClick: () => go('foundation', 'queue', { siteId }), testId: 'keywords-queue' }} testId="keywords-pending" />;
+  else if (q && q.agentPending > 0) panel = <ActionPanel title={`Agent cần phân tích thêm ${fmt(q.agentPending)} từ khóa`} text="Chưa đủ căn cứ để tự cho phép. Không cần bạn duyệt từng mục." primary={{ label: 'Mở', onClick: () => go('foundation', 'queue', { siteId }), testId: 'keywords-agent' }} testId="keywords-agent" />;
   else if (readyToApply) panel = <ActionPanel title={`Sẵn sàng áp dụng ${fmt(k.approved)} từ khóa`} text={auto ? `Agent đã tự duyệt ${fmt(auto)} đề xuất hợp lệ.` : null} primary={{ label: 'Xem trước khi áp dụng', onClick: () => go('foundation', 'apply', { siteId }), testId: 'keywords-apply' }} testId="keywords-ready" />;
   else panel = <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text={auto ? `Agent đã tự duyệt ${fmt(auto)} đề xuất hợp lệ.` : k.verified ? 'Kho từ khóa đã áp dụng và xác minh.' : null} testId="keywords-clear" />;
   return (
@@ -86,6 +87,7 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId }) {
             <div className="p2-stats">
               <Stat label="Tổng đề xuất" value={q.proposals} display={`${fmt(q.proposals)} mục`} testId="kw-proposals" />
               <Stat label="Cần bạn quyết định" value={q.ownerPending} display={<Badge tone={q.ownerPending ? 'warn' : ''}>{fmt(q.ownerPending)} mục</Badge>} onClick={q.ownerPending ? () => go('foundation', 'queue', { siteId }) : null} testId="kw-owner" />
+              {q.agentPending > 0 && <Stat label="Agent cần phân tích thêm" value={q.agentPending} display={<Badge>{fmt(q.agentPending)} mục</Badge>} onClick={() => go('foundation', 'queue', { siteId })} testId="kw-agent" />}
               <Stat label="Agent tự duyệt" value={q.autoApproved} display={<Badge tone="ok">{fmt(q.autoApproved)} mục</Badge>} testId="kw-auto" />
               {(q.caseStudyAuto > 0 || q.caseStudyPending > 0) && <Stat label="Case Study tự duyệt" value={q.caseStudyAuto} display={<Badge tone="ok">{fmt(q.caseStudyAuto)} mục</Badge>} testId="kw-case" />}
               <Stat label="Bạn đã duyệt" value={q.ownerApproved} display={`${fmt(q.ownerApproved)} mục`} testId="kw-owner-approved" />
@@ -99,12 +101,51 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId }) {
   );
 }
 
+/** The Agent's second look (tracked in Main: it goes on, and is found again, when the screen changes). */
+function useSemanticReview({ siteId, runRef, dataLanguage, provider, onDone }) {
+  const [task, setTask] = useState(null);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    let live = true;
+    setTask(null);
+    unwrap(api.foundation.taskStatus(siteId, 'semantic-review')).then((s) => { if (live && s) setTask(s); }).catch(() => {});
+    const off = api.onEvent((ev) => { if (ev.type === 'foundation.task' && ev.kind === 'semantic-review' && ev.siteId === siteId) setTask(ev.state); });
+    return () => { live = false; if (typeof off === 'function') off(); };
+  }, [siteId]);
+  const run = useCallback(async () => {
+    try { await unwrap(api.foundation.semanticReview({ siteId, runRef, dataLanguage, provider })); } catch (e) {
+      setTask((t) => (t && t.status !== 'running' ? t : { status: 'failed', error: e.message })); // refused before it started
+    }
+    done.current(); // finished or interrupted: every part already saved counts
+  }, [siteId, runRef, dataLanguage, provider]);
+  const stop = useCallback(() => unwrap(api.foundation.taskCancel(siteId, 'semantic-review')).catch(() => {}), [siteId]);
+  return { task: task && (!task.runRef || task.runRef === runRef) ? task : null, run, stop };
+}
+
+function AgentReview({ plan, review, provider, blocked }) {
+  const t = review.task;
+  const running = !!t && t.status === 'running';
+  const p = (t && t.progress) || {};
+  if (running) {
+    return <ActionPanel testId="agent-review-running" title="Agent đang phân tích tiếp" text={p.total ? `Đã xong ${fmt(p.answered || 0)}/${fmt(p.total)}. Kết quả được lưu theo từng phần.` : 'Đang chuẩn bị dữ liệu.'} secondary={{ label: 'Dừng', onClick: review.stop }} />;
+  }
+  if (!plan || !plan.agent) return null;
+  return (
+    <ActionPanel testId="agent-review" title={`Agent cần phân tích thêm ${fmt(plan.agent)} từ khóa`}
+      text={<>{plan.agentReasons.slice(0, 3).map((r) => `${r.label} (${fmt(r.count)})`).join(' · ')}. Không cần bạn duyệt; Agent chỉ chuyển cho bạn khi đã đối chiếu mà vẫn không xác định được.{t && t.status === 'failed' && t.error ? <span className="p2-inline-err" data-p2-error="agent-review"> {t.error}</span> : null}</>}
+      primary={{ label: provider ? 'Để Agent phân tích tiếp' : 'Chọn Provider để tiếp tục', onClick: review.run, disabled: !provider || blocked, testId: 'agent-review' }} />
+  );
+}
+
 function Queue({ ctx, queues: items, oq, crumbs, right, siteId, runRef }) {
   const { go } = ctx;
   const act = useAction();
   const store = useStore();
+  const agentPending = oq.state === 'ready' ? kfCounts(null, items.data.queues, items.data).agentPending : 0;
+  const review = useSemanticReview({ siteId, runRef, dataLanguage: ctx.dataLanguage, provider: ctx.provider, onDone: () => store.invalidateSite(siteId) });
   // Read once per run, only while something waits. An older backend without the route simply shows no offer.
-  const preview = useResource(oq.state === 'ready' && oq.total > 0 && runRef ? `fnd:autoallow:${siteId}:${runRef}` : null, () => unwrap(api.foundation.autoAllowPreview(siteId, runRef)));
+  const preview = useResource(oq.state === 'ready' && (oq.total > 0 || agentPending > 0) && runRef ? `fnd:autoallow:${siteId}:${runRef}` : null, () => unwrap(api.foundation.autoAllowPreview(siteId, runRef)));
   const plan = preview.status === 'error' ? null : autoAllowPlan(preview.data);
   const runAuto = () => act.run('auto', async () => { const r = await unwrap(api.foundation.autoAllow(siteId, runRef)); store.invalidateSite(siteId); return r; }, 'Đã xử lý các đề xuất thông thường. Chưa áp dụng vào kho từ khóa.');
   const ready = oq.state === 'ready';
@@ -120,12 +161,13 @@ function Queue({ ctx, queues: items, oq, crumbs, right, siteId, runRef }) {
       {act.error && <div className="p2-inline-err" data-p2-error="auto-allow">{act.error}</div>}
       {act.notice && <div className="p2-note" data-p2-notice="auto-allow">{act.notice}</div>}
       {ready && plan && plan.handled > 0 && (
-        <ActionPanel title={`${fmt(plan.handled)} đề xuất thông thường không cần bạn duyệt từng mục`} testId="auto-allow"
-          text={[`Tự cho phép ${fmt(plan.auto)}`, plan.kept ? `giữ duyệt cũ ${fmt(plan.kept)}` : null, plan.refused ? `giữ từ chối cũ ${fmt(plan.refused)}` : null, `còn ${fmt(plan.exceptions)} ngoại lệ cần bạn`].filter(Boolean).join(' · ') + '. Chưa áp dụng vào kho từ khóa.'}
+        <ActionPanel title={`${fmt(plan.handled)} đề xuất đã đủ căn cứ, không cần bạn duyệt từng mục`} testId="auto-allow"
+          text={[`Tự cho phép ${fmt(plan.auto)}`, plan.corrected ? `tự sửa ${fmt(plan.corrected)}` : null, plan.kept ? `giữ duyệt cũ ${fmt(plan.kept)}` : null, plan.refused ? `giữ từ chối cũ ${fmt(plan.refused)}` : null, plan.agent ? `Agent cần phân tích thêm ${fmt(plan.agent)}` : null, `còn ${fmt(plan.exceptions)} ngoại lệ cần bạn`].filter(Boolean).join(' · ') + '. Chưa áp dụng vào kho từ khóa.'}
           primary={{ label: act.busy === 'auto' ? 'Đang xử lý…' : 'Để hệ thống tự xử lý', onClick: runAuto, disabled: !!act.busy || !oq.usable, testId: 'auto-allow' }} />
       )}
+      {ready && <AgentReview plan={plan} review={review} provider={ctx.provider} blocked={!!act.busy} />}
       {ready && (groups.groups.length === 0
-        ? <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text="Các đề xuất hợp lệ đã được agent tự duyệt." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="queue-empty" />
+        ? <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text={plan && plan.agent ? 'Phần còn lại đang chờ Agent, không phải việc của bạn.' : 'Các đề xuất hợp lệ đã được agent tự duyệt.'} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="queue-empty" />
         : <ActionPanel title={`${fmt(total)} từ khóa được gom thành ${groups.groups.length} nhóm`} tone={partial ? 'warn' : ''} text={partial ? `Mới đọc được ${fmt(groups.total)}/${fmt(total)} từ khóa; các nhóm chưa đủ.` : 'Các đề xuất hợp lệ khác đã được agent tự duyệt.'} secondary={{ label: 'Lịch sử', onClick: () => { const el = document.querySelector('[data-p2-advanced="keywords-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } } }} primary={{ label: 'Xem nhóm đầu tiên', ghost: !!(plan && plan.handled), onClick: () => go('foundation', 'group', { siteId, group: groups.groups[0].key }), testId: 'queue-first' }} testId="queue" />)}
       {ready && groups.groups.length > 0 && (
         <div className="p2-grid2">

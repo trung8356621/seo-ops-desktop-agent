@@ -31,6 +31,8 @@ const groupAudit = require('./foundation-group-audit');
 const { nextGroupAwareBatch, groupContextFor } = require('./foundation-grouping');
 
 const BATCH_SIZE = 50;
+/** Keywords per Agent semantic review task; each part is saved before the next one starts. */
+const SEMANTIC_REVIEW_CHUNK = 40;
 const ALLOWED_BATCH_SIZES = [50, 100, 200];
 const MAX_TASK_RETRIES = 1;
 /** Transient SEO-OPS transport failures (timeout/offline/502–504) — limited backoff, reads + idempotent posts only. */
@@ -1289,6 +1291,61 @@ class Foundation {
     this.forget(siteId);
     return r;
   }
+  /**
+   * The Agent looks again at the proposals the semantic check sent back (never an Owner queue). In parts: each part is
+   * saved before the next starts, so quota, Stop or a crash loses at most one part and the next run takes what is left.
+   * One look per Keyword: the backend accepts one answer, and an unusable answer simply leaves the Keyword waiting.
+   *
+   * `settle` = the Owner started it: the Auto Allow policy runs first and records which rows wait for the Agent.
+   * Without it (end of a Survey) only rows already recorded by that Survey are read.
+   */
+  async semanticReview({ siteId, runRef, dataLanguage, provider, settle = true }) {
+    if (!provider) throw tagged('unavailable', 'Chọn Provider trước khi để Agent phân tích tiếp.');
+    return this.runTracked('semantic-review', siteId, { provider, runRef }, async (ctl) => {
+      const plan = settle ? await this.autoAllow(siteId, runRef) : await this.autoAllowPreview(siteId, runRef);
+      const items = ((plan && plan.agent_items) || []).filter((it) => settle || it.waiting === true);
+      const topics = (plan && plan.topics) || [];
+      const report = { total: items.length, answered: 0, allowed: 0, kept: 0, owner: 0, left: items.length };
+      const show = () => this.setTaskState('semantic-review', siteId, { ...(this.taskStatus({ siteId, kind: 'semantic-review' }) || {}), progress: { ...report } });
+      if (!items.length) return report;
+      show();
+      let siteContext = null;
+      try { siteContext = await this.loadSiteContext(siteId, await this.overview(siteId)); } catch { /* optional context */ }
+      for (let i = 0; i < items.length; i += SEMANTIC_REVIEW_CHUNK) {
+        if (ctl.cancelled) throw tagged('cancelled', 'Đã dừng tác vụ.');
+        const chunk = items.slice(i, i + SEMANTIC_REVIEW_CHUNK);
+        const out = await this.runTask(this.attachTracked('semantic-review', siteId, {
+          siteId, dataLanguage, provider,
+          kind: 'foundation.semantic.review',
+          title: `Agent phân tích lại · ${chunk.length} từ khóa`,
+          prompt: mappingV5.SEMANTIC_REVIEW_PROMPT_V1,
+          workspaceFiles: mappingV5.semanticReviewFiles(chunk, { topics, labels: plan.reason_labels || {}, siteContext }),
+          sessionConfig: selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null),
+          workspaceScope: 'kf-semantic-review',
+        }));
+        const text = (out && out.text) || '';
+        const parsed = mappingV5.parseSemanticReview(text, chunk, topics);
+        if (!parsed.proposals.length) {
+          const quota = providerQuotaNotice(text, new Date());
+          throw quota
+            ? tagged('provider_quota_exhausted', `Provider ${provider} hết quota: "${quota.notice}". Đã lưu ${report.answered}/${report.total}; chạy lại sẽ tiếp tục phần còn lại.`)
+            : tagged('rejected', `Agent trả kết quả không dùng được. Đã lưu ${report.answered}/${report.total}; phần còn lại vẫn chờ Agent.`);
+        }
+        const saved = await this.call('propose', 'POST', { site_id: siteId, run_ref: runRef, items: parsed.proposals });
+        for (const [n, r] of ((saved && saved.results) || []).entries()) {
+          if (r.reason === 'not_awaiting_agent' || r.reason === 'semantic_review_basis_required') continue;
+          report.answered += 1;
+          if (r.state === 'approved') report.allowed += 1;
+          else if (r.state === 'proposed' || (parsed.proposals[n] && parsed.proposals[n].doubt)) report.owner += 1;
+          else report.kept += 1;
+        }
+        report.left = report.total - report.answered;
+        this.forget(siteId);
+        show();
+      }
+      return report;
+    });
+  }
   async decide(siteId, runRef, selection, approve = true) {
     const r = await this.call('decide', 'POST', { site_id: siteId, run_ref: runRef, approve, ...selection });
     this.forget(siteId);
@@ -1949,12 +2006,21 @@ class Foundation {
     }
     this.surveyProgress(siteId, 'strategy', 'Persisting — bổ sung foundation summary (draft only)…');
     await this.appendAuditFindings({ siteId, synthesis });
-    const cov = (await this.withHttpRetry(
+    const after = await this.withHttpRetry(
       () => this.status(siteId, { fresh: true }),
       { siteId, label: 'GET foundation/status (post-survey)', phase: 'strategy' },
-    )).coverage;
+    );
+    const cov = after.coverage;
     if (cov && cov.pending > 0) {
       throw tagged('unsupported', `Survey chưa đủ — còn ${cov.pending} Keyword pending (evaluated=${cov.evaluated}). Không vào Manager Review.`);
+    }
+    // The same Agent finishes what the semantic check sent back. Never fatal: what is left waits for the Agent, and the
+    // Keyword screen offers to continue.
+    if (after.agent_pending > 0) {
+      this.surveyProgress(siteId, 'semantic', `Agent phân tích lại ${after.agent_pending} đề xuất chưa đủ căn cứ…`);
+      try { await this.semanticReview({ siteId, runRef, dataLanguage, provider, settle: false }); } catch (err) {
+        this.surveyProgress(siteId, 'semantic', `Chưa phân tích lại hết: ${err.message || err}`);
+      }
     }
     this.saveCheckpoint(siteId, {
       status: 'done', phase: 'review', coverage: cov, error: null,

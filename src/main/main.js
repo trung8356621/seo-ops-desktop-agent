@@ -642,6 +642,7 @@ app.whenReady().then(() => {
   handle('fnd:reviewQueue', (siteId, runRef) => F().reviewQueue(int(siteId), runRefArg(runRef)));
   handle('fnd:autoAllowPreview', (siteId, runRef) => F().autoAllowPreview(int(siteId), runRefArg(runRef)));
   handle('fnd:autoAllow', (siteId, runRef) => F().autoAllow(int(siteId), runRefArg(runRef)).then(after(int(siteId))));
+  handle('fnd:semanticReview', (r) => F().semanticReview({ siteId: int(r && r.siteId), runRef: runRefArg(r && r.runRef), dataLanguage: lang(r && r.dataLanguage), provider: str(r && r.provider, 64) }).then(after(int(r && r.siteId))));
   handle('fnd:decide', (siteId, runRef, sel, approve) => F().decide(int(siteId), runRefArg(runRef), {
     ...(sel && sel.ledgerId ? { ledger_id: int(sel.ledgerId) } : {}),
     ...(sel && Array.isArray(sel.ledgerIds) ? { ledger_ids: ids(sel.ledgerIds) } : {}),

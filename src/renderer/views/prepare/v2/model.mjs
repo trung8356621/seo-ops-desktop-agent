@@ -470,6 +470,7 @@ const REASONS = {
   different_tags: 'Khác thẻ của cụm',
   not_in_scope: 'Ngoài phạm vi website',
   quarantine: 'Đề xuất cách ly',
+  semantic_unresolved: 'Agent đã đối chiếu nhưng chưa xác định được nghĩa',
   doubt: 'Nghi vấn cần bạn xử lý',
   topic: 'Đề xuất chuyển chủ đề',
   new_topic: 'Cần chủ đề mới',
@@ -549,12 +550,17 @@ export function autoAllowPlan(preview) {
   const auto = num(p.auto_allowed) || 0;
   const kept = num(p.inherited_approved) || 0;
   const refused = num(p.inherited_rejected) || 0;
+  const corrected = num(p.corrected) || 0;
   const labels = p.reason_labels || {};
+  const rows = (o) => Object.entries(o || {}).map(([key, count]) => ({ key, count: num(count) || 0, label: labels[key] || key })).sort((a, b) => b.count - a.count);
   return {
-    handled: auto + kept + refused,
-    auto, kept, refused,
+    handled: auto + corrected + kept + refused,
+    auto, corrected, kept, refused,
     exceptions: num(p.exceptions) || 0,
-    reasons: Object.entries(p.by_reason || {}).map(([key, count]) => ({ key, count: num(count) || 0, label: labels[key] || key })).sort((a, b) => b.count - a.count),
+    reasons: rows(p.by_reason),
+    // Still with the Agent: neither allowed nor the Owner's to decide.
+    agent: num(p.agent_review) || 0,
+    agentReasons: rows(p.agent_by_reason),
   };
 }
 
@@ -593,6 +599,7 @@ export function kfCounts(status, queues, ownerQueue = null) {
     inherited: q ? b('topic', 'inherited') + b('quarantine', 'inherited') : null,
     caseStudyAuto: q ? b('case_study', 'auto_approved') : null,
     ownerPending,
+    agentPending: q ? b('topic', 'pending_agent') + b('quarantine', 'pending_agent') : null,
     ownerApproved: q ? b('topic', 'owner_approved') + b('quarantine', 'owner_approved') + b('doubt', 'owner_approved') : null,
     quarantine: q ? b('quarantine', 'total') : null,
     readyToApply: k.approved,
