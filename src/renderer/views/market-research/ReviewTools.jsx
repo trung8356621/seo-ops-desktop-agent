@@ -40,7 +40,7 @@ export function useAudit(sessionRef) {
   };
   const latest = useMemo(() => {
     const m = new Map();
-    for (const a of (state && state.audits) || []) if (!a.superseded_by) m.set(a.finding, a);
+    for (const a of (state && state.audits) || []) if (!a.superseded_by && a.kind !== 'quality') m.set(a.finding, a);
     return m;
   }, [state]);
   const history = useMemo(() => {

@@ -352,6 +352,8 @@ contextBridge.exposeInMainWorld('agent', {
     openRevision: (snapshotRef, note) => call('mr:openRevision', snapshotRef, note || null),
     applyAudit: (ref, auditId) => call('mr:auditApply', ref, auditId),
     applyAudits: (ref, auditIds) => call('mr:auditApplyMany', ref, auditIds),
+    qualityRevise: (ref, options) => call('mr:qualityRevise', ref, options || {}),
+    qualityResolve: (ref, auditIds, action) => call('mr:qualityResolve', ref, auditIds, action),
     evidenceReaudit: (ref, options) => call('mr:evidenceReaudit', ref, options || {}),
     skipFindings: (ref, findings, options) => call('mr:skipFindings', ref, findings, options || {}),
     reopenFinding: (ref, finding) => call('mr:reopenFinding', ref, finding),

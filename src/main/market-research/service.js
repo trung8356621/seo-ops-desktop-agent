@@ -17,11 +17,13 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./contract');
+const Q = require('../../shared/claim-quality');
+const QC = require('./quality');
 const { resolveCluster, latestClosedFromHistory } = require('./cluster-scope');
 const { startResearchMcp } = require('../research-tools/mcp-server');
 
 // maxToolCalls covers Desktop web tools (research-tools DEFAULT_LIMITS: 5 searches + 6 pages) plus headroom for
-// calls refused by the Desktop budget; Core ends the turn and discards its output when this is exceeded.
+// calls refused by the Desktop budget; maxTurns = research + quality self-check + MAX_REPAIRS. Core ends the turn and discards its output when this is exceeded.
 const BUDGET = Object.freeze({ maxTurns: 4, maxToolCalls: 16, maxDurationMs: 20 * 60 * 1000, maxConsecutiveErrors: 2 });
 const MAX_REPAIRS = 2;
 const LIVE_TOOL_STATUSES = new Set(['connected', 'connected_read_only', 'available']);
@@ -635,20 +637,48 @@ class MarketResearchService {
       const extraSources = (input.citable_sources || []).map((s) => ({ ...s }));
       const inputEvidence = [input.imported_data || [], input.citable_sources || [], (input.input && input.input.sites) || [], gscPackets];
       let repairs = 0;
+      const siteIds = (input.input && input.input.cluster && input.input.cluster.site_ids) || discovery.site_ids;
+      const evidenceValues = (o) => [...inputEvidence, (o.sources || []).filter((s) => s.excerpt).map((s) => s.excerpt), rec.tool_calls.map((c) => c.result || ''), ledger ? ledger.evidenceText() : [], evidence.map((e) => `${e.title} ${e.excerpt}`)];
+      let checked = null; // output after the quality self-check (submitted as is unless the backend asks for a repair)
       for (;;) {
         aborted();
         step('precheck', 'running');
-        let output = parseJson(r.text);
+        let output = checked || parseJson(r.text);
+        checked = null;
         let issues;
         if (!output) issues = [{ path: '$', code: 'json_invalid', message: 'Answer is not a JSON object.' }];
         else {
           output = finalizeOutput(output, { sessionRef, providerId, model, runId, skill, knowledge, verified, ledger, evidence, market: opts.market || 'VN' });
-          const v = C.validateOutput(output, { sessionRef, siteIds: (input.input && input.input.cluster && input.input.cluster.site_ids) || discovery.site_ids, extraSources, verified });
-          const trace = C.traceNumbers(output, [...inputEvidence, (output.sources || []).filter((s) => s.excerpt).map((s) => s.excerpt), rec.tool_calls.map((c) => c.result || ''), ledger ? ledger.evidenceText() : [], evidence.map((e) => `${e.title} ${e.excerpt}`)]);
+          const v = C.validateOutput(output, { sessionRef, siteIds, extraSources, verified });
+          const trace = C.traceNumbers(output, evidenceValues(output));
           rec.precheck = { ok: v.ok, issues: v.issues.slice(0, 50), warnings: v.warnings.slice(0, 50), stats: v.stats, trace };
           issues = v.issues;
         }
+        // Quality self-check, once per run: the Agent corrects its own over-claims before the Owner sees the report.
+        // It never blocks: an unusable answer leaves the valid output as it was.
+        if (!issues.length && !rec.quality) {
+          const flagged = Q.checkResult(output);
+          rec.quality = { rules_version: Q.RULES_VERSION, flagged: [...flagged].map(([finding, codes]) => ({ finding, codes })), revised: [], host_fixed: [], refused: [], remaining: [...flagged.keys()], error: null };
+          if (flagged.size) {
+            step('precheck', 'running', `Agent tự rà ${flagged.size} kết luận vượt bằng chứng`);
+            let answer = null;
+            try {
+              const q = await turn('quality', QC.selfCheckPrompt(output, flagged, sessionRef));
+              stopOn(q, 'Lượt tự rà soát');
+              answer = parseJson(q.text);
+              if (!answer) rec.quality.error = { kind: 'json_invalid' };
+            } catch (e) {
+              if (signal.aborted) throw e;
+              rec.quality.error = errInfo(e);
+            }
+            const res = QC.applySelfCheck(output, answer, flagged, { evidenceValues: evidenceValues(output), valid: (o) => C.validateOutput(o, { sessionRef, siteIds, extraSources, verified }).ok });
+            Object.assign(rec.quality, { revised: res.revised, host_fixed: res.host_fixed, refused: res.refused, remaining: res.remaining });
+            checked = res.output;
+            continue;
+          }
+        }
         if (!issues.length) {
+          rec.quality.remaining = [...Q.checkResult(output).keys()]; // a later repair may have rewritten a finding
           step('precheck', 'done', `${rec.precheck.stats.findings} phát hiện · ${rec.precheck.trace.untraced} số chưa truy được nguồn`);
           step('submit', 'running');
           try {
@@ -767,6 +797,7 @@ function summary(rec) {
     outcomes: rec.outcomes.map((o) => o.status),
     budget: rec.budget,
     precheck: rec.precheck ? { ok: rec.precheck.ok, issues: rec.precheck.issues.length, untraced: rec.precheck.trace ? rec.precheck.trace.untraced : null } : null,
+    quality: rec.quality ? { flagged: rec.quality.flagged.length, revised: rec.quality.revised.length + rec.quality.host_fixed.length, remaining: rec.quality.remaining.length, error: rec.quality.error ? rec.quality.error.kind || 'error' : null } : null,
     error: rec.error,
   };
 }
@@ -895,6 +926,8 @@ function researchPrompt({ input, verified, knowledge, skill, gscPackets, web, ev
     '- Số liệu GSC/website chỉ nói về website của Owner: finding dùng chúng làm verified_fact phải có site_ids.',
     '- capabilities_missing: liệt kê các chức năng chưa kiểm chứng mà lẽ ra cần cho mục bị thiếu.',
   ].join('\n'));
+  // A backend that already sends these principles in its rules is not repeated.
+  if (!(input.rules || []).includes(Q.PRINCIPLES[0])) parts.push(`## Mức khẳng định\n${QC.principlesText()}`);
   return parts.join('\n\n');
 }
 

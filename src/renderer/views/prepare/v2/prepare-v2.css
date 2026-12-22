@@ -251,3 +251,9 @@
 .p2-stickybar-stats .bad b { color: var(--p2-red-ink); }
 .p2-stickybar-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .p2-stickybar-acts .p2-btn { min-width: 0; }
+
+/* Everything the Owner may do on the report sits in one block. */
+.p2-owner-cluster { display: flex; flex-direction: column; gap: 8px; }
+.p2-owner-cluster .p2-action { margin: 0; }
+.p2 .p2-exc-head input { width: auto; flex: none; margin: 0; }
+.p2-exc-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; cursor: pointer; }

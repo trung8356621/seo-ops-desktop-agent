@@ -118,9 +118,18 @@ function evidenceReview({ findings = [], state = {}, now = Date.now() } = {}) {
   const items = evidenceItems(state, now);
   const explicit = explicitLinks(state, items);
   const skips = (state && state.skips && typeof state.skips === 'object') ? state.skips : {};
+  // Quality self-reviews (claim-quality.js) judge wording against evidence already cited: they are not evidence
+  // re-audits, so they never count as "audited" here and never reopen an evaluation that is already done.
+  const quality = ((state && state.audits) || []).filter((a) => a && a.kind === 'quality');
+  const audits = ((state && state.audits) || []).filter((a) => a && a.kind !== 'quality');
   const latest = new Map();
-  for (const a of (state && state.audits) || []) if (a && !a.superseded_by) latest.set(a.finding, a);
-  const audited = new Set(((state && state.audits) || []).map((a) => a && a.finding));
+  for (const a of audits) if (!a.superseded_by) latest.set(a.finding, a);
+  const audited = new Set(audits.map((a) => a.finding));
+  // The revision a finding has after the quality changes made on top of `rev` (same evidence, narrower wording).
+  const afterQuality = (key, rev) => {
+    let r = Number(rev);
+    for (;;) { const q = quality.find((a) => a.finding === key && a.applied && a.base && Number(a.base.revision) === r && Number(a.applied_revision) > r); if (!q) return r; r = Number(q.applied_revision); }
+  };
   const evBatches = ((state && state.batches) || []).filter((b) => b && b.kind === 'evidence');
   const targeted = new Set(((state && state.serp_audits) || []).flatMap((r) => (r && r.findings) || []));
 
@@ -145,7 +154,7 @@ function evidenceReview({ findings = [], state = {}, now = Date.now() } = {}) {
     const afterSkip = fresh.filter((r) => !skipped.has(r));
     const lastBatch = evBatches.find((b) => (b.items || []).includes(key)) || null;
     const failedRun = !!(lastBatch && (lastBatch.status === 'failed' || lastBatch.status === 'cancelled') && (!a || (time(lastBatch.started_at) || 0) > (time(a.at) || 0)));
-    const sameRevision = !a || !a.base || a.base.revision == null || f.revision == null || Number(a.base.revision) === Number(f.revision);
+    const sameRevision = !a || !a.base || a.base.revision == null || f.revision == null || afterQuality(key, ea && ea.applied && ea.applied_revision != null ? ea.applied_revision : a.base.revision) === Number(f.revision) || Number(a.base.revision) === Number(f.revision);
     const live = [...refs].filter((r) => !items.get(r).expired);
     let st;
     if (skip && !afterSkip.length) st = 'skipped';

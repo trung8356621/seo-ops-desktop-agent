@@ -1,0 +1,110 @@
+{
+  "contract": "market-research.claim-rules.v1",
+  "version": 1,
+  "note": "Signals that a Market Research statement goes beyond its evidence. A signal asks the Agent to re-read the finding; it never deletes, downgrades or blocks one. Patterns: case-insensitive, unicode. A rule fires when every `all` pattern matches and `unless` does not. The same file ships in the addons repository.",
+  "limiter": "giả thuyết|chưa (đủ|có) (bằng chứng|dữ liệu|cơ sở)|chưa (thể )?(kết luận|xác minh|chứng minh|kiểm chứng|đại diện)|không (chứng minh|đại diện|suy ra|đồng nghĩa)|cần (kiểm chứng|xác minh|kiểm tra)",
+  "rules": [
+    {
+      "code": "sample_generalization",
+      "label": "Suy rộng mẫu thành toàn thị trường",
+      "fix": "Giới hạn theo mẫu đã đọc (nêu nguồn hoặc số trang). Bỏ các từ như nòng cốt, dẫn đầu, đồng loạt, trên thị trường khi chỉ có vài trang.",
+      "skip_internal_only": true,
+      "all": ["nòng cốt|phân khúc tiêu thụ lớn|đồng loạt|dẫn đầu|(đang|đã) (dần )?(chuyển dịch|dịch chuyển)|\\d+\\s?% [^.;]{0,40}trên thị trường|toàn (bộ )?thị trường|google (việt nam )?(đang )?ưu tiên|serp việt nam [^.;]{0,160}ưu tiên"],
+      "unless": "trong mẫu|mẫu (khảo sát|đã đọc|nhỏ)|chỉ trong phạm vi|không tách riêng"
+    },
+    {
+      "code": "supply_as_demand",
+      "label": "Lấy năng lực nhà cung cấp làm nhu cầu",
+      "fix": "Công suất, số khách tự công bố chỉ nói về nhà cung cấp đó. Ghi là thông tin tự công bố, không dùng để đo cầu.",
+      "all": ["công suất|năng lực cung ứng|dây chuyền|đã sản xuất cho", "quy mô cầu|nhu cầu [^.;]{0,60}phản ánh|thúc đẩy mạnh"]
+    },
+    {
+      "code": "search_snippet_high",
+      "label": "Độ tin cậy cao nhưng chỉ có trang kết quả tìm kiếm",
+      "fix": "Đọc trang nguồn, hoặc hạ độ tin cậy xuống medium.",
+      "evidence": "search_page_only",
+      "confidence": ["high"],
+      "host_fix": { "confidence": "medium" }
+    },
+    {
+      "code": "seasonality_gsc_only",
+      "label": "Suy ra mùa vụ thị trường từ GSC",
+      "fix": "Gọi là biến động hiển thị GSC của website. Mùa vụ thị trường là giả thuyết cho tới khi có dữ liệu nhiều năm hoặc đơn hàng.",
+      "evidence": "internal_only",
+      "all": ["mùa vụ|cao điểm|làn sóng|đón đỉnh|chu kỳ năm|lịch đặt (may|hàng)"]
+    },
+    {
+      "code": "cannibalization_query_only",
+      "label": "Kết luận ăn thịt từ khóa từ truy vấn trùng",
+      "fix": "Chỉ nêu các truy vấn cùng xuất hiện. Cần URL, intent và cùng kỳ trước khi kết luận cannibalization.",
+      "all": ["cannibal|ăn thịt từ khóa|(trùng lặp|trùng|chồng chéo) truy vấn|tự cạnh tranh"]
+    },
+    {
+      "code": "bulk_url_action",
+      "label": "Đề xuất noindex, redirect hoặc xóa hàng loạt",
+      "fix": "Đổi thành rà soát từng URL (traffic, intent, backlink). Hành động chỉ nêu sau khi có kết quả rà soát.",
+      "hard": true,
+      "all": ["no-?index|redirect|chuyển hướng|cắt bỏ|(xóa|gỡ|dọn) (bỏ |sạch )?[^.;]{0,30}(bài|url|trang|nội dung)"],
+      "unless": "(sau khi|chỉ khi|trước khi)[^.;]{0,60}(url|intent)|không (đề xuất|thực hiện|tự)[^.;]{0,40}(noindex|redirect|chuyển hướng|xóa)"
+    },
+    {
+      "code": "legal_to_demand",
+      "label": "Suy quy định pháp luật thành nhu cầu thương mại",
+      "fix": "Tách nội dung quy định (phạm vi, ngoại lệ, mốc) khỏi nhu cầu mua. Nhu cầu là giả thuyết cần khảo sát; cơ hội SEO vẫn giữ.",
+      "hard": true,
+      "all": ["nghị định|quy định|thông tư|luật |lộ trình pháp lý", "động lực cầu|nhu cầu [^.;]{0,40}bắt buộc|chuẩn quy định|đón sóng|đánh trúng nhu cầu|buộc [^.;]{0,40}(phải )?(mua|đặt hàng|chuyển sang)|(chịu )?tác động trực tiếp"]
+    },
+    {
+      "code": "capability_unverified",
+      "label": "Coi cơ hội hoặc thông số đối thủ là năng lực của doanh nghiệp",
+      "fix": "Giữ cơ hội SEO. Bỏ MOQ, thời gian, giá, chứng nhận lấy từ đối thủ; năng lực doanh nghiệp chỉ nêu khi có nguồn xác minh.",
+      "hard": true,
+      "sections": ["opportunities", "business_implications", "products_pricing"],
+      "claim_types": ["inference", "assumption"],
+      "all": ["moq[^.;]{0,25}\\d|mẫu thử \\d|\\d+\\s?[–-]\\s?\\d+ (cái|balo|túi)|lợi thế (xưởng|nhà máy|sản xuất)|(đạt|có sẵn) (chứng nhận|iso|oeko)"],
+      "unless": "chưa xác minh|(cần|chờ) (xác minh|xác nhận) năng lực|theo công bố của|(của|do) (đối thủ|nhà cung cấp) công bố"
+    },
+    {
+      "code": "outcome_promise",
+      "label": "Hứa hẹn kết quả hoặc thời hạn",
+      "fix": "Bỏ thời hạn và mức kết quả. Nêu là cơ hội cần thử và cách đo.",
+      "all": ["(lead|đơn hàng|chuyển đổi)[^.;]{0,30}trong \\d|nhanh nhất|chắc chắn (sẽ )?(tăng|có)|cơ hội lớn"]
+    },
+    {
+      "code": "cause_unproven",
+      "label": "Khẳng định nguyên nhân chưa chứng minh",
+      "fix": "Nêu hiện tượng quan sát được; nguyên nhân (pha loãng chủ đề, thẩm quyền) là giả thuyết cần kiểm tra theo URL.",
+      "all": ["(kéo giảm|làm giảm|khôi phục|pha loãng)[^.;]{0,40}(thẩm quyền|topical authority|authority)"]
+    },
+    {
+      "code": "page_absence_unverified",
+      "label": "Kết luận thiếu trang khi chưa kiểm kê URL",
+      "fix": "Thứ hạng thấp không chứng minh thiếu trang. Nêu là cần kiểm kê URL hiện có.",
+      "all": ["(đang |còn )?thiếu (các |những )?(trang|nội dung)", "pos |thứ hạng|vị trí"]
+    },
+    {
+      "code": "query_as_customer",
+      "label": "Coi truy vấn GSC là khách hàng đã phục vụ",
+      "fix": "Truy vấn chỉ cho thấy website được tìm thấy. Không gọi là khách hàng đang phục vụ.",
+      "all": ["đang (tiếp cận|phục vụ)( thực tế)?[^.;]{0,40}(nhóm|khách|phân khúc)", "gsc|truy vấn"]
+    },
+    {
+      "code": "owner_precondition",
+      "label": "Bắt Owner bổ sung dữ liệu trước khi tiếp tục",
+      "fix": "Dữ liệu nội bộ hoặc công cụ chỉ là phần bổ sung tùy chọn. Ghi missing_evidence, không đặt làm điều kiện.",
+      "all": ["owner (cần|phải) (cung cấp|xác nhận|bổ sung)|cần owner (cung cấp|xác nhận|bổ sung)|trước khi khóa (master )?strategy"]
+    }
+  ],
+  "principles": [
+    "Không suy rộng vài trang đã đọc thành toàn thị trường. Nêu nguồn và phạm vi mẫu; thông tin nhà cung cấp tự công bố không đo nhu cầu.",
+    "Không gọi biến động GSC là mùa vụ thị trường. Một năm GSC chỉ cho biết hiển thị của website.",
+    "Không kết luận cannibalization chỉ vì nhiều website cùng xuất hiện ở một truy vấn: cần URL, intent và cùng kỳ.",
+    "Không đề xuất noindex, redirect hoặc xóa hàng loạt. Chỉ đề xuất rà soát từng URL.",
+    "Quy định pháp luật không phải nhu cầu mua. Tách nội dung quy định khỏi giả thuyết nhu cầu.",
+    "Cơ hội SEO không phải năng lực doanh nghiệp. Khai thác mọi cơ hội hợp lý trong ngành, nhưng không gán MOQ, giá, thời gian, chứng nhận hoặc công suất cho doanh nghiệp khi chưa có nguồn xác minh.",
+    "Không hứa kết quả hay thời hạn. Nguyên nhân tăng hoặc giảm là giả thuyết khi chưa kiểm tra.",
+    "Trang kết quả tìm kiếm không đủ cho độ tin cậy high.",
+    "Thiếu công cụ thì ghi missing_evidence, không bịa số và không đặt thành điều kiện để Owner phải làm trước.",
+    "Khi kết luận vượt bằng chứng: viết lại hẹp hơn hoặc hạ claim_type/confidence. Giữ cơ hội SEO hợp lý, không xóa để tránh rủi ro."
+  ]
+}

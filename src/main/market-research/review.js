@@ -35,6 +35,8 @@ const { startResearchMcp } = require('../research-tools/mcp-server');
 const { tagState } = require('./api-evidence');
 const { RESEARCH_PROVIDERS } = require('./service');
 const ER = require('../../shared/evidence-review');
+const Q = require('../../shared/claim-quality');
+const QC = require('./quality');
 
 const AUDIT_CONTRACT = 'seo-ops.market-research-audit.v1';
 const PACKET_CONTRACT = 'seo-ops.market-research-evidence-packet.v1';
@@ -981,6 +983,7 @@ function validateAudit(output, items) {
     // it rests on and say why; the backend still checks the sources when the Owner applies it.
     if (it.kind === 'evidence' && promotion && !refs.some((r) => (it.newRefs || []).includes(r))) issues.push({ path: `${p}.evidence_refs`, code: 'promotion_without_new_evidence', message: `Nâng ${it.original.claim_type} → ${proposedClaim} phải trích bằng chứng mới (${(it.newRefs || []).join(', ') || '—'}).` });
     if (it.kind === 'evidence' && promotion && String(a.reasoning || '').trim().length < 20) issues.push({ path: `${p}.reasoning`, code: 'promotion_without_reason', message: 'Nâng loại khẳng định cần nêu lý do cụ thể.' });
+    if (it.kind === 'quality' && promotion) issues.push({ path: `${p}.revised_claim_type`, code: 'promotion_not_allowed', message: 'Tự rà soát chất lượng chỉ được giữ hoặc hạ loại khẳng định.' });
     if (it.kind === 'evidence' && a.remaining_gaps != null && !Array.isArray(a.remaining_gaps)) issues.push({ path: `${p}.remaining_gaps`, code: 'type', message: 'remaining_gaps phải là mảng chuỗi.' });
     out.push({
       finding: it.finding,
@@ -1235,6 +1238,8 @@ class MarketResearchReview {
     // leaving the screen and restarting Desktop.
     if (!s.skips || typeof s.skips !== 'object') s.skips = {};
     if (!Array.isArray(s.skip_log)) s.skip_log = [];
+    // Owner decisions "keep as is" on quality exceptions: hold for that version of the finding, never asked again.
+    if (!s.quality_kept || typeof s.quality_kept !== 'object') s.quality_kept = {};
     const run = this.running.get(ref);
     const view = run ? { batch_id: run.batch_id, kind: run.kind || 'objection', items: run.items, provider: run.provider ? { id: run.provider.id, label: run.provider.label, model: run.provider.model } : null,
       // Agent Quick Audit lifecycle: preparing → researching ⇄ collecting (a tool call in flight).
@@ -1377,7 +1382,7 @@ class MarketResearchReview {
    * (same id, revision+1, history kept). Approved snapshots are never edited; the backend refuses stale or
    * insufficiently evidenced changes. Locally the audit is marked applied; the report shows the current finding.
    */
-  async applyAudit(ref, auditId) {
+  async applyAudit(ref, auditId, { source = 'owner' } = {}) {
     const s = this.auditState(ref);
     const a = s.audits.find((x) => x.id === auditId);
     if (!a) throw tagged('not_found', 'Không tìm thấy kết quả audit này.');
@@ -1395,7 +1400,7 @@ class MarketResearchReview {
     }
     const body = {
       session_ref: sessionRefArg(ref), finding: a.finding, ...(base.finding_id != null ? { finding_id: base.finding_id } : {}), expected_revision: base.revision,
-      verdict: a.verdict, audit_ref: a.id, objection: clip(a.objection, 4000), reasoning: clip(a.reasoning, 4000), provider: a.provider ? clip(String(a.provider), 64) : null, model: a.model ? clip(String(a.model), 120) : null, audited_at: a.at,
+      verdict: a.verdict, audit_ref: a.id, decision_source: source, objection: clip(a.objection, 4000), reasoning: clip(a.reasoning, 4000), provider: a.provider ? clip(String(a.provider), 64) : null, model: a.model ? clip(String(a.model), 120) : null, audited_at: a.at,
       untraced_numbers: a.untraced_numbers || [],
       evidence: (a.evidence || []).filter((e) => e && e.ref).map((e) => ({ ref: e.ref, title: e.title || null, url: e.url || null, date: e.date || null, excerpt: e.excerpt || null, ...(e.unverified ? { unverified: true } : {}) })).slice(0, 30),
       ...(a.verdict === 'revised' && a.revised ? { revised: { statement: a.revised.statement, claim_type: a.revised.claim_type, confidence: a.revised.confidence, evidence_refs: a.revised.evidence_refs || (a.evidence || []).map((e) => e.ref) } } : {}),
@@ -1411,7 +1416,7 @@ class MarketResearchReview {
     }
     const fresh = this.auditState(ref);
     const x = fresh.audits.find((y) => y.id === auditId);
-    if (x) { Object.assign(x, { applied: true, applied_at: this.iso(), applied_revision: res && res.applied ? res.applied.revision : null, applied_status: res && res.applied ? res.applied.status : null }); delete x.apply_error; }
+    if (x) { Object.assign(x, { applied: true, applied_at: this.iso(), decision_source: source, applied_revision: res && res.applied ? res.applied.revision : null, applied_status: res && res.applied ? res.applied.status : null }); delete x.apply_error; }
     this.saveAudit(ref, fresh);
     this.emit({ type: 'marketResearch.audit', sessionRef: ref, status: 'applied', auditId, revision: x ? x.applied_revision : null });
     return res;
@@ -1554,6 +1559,165 @@ class MarketResearchReview {
     return { applied: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok && !x.skipped).length, skipped: results.filter((x) => x.skipped).length, results };
   }
 
+  // ---- Quality self-review of a draft (Auto Allow for report findings) -----------------------------
+
+  /** Who handles each finding: settled automatically, waiting for the Agent, a real exception, or missing evidence. */
+  qualityReviewOf(session, state) {
+    const proposals = this.evidenceReviewOf(session, state).rows.filter((r) => r.state === 'proposed').map((r) => r.finding);
+    return Q.qualityReview({ result: session.result, state, proposals });
+  }
+
+  assertDraft(session, what) {
+    const status = session && session.session && session.session.status;
+    if (status === 'review') return;
+    throw tagged('not_reviewable', status === 'approved' ? `Báo cáo đã duyệt là bản cố định. Mở bản nháp mới từ báo cáo này để ${what}.`
+      : status === 'rejected' ? `Báo cáo đã bị từ chối. Mở lại báo cáo để ${what}.` : `Chỉ ${what} khi báo cáo đang chờ duyệt (hiện tại: ${status || 'không rõ'}).`, { status: status || null });
+  }
+
+  /**
+   * One Owner action, no per-finding approval: the Agent re-reads the draft in groups and corrects over-claims.
+   * Changes that only narrow or weaken a claim are applied at once through the existing apply-audit (same id,
+   * revision + 1, history, decision_source = auto); the rest become exceptions. Every finding is read once per
+   * version (anti-loop). No tools, no paid API.
+   */
+  async qualityRevise(ref, { providerId = null, model = null } = {}) {
+    const sessionRef = sessionRefArg(ref);
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này.');
+    if (this.research.active && this.research.active.has(sessionRef)) throw tagged('conflict', 'Agent nghiên cứu đang chạy cho phiên này.');
+    const data = await this.sessionData(sessionRef);
+    this.assertDraft(data.session, 'Agent tự rà soát');
+    const state = this.auditState(sessionRef);
+    const review = this.qualityReviewOf(data.session, state);
+    const todo = review.rows.filter((r) => r.bucket === 'agent_todo');
+    if (!todo.length) throw tagged('invalid', 'Không còn kết luận nào cần Agent rà soát.');
+    const byRule = todo.filter((r) => Q.hostFix(data.all.get(r.finding), r.flags));
+    const flagged = todo.filter((r) => !byRule.includes(r));
+    // The rules do not see every weak claim: findings no Agent has re-read yet are read in the same pass.
+    const unread = flagged.length ? review.rows.filter((r) => r.bucket === 'auto' && !r.audit && !r.flags.length) : [];
+    const items = [...flagged, ...unread].map((r) => ({ finding: r.finding, flags: r.flags, objection: r.flags.length ? `Agent tự rà soát theo quy tắc kết luận: ${Q.labelsOf(r.flags).join('; ')}.` : 'Agent tự rà soát theo quy tắc kết luận.' }));
+    // Only what needs a model needs a provider: a pure rule fix runs without one.
+    const provider = items.length ? this.auditProvider(providerId) : { id: 'rule', label: 'Quy tắc tự động', model: null };
+    if (items.length) provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này.');
+    const entry = { batch_id: `aub_${crypto.randomBytes(6).toString('hex')}`, kind: 'quality', items: items.length + byRule.length, provider, controller: new AbortController() };
+    this.running.set(sessionRef, entry);
+    const who = { id: provider.id, label: provider.label, model: provider.model };
+    const run = async () => {
+      const total = { applied: 0, exceptions: 0, kept: 0 };
+      const add = (r) => { for (const k of Object.keys(total)) total[k] += r[k]; };
+      add(await this.applyRuleFixes(sessionRef, data, byRule));
+      for (let i = 0; i < items.length; i += QC.REVIEW_CHUNK) {
+        if (entry.controller.signal.aborted) break;
+        const batchId = i === 0 ? entry.batch_id : `aub_${crypto.randomBytes(6).toString('hex')}`;
+        entry.result = null;
+        await this.runAudit(sessionRef, batchId, data, provider, entry, { kind: 'quality', items: items.slice(i, i + QC.REVIEW_CHUNK) });
+        if (!entry.result || entry.result.status !== 'completed') break; // the rest stays for the next run
+        add(await this.settleQuality(sessionRef, batchId, data));
+      }
+      if (!entry.result) entry.result = { status: entry.controller.signal.aborted ? 'cancelled' : 'completed' };
+      if (entry.result.status === 'completed') entry.result.detail = `Agent tự xử lý ${total.applied + total.kept} phát hiện, ${total.exceptions} ngoại lệ cần quyết định`;
+      Object.assign(entry.result, total);
+    };
+    entry.promise = run().catch((e) => { entry.result = { status: 'failed', detail: clip(e && e.message, 300) }; }).finally(() => {
+      this.running.delete(sessionRef);
+      this.emit({ type: 'marketResearch.audit', sessionRef, batchId: entry.batch_id, kind: 'quality', provider: who, ...entry.result });
+      this.emit({ type: 'marketResearch.tools', sessionRef, status: entry.result.status });
+    });
+    return { batch_id: entry.batch_id, kind: 'quality', items: entry.items, flagged: todo.length, by_rule: byRule.length, provider: who };
+  }
+
+  /** Changes a rule settles alone (no Agent), recorded and applied like any other audit. */
+  async applyRuleFixes(sessionRef, data, rows) {
+    const out = { applied: 0, exceptions: 0, kept: 0 };
+    if (!rows.length) return out;
+    const state = this.auditState(sessionRef);
+    const ids = [];
+    for (const r of rows) {
+      const f = data.all.get(r.finding);
+      const id = `aud_${crypto.randomBytes(6).toString('hex')}`;
+      const prev = state.audits.find((x) => x.kind === 'quality' && x.finding === r.finding && !x.superseded_by);
+      if (prev) prev.superseded_by = id;
+      const refs = (f.evidence_refs || []).map(String);
+      state.audits.push({ id, batch_id: null, finding: r.finding, section: f.section, at: this.iso(), session_attempt: data.session.session.attempt, kind: 'quality',
+        original: { statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, evidence_refs: refs, site_ids: f.site_ids || [] },
+        base: { finding_id: f.id != null ? Number(f.id) : null, revision: f.revision != null ? Number(f.revision) : 1 },
+        objection: `Quy tắc kết luận: ${Q.labelsOf(r.flags).join('; ')}.`, context: [], verdict: 'revised', revised: { statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, ...Q.hostFix(f, r.flags) },
+        reasoning: Q.fixesOf(r.flags).join(' '), evidence: refs.map((ref) => ({ ref })), untraced_numbers: [], exceptions: [], dependents: [], previous_audit_id: prev ? prev.id : null, remaining_gaps: [], promotion: false,
+        provider: 'rule', provider_label: 'Quy tắc tự động', model: null, advisory: true, applied: false });
+      ids.push(id);
+    }
+    this.saveAudit(sessionRef, state);
+    for (const id of ids) await this.applyAuto(sessionRef, id, out);
+    return out;
+  }
+
+  /** After one group: apply the safe changes, mark the exceptions. */
+  async settleQuality(sessionRef, batchId, data) {
+    const out = { applied: 0, exceptions: 0, kept: 0 };
+    const ctx = Q.contextOf(data.session.result);
+    const state = this.auditState(sessionRef);
+    const mine = state.audits.filter((a) => a.batch_id === batchId && a.kind === 'quality' && !a.superseded_by);
+    for (const a of mine) {
+      if (a.revised) {
+        // Same evidence only: what the Agent cites is limited to what the finding already cited.
+        const own = (a.original.evidence_refs || []).map(String);
+        const cited = a.evidence.map((e) => String(e.ref)).filter((r) => own.includes(r));
+        a.revised.evidence_refs = cited.length ? cited : own;
+        a.revised.confidence = a.revised.confidence || a.original.confidence || null;
+      }
+      const after = a.verdict === 'revised' && a.revised ? { ...a.original, ...a.revised, section: a.section } : { ...a.original, section: a.section };
+      a.flags_after = Q.checkClaim(after, ctx);
+      a.exceptions = Q.exceptionReasons(a, a.flags_after);
+    }
+    this.saveAudit(sessionRef, state);
+    for (const a of mine) {
+      if (a.exceptions.length) out.exceptions += 1;
+      else if (a.verdict === 'revised') await this.applyAuto(sessionRef, a.id, out);
+      else out.kept += 1;
+    }
+    return out;
+  }
+
+  /** A refusal by the server (someone else changed the finding, evidence check) becomes an exception, never a retry loop. */
+  async applyAuto(sessionRef, id, out) {
+    try {
+      await this.applyAudit(sessionRef, id, { source: 'auto' });
+      out.applied += 1;
+    } catch {
+      const s = this.auditState(sessionRef);
+      const a = s.audits.find((x) => x.id === id);
+      if (a) { a.exceptions = [...new Set([...(a.exceptions || []), 'apply_failed'])]; this.saveAudit(sessionRef, s); }
+      out.exceptions += 1;
+    }
+  }
+
+  /** Owner's one decision on quality exceptions (a group): `apply` the Agent's proposal or `keep` the finding as is. */
+  async resolveQuality(ref, auditIds = [], action = 'apply') {
+    const sessionRef = sessionRefArg(ref);
+    if (action !== 'apply' && action !== 'keep') throw tagged('invalid', 'Hành động không hợp lệ.');
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Quyết định sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(sessionRef);
+    this.assertDraft(session, 'quyết định ngoại lệ');
+    const state = this.auditState(sessionRef);
+    const open = new Map(this.qualityReviewOf(session, state).rows.filter((r) => r.bucket === 'exception' && r.source === 'quality').map((r) => [r.audit.id, r]));
+    const results = [];
+    for (const id of [...new Set((Array.isArray(auditIds) ? auditIds : [auditIds]).map(String))]) {
+      const r = open.get(id);
+      if (!r) { results.push({ audit_id: id, ok: false, message: 'Ngoại lệ không còn hiệu lực.' }); continue; }
+      if (action === 'keep') {
+        const s = this.auditState(sessionRef);
+        s.quality_kept[r.finding] = { audit_id: id, revision: r.revision, at: this.iso(), reasons: r.reasons };
+        this.saveAudit(sessionRef, s);
+        results.push({ audit_id: id, finding: r.finding, ok: true });
+        continue;
+      }
+      if (!['revised', 'withdrawn'].includes(r.audit.verdict)) { results.push({ audit_id: id, finding: r.finding, ok: false, message: 'Agent không có đề xuất thay đổi cho phát hiện này.' }); continue; }
+      try { const res = await this.applyAudit(sessionRef, id); results.push({ audit_id: id, finding: r.finding, ok: true, revision: res && res.applied ? res.applied.revision : null }); } catch (e) { results.push({ audit_id: id, finding: r.finding, ok: false, message: clip(e.message, 300) }); }
+    }
+    this.emit({ type: 'marketResearch.tools', sessionRef, status: 'applied' });
+    return { action, done: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, results };
+  }
+
   async findingHistory(ref, findingId) { return this.research.findingHistory(ref, findingId); }
 
   async waitAudit(ref) { const e = this.running.get(ref); if (e && e.promise) await e.promise; return this.auditState(ref); }
@@ -1562,18 +1726,20 @@ class MarketResearchReview {
   stopAudit(ref) { const e = this.running.get(ref); if (!e) return false; e.controller.abort(); if (e.session && e.session.cancel) Promise.resolve().then(() => e.session.cancel()).catch(() => {}); return true; }
 
   /**
-   * One background agent turn over a list of findings, no tools. Two kinds:
+   * One background agent turn over a list of findings, no tools. Three kinds:
    * - objection (default): the Owner's counterargument queue;
    * - evidence (`opts.items`): findings with new stored evidence (Quick Audit), re-audited on that evidence only;
-   *   the queue is never touched and no new search is made.
+   *   the queue is never touched and no new search is made;
+   * - quality (`opts.kind`): the Agent re-reads its own findings against the claim rules, on the original evidence.
    */
   async runAudit(sessionRef, batchId, { session, idx, ctx, all }, selected, entry, opts = {}) {
     const state = this.auditState(sessionRef);
-    const evidenceMode = Array.isArray(opts.items);
+    const evidenceMode = Array.isArray(opts.items); // items given by the caller: the Owner's queue is left alone
+    const kind = opts.kind || (evidenceMode ? 'evidence' : 'objection');
     const list = evidenceMode ? opts.items : state.queue;
     const provider = selected.id;
     const mdl = selected.model || null;
-    const batch = { id: batchId, kind: evidenceMode ? 'evidence' : 'objection', started_at: this.iso(), status: 'running', provider: { id: provider, label: selected.label, model: mdl, profile: 'skill-porting', tools: 'none', selected_by: 'agent_provider' }, session_attempt: session.session.attempt, items: list.map((q) => q.finding), outcomes: [], budget: null, error: null, issues: [] };
+    const batch = { id: batchId, kind, started_at: this.iso(), status: 'running', provider: { id: provider, label: selected.label, model: mdl, profile: 'skill-porting', tools: 'none', selected_by: 'agent_provider' }, session_attempt: session.session.attempt, items: list.map((q) => q.finding), outcomes: [], budget: null, error: null, issues: [] };
     state.batches.unshift(batch);
     if (!evidenceMode) for (const q of state.queue) q.status = 'processing';
     this.saveAudit(sessionRef, state);
@@ -1612,13 +1778,13 @@ class MarketResearchReview {
         for (const e of fe.evidence) if (e.kind === 'source') allowed.add(e.ref.replace(/#\d+$/, ''));
         // The report is citable but not a trace source: its numbers stay untraced (and are listed as report_numbers).
         work.push({ q, fe, ctxItems, report, allowed, deps: deps.get(q.finding) || [], finding: q.finding, original: fe.finding, findingKeys: new Set(all.keys()), evidenceText: [fe.evidence, ctxItems.map((c) => c.text), fe.finding.statement], reportText: report ? report.text : null,
-          ...(evidenceMode ? { kind: 'evidence', newRefs: linkedEvidence.map((e) => e.ref), notes: q.notes || null } : {}) });
+          ...(evidenceMode ? { kind, newRefs: linkedEvidence.map((e) => e.ref), notes: q.notes || null } : {}) });
       }
       for (const q of stale) q.last_error = 'Phát hiện không còn trong kết quả hiện tại (phiên đã chạy lại).';
       batch.waiting = waiting.map((q) => q.finding);
       this.saveAudit(sessionRef, state);
       if (!work.length) throw tagged(waiting.length ? 'blocked' : 'stale', waiting.length ? 'Các phát hiện trong hàng đợi đang chờ bằng chứng.' : 'Các phát hiện trong hàng đợi không còn trong kết quả hiện tại.');
-      const prompt = evidenceMode ? evidenceAuditPrompt(ctx, work) : auditPrompt(ctx, work);
+      const prompt = kind === 'quality' ? QC.reviewPrompt({ ctx, work, rules: auditRules(), outputShape: OUTPUT_SHAPE, renderEvidence }) : evidenceMode ? evidenceAuditPrompt(ctx, work) : auditPrompt(ctx, work);
       batch.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) };
       agent = this.research.createAgent({ providerId: provider, web: false, mcp: null });
       const externalRunId = `mra:${sessionRef}:${batchId}`;
@@ -1642,11 +1808,24 @@ class MarketResearchReview {
         v = validateAudit(parseJson(r.text), work);
         if (!v.ok) throw tagged('invalid_output', `Kết quả audit vẫn sai: ${v.issues.slice(0, 3).map((x) => x.message).join('; ')}`, { issues: v.issues });
       }
+      // Quality review: rewritten findings that still over-claim get the one correction turn (if it is still unused).
+      if (kind === 'quality' && batch.outcomes.length < AUDIT_BUDGET.maxTurns) {
+        const qctx = Q.contextOf(session.result);
+        const still = v.audits.filter((a) => a.verdict === 'revised').map((a) => { const w = work.find((x) => x.finding === a.finding); return { a, codes: Q.checkClaim({ ...w.original, ...a.revised, section: w.fe.section, evidence_refs: a.evidence_refs }, qctx) }; }).filter((x) => x.codes.length);
+        if (still.length) {
+          const first = v;
+          try {
+            r = await turn(`MR_AUDIT_REPAIR — các kết luận sau vẫn vượt bằng chứng. Sửa và trả lại TOÀN BỘ JSON ${AUDIT_CONTRACT}, không giải thích:\n${still.map((x) => `- ${x.a.finding}: ${Q.labelsOf(x.codes).join('; ')}. ${Q.fixesOf(x.codes).join(' ')}`).join('\n')}`);
+            const second = validateAudit(parseJson(r.text), work);
+            v = second.ok ? second : first;
+          } catch (e) { if (entry.controller.signal.aborted) throw e; v = first; }
+        }
+      }
       const fresh = this.auditState(sessionRef);
       const done = new Set();
       for (const a of v.audits) {
         const w = work.find((x) => x.finding === a.finding);
-        const prev = fresh.audits.find((x) => x.finding === a.finding && !x.superseded_by);
+        const prev = fresh.audits.find((x) => x.finding === a.finding && !x.superseded_by && (x.kind === 'quality') === (kind === 'quality'));
         const id = `aud_${crypto.randomBytes(6).toString('hex')}`;
         if (prev) prev.superseded_by = id;
         const dependents = [...new Set([...w.deps, ...a.affects])].map((k) => ({ finding: k, via: w.deps.includes(k) ? 'evidence_ref' : 'agent', statement: clip((all.get(k) || {}).statement, 300) }));
@@ -1665,7 +1844,7 @@ class MarketResearchReview {
           }),
           untraced_numbers: a.untraced_numbers, report_numbers: a.report_numbers, dependents, previous_audit_id: prev ? prev.id : null,
           // What this re-audit was given (all linked evidence), what is still missing, and whether it proposes a stronger claim type.
-          evidence_basis: evidenceMode ? w.newRefs : undefined, remaining_gaps: a.remaining_gaps, promotion: a.promotion,
+          evidence_basis: kind === 'evidence' ? w.newRefs : undefined, remaining_gaps: a.remaining_gaps, promotion: a.promotion,
           provider: provider, provider_label: selected.label, model: mdl, advisory: true, applied: false,
         });
         done.add(a.finding);
@@ -1674,7 +1853,7 @@ class MarketResearchReview {
       const b = fresh.batches.find((x) => x.id === batchId);
       Object.assign(b, batch, { status: 'completed', ended_at: this.iso(), audited: [...done], stale: stale.map((q) => q.finding) });
       this.saveAudit(sessionRef, fresh);
-      entry.result = { status: 'completed', detail: `${done.size} phát hiện đã ${evidenceMode ? 'được đánh giá lại với bằng chứng mới' : 'audit lại'}` };
+      entry.result = { status: 'completed', detail: `${done.size} phát hiện đã ${kind === 'quality' ? 'được Agent tự rà soát' : evidenceMode ? 'được đánh giá lại với bằng chứng mới' : 'audit lại'}` };
     } catch (e) {
       // Failure or stop: the queue (objections, context, reports) stays as it was, ready for another run.
       const who = `${selected.label}${mdl ? ` / ${mdl}` : ''}`;

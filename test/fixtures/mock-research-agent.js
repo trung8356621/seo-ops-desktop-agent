@@ -155,6 +155,23 @@ async function onRequest(msg) {
     s.serpGood = good;
     if (process.env.MOCK_SERP_AGENT_BAD === '2') out = 'không phải JSON';
     else if (process.env.MOCK_SERP_AGENT_BAD === '1' && got.length) { const bad = JSON.parse(JSON.stringify(good)); bad.findings[0].observations[0].evidence_refs = ['SERP-deadbeef']; out = JSON.stringify(bad); } else out = JSON.stringify(good);
+  } else if (prompt.includes('<<<MR_QUALITY_ITEMS')) {
+    // Self-check before submit: narrows each flagged finding (no numbers added). MOCK_QUALITY=garbage → unusable answer;
+    // =promote → tries to raise the claim (the host must refuse it).
+    const items = JSON.parse(/<<<MR_QUALITY_ITEMS\n([\s\S]*?)\nMR_QUALITY_ITEMS>>>/.exec(prompt)[1]);
+    if (process.env.MOCK_QUALITY === 'garbage') out = 'không phải JSON';
+    else out = JSON.stringify({ revisions: items.map((it) => ({ finding: it.finding, statement: 'Trong mẫu đã đọc có tín hiệu này; chưa đủ bằng chứng để kết luận cho thị trường.', claim_type: process.env.MOCK_QUALITY === 'promote' ? 'verified_fact' : (it.claim_type === 'verified_fact' ? 'inference' : it.claim_type), confidence: 'low', evidence_refs: it.evidence_refs })) });
+  } else if (prompt.includes('<<<MR_QUALITY_REVIEW_ITEMS')) {
+    // Group self-review of a draft. MOCK_QUALITY_WITHDRAW=<finding> → that one is proposed for withdrawal;
+    // MOCK_QUALITY_STUBBORN=<finding> → that one is kept although it over-claims.
+    const items = JSON.parse(/<<<MR_QUALITY_REVIEW_ITEMS\n([\s\S]*?)\nMR_QUALITY_REVIEW_ITEMS>>>/.exec(prompt)[1]);
+    const good = { contract: 'seo-ops.market-research-audit.v1', audits: items.map((it) => {
+      if (it.finding === process.env.MOCK_QUALITY_WITHDRAW) return { finding: it.finding, verdict: 'withdrawn', reasoning: 'MOCK: trùng với phát hiện pháp lý khác.', evidence_refs: [], affects: [] };
+      if (!it.signals.length || it.finding === process.env.MOCK_QUALITY_STUBBORN) return { finding: it.finding, verdict: 'upheld', reasoning: 'MOCK: đúng mức.', evidence_refs: it.refs, affects: [] };
+      return { finding: it.finding, verdict: 'revised', revised_statement: 'Trong mẫu đã đọc có tín hiệu này; chưa đủ bằng chứng để kết luận cho thị trường.', revised_claim_type: it.claim_type === 'assumption' ? 'assumption' : 'inference', revised_confidence: 'low', reasoning: 'MOCK: thu hẹp kết luận theo bằng chứng.', evidence_refs: it.refs, affects: [] };
+    }) };
+    s.auditGood = good;
+    out = JSON.stringify(good);
   } else if (prompt.includes('MR_AUDIT_REPAIR')) {
     out = JSON.stringify(s.auditGood || s.last || {});
   } else if (prompt.includes('<<<MR_AUDIT_ITEMS')) {

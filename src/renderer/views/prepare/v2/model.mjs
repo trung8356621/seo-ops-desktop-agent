@@ -18,6 +18,7 @@
 
 import sharedExpansion from '../../../../shared/strategy-expansion.js';
 import sharedEvidence from '../../../../shared/evidence-review.js';
+import sharedQuality from '../../../../shared/claim-quality.js';
 
 const { expansionGate } = sharedExpansion;
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -541,7 +542,6 @@ export function ownerQueueState(res) {
   return { state: 'loading', total: null, complete: false, usable: false };
 }
 
-/** Display text of the Owner-pending counter for a queue state (never a stale or fallback number). */
 /** Auto Allow preview (foundation.auto-allow-preview) as shown above the queue; null = nothing to offer. */
 export function autoAllowPlan(preview) {
   const p = preview && typeof preview === 'object' ? preview : null;
@@ -558,6 +558,7 @@ export function autoAllowPlan(preview) {
   };
 }
 
+/** Display text of the Owner-pending counter for a queue state (never a stale or fallback number). */
 export function ownerPendingText(oq, fmt = (n) => String(n)) {
   if (oq.state === 'ready') return fmt(oq.total);
   if (oq.state === 'idle') return '0';
@@ -589,8 +590,8 @@ export function kfCounts(status, queues, ownerQueue = null) {
     surveyed: k.surveyed,
     proposals: q ? b('topic', 'total') + b('quarantine', 'total') + b('doubt', 'total') : null,
     autoApproved: q ? b('topic', 'auto_approved') + b('quarantine', 'auto_approved') : null,
-    caseStudyAuto: q ? b('case_study', 'auto_approved') : null,
     inherited: q ? b('topic', 'inherited') + b('quarantine', 'inherited') : null,
+    caseStudyAuto: q ? b('case_study', 'auto_approved') : null,
     ownerPending,
     ownerApproved: q ? b('topic', 'owner_approved') + b('quarantine', 'owner_approved') + b('doubt', 'owner_approved') : null,
     quarantine: q ? b('quarantine', 'total') : null,
@@ -868,6 +869,28 @@ export function researchReview(session, auditState, now = Date.now()) {
   if (!session || !session.result || !auditState) return null;
   return evidenceReview({ findings: reviewFindingsOf(session), state: auditState, now });
 }
+
+/**
+ * Who handles each finding of the report on screen (shared/claim-quality.js, the same rule the main process
+ * enforces). null until the local audit state is read: a count is never guessed.
+ */
+export function reportQuality(session, auditState, review = null) {
+  if (!session || !session.result || !auditState) return null;
+  const rv = review || researchReview(session, auditState);
+  const q = sharedQuality.qualityReview({ result: session.result, state: auditState, proposals: rv ? rv.rows.filter((r) => r.state === 'proposed').map((r) => r.finding) : [] });
+  const map = missingByCapability(session) || new Map();
+  return { ...q, missingBy: [...map].map(([key, set]) => ({ key, label: CAPABILITY_LABEL[key] || key, count: set.size })).filter((r) => r.count > 0).sort((a, b) => b.count - a.count) };
+}
+
+export const QUALITY_BUCKET = Object.freeze({
+  auto: { label: 'Agent tự xử lý, không cần bạn', tone: 'ok' },
+  decided: { label: 'Bạn đã quyết định', tone: 'ok' },
+  agent_todo: { label: 'Chờ Agent rà lại mức khẳng định', tone: 'info' },
+  exception: { label: 'Ngoại lệ cần bạn quyết định', tone: 'warn' },
+  missing: { label: 'Thiếu bằng chứng', tone: 'err' },
+});
+export const qualityReasons = (codes) => (codes || []).map((c) => sharedQuality.EXCEPTION_LABEL[c] || c);
+export const qualityFlags = (codes) => sharedQuality.labelsOf(codes);
 
 /** Three separate facts: tool verified (Sources), new evidence to evaluate (pending), conclusion updated (updated). */
 export const REVIEW_STATE = Object.freeze({

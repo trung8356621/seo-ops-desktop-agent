@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
-import { ActionPanel, Advanced, Badge, Card, KV, LoadState, Rows, Table, Title, day } from './ui';
-import { CAPABILITY_LABEL, CLAIMS, CLAIM_BY, QA_PHASES, REVIEW_STATE, VERDICT_LABEL, approvalScope, claimStats, filterFindings, findingsOf, missingByCapability, nextSearchView, quickAuditView, researchReview, reviewByFinding, sessionState, sourceRows } from './model.mjs';
+import { ActionPanel, Advanced, Badge, Bar, Card, KV, LoadState, Rows, Stat, Table, Title, day } from './ui';
+import { CAPABILITY_LABEL, CLAIMS, CLAIM_BY, QA_PHASES, QUALITY_BUCKET, REVIEW_STATE, VERDICT_LABEL, approvalScope, claimStats, filterFindings, findingsOf, missingByCapability, nextSearchView, qualityFlags, qualityReasons, quickAuditView, reportQuality, researchReview, reviewByFinding, sessionState, sourceRows } from './model.mjs';
 import { researchRef, useSession } from './PrepareShell';
 import { MarketResearchView } from '../../MarketResearchView';
 import { useTools, toolActions, QuickAudit } from '../../market-research/ToolReadiness';
@@ -44,9 +44,12 @@ function useEvidenceReview(ref, session) {
   useEffect(() => api.onEvent((ev) => {
     if (!key || ev.sessionRef !== ref) return;
     if (ev.type === 'marketResearch.audit' || ev.type === 'marketResearch.serpAudit' || ev.type === 'marketResearch.tools') store.invalidate(key);
+    // The self-review writes its own corrections: the report itself changed, not only the audit state.
+    if (ev.type === 'marketResearch.audit' && ev.kind === 'quality') store.invalidate(...RESEARCH_READS);
   }), [key, ref, store]);
   const review = useMemo(() => researchReview(session, res.data), [session, res.data]);
-  return { ...res, state: res.data, review, byFinding: useMemo(() => reviewByFinding(review), [review]) };
+  const quality = useMemo(() => reportQuality(session, res.data, review), [session, res.data, review]);
+  return { ...res, state: res.data, review, quality, byFinding: useMemo(() => reviewByFinding(review), [review]) };
 }
 
 function ReviewBadge({ row }) {
@@ -78,6 +81,7 @@ export function ResearchModule({ ctx }) {
   if (screen === 'audit') return <AuditScreen {...common} />;
   if (screen === 'approve') return <Approve {...common} />;
   if (screen === 'reaudit') return <ReauditScreen {...common} />;
+  if (screen === 'exceptions') return <Exceptions {...common} />;
   return <ResearchMain {...common} />;
 }
 
@@ -96,6 +100,110 @@ function LegacyResearch({ ctx }) {
     <Advanced label="Công cụ nghiên cứu đầy đủ (phản biện, dữ liệu nhập, xuất file, JSON)" testId="research-legacy">
       {() => <MarketResearchView siteId={null} clusterKey={ctx.cluster.key} siteLabel={ctx.siteLabel} provider={ctx.provider} providers={ctx.providers} onGo={(t) => ctx.go(t)} />}
     </Advanced>
+  );
+}
+
+/**
+ * The report at a glance: how many findings, how many the Agent settled, how many real exceptions wait for the
+ * Owner, how many miss evidence and which tool would bring it. Numbers only; a click opens the list.
+ */
+function ReportOverview({ stats, ev, open }) {
+  const q = ev.quality;
+  if (!q) return <LoadState state={ev.status === 'error' ? ev : { status: 'loading' }} what="thống kê báo cáo" onRetry={ev.reload} testId="report-overview" />;
+  const c = q.counts;
+  const list = (bucket) => (c[bucket] ? () => open('list', { claim: null, bucket }) : null);
+  const max = Math.max(1, ...q.missingBy.map((r) => r.count));
+  return (
+    <div className="p2-grid2">
+      <Card title="Tổng quan báo cáo" testId="report-overview">
+        <div className="p2-stats">
+          <Stat label="Tổng phát hiện" value={stats.total} onClick={() => open('list', { claim: null })} testId="rq-total" />
+          <Stat label={QUALITY_BUCKET.auto.label} value={c.auto} bar={<Bar value={c.auto} total={c.total} tone="ok" />} onClick={list('auto')} testId="rq-auto" />
+          {c.agent_todo > 0 && <Stat label={QUALITY_BUCKET.agent_todo.label} value={c.agent_todo} bar={<Bar value={c.agent_todo} total={c.total} />} onClick={list('agent_todo')} testId="rq-todo" />}
+          {c.decided > 0 && <Stat label={QUALITY_BUCKET.decided.label} value={c.decided} bar={<Bar value={c.decided} total={c.total} tone="ok" />} onClick={list('decided')} testId="rq-decided" />}
+          <Stat label={QUALITY_BUCKET.exception.label} value={c.exception} bar={<Bar value={c.exception} total={c.total} tone="warn" />} onClick={c.exception ? () => open('exceptions') : null} testId="rq-exception" />
+          <Stat label={QUALITY_BUCKET.missing.label} value={c.missing} bar={<Bar value={c.missing} total={c.total} tone="err" />} onClick={list('missing')} testId="rq-missing" />
+        </div>
+      </Card>
+      <Card title="Thiếu bằng chứng theo công cụ" testId="report-missing" link={{ label: 'Nguồn & công cụ', onClick: () => open('sources'), testId: 'report-sources' }}>
+        {q.missingBy.length
+          ? <div className="p2-stats">{q.missingBy.map((r) => <Stat key={r.key} label={r.label} value={r.count} bar={<Bar value={r.count} total={max} tone="err" />} onClick={() => open('list', { claim: null, capability: r.key })} testId={`rq-cap-${r.key}`} />)}</div>
+          : <div className="p2-empty">Không có phát hiện nào thiếu bằng chứng.</div>}
+        {q.missingBy.length > 0 && <div className="p2-note">Một phát hiện có thể cần nhiều công cụ. Thiếu công cụ không chặn duyệt báo cáo.</div>}
+      </Card>
+    </div>
+  );
+}
+
+/** Actions about wording quality, in the same cluster as the approval. Nothing here blocks the approval. */
+function QualityPanel({ ctx, st, ev, open }) {
+  const act = useAction();
+  const store = useStore();
+  const q = ev.quality;
+  if (!q || !st.reviewable) return null;
+  const c = q.counts;
+  const running = ev.state && ev.state.running && ev.state.running.kind === 'quality' ? ev.state.running : null;
+  const busy = !!(ev.state && (ev.state.running || ev.state.serp_running));
+  const run = () => act.run('quality', async () => { const r = await unwrap(api.marketResearch.qualityRevise(st.ref, { providerId: ctx.provider || null })); store.invalidate(`mr:audit:${st.ref}`); return r; });
+  const stop = () => act.run('stop', async () => { await unwrap(api.marketResearch.stopAudit(st.ref)); ev.reload(); });
+  return (
+    <>
+      {running && <ActionPanel title={`Agent đang rà ${running.items} phát hiện`} text="Chỉ dùng bằng chứng đã có, không gọi công cụ trả phí." secondary={{ label: act.busy === 'stop' ? 'Đang dừng…' : 'Dừng', onClick: stop, disabled: !!act.busy, testId: 'quality-stop' }} testId="research-quality-running" />}
+      {!running && c.agent_todo > 0 && <ActionPanel title={`${c.agent_todo} kết luận có thể vượt bằng chứng`} text="Agent tự thu hẹp hoặc hạ mức khẳng định, giữ ID và lịch sử. Bạn không phải duyệt từng mục. Có thể duyệt báo cáo mà không chạy bước này." primary={{ label: act.busy === 'quality' ? 'Đang khởi động…' : 'Để Agent tự rà soát', onClick: run, ghost: true, disabled: busy || !!act.busy || !ctx.provider, title: ctx.provider ? null : 'Chưa chọn Agent Provider ở thanh trên cùng.', testId: 'quality-run' }} testId="research-quality" />}
+      {!running && c.exception > 0 && <ActionPanel title={`${c.exception} ngoại lệ cần bạn quyết định`} text="Quyết định theo nhóm. Không chặn duyệt báo cáo." primary={{ label: 'Xem ngoại lệ', onClick: () => open('exceptions'), ghost: true, testId: 'quality-exceptions' }} testId="research-exceptions" />}
+      {act.error && <div className="p2-inline-err" data-p2-error="quality">{act.error}</div>}
+    </>
+  );
+}
+
+/** Real exceptions only: what the Agent proposes and why it may not do it alone. One decision for the whole selection. */
+function Exceptions({ ctx, sess, open }) {
+  const session = sess.data;
+  const st = sessionState(session);
+  const ev = useEvidenceReview(st.ref, session);
+  const act = useAction();
+  const store = useStore();
+  const [out, setOut] = useState(() => new Set());
+  const crumbs = [{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Ngoại lệ cần quyết định' }];
+  if (!ev.quality) return <><Title crumbs={crumbs} /><LoadState state={ev.status === 'error' ? ev : { status: 'loading' }} what="ngoại lệ" onRetry={ev.reload} testId="exceptions" /></>;
+  const all = ev.quality.rows.filter((r) => r.bucket === 'exception');
+  const evidence = all.filter((r) => r.source === 'evidence');
+  const rows = all.filter((r) => r.source === 'quality');
+  const chosen = rows.filter((r) => !out.has(r.finding));
+  const canApply = chosen.filter((r) => ['revised', 'withdrawn'].includes(r.audit.verdict));
+  const busy = !!act.busy || !!(ev.state && ev.state.running) || !st.reviewable;
+  const decide = (action, list) => act.run(action, async () => {
+    const r = await unwrap(api.marketResearch.qualityResolve(st.ref, list.map((x) => x.audit.id), action));
+    setOut(new Set());
+    store.invalidate(...RESEARCH_READS);
+    if (r.failed) throw new Error(`${r.done} mục đã lưu, ${r.failed} mục không áp dụng được: ${r.results.filter((x) => !x.ok).map((x) => x.message).slice(0, 2).join('; ')}`);
+    return r;
+  }, action === 'apply' ? `Đã áp dụng ${list.length} đề xuất.` : `Đã giữ nguyên ${list.length} phát hiện. Hệ thống sẽ không hỏi lại phiên bản này.`);
+  return (
+    <>
+      <Title crumbs={crumbs} sub={[`${all.length} ngoại lệ`]} testId="exceptions" />
+      {act.error && <div className="p2-inline-err" data-p2-error="exceptions">{act.error}</div>}
+      {act.notice && <div className="p2-note" data-p2-notice="exceptions">{act.notice}</div>}
+      {!all.length && <ActionPanel title="Không có ngoại lệ nào cần bạn quyết định" primary={{ label: st.reviewable ? 'Tiếp tục duyệt báo cáo' : 'Về báo cáo', onClick: () => open(st.reviewable ? 'approve' : 'main'), testId: 'exceptions-continue' }} testId="exceptions-none" />}
+      {evidence.length > 0 && <ActionPanel title={`${evidence.length} đề xuất từ bằng chứng mới`} text="Agent đã đánh giá lại với bằng chứng vừa bổ sung." primary={{ label: 'Xem đề xuất', onClick: () => open('reaudit'), ghost: rows.length > 0, testId: 'exceptions-evidence' }} testId="exceptions-evidence" />}
+      {rows.length > 0 && <ActionPanel title={`${chosen.length}/${rows.length} mục đang chọn`} text={st.reviewable ? 'Giữ nguyên cũng là một quyết định và được ghi nhớ.' : 'Chỉ quyết định được khi báo cáo đang chờ duyệt.'}
+        secondary={{ label: act.busy === 'keep' ? 'Đang lưu…' : `Giữ nguyên ${chosen.length} mục`, onClick: () => decide('keep', chosen), disabled: busy || !chosen.length, testId: 'exceptions-keep' }}
+        primary={{ label: act.busy === 'apply' ? 'Đang áp dụng…' : `Áp dụng ${canApply.length} đề xuất`, onClick: () => decide('apply', canApply), disabled: busy || !canApply.length, testId: 'exceptions-apply' }} testId="exceptions" />}
+      {rows.map((r) => (
+        <Card key={r.finding} testId={`exception-${r.finding}`}>
+          <label className="p2-exc-head"><input type="checkbox" checked={!out.has(r.finding)} onChange={() => setOut((cur) => { const n = new Set(cur); if (n.has(r.finding)) n.delete(r.finding); else n.add(r.finding); return n; })} data-p2-exc-pick={r.finding} /> <b>{qualityReasons(r.reasons).join(' · ')}</b></label>
+          <KV items={[
+            { label: 'Hiện tại', value: r.statement, plain: true, testId: 'exc-current' },
+            r.audit.verdict === 'withdrawn' ? { label: 'Đề xuất', value: 'Rút khỏi báo cáo (vẫn giữ trong lịch sử)', plain: true, testId: 'exc-proposed' }
+              : r.audit.revised ? { label: 'Đề xuất', value: `${r.audit.revised.statement} (${(CLAIM_BY[r.audit.revised.claim_type] || {}).label || r.audit.revised.claim_type})`, plain: true, testId: 'exc-proposed' }
+                : { label: 'Đề xuất', value: null, empty: 'Agent không có đề xuất thay đổi' },
+            r.audit.reasoning ? { label: 'Lý do của Agent', value: r.audit.reasoning, plain: true } : null,
+            r.flags.length ? { label: 'Dấu hiệu', value: qualityFlags(r.flags).join('; '), plain: true } : null,
+          ].filter(Boolean)} />
+          <button type="button" className="p2-link" onClick={() => open('finding', { uid: r.finding })}>Xem bằng chứng ›</button>
+        </Card>
+      ))}
+    </>
   );
 }
 
@@ -127,10 +235,14 @@ function ResearchMain({ ctx, sess, open }) {
   return (
     <>
       <Title crumbs={[{ label: 'Nghiên cứu thị trường' }]} sub={[st.researchDate ? `Báo cáo ngày ${day(st.researchDate)}` : null, st.label, st.status === 'approved' ? 'Đang dùng cho định hướng website' : 'Chưa dùng cho định hướng website', st.draftRevision ? `Bản nháp ${st.draftRevision}` : null]} testId="research" />
-      {panel}
+      <section className="p2-owner-cluster" data-p2-owner-actions="1">
+        {panel}
+        <ReauditPanel ev={ev} st={st} open={open} />
+        <QualityPanel ctx={ctx} st={st} ev={ev} open={open} />
+      </section>
       {act.error && <div className="p2-inline-err" data-p2-error="research-act">{act.error}</div>}
       {act.notice && <div className="p2-note" data-p2-notice="research-act">{act.notice}</div>}
-      <ReauditPanel ev={ev} st={st} open={open} />
+      <ReportOverview stats={stats} ev={ev} open={open} />
       <Card title={`${stats.total} phát hiện`} testId="research-findings" link={{ label: 'Nguồn & công cụ', onClick: () => open('sources'), testId: 'sources' }}>
         <ClaimTabs stats={stats} active={claim} onPick={setClaim} right={<button type="button" className="p2-link" onClick={() => open('list', { claim: null })} data-p2-go="findings-all">Xem tất cả ›</button>} />
         <Rows items={findingRows(shown, (f) => open('finding', { uid: f.uid }), ev.byFinding)} testId={`claim-${claim}`} empty="Không có phát hiện loại này." />
@@ -148,11 +260,13 @@ function FindingList({ ctx, sess, open }) {
   const stats = claimStats(findings);
   const [claim, setClaim] = useState(nav.params.claim || null);
   const capability = nav.params.capability || null;
-  const list = filterFindings(findings, { claim, capability }, session);
+  const bucket = QUALITY_BUCKET[nav.params.bucket] ? nav.params.bucket : null;
   const ev = useEvidenceReview(sessionState(session).ref, session);
+  const inBucket = bucket && ev.quality ? new Set(ev.quality.rows.filter((r) => r.bucket === bucket).map((r) => r.finding)) : null;
+  const list = filterFindings(findings, { claim, capability }, session).filter((f) => !bucket || (inBucket && inBucket.has(f.uid)));
   return (
     <>
-      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: capability ? `Thiếu ${CAPABILITY_LABEL[capability] || capability}` : 'Phát hiện' }]} sub={[`${list.length} phát hiện`, capability ? 'Phát hiện thiếu bằng chứng cần công cụ này' : null]} testId="research-list" />
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: capability ? `Thiếu ${CAPABILITY_LABEL[capability] || capability}` : bucket ? QUALITY_BUCKET[bucket].label : 'Phát hiện' }]} sub={[`${list.length} phát hiện`, capability ? 'Phát hiện thiếu bằng chứng cần công cụ này' : null]} testId="research-list" />
       <Card testId="research-list">
         {!capability && <ClaimTabs stats={stats} active={claim} onPick={(k) => setClaim(claim === k ? null : k)} />}
         <Rows items={findingRows(list, (f) => open('finding', { uid: f.uid }), ev.byFinding)} testId={`list-${claim || capability || 'all'}`} empty="Không có phát hiện." />
