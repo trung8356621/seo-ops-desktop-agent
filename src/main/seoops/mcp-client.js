@@ -1,5 +1,28 @@
 'use strict';
 
+const http = require('node:http');
+const https = require('node:https');
+
+/** Node's fetch gives up when no response header arrives within 5 minutes, whatever the abort signal says. */
+const FETCH_HEADERS_LIMIT_MS = 300000;
+
+/** fetch-shaped request without that limit, for the few server jobs that take longer. Ends by `signal` only. */
+function longFetch(url, { method = 'GET', headers = {}, body = null, signal } = {}) {
+  return new Promise((resolve, reject) => {
+    const lib = String(url).startsWith('https:') ? https : http;
+    const payload = body == null ? null : Buffer.from(body, 'utf8');
+    const req = lib.request(url, { method, signal, headers: { ...headers, ...(payload ? { 'Content-Length': payload.length } : {}) } }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('error', reject);
+      res.on('end', () => resolve({ status: res.statusCode, json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+    });
+    req.setSocketKeepAlive(true, 30000); // minutes without traffic: keep NAT/firewall state alive
+    req.on('error', reject);
+    req.end(payload);
+  });
+}
+
 /**
  * Minimal client for the SEO-OPS External Agent MCP server, used by the Desktop main process only for
  * the connection check, the website list and the routing step (seo.intent_route) that runs before every
@@ -23,8 +46,8 @@ class SeoOpsMcpClient {
       return Math.max(this.timeoutMs, 120000);
     }
     // KF V6 Candidate Grouping V2 embeds the whole run inventory + Tag/Catalog concept matches server-side (no
-    // Provider) — minutes on a 1k+ inventory, never 20s. Still below nginx 900s.
-    if (/workflows\/foundation\/semantic-groups\b/.test(path)) return Math.max(this.timeoutMs, 600000);
+    // Provider) — minutes on a 1k+ inventory, about 9 minutes on 6.8k. Still below nginx 900s.
+    if (/workflows\/foundation\/semantic-groups\b/.test(path)) return Math.max(this.timeoutMs, 870000);
     // Market Research (Prepare Step 1.5): writes carry a whole research output / dataset and must not be lost to a
     // queued php-fpm worker after the agent has already spent provider quota; reads get the foundation margin+.
     if (/workflows\/market-research\/(start|refresh|claim|import|submit|approve|acknowledge-gaps|request-changes|export)\b/.test(path)) return Math.max(this.timeoutMs, 120000);
@@ -149,7 +172,8 @@ class SeoOpsMcpClient {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res;
     try {
-      res = await this.fetch(url.toString(), {
+      const send = timeoutMs > FETCH_HEADERS_LIMIT_MS && this.fetch === globalThis.fetch ? longFetch : this.fetch;
+      res = await send(url.toString(), {
         method,
         headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
         ...(body ? { body: JSON.stringify(body) } : {}),

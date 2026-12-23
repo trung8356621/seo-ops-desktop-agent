@@ -37,7 +37,7 @@ test('manager transport: network failure names path; heavy foundation reads use 
   });
   assert.equal(client.resolveTimeoutMs('workflows/foundation/overview'), 45000);
   assert.equal(client.resolveTimeoutMs('workflows/foundation/batch'), 20000);
-  assert.equal(client.resolveTimeoutMs('workflows/foundation/semantic-groups'), 600000, 'V6 Candidate Grouping V2 is a long server-side Semantic job');
+  assert.equal(client.resolveTimeoutMs('workflows/foundation/semantic-groups'), 870000, 'V6 Candidate Grouping V2 is a long server-side Semantic job');
   assert.equal(client.resolveTimeoutMs('workflows/market-research/submit'), 120000, 'research output must not be lost to a queued worker');
   assert.equal(client.resolveTimeoutMs('workflows/market-research/overview'), 60000);
   assert.equal(client.resolveTimeoutMs('workflows/industry/direction-context'), 120000);
@@ -58,4 +58,36 @@ test('manager HTTP 502 surfaces status instead of silent unreachable', async () 
     () => client.manager('GET', 'workflows/foundation/status'),
     (e) => e.kind === 'offline' && /HTTP 502/.test(e.message),
   );
+});
+
+test('a request allowed more than 5 minutes does not use fetch (its header limit); status, body and abort still work', async () => {
+  const http = require('node:http');
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => { b += c; });
+    req.on('end', () => {
+      seen.push([req.method, req.headers.authorization, b]);
+      if (/run=hang/.test(req.url)) return;
+      res.writeHead(/run=bad/.test(req.url) ? 502 : 200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ name: 'Túi vải' }));
+    });
+  });
+  await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('fetch must not be used'); };
+  try {
+    const client = new SeoOpsMcpClient({ baseUrl: `http://127.0.0.1:${server.address().port}`, apiKey: 'k' });
+    const path = 'workflows/foundation/semantic-groups';
+    const r = await client.manager('POST', path, { body: { a: 'ữ' } });
+    assert.deepEqual([r.status, r.body.name], [200, 'Túi vải']);
+    assert.deepEqual(seen[0], ['POST', 'Bearer k', '{"a":"ữ"}']);
+    await assert.rejects(client.manager('POST', path, { query: { run: 'bad' }, body: {} }), (e) => e.kind === 'offline');
+    client.resolveTimeoutMs = () => 300050;
+    const realSet = globalThis.setTimeout;
+    globalThis.setTimeout = (fn, ms) => realSet(fn, ms === 300050 ? 50 : ms);
+    try {
+      await assert.rejects(client.manager('POST', path, { query: { run: 'hang' }, body: {} }), (e) => e.kind === 'timeout');
+    } finally { globalThis.setTimeout = realSet; }
+  } finally { globalThis.fetch = realFetch; server.closeAllConnections(); server.close(); }
 });
