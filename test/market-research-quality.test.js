@@ -567,3 +567,10 @@ test('second real run: a correction of one sentence replaces that sentence, the 
   // Nothing usable came back: the first text stays, minus what cannot stand.
   assert.deepEqual(QC.mergeSummaries(first, null, read), first);
 });
+
+test('summary: a regulation is not told as a sign of demand', () => {
+  const result = gapsResult();
+  const read = (t) => QC.readSummary({ summary: [{ t, f: [1] }], sections: {} }, { result, sections: [], sites: SOURCE_SITES });
+  assert.equal(read('Đoạn trích thị trường và Nghị định 08/2022/NĐ-CP là tín hiệu nhu cầu.'), null, 'nothing of it may stand');
+  assert.equal(read('Quy định trong Nghị định 08/2022/NĐ-CP không đồng nghĩa nhu cầu mua; cần khảo sát.').problems.size, 0);
+});

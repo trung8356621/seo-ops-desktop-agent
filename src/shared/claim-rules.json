@@ -52,7 +52,7 @@
       "label": "Suy quy định pháp luật thành nhu cầu thương mại",
       "fix": "Tách nội dung quy định (phạm vi, ngoại lệ, mốc) khỏi nhu cầu mua. Nhu cầu là giả thuyết cần khảo sát; cơ hội SEO vẫn giữ.",
       "hard": true,
-      "all": ["nghị định|quy định|thông tư|luật |lộ trình pháp lý", "động lực cầu|nhu cầu [^.;]{0,40}bắt buộc|chuẩn quy định|đón sóng|đánh trúng nhu cầu|buộc [^.;]{0,40}(phải )?(mua|đặt hàng|chuyển sang)|(chịu )?tác động trực tiếp"]
+      "all": ["nghị định|quy định|thông tư|luật |lộ trình pháp lý", "động lực cầu|(là|cho thấy|thể hiện) (một )?(tín hiệu )?(nhu )?cầu|nhu cầu [^.;]{0,40}bắt buộc|chuẩn quy định|đón sóng|đánh trúng nhu cầu|buộc [^.;]{0,40}(phải )?(mua|đặt hàng|chuyển sang)|(chịu )?tác động trực tiếp"]
     },
     {
       "code": "capability_unverified",
