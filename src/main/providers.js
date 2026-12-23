@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { AcpProxyConnection } = require('./acp/acp-proxy');
 const { createSecuredOpenCodeConnection } = require('./acp/secured-opencode');
+const { ClaudeCliConnection, claudeEnvironment, resolveClaudeBinary } = require('./acp/claude-cli');
 const {
   resolveAgyBinary, readVersion, agyAcpArgs,
   resolveCodexBinary, resolveCodexAcpEntry, resolveBundledCodexNative,
@@ -181,9 +182,36 @@ function buildProviders({ settings, runtimeDir, currentUser = () => null, worksp
     },
   });
 
-  // Planned: Claude still needs Anthropic Commercial ToS (B-03).
-  providers.push(planned('anthropic-claude-code', 'Claude Code (planned)', ['claude'],
-    'POLICY_BLOCKED: cần chủ sản phẩm chấp nhận Commercial ToS của Anthropic và có câu trả lời cho các câu hỏi chính sách (B-03); sau đó phải qua kiểm thử decoy bảo mật.', env, platform));
+  // Claude Code — Owner decision 2026-12-23 (B-03): personal use only, the official CLI with the Owner's own
+  // subscription sign-in. No Agent SDK or ACP adapter, no API key, no token handled by this app. Every turn runs without
+  // tools, so there is no file, shell or MCP access to gate; the CLI must confirm that before an answer counts.
+  providers.push({
+    id: 'anthropic-claude-code',
+    kind: 'acp',
+    label: 'Claude Code (gói cá nhân)',
+    billing: 'Gói Claude cá nhân, đăng nhập chính thức qua Claude Code. Không dùng API Key, tự dừng trước phần extra usage tính phí. Chỉ chạy tác vụ tách riêng (Từ khóa, Tag…), không có công cụ.',
+    preferredAuthMethodId: 'claude-ai',
+    authLabel: 'Tài khoản Claude',
+    preferInteractiveAuth: true,
+    isolatedTasksOnly: true,
+    taskInputs: 'embedded',
+    terminalAuth(detected) {
+      return { command: detected.binary, args: ['auth', 'login', '--claudeai'], displayCommand: 'claude auth login', env: claudeEnvironment(env) };
+    },
+    async detect() {
+      const binary = resolveClaudeBinary({ onPath, env, platform });
+      if (!binary) return { available: false, reason: 'claude_not_installed' };
+      return { available: true, binary, version: await readVersion(binary) };
+    },
+    async availability() {
+      const d = await this.detect();
+      if (!d.available) return { status: STATUS.NOT_INSTALLED, reason: 'Chưa cài Claude Code (claude).' };
+      return { status: STATUS.INSTALLED, version: d.version, installed: true };
+    },
+    connect(detected) {
+      return new ClaudeCliConnection({ binary: detected.binary, workDir: path.join(runtimeDir, 'claude-cli'), env, trace: traceTo(runtimeDir) });
+    },
+  });
 
   // OpenAI Codex — Owner-approved personal ChatGPT path (2026-12-10). ACP adapter + ChatGPT login only.
   // Model/thinking reuse settings.providerModels['openai-codex'] via ACP configOptions (no hardcoded catalog).
@@ -345,19 +373,6 @@ function buildProviders({ settings, runtimeDir, currentUser = () => null, worksp
     });
   }
   return providers;
-}
-
-function planned(id, label, binaries, reason, env, platform) {
-  return {
-    id,
-    kind: 'planned',
-    label,
-    billing: 'Gói đăng ký của người dùng (khi được phép). Không dùng API trả phí.',
-    async availability() {
-      const binary = onPath(binaries, env, platform);
-      return { status: STATUS.POLICY_BLOCKED, reason, installed: !!binary };
-    },
-  };
 }
 
 function readPkgVersion(name) {

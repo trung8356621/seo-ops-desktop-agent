@@ -1019,6 +1019,7 @@ class SessionService {
   async sendViaAcp(conv, turn, plan, { managerContext = true } = {}) {
     const p = this.provider(turn.provider);
     await this.assertUsable(p);
+    if (p.isolatedTasksOnly && !turn.workspaceScope) throw tagged('unsupported', `${p.label} chỉ chạy tác vụ tách riêng (Từ khóa, Tag…), không dùng cho Chat hoặc tác vụ cần công cụ SEO-OPS.`);
     this.assertQuota(turn.provider, (turn.sessionConfigPin && turn.sessionConfigPin.model) || this.providerPrefs(turn.provider).model || null);
     const conn = await this.runtime(turn.provider);
     const cwd = this.workspaceDir(turn.siteId, turn.dataLanguage, turn.provider, turn.workspaceScope || null);

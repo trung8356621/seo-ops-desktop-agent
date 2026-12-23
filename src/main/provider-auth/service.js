@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const core = require('@trung8356621/native-agent-core');
 const { catalogView } = require('../provider-session-config');
+const { claudeCodeAuthAdapter } = require('./claude-code-adapter');
 
 /**
  * Desktop "AI Providers" settings: provider detection, GUI sign-in and logout through Native Agent Core.
@@ -33,10 +34,10 @@ const INSTALL_GUIDES = Object.freeze({
   'google-antigravity': { url: 'https://antigravity.google/docs', steps: ['Tải và cài Antigravity CLI (agy) từ trang chính thức của Google.', 'Mở lại SEO-OPS Desktop rồi bấm "Kiểm tra kết nối".'] },
   opencode: { url: 'https://opencode.ai/docs', steps: ['Cài OpenCode CLI theo hướng dẫn chính thức (npm hoặc trình cài đặt).', 'Mở lại SEO-OPS Desktop rồi bấm "Kiểm tra kết nối".'] },
   'openai-codex': { url: 'https://developers.openai.com/codex', steps: ['Codex đi kèm SEO-OPS Desktop (adapter codex-acp). Nếu thiếu, cài lại ứng dụng.'] },
-  'anthropic-claude-code': { url: null, steps: ['Claude Code chưa được bật trong phiên bản này (đang chờ quyết định chính sách).'] },
+  'anthropic-claude-code': { url: 'https://code.claude.com/docs/en/setup', steps: ['Cài Claude Code hoặc ứng dụng Claude cho máy tính từ trang chính thức.', 'Bấm Đăng nhập và dùng tài khoản Claude của bạn. App không dùng API Key.'] },
 });
 
-const GUIDE_HOSTS = ['antigravity.google', 'opencode.ai', 'developers.openai.com'];
+const GUIDE_HOSTS = ['antigravity.google', 'opencode.ai', 'developers.openai.com', 'code.claude.com'];
 
 function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
@@ -85,7 +86,7 @@ class ProviderAuthService {
       return realOpen(url);
     };
     const list = adapters || [
-      ...core.buildBuiltinAuthAdapters({ settings, env, runtimeDir }),
+      ...core.buildBuiltinAuthAdapters({ settings, env, runtimeDir }).map((a) => (a.providerId === 'anthropic-claude-code' ? claudeCodeAuthAdapter({ env }) : a)),
       ...(this.simulation ? SIMULATIONS.map((s) => core.mockAuthAdapter({ ...s, home: path.join(runtimeDir, 'auth-simulation', s.providerId) })) : []),
     ];
     this.auth = core.createProviderAuth({

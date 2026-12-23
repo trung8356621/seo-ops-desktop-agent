@@ -48,7 +48,7 @@ function fakeAgy(dir) {
   return bin;
 }
 
-test('registry: SEO-OPS data first, Antigravity blocked, Claude planned, Codex+OpenCode ACP security-gated', async () => {
+test('registry: SEO-OPS data first, Antigravity blocked, Claude without install, Codex+OpenCode ACP security-gated', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reg-'));
   const agy = fakeAgy(dir);
   const providers = buildProviders({ settings: () => ({ agyPath: agy, sandbox: true }), runtimeDir: dir, devMock: false, platform: 'win32', release: '10.0.19045', env: { PATH: '' } });
@@ -56,7 +56,7 @@ test('registry: SEO-OPS data first, Antigravity blocked, Claude planned, Codex+O
   const byId = Object.fromEntries(await Promise.all(providers.map(async (p) => [p.id, await p.availability()])));
   assert.equal(byId['seo-ops-data'].status, STATUS.AVAILABLE);
   assert.equal(byId['google-antigravity'].status, STATUS.SECURITY_BLOCKED);
-  assert.equal(byId['anthropic-claude-code'].status, STATUS.POLICY_BLOCKED);
+  assert.equal(byId['anthropic-claude-code'].status, STATUS.NOT_INSTALLED);
   assert.equal(byId['openai-codex'].status, STATUS.SECURITY_BLOCKED);
   assert.equal(byId['openai-codex'].optIn, true);
   assert.ok([STATUS.NOT_INSTALLED, STATUS.SECURITY_BLOCKED].includes(byId.opencode.status));
