@@ -16,7 +16,7 @@
   "dependencies": {
     "@agentclientprotocol/codex-acp": "^2.13.0",
     "@agentclientprotocol/sdk": "2.12.1",
-    "@trung8356621/native-agent-core": "github:trung8356621/native-agent-core#9109c885e6c607f8c24d373094fdee1d064ce63b",
+    "@trung8356621/native-agent-core": "github:trung8356621/native-agent-core#976b394b16300ca65ec499ab8b711ed440e27922",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "4.6.7"
