@@ -265,4 +265,15 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
       assert.ok(req.prompt.includes(confirmedStrategy.direction), `${req.kind} includes site confirmed direction`);
     }
   });
+
+  // The backend and MasterStrategyView read these sources as the pre-two-stage method (active_legacy locks Planning).
+  it('a redraft is saved with a source that stays current after approval', async () => {
+    const f = makeFoundation([]);
+    const saved = [];
+    f.strategySave = async (siteId, req) => { saved.push(req); return { draft: { version: 2 } }; };
+    await f.draftStrategy({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', overview: { inventory_total: 1, keywords_in_topic: 0, topics_total: 0, topics: [] }, siteContext: { company: 'Hợp Phát' } });
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].provenance.source, 'agent_strategy_redraft');
+    assert.ok(!['agent_initialization', 'agent_post_survey_rc2', 'reopen_review'].includes(saved[0].provenance.source));
+  });
 });

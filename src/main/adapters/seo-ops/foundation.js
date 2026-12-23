@@ -3220,7 +3220,9 @@ class Foundation {
     Object.assign(body, this.officialProfileFromContext(sc));
     if (synthesis && synthesis.foundation_summary && !body.foundation_summary) body.foundation_summary = String(synthesis.foundation_summary);
     const changeNote = synthesis ? 'Bản nháp sau khảo sát và tổng hợp bằng chứng từ khóa' : 'Bản nháp do Agent tạo sau khảo sát';
-    return this.strategySave(siteId, { body, changeNote, provenance: { source: 'agent_post_survey_rc2', provider, note: `task foundation.strategy · conversation ${out.conversationId}` } });
+    // Never 'agent_post_survey_rc2': the backend reads that source as the pre-two-stage method, so an approved redraft
+    // would turn legacy and lock the Planning gate of the website.
+    return this.strategySave(siteId, { body, changeNote, provenance: { source: 'agent_strategy_redraft', provider, note: `task foundation.strategy · conversation ${out.conversationId}` } });
   }
 
   async assertIndustryReady(siteId) {
