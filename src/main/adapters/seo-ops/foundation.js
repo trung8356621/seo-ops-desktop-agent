@@ -3063,6 +3063,43 @@ class Foundation {
     }
   }
 
+  /**
+   * Replaces the proposals of one surveyed batch by the answer of a benchmark report the Manager has read (a batch
+   * whose whole groups went to the wrong place). The backend replaces undecided rows only: approved, rejected and
+   * applied Keywords stay as they are. The replaced records are kept in the report.
+   */
+  async applyBenchmark({ siteId, reportPath }) {
+    if (this.loops.has(this.key(siteId)) || this.benchmarks.has(this.key(siteId))) throw tagged('rejected', 'Survey hoặc benchmark đang chạy — chờ xong rồi áp dụng.');
+    const dir = path.join(this.dataDir(), 'foundation-benchmarks');
+    const file = path.join(dir, path.basename(String(reportPath || '')));
+    if (!fs.existsSync(file)) throw tagged('unsupported', 'Không tìm thấy report benchmark.');
+    const report = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const cp = this.checkpoint(siteId) || {};
+    const row = this.results().getBatch(cp.runRef, Number(report.batch_no));
+    const items = report.candidate_items || [];
+    if (report.failure || Number(report.site_id) !== Number(siteId) || !cp.runRef || report.run_ref !== cp.runRef || !row || row.sync_status !== 'synced'
+      || (cp.promptPin && report.candidate_prompt !== cp.promptPin)
+      || items.length !== row.expected_ids.length || !items.every((it) => row.expected_ids.map(String).includes(String(it.ref)))) {
+      throw tagged('rejected', 'Report không khớp run, lô hoặc prompt hiện tại, hoặc chưa đủ kết quả — không áp dụng.');
+    }
+    const model = (report.effective_model && report.effective_model.model) || null;
+    fs.writeFileSync(file, JSON.stringify({ ...report, replaced_items: report.replaced_items || row.items }, null, 2), 'utf8');
+    const res = await this.call('propose', 'POST', {
+      site_id: siteId,
+      run_ref: cp.runRef,
+      items,
+      meta: {
+        provider: report.provider, skill: 'foundation.survey.v2', catalog_revision: row.catalog_revision, strategy_version: row.strategy_version,
+        classification_policy: row.classification_policy || CLASSIFICATION_POLICY, batch_no: row.batch_no,
+      },
+    });
+    const kept = new Set(((res && res.results) || []).filter((r) => r.state === 'unchanged' || r.state === 'rejected').map((r) => String(r.ref)));
+    const before = new Map((row.items || []).map((it) => [String(it.ref), it]));
+    this.results().replaceItems(cp.runRef, row.batch_no, items.map((it) => (kept.has(String(it.ref)) && before.get(String(it.ref))) || it), { provider: report.provider, model });
+    this.forget(siteId);
+    return { batch_no: row.batch_no, total: items.length, replaced: items.length - kept.size, unchanged: kept.size };
+  }
+
   async runBenchmark({ siteId, batchNo, promptVersion = SURVEY_PROMPT_DEFAULT, provider: benchProvider = null }, ctl) {
     if (this.loops.has(this.key(siteId))) throw tagged('rejected', 'Survey đang chạy — tạm dừng trước khi chạy benchmark để không tranh Provider với run chính.');
     const cp = this.checkpoint(siteId) || {};
@@ -3162,6 +3199,8 @@ class Foundation {
         expansion_candidate: !!(it.skill_mapping && it.skill_mapping.expansion_candidate),
         ...(kfKit ? { tag_ids: it.tag_ids || [], doubt: !!it.doubt, doubt_reason: it.doubt_reason || null } : {}),
       })),
+      // Full records of a complete same-prompt answer: what applyBenchmark sends when the Manager accepts this report.
+      ...(!failure && !kfKit ? { candidate_items: result.items || [] } : {}),
       ...(kfKit ? { kf_kit: {
         tags_in_index: kfKit.tagIndex.length, groups: kfKit.groups ? kfKit.groups.length : 0,
         context_bytes: pack && pack.contextBytes ? pack.contextBytes : null,

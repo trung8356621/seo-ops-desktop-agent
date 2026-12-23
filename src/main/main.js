@@ -624,6 +624,7 @@ app.whenReady().then(() => {
   handle('fnd:pause', (siteId) => F().pause(int(siteId)));
   // persist:false benchmark of one persisted batch (Owner-run, real Provider). Writes only its report file.
   handle('fnd:benchmark', (siteId, batchNo, provider) => F().benchmark({ siteId: int(siteId), batchNo: int(batchNo), provider: provider ? str(provider, 64) : null }));
+  handle('fnd:benchmark-apply', (siteId, reportPath) => F().applyBenchmark({ siteId: int(siteId), reportPath: str(reportPath, 500) }).then(after(int(siteId))));
   handle('fnd:benchmark-cancel', (siteId) => F().cancelBenchmark({ siteId: int(siteId) }));
   handle('fnd:benchmark-status', (siteId) => F().benchmarkStatus({ siteId: int(siteId) }));
   handle('fnd:overview', (siteId) => F().overview(int(siteId)));

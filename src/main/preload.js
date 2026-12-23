@@ -238,6 +238,7 @@ contextBridge.exposeInMainWorld('agent', {
     run: (req) => call('fnd:run', req),
     pause: (siteId) => call('fnd:pause', siteId),
     benchmark: (siteId, batchNo, provider = null) => call('fnd:benchmark', siteId, batchNo, provider),
+    benchmarkApply: (siteId, reportPath) => call('fnd:benchmark-apply', siteId, reportPath),
     benchmarkCancel: (siteId) => call('fnd:benchmark-cancel', siteId),
     benchmarkStatus: (siteId) => call('fnd:benchmark-status', siteId),
     taskStatus: (siteId, kind) => call('fnd:task-status', siteId, kind),

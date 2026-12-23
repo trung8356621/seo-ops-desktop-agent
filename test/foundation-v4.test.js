@@ -1009,3 +1009,24 @@ test('Benchmark Cancel (KF kit): cancel during Generate Tags → no tag index; n
   f.cancelBenchmark({ siteId: 2 });
   await rerun;
 });
+
+test('applyBenchmark: a read report replaces the undecided proposals of its batch only; a decided Keyword keeps its record', async () => {
+  const answer = ndjson([1, 2, 3, 4].map((n) => ({ ref: `keyword:${n}`, relevance: 'core', classification: 'matched', skill_node_id: 'n1', industry_zone: 'core', evidence_status: 'sufficient' })));
+  const { f, store, rs, backend, ids } = benchFixture({ answer });
+  f.call = async (...a) => { backend.push(a); return { results: ids.map((ref) => ({ ref, state: ref === 'keyword:2' ? 'unchanged' : 'evaluated' })) }; };
+  const report = await f.benchmark({ siteId: 2, batchNo: 7, promptVersion: 'kf-survey.v4.1' });
+  await assert.rejects(f.applyBenchmark({ siteId: 2, reportPath: report.report_path }), (e) => e.kind === 'rejected', 'batch not synced yet');
+  rs.markSynced('fnd_abcdef', 7);
+  await assert.rejects(f.applyBenchmark({ siteId: 3, reportPath: report.report_path }), (e) => e.kind === 'rejected', 'another website');
+  await assert.rejects(f.applyBenchmark({ siteId: 2, reportPath: '../../store.json' }), (e) => e.kind === 'unsupported');
+  assert.equal(backend.length, 0);
+  const r = await f.applyBenchmark({ siteId: 2, reportPath: report.report_path });
+  assert.deepEqual([r.total, r.replaced, r.unchanged], [4, 3, 1]);
+  assert.equal(backend[0][0], 'propose');
+  assert.equal(backend[0][2].items.length, 4);
+  const items = rs.getBatch('fnd_abcdef', 7).items;
+  assert.deepEqual(items.map((it) => (it.skill_mapping || {}).skill_node_id || null), ['n1', 'n2', 'n1', 'n1']);
+  assert.equal(JSON.parse(fs.readFileSync(report.report_path, 'utf8')).replaced_items.length, 4, 'earlier records kept');
+  store.save('site-2', { ...store.load('site-2'), runRef: 'fnd_newrun' });
+  await assert.rejects(f.applyBenchmark({ siteId: 2, reportPath: report.report_path }), (e) => e.kind === 'rejected', 'another run');
+});

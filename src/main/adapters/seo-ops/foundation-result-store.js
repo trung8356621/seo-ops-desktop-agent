@@ -174,6 +174,15 @@ class FoundationResultStore {
     return row;
   }
 
+  /** Records of a synced batch after an accepted re-assessment; coverage and sync state stay. */
+  replaceItems(runRef, batchNo, items, { provider = null, model = null } = {}) {
+    const row = this.getBatch(runRef, batchNo);
+    if (!row) return null;
+    const next = { ...row, items, provider: provider || row.provider, model: model || row.model, reassessed_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+    this.store.save(batchKey(runRef, batchNo), next);
+    return next;
+  }
+
   markSyncError(runRef, batchNo, err) {
     const row = this.getBatch(runRef, batchNo);
     if (!row) return null;
