@@ -13,6 +13,12 @@ const { startPlanningContextMcp, PLANNING_TOOL_PROVIDERS } = require('../../plan
 /** Tool budget of one Planning Agent run (Core enforces it). */
 const TOOL_BUDGET = Object.freeze({ maxTurns: 3, maxToolCalls: 30, maxDurationMs: 15 * 60 * 1000, maxConsecutiveErrors: 3 });
 
+/**
+ * Providers that never call tools (Desktop runs them with none). Desktop reads planning_context itself, through the
+ * same guarded backend action and run id, and puts the results in the prompt; the backend checks the citations as usual.
+ */
+const HOST_READ_PROVIDERS = new Set(['deepseek-api', 'deepseek-harness', 'anthropic-claude-code']);
+
 /** What the Agent gets back from one planning_context read: the full basis, candidates trimmed. */
 function compactRead(payload) {
   const out = { ...payload };
@@ -73,6 +79,45 @@ class PlanningV2 {
     return !!(this.createAgent && p && (!p.mock || this.mockProvider));
   }
 
+  /** Can Desktop read the Planning context for this provider (it calls no tool itself)? */
+  hostReadProvider(provider) {
+    return typeof this.runTask === 'function' && HOST_READ_PROVIDERS.has(provider);
+  }
+
+  /** One turn of a provider without tools: every planning_context read is done here first and sent as data. */
+  async runHostReadAgent({ provider, sessionRef, runId, wanted, prompt, kind, title, dataLanguage = null }) {
+    let cancelled = false;
+    this.activeCancel = () => { cancelled = true; };
+    try {
+      const results = [];
+      for (const { site_id: siteId, topic = null } of wanted) {
+        if (cancelled) throw tagged('cancelled', 'Đã dừng lượt Agent của Planning.');
+        // eslint-disable-next-line no-await-in-loop -- one recorded read at a time, like the tool
+        results.push(compactRead(await this.call('session-context-read', 'POST', { session_ref: sessionRef, site_id: siteId, run_id: runId, ...(topic ? { topic } : {}) })));
+      }
+      if (cancelled) throw tagged('cancelled', 'Đã dừng lượt Agent của Planning.');
+      const out = await this.runTask({
+        siteId: null,
+        dataLanguage,
+        provider,
+        kind,
+        title,
+        prompt: `${prompt}\nYou have no tools in this run. SEO-OPS already made the planning_context calls: wherever a rule says to call planning_context, use these results. Cite only refs from their \`cite\`.\n<planning_context_results>\n${JSON.stringify(results)}\n</planning_context_results>`,
+        onStart: ({ cancel }) => { this.activeCancel = cancel; },
+      });
+      return {
+        text: String((out && out.text) || ''),
+        model: (out && (out.model || out.modelId)) || null,
+        conversationId: (out && out.conversationId) || null,
+        tool_reads: wanted.map((w) => ({ site_id: w.site_id, topic: w.topic || null, ok: true, by: 'desktop' })),
+        events: { tool_calls: [], permissions: [] },
+        budget: null,
+      };
+    } finally {
+      this.activeCancel = null;
+    }
+  }
+
   /**
    * One Agent run through Native Agent Core with ONLY the planning_context tool. `allowSites` limits the websites
    * the tool reads (the backend checks owner, session and Prepare gate again and records each read).
@@ -118,7 +163,8 @@ class PlanningV2 {
   async assessDuplicates({ provider, sessionRef, month = null }) {
     if (!provider) throw tagged('rejected', 'Chọn Agent Provider trước khi Agent đánh giá chủ đề trùng.');
     if (!sessionRef) throw tagged('rejected', 'Thiếu phiên kế hoạch.');
-    if (!this.toolProvider(provider)) {
+    const hostRead = !this.toolProvider(provider) && this.hostReadProvider(provider);
+    if (!this.toolProvider(provider) && !hostRead) {
       const ok = Object.entries(PLANNING_TOOL_PROVIDERS).filter(([, v]) => !v.mock).map(([, v]) => v.label).join(', ');
       throw tagged('unsupported', `Agent Provider "${provider}" chưa gọi được công cụ Planning Context (hỗ trợ: ${ok}). Desktop không tự chuyển provider.`);
     }
@@ -152,7 +198,10 @@ class PlanningV2 {
       'Do not approve, assign work or change Prepare.',
       'Return JSON only, matching output_template, one entry per duplicate key.',
     ]);
-    const out = await this.runToolAgent({ provider, sessionRef, runId, allowSites, prompt, kind: 'planning.duplicates' });
+    const wanted = [...new Map(duplicates.flatMap((d) => d.sites.map((x) => [`${x.site_id}|${x.keyword}`, { site_id: x.site_id, topic: String(x.keyword || '').slice(0, 120) }]))).values()];
+    const out = hostRead
+      ? await this.runHostReadAgent({ provider, sessionRef, runId, wanted, prompt, kind: 'planning.duplicates', title: 'Đánh giá chủ đề trùng' })
+      : await this.runToolAgent({ provider, sessionRef, runId, allowSites, prompt, kind: 'planning.duplicates' });
     const okReads = out.tool_reads.filter((c) => c.ok);
     if (!okReads.length) throw tagged('agent_no_tool', 'Agent không gọi công cụ Planning Context nên không có căn cứ; kết quả không được gửi. Owner xử lý ngoại lệ.', { tool_reads: out.tool_reads, tool_events: out.events, answer_excerpt: out.text.slice(0, 600) });
     const parsed = parseTaskResult(out.text);
@@ -288,12 +337,17 @@ class PlanningV2 {
     let out;
     const startedAt = new Date().toISOString();
     let toolRun = null;
-    if (this.toolProvider(provider)) {
+    const contextSites = ((context.foundation && context.foundation.sites) || []).map((x) => Number(x.site_id)).filter((x) => x > 0);
+    if (!this.toolProvider(provider) && this.hostReadProvider(provider)) {
+      const runId = `ps_${crypto.randomBytes(6).toString('hex')}`;
+      const r = await this.runHostReadAgent({ provider, sessionRef, runId, wanted: contextSites.map((x) => ({ site_id: x })), prompt, kind: 'planning.session', title: 'Kế hoạch tổng quan', dataLanguage: dataLanguage || null });
+      out = { text: r.text, model: r.model, conversationId: r.conversationId };
+      toolRun = { run_id: runId, tool_reads: r.tool_reads, budget: null, runtime: 'desktop-reads' };
+    } else if (this.toolProvider(provider)) {
       // Details per website / topic come from the planning_context tool, not from the cluster prompt.
       const runId = `ps_${crypto.randomBytes(6).toString('hex')}`;
-      const sites = ((context.foundation && context.foundation.sites) || []).map((x) => Number(x.site_id)).filter((x) => x > 0);
       const withTool = `${prompt}\nTool: call planning_context {site_id, topic?} for EVERY website of the plan (details are not in this prompt). Cite only refs from its results (cite.all).`;
-      const r = await this.runToolAgent({ provider, sessionRef, runId, allowSites: sites, prompt: withTool, kind: 'planning.session' });
+      const r = await this.runToolAgent({ provider, sessionRef, runId, allowSites: contextSites, prompt: withTool, kind: 'planning.session' });
       out = { text: r.text, model: r.model, conversationId: null };
       toolRun = { run_id: runId, tool_reads: r.tool_reads, budget: r.budget, runtime: 'native-agent-core' };
     } else {

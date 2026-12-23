@@ -160,3 +160,31 @@ test('session plan: Agent reads every website and cites only its own reads; Desk
   assert.ok(cp.sites.every((x) => /^ms:\d+:2:dir:d\d+$/.test(x.topic_refs[0]) && x.topic_refs[0].startsWith(`ms:${x.site_id}:`)));
   assert.ok(!backend.calls.some((c) => /deploy|execution|approve/.test(c.action)), 'no assignment, no approval');
 });
+
+test('a provider without tools gets the context Desktop read: same run id, recorded reads, nothing filled in', async () => {
+  const backend = fakeBackend();
+  const prompts = [];
+  const answer = (o) => `\`\`\`manager-task\n${JSON.stringify(o)}\n\`\`\``;
+  const pv = new PlanningV2({
+    adapter: backend.adapter,
+    runTask: async (req) => {
+      prompts.push(req);
+      return { text: req.kind === 'planning.session' ? answer({ context_ref: 'ctx_from_agent', sites: [] }) : answer({ assessments: [{ key: 'dup:aaaaaaaaaaaa', decision: 'insufficient', reason: 'x', basis: [] }] }) };
+    },
+  });
+  const r = await pv.analyzeSession({ provider: 'deepseek-api', sessionRef: 'ps_abcdef12' });
+  const post = backend.calls.find((c) => c.action === 'session-agent-result').data;
+  assert.equal(r.tool_reads, 3);
+  assert.deepEqual(backend.reads.map((x) => x.site_id).sort(), [2, 3, 4]);
+  assert.ok(backend.reads.every((x) => x.run_id === post.agent_run.run_id));
+  assert.equal(post.agent_run.planning_context_tool.runtime, 'desktop-reads');
+  assert.equal(post.proposal.context_ref, 'ctx_from_agent', 'Desktop never fills in what the Agent left wrong');
+  assert.ok(backend.reads.every((x) => prompts[0].prompt.includes(x.cite.all[0])));
+
+  const n = backend.reads.length;
+  const d = await pv.assessDuplicates({ provider: 'deepseek-api', sessionRef: 'ps_abcdef12' });
+  assert.deepEqual(backend.reads.slice(n).map((x) => x.site_id).sort(), [2, 3]);
+  assert.ok(backend.reads.slice(n).every((x) => x.run_id === d.run_id && x.topic));
+  assert.equal(backend.calls.find((c) => c.action === 'session-work-plan-assess').data.run_id, d.run_id);
+  assert.ok(!backend.calls.some((c) => /deploy|execution|approve/.test(c.action)));
+});
