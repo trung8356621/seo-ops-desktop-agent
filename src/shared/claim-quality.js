@@ -87,7 +87,7 @@ function checkClaim(finding, ctx) {
     if (r.evidence === 'internal_only' && shape.external && !shape.gsc_season) continue;
     if (r.evidence === 'search_page_only' && !shape.search_only) continue;
     // A stated limit answers the text rules; it does not make a results page a source.
-    const says = (t, lim) => r.all.every((re) => re.test(t)) && !(r.all.length && (lim || (r.unless && r.unless.test(t))));
+    const says = (t, lim) => r.all.every((re) => re.test(t)) && !(r.all.length && ((lim && !r.ignore_limiter) || (r.unless && r.unless.test(t))));
     if (r.scope === 'sentence' ? !text.split(SENTENCE).some((t) => says(t, LIMITER.test(t))) : !says(text, limited)) continue;
     out.push(r.code);
   }

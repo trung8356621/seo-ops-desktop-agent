@@ -513,6 +513,7 @@ function reviewNumbers(findings, { sites = [], sourced = () => false, rejected =
   for (const [key, f] of active) {
     const a = checkArithmetic(f.statement, list);
     for (const x of a.issues) add(key, x);
+    for (const x of costShares(f.statement)) add(key, x);
     for (const m of a.mentions) if (m.on && m.on.site != null && !m.on.query && m.win && (m.kind === 'count' || m.kind === 'ctr') && a.unchecked.includes(m.on.site)) facts.push({ finding: key, entity: `site ${m.on.site}`, name: `site ${m.on.site}`, attr: m.kind === 'ctr' ? 'ctr' : m.metric, lo: m.value, hi: m.value, raw: m.raw, products: [m.win], date: null });
     for (const x of supplierFacts(f.statement, names)) facts.push({ finding: key, ...x, dated: /cập nhật ngày|tính đến ngày|vào ngày/iu.test(f.statement) });
     for (const [raw, by] of rejected) if (by !== key && distinctive(raw) && new RegExp(`(?<![\\d.,])${raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[–—-]/g, DASH)}(?![\\d]|[.,]\\d)`, 'u').test(String(f.statement).normalize('NFC')) && !sourced(key, raw)) add(key, { code: 'number_rejected', claimed: raw, message: `số ${raw} đã bị bỏ ở ${by} vì không có trong bằng chứng, câu này vẫn giữ` });
@@ -560,4 +561,40 @@ function namedRows(text, sites, only = null) {
   return out;
 }
 
-module.exports = { namedRows, parseNumber, checkArithmetic, fixNumbers, supplierNames, supplierFacts, contradictions, reviewNumbers, linked, describe };
+// ---------------------------------------------------------------------------------------------------------------
+// One-time cost spread over a quantity: a share of that cost, never the price of a piece
+// ---------------------------------------------------------------------------------------------------------------
+
+const PIECE = '(?:cái|chiếc|túi|balo|ba lô|sản phẩm|sp|bộ|đơn vị|áo|mũ|nón)';
+const SCALE = { tỷ: 1e9, triệu: 1e6, nghìn: 1e3, ngàn: 1e3, k: 1e3 };
+const MONEY = `(?<![\\d.,])(${NUM})(?:\\s?(?:${DASH}|đến|tới)\\s?(${NUM}))?`;
+/** Amounts of money in a text: { lo, hi, piece, start, end }. `piece` = stated per piece. */
+function amounts(text) {
+  return all(`${MONEY}\\s?(?:(tỷ|triệu|nghìn|ngàn|k)\\s?)?(?:(?:đồng|vnđ|vnd|đ)${END})?(\\s?(?:/|mỗi|một|trên)\\s?${PIECE}${END})?`, text)
+    .filter((m) => m[3] || /(?:đồng|vnđ|vnd|đ)(?![\p{L}\d])/iu.test(m[0]))
+    .map((m) => { const k = SCALE[(m[3] || '').toLowerCase()] || 1; const lo = parseNumber(m[1]) * k; return { lo, hi: m[2] ? parseNumber(m[2]) * k : lo, piece: !!m[4], start: m.index, end: m.index + m[0].length }; });
+}
+const near = (a, b) => Math.abs(a - b) <= Math.abs(b) * 0.02;
+const SHARE = /phân bổ|chia đều|chia theo số lượng/iu;
+const NOT_PRICE = /(?:không phải|chưa phải|không là)[^.;]{0,40}giá|chưa (?:có|gồm|bao gồm)[^.;]{0,30}giá/iu;
+const sentenceAt = (text, i) => { let at = 0; for (const s of text.split(/(?<=[.;!?])\s+/u)) { const p = text.indexOf(s, at); if (i < p + s.length) return s; at = p + s.length; } return text; };
+/**
+ * Per-piece amounts that are only a one-time cost (pattern, sample, tooling) divided by a quantity, written without
+ * saying so. Shown by arithmetic alone: amount × quantity = a cost the text or its findings state as not per piece.
+ */
+function costShares(statement, context = []) {
+  const text = String(statement || '').normalize('NFC');
+  const texts = [text, ...context.map((x) => String(x || '').normalize('NFC'))];
+  const once = texts.flatMap((x) => amounts(x).filter((a) => !a.piece));
+  const known = [];
+  for (const x of texts) for (const a of amounts(x)) {
+    if (!a.piece) continue;
+    const q = new RegExp(`^[^.;\\d]{0,40}?(${NUM})\\s?${PIECE}${END}`, 'iu').exec(x.slice(a.end));
+    const n = q && parseNumber(q[1]);
+    if (n > 1 && once.some((o) => near(a.lo * n, o.lo) && near(a.hi * n, o.hi))) known.push(a);
+  }
+  return amounts(text).filter((a) => a.piece && known.some((k) => k.lo === a.lo && k.hi === a.hi) && !(SHARE.test(sentenceAt(text, a.start)) && NOT_PRICE.test(text)))
+    .map((a) => { const raw = text.slice(a.start, a.end).trim(); return { code: 'cost_share_as_price', claimed: raw, message: `"${raw}" chỉ là chi phí một lần chia cho số lượng: ghi rõ ngay trong câu là chi phí phân bổ, phép tính minh họa, không phải giá thành phẩm` }; });
+}
+
+module.exports = { costShares, namedRows, parseNumber, checkArithmetic, fixNumbers, supplierNames, supplierFacts, contradictions, reviewNumbers, linked, describe };

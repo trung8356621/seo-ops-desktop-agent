@@ -254,7 +254,7 @@ function sentenceProblems(line, findings, sites) {
   const numbers = (line.match(/\d+(?:[.,]\d+)*/g) || []).filter((n) => !stated.some((s) => new RegExp(`(?<![\\d.,])${n.replace(/[.]/g, '\\.')}(?![\\d]|[.,]\\d)`, 'u').test(s)));
   const why = Q.labelsOf(Q.checkClaim({ section: 'summary', key: 'summary', statement: line, claim_type: 'inference', confidence: 'medium', evidence_refs: [] }, { sources: new Map(), findings: new Map() }));
   const wrong = sites ? N.checkArithmetic(line, sites).issues.filter((x) => Q.HARD_NUMBER.has(x.code)).map(N.describe) : [];
-  return { numbers, why: [...why, ...wrong] };
+  return { numbers, why: [...why, ...wrong, ...N.costShares(line, stated).map(N.describe)] };
 }
 const split = (text) => String(text || '').normalize('NFC').split(/(?<=[.!?])\s+/u).map((x) => x.trim()).filter(Boolean);
 /** Sentences the findings carry; an example in brackets with an unknown number is left out instead of the whole sentence. */
@@ -286,6 +286,9 @@ function ownWords(f) {
   if (s.length > LIMIT) { const cut = Math.max(s.lastIndexOf(';', LIMIT), s.lastIndexOf(', ', LIMIT)); s = cut > 60 ? s.slice(0, cut) : clip(s, LIMIT); }
   return hedged(/[.!?…]$/.test(s) ? s : `${s}.`, [f]);
 }
+
+/** Own words without a sentence that tells a legal date or a cost in a way the summary may not. */
+const carried = (text, f) => split(text).filter((s) => !Q.checkClaim({ section: 'summary', key: 'summary', statement: s, claim_type: 'inference', evidence_refs: [] }, Q.contextOf(null)).includes('legal_scope_omitted') && !N.costShares(s, [f.statement]).length).join(' ');
 
 /** One text of the answer: [{ t, f }] (or plain text from an Agent that ignored the shape). */
 function readText(value, scope, sites) {
@@ -332,7 +335,7 @@ function readSummary(answer, { result: draft, sections, without = [], sites = nu
     if (why.length) problems.set(k, why);
     const own = last && (answer.sections || {})[k] != null ? left.filter((x) => !Q.checkClaim({ ...x.f, section: k }, Q.contextOf(draft)).some(Q.isHard)) : [];
     added.push(...own.map((x) => `${k}/${x.f.key}`));
-    out[k] = [r.text, ...own.map((x) => ownWords(x.f))].filter(Boolean).join(' ') || null;
+    out[k] = [r.text, ...own.map((x) => carried(ownWords(x.f), x.f))].filter(Boolean).join(' ') || null;
   }
   return { summary: top.text, sections: out, dropped, problems, added, bad };
 }

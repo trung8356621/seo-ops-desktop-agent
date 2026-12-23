@@ -574,3 +574,34 @@ test('summary: a regulation is not told as a sign of demand', () => {
   assert.equal(read('Đoạn trích thị trường và Nghị định 08/2022/NĐ-CP là tín hiệu nhu cầu.'), null, 'nothing of it may stand');
   assert.equal(read('Quy định trong Nghị định 08/2022/NĐ-CP không đồng nghĩa nhu cầu mua; cần khảo sát.').problems.size, 0);
 });
+
+test('a legal date keeps its scope and exceptions, or is left out', () => {
+  const flags = (statement, over = {}) => Q.checkClaim({ section: 'opportunities', key: 'k', statement, claim_type: 'inference', confidence: 'medium', evidence_refs: ['WEB-1'], ...over }, Q.contextOf({ sources: [{ ref: 'WEB-1', source_type: 'web', url: 'https://a.test/b' }] })).includes('legal_scope_omitted');
+  // Other laws and goods than the ones of the report that showed the problem.
+  assert.equal(flags('Theo Thông tư 12/2030/TT-ABC, từ ngày 01/07/2031 cấm nhập khẩu đồ chơi có pin tại cửa hàng.'), true);
+  assert.equal(flags('Luật mới hạn chế lưu hành sơn dung môi từ năm 2031.'), true);
+  assert.equal(flags('Theo Thông tư 12/2030/TT-ABC, từ 01/07/2031 cấm nhập khẩu đồ chơi có pin (theo phạm vi nguồn nêu). Giả thuyết: nhu cầu cần khảo sát.'), true, 'a hedge elsewhere does not restore the scope');
+  assert.equal(flags('Theo Thông tư 12/2030/TT-ABC, từ ngày 01/07/2031 cấm nhập khẩu đồ chơi có pin rời dưới 3 V, trừ trường hợp phục vụ nghiên cứu.'), false);
+  assert.equal(flags('Giả thuyết: nội dung về đồ chơi an toàn, trong bối cảnh Thông tư 12/2030/TT-ABC, có thể là cơ hội SEO.'), false, 'the opportunity stays without the detail');
+  assert.equal(flags('GSC từ 01/07/2031 cho thấy hiển thị giảm ở nhóm balo.'), false);
+});
+
+test('a one-time cost divided by a quantity is not told as the price of a piece', () => {
+  const cost = 'Chi phí làm khuôn một lần là 4–8 triệu đồng/mẫu.';
+  const vague = 'Tương đương 40.000–80.000đ/chiếc ở 100 chiếc.';
+  assert.equal(N.costShares(`${cost} ${vague}`).length, 1);
+  assert.equal(N.costShares(vague, [cost]).length, 1, 'a summary sentence is judged by the finding it tells');
+  assert.equal(N.costShares('Đơn giá 40.000–80.000đ/chiếc.', [`${cost} ${vague}`]).length, 1, 'also when it leaves the quantity out');
+  assert.equal(N.costShares(`${cost} Chi phí khuôn phân bổ là 40.000–80.000đ/chiếc tại 100 chiếc.`).length, 1, 'has to say it is not the price');
+  assert.deepEqual(N.costShares(`${cost} Chi phí khuôn phân bổ là 40.000–80.000đ/chiếc tại 100 chiếc: phép tính minh họa, không phải giá thành phẩm.`), []);
+  assert.deepEqual(N.costShares(`${cost} Giá bán từ 95.000đ/chiếc ở 100 chiếc.`), [], 'a real price is left alone');
+  assert.deepEqual(N.costShares('Giá túi từ 5.585đ đến 10.200đ/túi, MOQ từ 100 túi.'), []);
+  assert.equal([...N.reviewNumbers(new Map([['a/b', { claim_type: 'verified_fact', statement: `${cost} ${vague}` }]])).values()][0][0].code, 'cost_share_as_price', 'the Agent is asked to correct it');
+});
+
+test('the saved canary text is sent back for exactly the reviewed errors', () => {
+  const read = (t, f) => QC.unsupportedSentences(t, f.map((statement) => ({ statement, claim_type: 'verified_fact' })), SOURCE_SITES).problems.length;
+  const cost = 'Chi phí một lần cho rập và mẫu duyệt khoảng 1,5–3 triệu đồng/mẫu, MOQ 100–300 cái.';
+  assert.equal(read('WEB-6 cũng nêu tương đương 30.000–60.000đ/cái ở 50 cái và 5.000–10.000đ/cái ở 300 cái.', [cost, 'WEB-6 nêu 30.000–60.000đ/cái ở 50 cái và 5.000–10.000đ/cái ở 300 cái.']), 1);
+  assert.equal(read('Nghị định 08/2022/NĐ-CP (từ 01/01/2026 hạn chế túi nilon khó phân hủy sinh học theo phạm vi nguồn) có thể là cơ hội SEO.', ['Nghị định 08/2022/NĐ-CP, từ 01/01/2026 không sản xuất túi nhỏ hơn 50 cm, trừ trường hợp xuất khẩu.']), 1);
+});

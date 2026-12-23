@@ -1,0 +1,1079 @@
+{
+    "available": true,
+    "readiness": {
+        "warnings": [],
+        "freshness": "fresh",
+        "ready": true,
+        "state": "approved",
+        "reasons": [],
+        "version": "mrs_01magdn750vn9me1ezt0vjxv1g",
+        "confirmed_at": "2026-12-23 03:03:31",
+        "snapshot_version": 2,
+        "open_session_ref": null,
+        "expires_at": "2027-06-21T03:03:31+00:00"
+    },
+    "contract": "market-research.compact.v1",
+    "consumer": "analysis",
+    "snapshot_ref": "mrs_01magdn750vn9me1ezt0vjxv1g",
+    "version": 2,
+    "snapshot_contract": "market-research.snapshot.v2",
+    "industry_context_key": "demo-backpacks",
+    "site_ids": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+    ],
+    "research_date": "2026-12-17",
+    "approved_at": "2026-12-23T03:03:31+00:00",
+    "content_hash": "1cca8159273534883fa3fb92123aa45929ce33bac73a03e82cd7c92a3fd6e451",
+    "superseded": false,
+    "summary": "Đoạn trích IMARC (chưa đối chiếu, thị trường túi bao bì chung) chỉ để tham khảo. Nghị định 08/2022/NĐ-CP là bối cảnh pháp lý, không phải bằng chứng nhu cầu mua. GSC 12 tháng (2025-12-17 đến 2026-12-15) đạt 55.437 nhấp/3.054.876 hiển thị, lệch về site5.test, nhưng 90 ngày gần nhất site5.test/site4.test/site3.test giảm mạnh. Phân khúc B2B nổi bật trong mẫu là doanh nghiệp/sự kiện, bán lẻ-F&B (giả thuyết chịu tác động Nghị định 08/2022), trường học và local brand/OEM-ODM; GSC cho thấy hiển thị ở một số nhóm nhưng chưa khẳng định khách hàng thực tế. Ý định tìm kiếm gồm khảo giá B2B, mẫu theo thương hiệu tổ chức và hướng dẫn kỹ thuật; có truy vấn có thể lệch ngành cần rà soát intent/URL. SERP mẫu ưu tiên trang dịch vụ có thông số, bảng giá, bài so sánh (giả thuyết từ mẫu nhỏ). Đối thủ ngoài Owner xuất hiện theo ngách balo, túi vải, túi giữ nhiệt F&B với thông tin tự công bố chưa xác minh; giá/MOQ tham khảo khác nhau (VD balo rập riêng MOQ 100–300 cái, túi không dệt từ 5.585đ). Chi phí rập/mẫu là khoản một lần, không phải giá balo thành phẩm; còn thiếu bảng đơn giá balo theo phân khúc. Giả thuyết cơ hội SEO gồm bao bì thay thế nilon, túi giữ nhiệt F&B, truy vấn khảo giá CTR thấp, OEM/phôi sẵn và case study B2B; xu hướng pháp lý/ESG/rPET cần khảo sát thực tế. Biến động GSC 12 tháng gợi 3 nhịp nội dung giả thuyết, cần đối chiếu đơn hàng. Cần rà soát URL sụt hiển thị, truy vấn ngoài ngành và trùng domain trước khi kết luận; giả thuyết phân vai 6 site và bổ sung trang thông số/báo giá/Schema cần Owner xác minh. Còn thiếu dữ liệu tìm kiếm, lưu lượng tự nhiên và giá balo.",
+    "claim_counts": {
+        "verified_fact": 24,
+        "inference": 16,
+        "assumption": 3,
+        "missing_evidence": 6
+    },
+    "acknowledged_gaps": [
+        "market_demand/missing_external_keyword_search_volume",
+        "search_intent/missing_full_serp_snapshot_and_features",
+        "competitors/missing_competitor_traffic_and_authority_metrics",
+        "products_pricing/missing_custom_backpack_unit_price_and_owner_pricing",
+        "seasonality/missing_multiyear_market_seasonality_trends",
+        "market_trends/missing_quantitative_trend_growth_index"
+    ],
+    "sections": {
+        "market_demand": {
+            "label": "Nhu cầu thị trường",
+            "summary": "Đoạn trích tìm kiếm (IMARC, chưa đối chiếu báo cáo gốc, độ tin cậy thấp) nêu thị trường túi bao bì Việt Nam 218,8 triệu USD (2024) và dự báo 317,5 triệu USD (2033), CAGR 4,22% (2025–2033), chưa tách riêng balo/túi vải. Theo Điều 64 Nghị định 08/2022/NĐ-CP (WEB-8/WEB-4), từ ngày 01/01/2026 không sản xuất và nhập khẩu túi ni lông khó phân hủy sinh học kích thước nhỏ hơn 50 cm x 50 cm và độ dày một lớp màng nhỏ hơn 50 µm (trừ trường hợp xuất khẩu hoặc đóng gói hàng hóa bán ra thị trường); sau năm 2025 không lưu hành và sử dụng sản phẩm nhựa dùng một lần, bao bì nhựa khó phân hủy sinh học tại trung tâm thương mại, siêu thị, khách sạn và khu du lịch; sau ngày 31/12/2030 dừng sản xuất, nhập khẩu các nhóm này. Quy định không đo nhu cầu mua; giả thuyết cần khảo sát: các mốc này có thể thúc đẩy nhu cầu tìm hiểu túi vải tái sử dụng. Hai nhà cung cấp tự công bố (chưa kiểm chứng, không đại diện cầu B2B): Đối thủ 1 nêu phục vụ hơn 6.000 doanh nghiệp và công suất 500.000 túi không dệt, 200.000 túi giữ nhiệt, 100.000 túi canvas/tháng; Đối thủ 4 nêu phục vụ hơn 500 doanh nghiệp. GSC 12 tháng (2025-12-17 đến 2026-12-15) 6 site đạt 55.437 nhấp/3.054.876 hiển thị; site5.test chiếm 91,8% (50.889/2.823.458), site6.test 2.291/69.090 (CTR 3,32%), site4.test 913/56.762, site3.test 750/60.576, site2.test 536/40.917, site1.test 58/4.073. GSC 90 ngày: site5.test giảm 58,2% nhấp/44,1% hiển thị (28 ngày -49,1% nhấp); site4.test giảm 23,0% (90 ngày) và 93,7% (28 ngày); site3.test giảm 49,2% hiển thị (90 ngày), 40,3% nhấp (28 ngày); site6.test tăng +35,3% (90 ngày), +21,7% (28 ngày). Còn thiếu bằng chứng đo cầu B2B thực tế.",
+            "findings": [
+                {
+                    "key": "vn_packaging_pouches_market_forecast",
+                    "statement": "Đoạn trích kết quả tìm kiếm (WEB-3) dẫn lại số liệu của IMARC Group cho rằng thị trường túi bao bì tại Việt Nam đạt quy mô 218,8 triệu USD vào năm 2024 và dự báo đạt 317,5 triệu USD vào năm 2033, tương ứng tốc độ tăng trưởng kép hàng năm (CAGR) 4,22% giai đoạn 2025–2033. Lưu ý thông tin mới ghi nhận từ đoạn trích trang kết quả tìm kiếm (chưa đọc và đối chiếu báo cáo gốc) và thuộc nhóm thị trường túi bao bì nói chung, không tách riêng balo hay túi vải.",
+                    "claim_type": "verified_fact",
+                    "confidence": "low",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-3"
+                    ]
+                },
+                {
+                    "key": "decree_08_plastic_ban_demand_driver",
+                    "statement": "Theo Điều 64 Nghị định 08/2022/NĐ-CP nêu tại WEB-8 (kèm đoạn trích WEB-4), từ ngày 01/01/2026 Việt Nam không sản xuất và nhập khẩu túi ni lông khó phân hủy sinh học kích thước nhỏ hơn 50 cm x 50 cm và độ dày một lớp màng nhỏ hơn 50 µm (trừ trường hợp xuất khẩu hoặc đóng gói hàng hóa bán ra thị trường); sau năm 2025 không lưu hành và sử dụng sản phẩm nhựa dùng một lần, bao bì nhựa khó phân hủy sinh học tại trung tâm thương mại, siêu thị, khách sạn và khu du lịch; và sau ngày 31/12/2030 dừng sản xuất, nhập khẩu các nhóm này. Giả thuyết cần khảo sát là các mốc quy định này có thể thúc đẩy nhu cầu tìm hiểu và chuyển đổi sang túi vải không dệt, túi canvas và túi tái sử dụng tại Việt Nam, tạo cơ hội SEO cho nhóm nội dung bao bì thay thế.",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-8",
+                        "WEB-4"
+                    ]
+                },
+                {
+                    "key": "b2b_factory_scale_evidence_vn",
+                    "statement": "Trong các trang và đoạn trích kết quả tìm kiếm đã đọc (WEB-1, WEB-2, WEB-7, WEB-11), hai nhà cung cấp tự công bố quy mô sản xuất như sau (chỉ xác nhận thông tin có nêu trên nguồn, chưa kiểm chứng độc lập và không dùng để đo quy mô cầu B2B toàn thị trường): Đối thủ 1 tự công bố đã sản xuất cho hơn 6.000 doanh nghiệp trong và ngoài Việt Nam với công suất 500.000 túi vải không dệt, 200.000 túi không dệt giữ nhiệt và 100.000 túi canvas mỗi tháng; Đối thủ 4 tự công bố phục vụ hơn 500 doanh nghiệp đặt may balo theo yêu cầu. Quy mô cầu B2B thực tế tại TP.HCM và toàn quốc cần được đo bằng dữ liệu độc lập.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-1",
+                        "WEB-2",
+                        "WEB-7",
+                        "WEB-11"
+                    ]
+                },
+                {
+                    "key": "owner_cluster_gsc_demand_concentration",
+                    "statement": "Trong giai đoạn 12 tháng GSC (2025-12-17 đến 2026-12-15), toàn cụm 6 website của Owner đạt tổng 55.437 lượt nhấp và 3.054.876 lượt hiển thị, nhưng độ tập trung rất lệch: site5.test chiếm 91,8% tổng lượt nhấp (50.889) và 92,4% tổng lượt hiển thị (2.823.458), theo sau là site6.test (2.291 lượt nhấp; 69.090 hiển thị; CTR cao nhất cụm 3,32%), site4.test (913 lượt nhấp; 56.762 hiển thị), site3.test (750 lượt nhấp; 60.576 hiển thị), site2.test (536 lượt nhấp; 40.917 hiển thị) và site1.test (58 lượt nhấp; 4.073 hiển thị).",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSC-1",
+                        "SYS-GSC-2",
+                        "SYS-GSC-3",
+                        "SYS-GSC-4",
+                        "SYS-GSC-5",
+                        "SYS-GSC-6"
+                    ]
+                },
+                {
+                    "key": "owner_primary_site_demand_drop_90d",
+                    "statement": "Trên dữ liệu GSC của Owner trong 90 ngày gần nhất, 3 website mang lại lưu lượng lớn nhất mảng túi vải đều sụt giảm mạnh so với 90 ngày trước: site5.test giảm 58,2% lượt nhấp và 44,1% hiển thị (28 ngày gần nhất giảm 49,1% lượt nhấp); site4.test giảm 23,0% lượt nhấp trong 90 ngày và giảm tới 93,7% lượt nhấp trong 28 ngày gần nhất; site3.test giảm 49,2% hiển thị trong 90 ngày và giảm 40,3% lượt nhấp trong 28 ngày gần nhất. Ngược lại, site6.test tăng trưởng tích cực (+35,3% lượt nhấp trong 90 ngày; +21,7% trong 28 ngày).",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        3,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSC-3",
+                        "SYS-GSC-4",
+                        "SYS-GSC-5",
+                        "SYS-GSC-6"
+                    ]
+                }
+            ],
+            "finding_count": 5
+        },
+        "customer_segments": {
+            "label": "Phân khúc khách hàng",
+            "summary": "Theo mẫu WEB-1/6/7/9/11, nhóm doanh nghiệp đặt balo đồng phục/quà tặng hội nghị được nhắm đến thường xuyên với thông điệp logo, nhận diện, đơn giá theo bậc số lượng; giả thuyết đây là phân khúc trọng tâm B2B nhưng là mục tiêu SEO hợp lý. WEB-5/7 nêu chuỗi bán lẻ, thời trang, mỹ phẩm, nhà thuốc, F&B là khách mục tiêu túi không dệt/canvas/giữ nhiệt (chưa có số đo tiêu thụ). Gắn Nghị định 08/2022 sau năm 2025 và mốc 01/01/2026, giả thuyết chuyển đổi nhu cầu mua cần khảo sát thêm. WEB-1/9 mô tả trường học (mầm non đến đại học) và trung tâm đào tạo đặt balo đồng phục/tuyển sinh/khen thưởng, ưu tiên nhẹ, quai êm, bền, đồng nhất logo; thông tin tự công bố, mẫu nhỏ, chưa đo quy mô nhu cầu. WEB-1/2/9 mô tả local brand thời trang và đối tác xuất khẩu là khách OEM/ODM có lô lớn (ví dụ trên 1.000 balo), yêu cầu rập mới, phụ liệu (YKK, SBS, khóa TSA), kiểm soát quy cách, bảo mật thiết kế; tự công bố, chưa xác minh. GSC 90 ngày (SYS-GSCQ-1-6) có hiển thị ở nhóm quà tặng doanh nghiệp, trường học/anh ngữ và F&B giao hàng (chỉ cho thấy được tìm thấy). Chưa thấy local brand/OEM-ODM, balo laptop onboarding, bán lẻ thay thế nilon; cần kiểm kê URL trước khi kết luận.",
+            "findings": [
+                {
+                    "key": "education_school_uniform_segment",
+                    "statement": "Theo mô tả dịch vụ trên một trang xưởng may đã đọc (WEB-9) và đoạn trích kết quả tìm kiếm (WEB-1), trường học (từ mầm non, THCS đến cao đẳng, đại học) và trung tâm đào tạo được nêu là nhóm khách hàng thường đặt may balo đồng phục, tuyển sinh và khen thưởng, với các tiêu chí hay được nhấn mạnh gồm trọng lượng nhẹ, quai đeo êm, độ bền đường may và tính đồng nhất màu sắc, logo giữa các đợt đặt hàng. Đây là thông tin do phía nhà cung cấp mô tả trong phạm vi mẫu nhỏ, chưa đo lường quy mô nhu cầu toàn thị trường.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-1",
+                        "WEB-9"
+                    ]
+                },
+                {
+                    "key": "local_brand_oem_odm_export_segment",
+                    "statement": "Theo mô tả dịch vụ trên một trang xưởng may đã đọc (WEB-9) và các đoạn trích kết quả tìm kiếm (WEB-1, WEB-2), thương hiệu thời trang nội địa (local brand) và đối tác xuất khẩu nước ngoài được giới thiệu là nhóm khách hàng gia công OEM/ODM thường có quy mô lô hàng lớn (như ví dụ lô trên 1.000 balo xuất khẩu được nêu) cùng các yêu cầu kỹ thuật cao về phát triển mẫu rập mới, phụ liệu (như khóa kéo YKK, SBS, khóa TSA), kiểm soát quy cách và bảo mật thiết kế. Đây là thông tin tự công bố của nhà cung cấp trên mẫu nguồn hẹp, chưa chứng minh đây là phân khúc đòi hỏi cao nhất hay đo lường nhu cầu toàn thị trường.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-1",
+                        "WEB-2",
+                        "WEB-9"
+                    ]
+                },
+                {
+                    "key": "b2b_enterprise_corporate_gifting_segment",
+                    "statement": "Trong mẫu 4 trang nhà cung cấp (WEB-6, WEB-7, WEB-9, WEB-11) và trang kết quả tìm kiếm WEB-1 đã đọc, nhóm doanh nghiệp đặt balo đồng phục nhân viên, balo laptop cho đội ngũ kinh doanh/bảo hiểm và quà tặng hội nghị, tri ân khách hàng được nhắm đến thường xuyên; các trang này nhấn mạnh thông điệp về tính ứng dụng hằng ngày giúp hiển thị logo, đồng bộ màu nhận diện và tối ưu đơn giá theo bậc số lượng. Giả thuyết rằng đây là phân khúc trọng tâm và là các động cơ mua hàng chính của khách B2B tại Việt Nam cần được kiểm chứng thực tế, nhưng đây là phân khúc mục tiêu hợp lý để khai thác SEO.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-1",
+                        "WEB-6",
+                        "WEB-7",
+                        "WEB-9",
+                        "WEB-11"
+                    ]
+                },
+                {
+                    "key": "retail_supermarket_fb_green_packaging_segment",
+                    "statement": "Trong mẫu trang nhà cung cấp WEB-7 và đoạn trích kết quả tìm kiếm WEB-5, chuỗi siêu thị, cửa hàng thời trang, mỹ phẩm, nhà thuốc và chuỗi F&B (bánh, trà sữa, cà phê, giao đồ ăn) được nêu là các nhóm khách hàng mục tiêu cho túi vải không dệt, túi canvas và túi giữ nhiệt 3 lớp (chưa có số liệu đo quy mô tiêu thụ thực tế). Theo WEB-8, lộ trình hạn chế sản phẩm nhựa dùng một lần và bao bì nhựa khó phân hủy sinh học sau năm 2025 áp dụng trực tiếp tại trung tâm thương mại, siêu thị, khách sạn và khu du lịch, cùng mốc từ 01/01/2026 đối với một số loại túi nilon khó phân hủy sinh học theo phạm vi và ngoại lệ quy định. Giả thuyết rằng các quy định này sẽ chuyển hóa thành nhu cầu mua thực tế ở toàn bộ nhóm bán lẻ và F&B cần khảo sát thêm, nhưng đây là phân khúc có cơ hội SEO hợp lý.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-5",
+                        "WEB-7",
+                        "WEB-8"
+                    ]
+                },
+                {
+                    "key": "owner_served_vs_underserved_segments",
+                    "statement": "Đối chiếu danh sách truy vấn GSC 90 ngày đã đọc của cụm 6 website (SYS-GSCQ-1 đến SYS-GSCQ-6) với Industry Context cho thấy cụm website đang có hiển thị tìm kiếm ở các nhóm truy vấn liên quan đến túi vải/balo quà tặng doanh nghiệp (in túi vải không dệt, túi vải đay, may balo quà tặng), trường học/trung tâm anh ngữ (balo thương hiệu 4, balo thương hiệu 12, balo thương hiệu 8, balo thương hiệu 5, balo thương hiệu 7, xưởng may balo học sinh) và F&B giao hàng (túi thương hiệu 1, túi giữ nhiệt thương hiệu 3, túi giữ nhiệt giao hàng); dữ liệu này chỉ cho thấy website được tìm thấy, không khẳng định nhóm khách hàng đang phục vụ thực tế. Các nhóm truy vấn về thương hiệu thời trang local brand/gia công OEM-ODM xuất khẩu, công ty công nghệ đặt balo laptop onboarding và siêu thị/bán lẻ tìm bao bì thay thế túi nilon theo Nghị định 08/2022 không thấy trong các truy vấn đã đọc; cần kiểm kê URL hiện có trước khi kết luận khoảng trống độ phủ, đồng thời giữ đây là các cơ hội SEO đáng xem xét.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-INDUSTRY",
+                        "SYS-GSCQ-1",
+                        "SYS-GSCQ-2",
+                        "SYS-GSCQ-3",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5",
+                        "SYS-GSCQ-6",
+                        "customer_segments/local_brand_oem_odm_export_segment",
+                        "customer_segments/retail_supermarket_fb_green_packaging_segment"
+                    ]
+                }
+            ],
+            "finding_count": 5
+        },
+        "search_intent": {
+            "label": "Ý định tìm kiếm",
+            "summary": "GSC 90 ngày ghi nhận 3 nhóm truy vấn: (1) giao dịch/khảo giá B2B (in túi vải không dệt, may balo quà tặng, xưởng may balo, báo giá in túi vải không dệt...); (2) tra cứu mẫu theo thương hiệu tổ chức/dự án (balo thương hiệu 4/12/8/7/5, túi thương hiệu 1...). Nhóm (3) thông tin/hướng dẫn kỹ thuật: cách làm trơn khoá kéo (CTR 41,41%, vị trí 1,0, site6.test), cách làm dây kéo dễ kéo (CTR 58,82%, vị trí 1,2, site6.test), các lỗi trong kiểm hàng may mặc (CTR 7,14%, vị trí 6,8, site2.test). GSC 90 ngày có truy vấn có thể lệch ngành, đa số 0 nhấp (site5.test: thương hiệu 10 1.217 hiển thị; site2.test: cạp quần 357; site6.test: thương hiệu 11 việt nam 2.255, CTR 0,53%; site4.test: maximalist là gì 62). Giả thuyết lệch chủ đề; cần rà soát intent/URL đích. Mẫu SERP B2B (WEB-1/2/5/6/7/9/10) cho thấy 3 định dạng thường gặp: trang dịch vụ xưởng có thông số nhanh, trang bảng giá theo kích thước/số lượng, bài hướng dẫn so sánh. Giả thuyết từ mẫu nhỏ, nhưng là cấu trúc SEO hợp lý. Còn thiếu bằng chứng rộng hơn.",
+            "findings": [
+                {
+                    "key": "owner_gsc_intent_mix_b2b_vs_informational",
+                    "statement": "Dữ liệu GSC 90 ngày của cụm 6 website Owner ghi nhận 3 nhóm truy vấn liên quan ngành balo/túi xách trong mẫu được liệt kê: (1) Giao dịch & khảo giá B2B (in túi vải không dệt, sản xuất túi vải đay, sản xuất túi vải canvas, túi giữ nhiệt, may balo quà tặng, xưởng may balo, báo giá in túi vải không dệt, bảng giá túi vải canvas, in túi vải không dệt số lượng ít); (2) Tra cứu mẫu theo thương hiệu tổ chức/dự án (balo thương hiệu 4, balo thương hiệu 12, balo thương hiệu 8, balo thương hiệu 7, balo thương hiệu 5, túi thương hiệu 1, túi giữ nhiệt thương hiệu 3, túi bia thương hiệu 9); và (3) Thông tin/hướng dẫn bảo quản & kỹ thuật (cách làm trơn khoá kéo đạt 41,41% CTR tại vị trí 1,0 trên site6.test; cách làm dây kéo dễ kéo đạt 58,82% CTR tại vị trí 1,2 trên site6.test; các lỗi trong kiểm hàng may mặc đạt 7,14% CTR tại vị trí 6,8 trên site2.test).",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSCQ-1",
+                        "SYS-GSCQ-2",
+                        "SYS-GSCQ-3",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5",
+                        "SYS-GSCQ-6"
+                    ]
+                },
+                {
+                    "key": "owner_gsc_offtopic_intent_dilution",
+                    "statement": "Quan sát (dữ liệu GSC 90 ngày, SYS-GSCQ-2/4/5/6): bốn website Owner có hiển thị từ các truy vấn sau, phần lớn 0 nhấp/CTR 0,00% (hai truy vấn site6.test có nhấp thấp theo dữ liệu gốc). site5.test: thương hiệu 10 (1.217 hiển thị, CTR 0,00%), màu xanh dương phối với màu gì (1.200, CTR 0,00%), cashmere material (1.110, CTR 0,00%), bralette (532, CTR 0,00%), fashionista meaning (656, CTR 0,00%). site2.test: cạp quần (357, CTR 0,00%), cạp quần là gì (108, CTR 0,00%), cạp quần là j (102, CTR 0,00%), cạp quần là ở đâu (80, CTR 0,00%), lưng quần là phần nào (79, CTR 0,00%). site6.test: thương hiệu 11 việt nam (2.255, CTR 0,53%), thương hiệu 11 vietnam (777, CTR 0,26%), thương hiệu áo thun nữ đẹp (193, CTR 0,00%). site4.test: maximalist là gì (62, CTR 0,00%). Giả thuyết: các truy vấn này có thể lệch chủ đề balo/túi xách; cần rà soát intent và URL đích từng truy vấn trước khi kết luận pha loãng.",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        2,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSCQ-2",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5",
+                        "SYS-GSCQ-6"
+                    ]
+                },
+                {
+                    "key": "serp_preferred_content_formats_b2b_bags",
+                    "statement": "Trong mẫu 3 trang kết quả tìm kiếm (WEB-1, WEB-2, WEB-5) và 4 trang nội dung đã đọc (WEB-6, WEB-7, WEB-9, WEB-10) cho cụm truy vấn B2B (xưởng may balo, túi vải canvas, túi vải không dệt, túi giữ nhiệt), các trang xuất hiện ở nhóm trên thường thuộc 3 định dạng: (1) Trang đích dịch vụ xưởng trực tiếp tích hợp bảng thông số nhanh (MOQ, thời gian sản xuất, công suất, chứng nhận ISO/OEKO-TEX, khách hàng tiêu biểu); (2) Trang bảng giá tham khảo giải thích cấu trúc chi phí theo kích thước, định lượng vải và bậc số lượng; và (3) Bài hướng dẫn so sánh phương án (phôi sẵn vs may rập riêng, so sánh chất liệu vải, quy trình 7 bước). Suy luận rằng SERP Việt Nam nói chung ưu tiên 3 định dạng này là giả thuyết từ mẫu nhỏ, nhưng đây là các cấu trúc nội dung SEO hợp lý để tham khảo.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-1",
+                        "WEB-2",
+                        "WEB-5",
+                        "WEB-6",
+                        "WEB-7",
+                        "WEB-9",
+                        "WEB-10"
+                    ]
+                }
+            ],
+            "finding_count": 3
+        },
+        "competitors": {
+            "label": "Đối thủ cạnh tranh",
+            "summary": "Mẫu WEB-1/3/6/9 cho truy vấn xưởng may balo tại TP.HCM cho thấy đối thủ ngoài Owner: Đối thủ 5 (competitor5.test), Đối thủ 3 (competitor3.test), Đối thủ 6/7/4/2; có thông tin tự công bố (VD Đối thủ 5 nêu đơn 1.400 balo xuất Mỹ), chưa xác minh độc lập. Mẫu WEB-2/7/10/11 cho túi canvas/không dệt/túi đay cho thấy Đối thủ 1 (competitor1.test, tự công bố 4.000 m², ISO 9001/14001/45001/OEKO-TEX, AQL), Đối thủ 8/10/11/12/13; chỉ xác nhận xuất hiện và tự công bố, chưa xác minh. Mẫu WEB-5/7 cho túi giữ nhiệt/balo giao hàng F&B cho thấy Đối thủ 8/Bao bì Đối thủ 8 (competitor8.test, competitor9.test), Đối thủ 14, Đối thủ 1, Đối thủ 15/16; chỉ xác nhận xuất hiện và thông số tự công bố, chưa xác minh. Mẫu WEB-6/7/9/10 cho thấy 4 yếu tố nội dung đối thủ: khối thông số nhanh, bảng so sánh, thông tin nhà máy/chứng nhận/khách hàng tự công bố, kiến thức vật liệu kỹ thuật. Giả thuyết đây là lợi thế E-E-A-T cần kiểm chứng; còn thiếu bằng chứng rộng hơn.",
+            "findings": [
+                {
+                    "key": "competitor_group_custom_backpacks_hcm",
+                    "statement": "Trong mẫu kết quả tìm kiếm (WEB-1, WEB-3) về xưởng may balo theo yêu cầu, quà tặng doanh nghiệp tại TP.HCM và các trang đã đọc (WEB-6, WEB-9), các đối thủ ngoài hệ thống Owner xuất hiện gồm: Đối thủ 5 (competitor5.test — tự giới thiệu hơn 10 năm kinh nghiệm, đội kỹ thuật hơn 20 năm, phủ 5 mảng từ đồng phục, hội nghị, trường học đến OEM/ODM và nêu đơn 1.400 balo xuất Mỹ), Đối thủ 3 (competitor3.test — trang WEB-6 nêu mô hình kết hợp phân phối chính hãng với tư vấn may theo yêu cầu và trình bày chi tiết MOQ, chi phí rập, vật liệu), Đối thủ 6 (competitor6.test), Đối thủ 7 (competitor7.test), Đối thủ 4 (competitor4.test — snippet nêu phục vụ hơn 500 doanh nghiệp) và Đối thủ 2 (competitor2.test — snippet cho thấy nội dung blog xu hướng và bài PR báo địa phương). Phát hiện chỉ xác minh sự xuất hiện và thông tin tự công bố trong phạm vi mẫu trên, chưa xác minh độc lập năng lực thực tế của các nhà cung cấp.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-1",
+                        "WEB-3",
+                        "WEB-6",
+                        "WEB-9"
+                    ]
+                },
+                {
+                    "key": "competitor_group_fabric_bags_canvas_nonwoven",
+                    "statement": "Trong trang kết quả tìm kiếm WEB-2 và các trang đã đọc (WEB-7, WEB-10, WEB-11) cho nhóm túi vải canvas, túi vải không dệt và túi vải đay in logo, các đơn vị xuất hiện gồm: Đối thủ 1 (competitor1.test — tự công bố nhà máy 4.000 m² tại tỉnh X, gần 100 nhân sự, công suất 500.000 túi không dệt và 100.000 túi canvas/tháng, đạt ISO 9001, ISO 14001, ISO 45001, OEKO-TEX, chuẩn AQL, hơn 6.000 doanh nghiệp khách hàng), Đối thủ 8 (competitor8.test — đoạn trích tự nêu đa chất liệu, giá từ 2.000đ/túi, MOQ từ 100 túi), Đối thủ 10 (competitor10.test — có nội dung bảng giá và kỹ thuật định lượng vải canvas), Đối thủ 11 (competitor11.test), Đối thủ 12 (competitor12.test — đoạn trích tự nêu giao hàng toàn quốc và xuất khẩu) và Đối thủ 13 (competitor13.test). Phát hiện này chỉ xác nhận sự xuất hiện và thông tin tự công bố trong mẫu đã đọc, chưa xác minh thực tế năng lực hay chứng nhận.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-2",
+                        "WEB-7",
+                        "WEB-10",
+                        "WEB-11"
+                    ]
+                },
+                {
+                    "key": "competitor_group_thermal_delivery_bags",
+                    "statement": "Trong trang kết quả tìm kiếm WEB-5 và trang nhà cung cấp WEB-7 cho ngách túi giữ nhiệt và balo giao hàng in logo ngành F&B, các đơn vị xuất hiện gồm: Đối thủ 8 / Bao bì Đối thủ 8 (competitor8.test, competitor9.test — đoạn trích tự nêu xưởng hơn 5.000 m², túi vải không dệt giữ nhiệt 3 lớp từ 200 cái), Đối thủ 14 (competitor14.test — đoạn trích tự nêu túi giữ nhiệt/balo giao hàng từ 300 cái, mẫu 3 ngày, sản xuất 7–10 ngày), Đối thủ 1 (competitor1.test — trang WEB-7 tự công bố công suất 200.000 túi không dệt giữ nhiệt/tháng), Đối thủ 15 (competitor15.test) và Đối thủ 16 (competitor16.test). Phát hiện này chỉ xác nhận sự xuất hiện và thông số tự công bố trên nguồn đã đọc, chưa xác minh năng lực thực tế.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-5",
+                        "WEB-7"
+                    ]
+                },
+                {
+                    "key": "competitor_positioning_and_content_benchmark",
+                    "statement": "Trên mẫu 4 trang đối thủ đã đọc (WEB-6, WEB-7, WEB-9, WEB-10), nội dung thường xuất hiện 4 nhóm yếu tố: (1) Khối tóm tắt thông số nhanh đầu trang (MOQ, thời gian, công suất, giá tham khảo, hóa đơn VAT); (2) Bảng so sánh chuyên môn (đặt may riêng vs phôi sẵn, túi không dệt vs nilon vs giấy vs canvas vs đay); (3) Thông tin tự công bố về nhà máy và khách hàng (diện tích xưởng, danh sách thương hiệu khách hàng, chứng nhận ISO/OEKO-TEX/AQL, dự án trường học/xuất khẩu); và (4) Kiến thức kỹ thuật vật liệu (tỷ lệ sợi pha 35/65, GSM 190/250/320–340, Denier 600D/1680D, phân biệt kháng nước vs chống nước). Giả thuyết rằng 4 nhóm yếu tố này tạo lợi thế E-E-A-T mạnh trên SERP cần kiểm chứng thêm, nhưng đây là khung tham chiếu nội dung SEO hữu ích khi áp dụng cùng các thông số đã xác minh của doanh nghiệp.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "competitors/competitor_group_custom_backpacks_hcm",
+                        "competitors/competitor_group_fabric_bags_canvas_nonwoven",
+                        "competitors/competitor_group_thermal_delivery_bags",
+                        "WEB-6",
+                        "WEB-7",
+                        "WEB-9",
+                        "WEB-10"
+                    ]
+                }
+            ],
+            "finding_count": 4
+        },
+        "products_pricing": {
+            "label": "Sản phẩm & giá",
+            "summary": "WEB-6 (Đối thủ 3, cập nhật 30/09/2026) nêu tham khảo: balo phôi in/thêu MOQ 30–50 cái, giao 5–7 ngày; may rập riêng MOQ 100–300 cái, 14–21 ngày, chi phí rập/mẫu 1,5–3 triệu đồng/mẫu. Chia đều riêng khoản rập/mẫu một lần này thì chi phí phân bổ là 30.000–60.000đ/cái tại 50 cái và 5.000–10.000đ/cái tại 300 cái: phép tính minh họa, không phải báo giá balo thành phẩm. WEB-6 cũng tự nêu đơn giá có thể chênh 20–30% giữa 100 và 300 cái; nguồn đơn lẻ, chưa xác minh giá giao dịch thực tế. WEB-7 (Đối thủ 1) nêu túi không dệt PP chưa in 5.585đ đến 10.200đ/túi (chưa VAT), MOQ từ 100 túi/mẫu, 5–7 ngày, miễn phí thiết kế/làm mẫu; snippet WEB-2 (Đối thủ 8) nêu từ 2.000đ/túi, MOQ từ 100 túi. Chưa kiểm tra trang gốc Đối thủ 8, chưa xác minh giá thực tế. WEB-10 nêu túi canvas 33×38 cm 36.500đ–21.500đ/túi (chưa VAT 8%), 35% cotton/65% polyester, 190/250/320–340 gsm; WEB-2 (snippet) nêu Đối thủ 1 MOQ 100 túi, 5–7 ngày. WEB-5 (snippet) nêu túi giữ nhiệt: Đối thủ 8 MOQ 200 cái; Đối thủ 14 MOQ 300 cái, mẫu 3 ngày, 7–10 ngày. Hồ sơ SYS-WEB-1/5 ghi định hướng dự thảo site1.test (xưởng trực tiếp, giá rẻ); giả thuyết định vị cần Owner xác minh năng lực/MOQ/giá/OEM thực tế. Còn thiếu bằng chứng bảng đơn giá balo theo phân khúc.",
+            "findings": [
+                {
+                    "key": "custom_backpack_moq_leadtime_mold_cost",
+                    "statement": "Trang tư vấn của Đối thủ 3 (WEB-6, ghi cập nhật ngày 30/09/2026) nêu các mức tham khảo sau: phương án dùng balo phôi có sẵn in/thêu logo có MOQ 30–50 cái và thời gian giao 5–7 ngày; phương án may theo rập riêng có MOQ 100–300 cái, thời gian sản xuất 14–21 ngày, chi phí một lần cho rập và mẫu duyệt khoảng 1,5–3 triệu đồng/mẫu. Nếu chia đều riêng khoản một lần này, phần chi phí rập/mẫu phân bổ là 30.000–60.000đ/cái tại 50 cái và 5.000–10.000đ/cái tại 300 cái: đây là phép tính minh họa (50 cái còn thấp hơn MOQ may rập riêng của cùng nguồn), không phải báo giá balo thành phẩm. Trang này cũng tự nêu chênh lệch quy mô giữa đơn 100 cái và 300 cái có thể làm thay đổi 20–30% đơn giá. Phát hiện chỉ xác minh rằng WEB-6 có công bố các thông số tham khảo trên (1 nguồn đơn lẻ), không đại diện cho mặt bằng toàn thị trường và chưa xác minh đơn giá giao dịch thực tế. Báo cáo vẫn thiếu giá balo thành phẩm thực tế.",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "external",
+                    "evidence_refs": [
+                        "WEB-6"
+                    ]
+                },
+                {
+                    "key": "nonwoven_bag_pricing_moq_leadtime",
+                    "statement": "Trong 2 nguồn mẫu về túi vải không dệt PP in logo theo yêu cầu: trang đã đọc của Đối thủ 1 (WEB-7) công bố giá tham khảo túi chưa in từ 5.585đ đến 10.200đ/túi (chưa VAT, tùy kích thước từ 27×35×8 cm đến 40×50×15 cm và số lượng), MOQ từ 100 túi/mẫu, thời gian sản xuất 5–7 ngày, miễn phí thiết kế và làm mẫu; đoạn trích kết quả tìm kiếm (WEB-2) về Đối thủ 8 nêu mức khởi điểm từ 2.000đ/túi cho nhóm túi vải giá rẻ với MOQ từ 100 túi. Phát hiện chỉ xác minh nội dung được nêu trên WEB-7 và snippet WEB-2, chưa kiểm tra trang gốc của Đối thủ 8 và chưa xác minh đơn giá giao dịch thực tế.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-2",
+                        "WEB-7"
+                    ]
+                },
+                {
+                    "key": "canvas_bag_pricing_fabric_specs_moq",
+                    "statement": "Theo thông tin tự công bố trên trang nhà cung cấp Đối thủ 10 (WEB-10, chưa xác minh điều kiện áp dụng thực tế), bảng giá tham khảo túi vải canvas/vải bố kích thước 33×38 cm có các bậc giá theo số lượng từ 36.500đ, 29.500đ, 25.000đ, 24.000đ xuống 21.500đ/túi (chưa gồm 8% VAT); trang này cũng nêu chất liệu sợi pha 35% cotton / 65% polyester để cân bằng giá và độ sắc nét khi in chuyển nhiệt, cùng các định lượng 190 gsm (lót/túi rút), 250 gsm và 320–340 gsm (túi quà tặng dày dặn), chưa có thống kê đại diện toàn thị trường. Theo đoạn trích kết quả tìm kiếm WEB-2 (chưa đối chiếu trang gốc), Đối thủ 1 nêu MOQ từ 100 túi, thời gian sản xuất 5–7 ngày và miễn phí làm mẫu.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-2",
+                        "WEB-10"
+                    ]
+                },
+                {
+                    "key": "thermal_delivery_bag_moq_leadtime",
+                    "statement": "Theo các đoạn trích kết quả tìm kiếm trong WEB-5 (chưa đối chiếu trang gốc và chưa xác minh điều kiện áp dụng thực tế) cho dòng túi giữ nhiệt in logo ngành F&B và giao nhận: Đối thủ 8 nêu nhận in logo túi vải không dệt giữ nhiệt 3 lớp từ MOQ 200 cái và miễn phí thiết kế; Đối thủ 14 nêu nhận may túi giữ nhiệt và balo giao hàng chuyên dụng từ MOQ 300 cái, thời gian làm mẫu 3 ngày và sản xuất hàng loạt 7–10 ngày.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-5"
+                    ]
+                },
+                {
+                    "key": "owner_price_positioning_assumption",
+                    "statement": "Hồ sơ hệ thống ghi nhận định hướng dự thảo trên site1.test theo hướng xưởng sản xuất trực tiếp và định vị giá rẻ bên cạnh thương hiệu chính site5.test (SYS-WEB-1, SYS-WEB-5). Giả thuyết định vị SEO/nội dung để Owner xác nhận: thay vì cạnh tranh thuần giá rẻ trên toàn bộ 6 website, Doanh nghiệp A có thể thử tách hai hướng định vị nội dung (nhóm tối ưu chi phí/đơn nhỏ và nhóm B2B tiêu chuẩn/OEM), nhưng việc triển khai phụ thuộc vào xác minh năng lực sản xuất trực tiếp, MOQ, giá và tiêu chuẩn OEM thực tế của doanh nghiệp.",
+                    "claim_type": "assumption",
+                    "confidence": "low",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        5
+                    ],
+                    "evidence_refs": [
+                        "SYS-WEB-1",
+                        "SYS-WEB-5",
+                        "products_pricing/custom_backpack_moq_leadtime_mold_cost",
+                        "products_pricing/nonwoven_bag_pricing_moq_leadtime",
+                        "products_pricing/canvas_bag_pricing_fabric_specs_moq"
+                    ]
+                }
+            ],
+            "finding_count": 5
+        },
+        "opportunities": {
+            "label": "Cơ hội",
+            "summary": "Giả thuyết: nội dung về bao bì thay thế túi nilon, trong bối cảnh Nghị định 08/2022/NĐ-CP, có thể là cơ hội SEO; quy định không phải bằng chứng nhu cầu mua, cần đo bằng lượt nhấp và lead; GSC 90 ngày cho thấy site5/4/3 có hiển thị túi vải không dệt/canvas/đay, site4.test có 'túi vải không dệt siêu thị' (vị trí 11,6). Giả thuyết: túi giữ nhiệt/giao hàng F&B có thể là cơ hội tối ưu/khôi phục trang B2B; GSC 90 ngày site5.test có 'túi thương hiệu 1' (vị trí 2,4; CTR 12,68%), 'túi giữ nhiệt thương hiệu 2' (4,3; CTR 9,46%), 'túi giữ nhiệt' (4.299 hiển thị); site4.test có 'túi vải không dệt giữ nhiệt' (18,2; 0 nhấp). Giả thuyết: truy vấn B2B khảo giá/đặt may vị trí 4–20 nhưng CTR thấp/0% có thể ưu tiên thử tối ưu (VD công ty may balo 5,6; CTR 1,20% site5.test; xưởng may balo 18,2; 0,88%; in túi vải không dệt số lượng ít 10,8; 0 nhấp site4.test). Cần đo nhấp/lead. Giả thuyết: OEM/ODM cho local brand/xuất khẩu và phôi may sẵn in logo (MOQ nhỏ/đơn gấp) chưa thấy trong GSC 90 ngày đã đọc; cần kiểm kê URL thực tế. Có thể cân nhắc nếu Owner xác minh năng lực; giả thuyết chuyển đổi từ phôi sẵn sang may rập riêng cần thử nghiệm đo lường. GSC 90 ngày có truy vấn gắn mẫu balo/túi trường học và thương hiệu lớn (balo thương hiệu 4/12/8/5/6/7, túi thương hiệu 1/3...). Giả thuyết: có thể xây chuyên mục case study/phân tích mẫu B2B nếu dùng dự án được phép công bố, chưa có dữ liệu chuyển đổi và chưa tách tỷ lệ mua lẻ/B2B.",
+            "findings": [
+                {
+                    "key": "opp_decree_08_green_packaging_transition",
+                    "statement": "Bối cảnh pháp lý (nêu tại market_demand/decree_08_plastic_ban_demand_driver, theo WEB-8): Điều 64 Nghị định 08/2022/NĐ-CP quy định từ ngày 01/01/2026 không sản xuất và nhập khẩu túi ni lông khó phân hủy sinh học kích thước nhỏ hơn 50 cm x 50 cm và độ dày một lớp màng nhỏ hơn 50 µm (trừ trường hợp xuất khẩu hoặc đóng gói hàng hóa bán ra thị trường). Mốc này nói về sản xuất và nhập khẩu, không phải bằng chứng về nhu cầu mua túi vải. Dữ liệu GSC 90 ngày cho thấy site5.test, site4.test, site3.test có hiển thị ở các truy vấn túi vải không dệt, túi canvas, túi vải đay; site4.test có truy vấn túi vải không dệt siêu thị (vị trí trung bình 11,6). Giả thuyết: đây có thể là cơ hội SEO để thử nhóm nội dung/landing page về bao bì thay thế túi nilon cho các phân khúc được nguồn nhà cung cấp đề cập (siêu thị, bán lẻ, F&B), cần đo bằng lượt nhấp và lead phù hợp sau khi triển khai.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "internal",
+                    "site_ids": [
+                        3,
+                        4,
+                        5
+                    ],
+                    "evidence_refs": [
+                        "market_demand/decree_08_plastic_ban_demand_driver",
+                        "customer_segments/retail_supermarket_fb_green_packaging_segment",
+                        "SYS-GSCQ-3",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5"
+                    ]
+                },
+                {
+                    "key": "opp_thermal_delivery_bags_fb_niche",
+                    "statement": "Trong GSC 90 ngày, site5.test ghi nhận các truy vấn gắn thương hiệu F&B: túi thương hiệu 1 (vị trí trung bình 2,4; CTR 12,68%), túi giữ nhiệt thương hiệu 2 (vị trí trung bình 4,3; CTR 9,46%), túi giữ nhiệt thương hiệu 3 (vị trí trung bình 8,6); đồng thời ghi nhận túi giữ nhiệt lạnh (10.665 hiển thị), túi giữ nhiệt (4.299 hiển thị) và túi giữ nhiệt giao hàng (365 hiển thị) trên site5.test. Site4.test có truy vấn túi vải không dệt giữ nhiệt (vị trí trung bình 18,2; 17 hiển thị; 0 nhấp). Giả thuyết: ngách túi giữ nhiệt/giao hàng F&B có thể là cơ hội SEO để thử tối ưu hoặc khôi phục trang đích B2B; hiệu quả cần đo bằng nhấp chuột, truy vấn và lead, không gán MOQ/thời gian mẫu/khả năng đối đầu từ đối thủ cho Owner.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        4,
+                        5
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5",
+                        "competitors/competitor_group_thermal_delivery_bags",
+                        "products_pricing/thermal_delivery_bag_moq_leadtime"
+                    ]
+                },
+                {
+                    "key": "opp_quickwin_b2b_positions_4_to_20",
+                    "statement": "Dữ liệu GSC 90 ngày cho thấy cụm 6 website có các truy vấn B2B theo chủ đề đặt hàng/khảo giá ở vị trí trung bình 4–20 với CTR thấp hoặc 0% trong mẫu: công ty may balo (vị trí 5,6; 418 hiển thị; CTR 1,20% trên site5.test), xưởng may balo học sinh (vị trí 6,7; 254 hiển thị; 0 nhấp trên site5.test), xưởng may balo (vị trí 18,2; 799 hiển thị; CTR 0,88% trên site5.test), balo quà tặng (vị trí 9,6; 186 hiển thị; CTR 2,69% trên site6.test), sản xuất balo quà tặng (vị trí 10,9; 54 hiển thị; CTR 1,85% trên site6.test), in túi vải không dệt số lượng ít (vị trí 10,8; hiển thị 28 ngày tăng từ 4 lên 41; 0 nhấp trên site4.test), xưởng in túi vải không dệt (vị trí 10,2; 23 hiển thị; 0 nhấp trên site4.test), may túi vải không dệt (vị trí 15,8; 165 hiển thị; 0 nhấp trên site3.test) và xưởng túi canvas (vị trí 6,2; 32 hiển thị; 0 nhấp trên site3.test). Giả thuyết: đây là nhóm truy vấn có thể ưu tiên thử tối ưu trang đích và tiêu đề/CTA; cần đo bằng thay đổi nhấp chuột và lead.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSCQ-1",
+                        "SYS-GSCQ-2",
+                        "SYS-GSCQ-3",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5",
+                        "SYS-GSCQ-6"
+                    ]
+                },
+                {
+                    "key": "opp_oem_odm_local_brand_and_small_moq_blanks",
+                    "statement": "Hai nhóm chủ đề xuất hiện trên trang của một số đối thủ tham chiếu (Đối thủ 5, Đối thủ 3) gồm (1) gia công OEM/ODM balo, túi xách cho local brand và xuất khẩu và (2) giải pháp phôi balo/túi may sẵn in logo cho đơn gấp hoặc MOQ nhỏ hiện không thấy trong các truy vấn GSC 90 ngày đã đọc; cần kiểm kê URL thực tế trên cụm 6 website để xác nhận mức độ phủ nội dung. Đây là hai hướng cơ hội SEO có thể cân nhắc mở rộng nếu Owner xác minh doanh nghiệp có năng lực đáp ứng thực tế (quy trình OEM/ODM, tiêu chuẩn phụ liệu, kiểm hàng, chính sách phôi may sẵn và MOQ); giả thuyết thu hút khách ngân sách nhỏ để chuyển hóa sang đơn may rập riêng cần được thử nghiệm và đo lường qua lưu lượng truy cập và yêu cầu báo giá.",
+                    "claim_type": "inference",
+                    "confidence": "low",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "customer_segments/local_brand_oem_odm_export_segment",
+                        "products_pricing/custom_backpack_moq_leadtime_mold_cost",
+                        "customer_segments/owner_served_vs_underserved_segments"
+                    ]
+                },
+                {
+                    "key": "opp_case_study_hub_from_branded_portfolio_queries",
+                    "statement": "Dữ liệu truy vấn GSC 90 ngày (SYS-GSCQ-1, SYS-GSCQ-2, SYS-GSCQ-5, SYS-GSCQ-6) ghi nhận các truy vấn gắn với mẫu balo, túi của trường học và thương hiệu lớn (balo thương hiệu 4, balo thương hiệu 12, balo thương hiệu 8, balo thương hiệu 5, balo thương hiệu 6, balo thương hiệu 7, túi bia thương hiệu 9, túi thương hiệu 1, túi thương hiệu 3). Từ đó có cơ hội nội dung xây dựng chuyên mục phân tích mẫu tham khảo hoặc Thư viện Case Study dự án B2B (trình bày chất liệu, kích thước, kỹ thuật in/thêu, yếu tố tối ưu ngân sách và CTA tư vấn mẫu tương tự), với điều kiện chỉ sử dụng dự án thực tế mà doanh nghiệp được phép công bố hoặc góc nhìn phân tích kỹ thuật trung lập, không gán ghép dự án chưa xác minh. Giả thuyết rằng cấu trúc nội dung này có thể hỗ trợ tín hiệu E-E-A-T và cải thiện chuyển đổi nhóm thu mua B2B, tuy nhiên chưa có dữ liệu chuyển đổi kiểm chứng và chưa tách được tỷ lệ người mua lẻ so với khách B2B trong các truy vấn trên.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        2,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "search_intent/owner_gsc_intent_mix_b2b_vs_informational",
+                        "SYS-GSCQ-1",
+                        "SYS-GSCQ-2",
+                        "SYS-GSCQ-5",
+                        "SYS-GSCQ-6"
+                    ]
+                }
+            ],
+            "finding_count": 5
+        },
+        "seasonality": {
+            "label": "Tính mùa vụ",
+            "summary": "GSC 12 tháng (SYS-GSC-1-6) ghi nhận hiển thị/ngày biến động: site6.test tháng 5 (1,44), tháng 1 (1,39); site5.test tháng 1 (1,32), tháng 5 (1,32); site4.test tháng 9 (1,52); site3.test/site1.test tháng 9 (1,67; 1,37). Giả thuyết lập kế hoạch nội dung (cần đối chiếu đơn hàng/nhiều năm): có thể có 3 nhịp quanh tháng 11–1 (quà tặng/Tết), tháng 5–7 (đồng phục năm học/du lịch hè), tháng 8–9 (tựu trường/bán lẻ quý 4); dữ liệu 1 năm GSC không đo mùa vụ thị trường. Còn thiếu bằng chứng.",
+            "findings": [
+                {
+                    "key": "owner_gsc_12m_monthly_peaks_and_troughs",
+                    "statement": "Dữ liệu GSC 12 tháng (SYS-GSC-1 đến SYS-GSC-6) cho thấy biến động hiển thị/ngày khác nhau giữa các website của Owner: site6.test đạt đỉnh tháng 5 (1,44), tháng 1 (1,39) và tháng 11 (1,17), thấp nhất tháng 7–8 (0,73–0,75); site2.test đạt đỉnh tháng 1 (1,51), tháng 11 (1,24), tháng 5 (1,19) và tháng 8 (1,12), thấp nhất tháng 2–4 (0,73–0,78); site5.test đạt đỉnh tháng 1 (1,32), tháng 5 (1,32), tháng 2 (1,19) và tháng 6 (1,19), thấp nhất tháng 10–11 (0,67 và 0,48); site4.test đạt đỉnh tháng 9 (1,52), tháng 2 (1,40), tháng 8 (1,35) và tháng 7 (1,23); site3.test và site1.test (6 tháng đủ dữ liệu) cùng cao ở tháng 9 (1,67 và 1,37) và tháng 11 trên site1.test (1,40). Đây là biến động hiển thị GSC của website; việc diễn giải các đỉnh/thấp này là mùa vụ thị trường hoặc do nguyên nhân thứ hạng là giả thuyết, cần dữ liệu nhiều năm hoặc dữ liệu đơn hàng để xác minh.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSC-1",
+                        "SYS-GSC-2",
+                        "SYS-GSC-3",
+                        "SYS-GSC-4",
+                        "SYS-GSC-5",
+                        "SYS-GSC-6"
+                    ]
+                },
+                {
+                    "key": "inferred_three_b2b_order_waves",
+                    "statement": "Giả thuyết lập kế hoạch nội dung dựa trên đối chiếu biến động hiển thị GSC 12 tháng của cụm 6 website với bối cảnh ngành trong Industry Context: nhu cầu đặt may B2B có thể tập trung quanh 3 giai đoạn gồm (1) tháng 11 – tháng 1 (quà tặng doanh nghiệp cuối năm, hội nghị tổng kết, bao bì quà Tết), (2) tháng 5 – tháng 7 (balo đồng phục năm học mới cho trường học/trung tâm ngoại ngữ và balo/túi du lịch hè), và (3) tháng 8 – tháng 9 (mùa tựu trường, khai giảng và túi vải không dệt/canvas cho sự kiện, mùa bán lẻ quý 4). Do dữ liệu GSC một năm chỉ cho biết hiển thị của website và không đo mùa vụ thị trường, các mốc chu kỳ đặt hàng này là giả thuyết cần đối chiếu với dữ liệu đơn hàng thực tế hoặc dữ liệu nhiều năm.",
+                    "claim_type": "assumption",
+                    "confidence": "low",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "seasonality/owner_gsc_12m_monthly_peaks_and_troughs",
+                        "SYS-INDUSTRY"
+                    ]
+                }
+            ],
+            "finding_count": 2
+        },
+        "market_trends": {
+            "label": "Xu hướng thị trường",
+            "summary": "Theo Điều 64 Nghị định 08/2022/NĐ-CP (WEB-4/8): sau năm 2025 không lưu hành và sử dụng sản phẩm nhựa dùng một lần, bao bì nhựa khó phân hủy sinh học tại trung tâm thương mại, siêu thị, khách sạn và khu du lịch; từ ngày 01/01/2026 không sản xuất và nhập khẩu túi ni lông khó phân hủy sinh học kích thước nhỏ hơn 50 cm x 50 cm và độ dày một lớp màng nhỏ hơn 50 µm (trừ trường hợp xuất khẩu hoặc đóng gói hàng hóa bán ra thị trường); sau ngày 31/12/2030 dừng sản xuất, nhập khẩu các nhóm này. Quy định không đồng nghĩa nhu cầu bắt buộc; giả thuyết chuyển dịch sang túi vải cần khảo sát. Mẫu WEB-3/6/10/11 cho thấy nội dung quà tặng doanh nghiệp nhấn mạnh thân thiện môi trường, tiện ích, thời trang và chất liệu canvas mộc, vải đay, rPET gắn ESG; đây mới là giả thuyết xu hướng toàn thị trường, chưa có thống kê ngành. Mẫu WEB-2/6/7/9/10/11 cho thấy nhà cung cấp tự công bố ISO 9001/14001/45001/OEKO-TEX, AQL, thông số vật liệu (GSM, Denier, YKK/SBS), miễn phí thiết kế/mẫu, MOQ tham khảo từ 100 túi hoặc 30–50 balo phôi. Giả thuyết về dịch chuyển cạnh tranh toàn ngành từ mẫu nhỏ, chưa xác minh. WEB-5/7 cho thấy nhà cung cấp tự chào bán túi giữ nhiệt/balo giao hàng F&B nhưng chưa đủ đo nhu cầu. GSC 90 ngày site5.test có 'túi giữ nhiệt lạnh' (10.665), 'túi thương hiệu 1' (276), 'túi giữ nhiệt thương hiệu 3' (354). Giả thuyết đáng theo dõi; còn thiếu dữ liệu thị trường ngoài GSC.",
+            "findings": [
+                {
+                    "key": "trend_mandatory_green_packaging_regulation_2026_2030",
+                    "statement": "Theo nội dung về Điều 64 Nghị định 08/2022/NĐ-CP nêu tại WEB-8 (kèm đoạn trích WEB-4), lộ trình gồm: sau năm 2025 không lưu hành và sử dụng sản phẩm nhựa dùng một lần, bao bì nhựa khó phân hủy sinh học tại trung tâm thương mại, siêu thị, khách sạn và khu du lịch; từ ngày 01/01/2026 không sản xuất và nhập khẩu túi ni lông khó phân hủy sinh học kích thước nhỏ hơn 50 cm x 50 cm và độ dày một lớp màng nhỏ hơn 50 µm (trừ trường hợp xuất khẩu hoặc đóng gói hàng hóa bán ra thị trường); và sau ngày 31/12/2030 dừng sản xuất, nhập khẩu các nhóm này. Tuy nhiên, quy định pháp luật không đồng nghĩa trực tiếp với nhu cầu thương mại bắt buộc đối với túi vải; giả thuyết cho rằng doanh nghiệp bán lẻ và dịch vụ sẽ chuyển dịch mạnh sang túi vải không dệt, túi canvas hay túi tái sử dụng (so với các giải pháp bao bì thay thế hợp chuẩn khác) cần khảo sát thị trường thực tế, đồng thời vẫn là hướng nội dung SEO đáng theo dõi.",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "external",
+                    "evidence_refs": [
+                        "WEB-4",
+                        "WEB-7",
+                        "WEB-8"
+                    ]
+                },
+                {
+                    "key": "trend_sustainable_fashionable_rpet_corporate_gifts",
+                    "statement": "Trong mẫu 3 trang nhà cung cấp đã đọc (WEB-6, WEB-10, WEB-11) và đoạn trích kết quả tìm kiếm WEB-3, nội dung giới thiệu quà tặng doanh nghiệp nhấn mạnh 3 yếu tố kết hợp gồm thân thiện môi trường, tiện ích hằng ngày và tính thời trang để tăng khả năng sử dụng lâu dài, đồng thời đề cập các chất liệu như túi vải canvas mộc vân điểm, túi vải đay và vải tái chế rPET (dệt từ chai nhựa PET tái chế) gắn với thông điệp ESG. Việc đây có phải xu hướng nhu cầu phổ biến trên toàn thị trường quà tặng doanh nghiệp tại Việt Nam hay không là giả thuyết chưa có thống kê ngành xác minh, nhưng là chủ đề nội dung SEO có thể theo dõi.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-3",
+                        "WEB-6",
+                        "WEB-10",
+                        "WEB-11"
+                    ]
+                },
+                {
+                    "key": "trend_factory_certification_transparency_low_moq",
+                    "statement": "Trong mẫu 5 trang nhà cung cấp đã đọc (WEB-6, WEB-7, WEB-9, WEB-10, WEB-11) và đoạn trích kết quả tìm kiếm WEB-2, các đơn vị này tự công bố thông tin về chứng nhận quốc tế (ISO 9001, ISO 14001, ISO 45001, OEKO-TEX), quy trình kiểm hàng AQL, thông số vật liệu (GSM, tỷ lệ sợi pha, Denier, khóa kéo YKK/SBS), chính sách miễn phí thiết kế, miễn phí hoặc hỗ trợ làm mẫu, cùng mức MOQ tham khảo từ 100 túi vải hoặc 30–50 balo phôi (chưa xác minh năng lực và điều kiện áp dụng thực tế). Suy luận rằng cạnh tranh giữa các xưởng sản xuất trên toàn thị trường đang đồng loạt dịch chuyển theo hướng này chỉ là giả thuyết từ mẫu nhỏ đã đọc và chưa đại diện cho cả ngành.",
+                    "claim_type": "verified_fact",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-2",
+                        "WEB-6",
+                        "WEB-7",
+                        "WEB-9",
+                        "WEB-10",
+                        "WEB-11"
+                    ]
+                },
+                {
+                    "key": "trend_fb_thermal_bag_specialization",
+                    "statement": "Trong mẫu bằng chứng đã xem, WEB-5 là trang kết quả tìm kiếm và WEB-7 là trang nhà cung cấp; các đoạn trích cho thấy một số nhà cung cấp tự công bố chào bán túi giữ nhiệt/balo giao hàng cho ngành F&B, nhưng thông tin này chưa đủ để đo nhu cầu thị trường. Dữ liệu GSC 90 ngày của site5.test ghi nhận hiển thị cho các truy vấn túi giữ nhiệt lạnh (10.665), túi thương hiệu 1 (276) và túi giữ nhiệt thương hiệu 3 (354). Giả thuyết: mảng túi giữ nhiệt/giao hàng F&B có thể đáng theo dõi thêm; cần dữ liệu thị trường ngoài GSC và ngoài trang tự công bố để xác nhận xu hướng.",
+                    "claim_type": "inference",
+                    "confidence": "low",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "WEB-5",
+                        "WEB-7",
+                        "SYS-GSCQ-5"
+                    ]
+                }
+            ],
+            "finding_count": 4
+        },
+        "content_gaps": {
+            "label": "Khoảng trống nội dung",
+            "summary": "GSC 28 ngày gần nhất so với 28 ngày trước, truy vấn thương mại giảm mạnh: site5.test 'in túi vải không dệt' 3.978→44, 'túi giữ nhiệt lạnh' 3.350→44, 'túi vải đay' 2.170→148; site4.test 'in túi vải không dệt' 2.262→87; site3.test 'sản xuất túi vải canvas' 431→24 (vị trí là trung bình 90 ngày). GSC 90 ngày ghi nhận truy vấn ngoài ngành trên 4/6 site (site5.test: cashmere/bralette/thương hiệu 10; site2.test: cạp quần/lưng quần; site6.test: thương hiệu 11/áo thun nữ; site4.test: maximalist/spark joy). Giả thuyết có thể pha loãng chủ đề B2B; cần kiểm tra ở cấp độ URL trước khi kết luận. Đối thủ (WEB-6/7/9/10) có nội dung thông số/MOQ/báo giá; GSC Owner có truy vấn khảo giá vị trí thấp/CTR 0% (giá may balo tại xưởng sản xuất 61,8 site1.test; bảng giá túi vải canvas 23,4 site3.test). Giả thuyết: cần kiểm kê URL trước khi kết luận thiếu trang. 6 site chưa được xác nhận Website Direction (4/6 chưa có danh sách chủ đề chiến lược). GSC 90 ngày có truy vấn trùng domain (VD 'in túi vải không dệt' trên site4.test/site5.test; 'xưởng may balo' trên site1/2/3/5/6). Cần đối chiếu URL, intent, cùng kỳ trước khi đánh giá xung đột. Một số truy vấn B2B có vị trí 2,9–16,4 nhưng CTR thấp/0% (GSC 90 ngày): công ty may balo (5,6; CTR 1,20% site5.test), xưởng may balo học sinh (6,7; 0 nhấp), túi giữ nhiệt giao hàng (16,4; 0 nhấp), xưởng may balo quà tặng (2,9; CTR 1,33% site6.test), may túi vải không dệt (15,8; 0 nhấp site3.test).",
+            "findings": [
+                {
+                    "key": "gap_core_b2b_ranking_collapse_on_primary_fabric_sites",
+                    "statement": "Trong GSC 28 ngày gần nhất so với 28 ngày trước đó, các truy vấn thương mại được liệt kê giảm hiển thị trên 3 domain túi vải: trên site5.test, in túi vải không dệt giảm từ 3.978 xuống 44 hiển thị (vị trí trung bình 24,9), túi giữ nhiệt lạnh từ 3.350 xuống 44 (vị trí trung bình 11,2), túi vải đay từ 2.170 xuống 148 (vị trí trung bình 24,3), sản xuất túi vải đay từ 1.890 xuống 84 (vị trí trung bình 24,1); trên site4.test, in túi vải không dệt từ 2.262 xuống 87 (vị trí trung bình 52,6); trên site3.test, sản xuất túi vải canvas từ 431 xuống 24 (vị trí trung bình 61,0) và công ty sản xuất túi vải bố từ 360 xuống 2 (vị trí trung bình 67,5). Vị trí nêu trên là vị trí trung bình trong kỳ 90 ngày, không phải trang kết quả cố định.",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        3,
+                        4,
+                        5
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSC-3",
+                        "SYS-GSC-4",
+                        "SYS-GSC-5",
+                        "SYS-GSCQ-3",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5"
+                    ]
+                },
+                {
+                    "key": "gap_severe_offtopic_content_dilution",
+                    "statement": "Dữ liệu truy vấn GSC 90 ngày ghi nhận các nhóm truy vấn ngoài ngành xuất hiện trên 4/6 website của Owner (site5.test với cashmere, bralette, thương hiệu 10, phối màu, short size; site2.test với cụm cạp quần/lưng quần; site6.test với cửa hàng thương hiệu 11 và áo thun nữ; site4.test với maximalist, spark joy). Giả thuyết là nhóm nội dung ngoài ngành này có thể làm pha loãng chủ đề B2B sản xuất và ảnh hưởng đến tín hiệu thẩm quyền chuyên môn trên cụm, nhưng cần kiểm tra ở cấp độ URL trước khi kết luận nguyên nhân.",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        2,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSCQ-2",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5",
+                        "SYS-GSCQ-6"
+                    ]
+                },
+                {
+                    "key": "gap_cross_site_keyword_cannibalization_and_unconfirmed_directions",
+                    "statement": "Theo hồ sơ hệ thống, hiện chưa có website nào trong cụm 6 site được xác nhận Website Direction (4/6 site gồm site5.test, site3.test, site4.test và site6.test chưa có danh sách chủ đề chiến lược). Dữ liệu truy vấn GSC 90 ngày chỉ ghi nhận các truy vấn cùng xuất hiện trên nhiều domain của Owner: 'in túi vải không dệt' cùng xuất hiện trên site4.test và site5.test; 'sản xuất túi vải canvas' và 'công ty sản xuất túi vải không dệt' cùng xuất hiện trên site3.test và site5.test; 'xưởng may balo', 'may balo' và 'xưởng may túi đựng mỹ phẩm' cùng xuất hiện trên site1.test, site2.test, site3.test, site5.test và site6.test. Cần đối chiếu URL, intent và cùng kỳ dữ liệu trước khi đánh giá liệu có xung đột hiển thị giữa các domain hay không.",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-WEB-1",
+                        "SYS-WEB-2",
+                        "SYS-WEB-3",
+                        "SYS-WEB-4",
+                        "SYS-WEB-5",
+                        "SYS-WEB-6",
+                        "SYS-GSCQ-1",
+                        "SYS-GSCQ-2",
+                        "SYS-GSCQ-3",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5",
+                        "SYS-GSCQ-6"
+                    ]
+                },
+                {
+                    "key": "gap_low_ctr_b2b_near_page_one_queries",
+                    "statement": "Một số truy vấn B2B theo chủ đề thương mại trực tiếp đang có vị trí trung bình từ 2,9 đến 16,4 nhưng CTR thấp hoặc 0% trong GSC 90 ngày của hệ thống Owner: công ty may balo (vị trí 5,6; 418 hiển thị; CTR 1,20% trên site5.test), xưởng may balo học sinh (vị trí 6,7; 254 hiển thị; 0 nhấp trên site5.test), túi giữ nhiệt giao hàng (vị trí 16,4; 365 hiển thị; 0 nhấp trên site5.test), balo quà tặng (vị trí 9,6; 186 hiển thị; CTR 2,69% trên site6.test), xưởng may balo quà tặng (vị trí 2,9; 150 hiển thị; CTR 1,33% trên site6.test), in túi vải không dệt số lượng ít (vị trí 10,8; 48 hiển thị; 0 nhấp trên site4.test) và may túi vải không dệt (vị trí 15,8; 165 hiển thị; 0 nhấp trên site3.test).",
+                    "claim_type": "verified_fact",
+                    "confidence": "high",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        2,
+                        3,
+                        4,
+                        5,
+                        6
+                    ],
+                    "evidence_refs": [
+                        "SYS-GSCQ-1",
+                        "SYS-GSCQ-2",
+                        "SYS-GSCQ-3",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5",
+                        "SYS-GSCQ-6"
+                    ]
+                },
+                {
+                    "key": "gap_missing_transparent_pricing_moq_and_spec_pages",
+                    "statement": "Trên mẫu 4 trang đối thủ đã đọc (WEB-6, WEB-7, WEB-9, WEB-10), có dấu hiệu nội dung về thông số, MOQ/thời gian/báo giá và thông tin năng lực theo mô tả tại competitors/competitor_positioning_and_content_benchmark. Dữ liệu GSC 90 ngày cho thấy các truy vấn khảo giá/đặt may của Owner có vị trí trung bình thấp hoặc CTR 0% trong mẫu: giá may balo tại xưởng sản xuất (vị trí 61,8; 11 hiển thị; site1.test), bảng giá túi vải canvas (vị trí 23,4; 36 hiển thị; site3.test), báo giá in túi vải không dệt (vị trí 46,7; 29 hiển thị; site4.test và vị trí 38,7; 29 hiển thị; site5.test). Giả thuyết: cần kiểm kê URL hiện có của Owner trước khi kết luận thiếu trang; có thể thử bổ sung hoặc làm rõ trang đích cho nhóm truy vấn khảo giá và đo tác động.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "site_ids": [
+                        1,
+                        3,
+                        4,
+                        5
+                    ],
+                    "evidence_refs": [
+                        "competitors/competitor_positioning_and_content_benchmark",
+                        "products_pricing/custom_backpack_moq_leadtime_mold_cost",
+                        "products_pricing/canvas_bag_pricing_fabric_specs_moq",
+                        "SYS-GSCQ-1",
+                        "SYS-GSCQ-3",
+                        "SYS-GSCQ-4",
+                        "SYS-GSCQ-5"
+                    ]
+                }
+            ],
+            "finding_count": 5
+        },
+        "business_implications": {
+            "label": "Hàm ý kinh doanh",
+            "summary": "Giả thuyết phân vai SEO (cần Owner xác minh năng lực/MOQ/giá/OEM): site5.test trụ chính OEM-ODM/túi giữ nhiệt; site6.test balo quà tặng-sự kiện; site4.test túi không dệt thay thế nilon; site3.test canvas/tote; site2.test balo giáo dục; site1.test ngân sách/phôi sẵn TP.HCM. Giả thuyết ưu tiên: (1) rà soát từng URL/truy vấn bị sụt hiển thị 28–90 ngày trên site5.test, site4.test, site3.test để kiểm tra nguyên nhân kỹ thuật/nội dung; (2) rà soát từng URL ngoài ngành trên các domain liên quan (traffic, intent, backlink) trước khi quyết định. Cần đo tác động sau thay đổi. Giả thuyết: nên rà soát từng URL dịch vụ/danh mục B2B để cân nhắc bổ sung khối thông số (MOQ/thời gian/VAT khi xác minh), khoảng giá/bậc giá, so sánh vật liệu-kỹ thuật in/thêu, hồ sơ năng lực/case study nếu được phép, và rà soát Schema. Cần dữ liệu đo lường chuyển đổi; chưa kiểm tra Schema đối thủ. Giả thuyết lịch nội dung (cần đối chiếu đơn hàng nhiều năm): chuẩn bị trước 6–8 tuần cho 3 đợt — quý 1/2027 bao bì xanh/Nghị định 08/2022 và túi giữ nhiệt F&B; tháng 3–4 cho balo đồng phục/du lịch hè; tháng 9–10 cho balo quà tặng/Tết. Tách quy định pháp luật khỏi giả thuyết nhu cầu mua. Ghi chú: báo cáo còn thiếu 3 dữ liệu (dung lượng tìm kiếm hằng tháng, số liệu lưu lượng tự nhiên, bảng đơn giá tham khảo theo phân khúc balo). Có thêm dữ liệu sẽ tinh chỉnh; thiếu dữ liệu không chặn bước tiếp theo.",
+            "findings": [
+                {
+                    "key": "imp_assign_distinct_roles_across_six_domains",
+                    "statement": "Đề xuất định hướng phân vai chủ đề SEO không chồng chéo cho 6 domain để Owner rà soát và chốt ở bước Website Direction: (1) site5.test làm website chính của Doanh nghiệp A (hồ sơ nhà xưởng, nội dung về gia công OEM/ODM local brand và xuất khẩu, túi giữ nhiệt F&B, túi vải đay và giải pháp bao bì xanh); (2) site6.test tập trung mũi nhọn Balo Quà tặng Doanh nghiệp, Hội nghị và Sự kiện (đang có tỷ lệ nhấp 12 tháng cao nhất trong cụm); (3) site4.test tập trung Túi vải không dệt và nội dung bao bì bán lẻ thay thế túi nilon gắn với bối cảnh Nghị định 08/2022; (4) site3.test tập trung Túi vải Canvas/Vải bố/Túi tote quà tặng và thời trang xanh; (5) site2.test tập trung Balo Đồng phục Giáo dục (trường học, đại học, trung tâm ngoại ngữ), công thái học học đường và thư viện kỹ thuật vật liệu; (6) site1.test tập trung phân khúc tối ưu ngân sách, balo quảng cáo và phôi may sẵn in logo tại TP.HCM. Các định hướng trên là cơ hội chủ đề SEO, không mặc định là năng lực sẵn có của doanh nghiệp; MOQ, giá, thời gian giao hàng, năng lực OEM/ODM, công suất hay chứng nhận cần được Owner xác minh trước khi cam kết nội dung.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "content_gaps/gap_cross_site_keyword_cannibalization_and_unconfirmed_directions",
+                        "market_demand/owner_cluster_gsc_demand_concentration",
+                        "search_intent/owner_gsc_intent_mix_b2b_vs_informational"
+                    ]
+                },
+                {
+                    "key": "imp_urgent_recovery_and_prune_offtopic_content",
+                    "statement": "Dựa trên các phát hiện về sụt hiển thị ở một số truy vấn trụ cột (content_gaps/gap_core_b2b_ranking_collapse_on_primary_fabric_sites) và sự xuất hiện của truy vấn ngoài ngành (content_gaps/gap_severe_offtopic_content_dilution), có thể ưu tiên (1) rà soát từng URL/truy vấn bị sụt hiển thị trong 28–90 ngày trên site5.test, site4.test, site3.test để kiểm tra giả thuyết nguyên nhân kỹ thuật hoặc nội dung, và (2) rà soát từng URL ngoài ngành trên các domain liên quan (traffic, intent, backlink) trước khi quyết định giữ, cập nhật, noindex hoặc chuyển hướng. Tác động sau thay đổi cần được đo, không giả định phục hồi.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "content_gaps/gap_core_b2b_ranking_collapse_on_primary_fabric_sites",
+                        "content_gaps/gap_severe_offtopic_content_dilution"
+                    ]
+                },
+                {
+                    "key": "imp_upgrade_b2b_conversion_and_eeat_standards",
+                    "statement": "Từ mẫu trang đối thủ đã khảo sát, đề xuất rà soát từng URL dịch vụ và danh mục mục tiêu B2B trên cụm 6 website để cân nhắc bổ sung các khối thông tin phù hợp theo năng lực thực tế đã xác minh của doanh nghiệp: (1) thông số cơ bản (MOQ, thời gian làm mẫu/sản xuất, khả năng xuất VAT — chỉ công bố khi có dữ liệu nội bộ xác minh, không gán công suất hay năng lực chưa kiểm chứng); (2) khoảng giá tham khảo theo bậc số lượng/kích thước hoặc giải thích yếu tố cấu thành giá tùy chính sách công khai giá của doanh nghiệp; (3) bảng so sánh vật liệu và kỹ thuật in/thêu (GSM, Denier, vải rPET, in lụa, thêu vi tính, in chuyển nhiệt); (4) hồ sơ năng lực nhà xưởng, quy trình QC và thư viện Case Study dự án thực tế nếu doanh nghiệp có và được phép công bố; (5) rà soát đánh dấu Schema (LocalBusiness, Organization, Service) như một tùy chọn tối ưu kỹ thuật. Giả thuyết rằng việc chuẩn hóa các khối nội dung và Schema này có thể hỗ trợ chuyển đổi B2B và khả năng hiển thị trên tìm kiếm/AI (AI/GEO), nhưng hiện chưa có dữ liệu đo lường chuyển đổi, chưa có ảnh chụp AI Overview và chưa kiểm tra Schema của đối thủ.",
+                    "claim_type": "inference",
+                    "confidence": "medium",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "content_gaps/gap_missing_transparent_pricing_moq_and_spec_pages",
+                        "market_trends/trend_factory_certification_transparency_low_moq",
+                        "opportunities/opp_case_study_hub_from_branded_portfolio_queries"
+                    ]
+                },
+                {
+                    "key": "imp_align_editorial_calendar_ahead_of_seasonal_waves",
+                    "statement": "Dựa trên giả thuyết về 3 nhịp biến động hiển thị GSC của cụm website kết hợp bối cảnh mua sắm B2B (chưa đủ cơ sở kết luận mùa vụ thị trường khi chưa có dữ liệu nhiều năm hoặc dữ liệu đơn hàng), kế hoạch xuất bản và tối ưu trang đích có thể cân nhắc chuẩn bị trước 6–8 tuần cho từng đợt: triển khai nội dung cơ hội về bao bì xanh gắn với lộ trình Nghị định 08/2022 (tách biệt quy định pháp luật với giả thuyết nhu cầu mua thực tế) và túi giữ nhiệt F&B từ quý 1/2027; tối ưu cụm balo đồng phục trường học, trung tâm ngoại ngữ và balo du lịch hè vào tháng 3–4 (giả thuyết hướng tới giai đoạn tháng 5–8); và triển khai cụm balo quà tặng doanh nghiệp, túi quà Tết vào tháng 9–10 (giả thuyết hướng tới giai đoạn tháng 11–1). Lịch biên tập này cần đối chiếu thêm với lịch sử đơn hàng nhiều năm của Owner để hiệu chỉnh.",
+                    "claim_type": "inference",
+                    "confidence": "low",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "seasonality/inferred_three_b2b_order_waves",
+                        "opportunities/opp_decree_08_green_packaging_transition",
+                        "opportunities/opp_thermal_delivery_bags_fb_niche"
+                    ]
+                },
+                {
+                    "key": "imp_owner_inputs_needed_before_master_strategy",
+                    "statement": "Ghi chú tùy chọn: báo cáo đã ghi riêng 3 khoảng trống dữ liệu (tổng dung lượng tìm kiếm hằng tháng; số liệu đo lường lưu lượng tự nhiên; bảng đơn giá tham khảo cụ thể theo từng phân khúc balo). Có thêm dữ liệu thì tinh chỉnh phần liên quan; thiếu dữ liệu không chặn các bước tiếp theo.",
+                    "claim_type": "assumption",
+                    "confidence": "low",
+                    "evidence_basis": "findings",
+                    "evidence_refs": [
+                        "market_demand/missing_external_keyword_search_volume",
+                        "competitors/missing_competitor_traffic_and_authority_metrics",
+                        "products_pricing/missing_custom_backpack_unit_price_and_owner_pricing"
+                    ]
+                }
+            ],
+            "finding_count": 5
+        }
+    },
+    "sources": [
+        {
+            "ref": "SYS-GSC-6",
+            "source_type": "gsc",
+            "title": "GSC Website Performance site6.test 2025-12-17→2026-12-16 (website_performance)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-WEB-6",
+            "source_type": "website",
+            "title": "Website site6.test",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSC-5",
+            "source_type": "gsc",
+            "title": "GSC Website Performance site5.test 2025-12-17→2026-12-16 (website_performance)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-WEB-5",
+            "source_type": "website",
+            "title": "Website site5.test",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSC-4",
+            "source_type": "gsc",
+            "title": "GSC Website Performance site4.test 2025-12-17→2026-12-16 (website_performance)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-WEB-4",
+            "source_type": "website",
+            "title": "Website site4.test",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSC-3",
+            "source_type": "gsc",
+            "title": "GSC Website Performance site3.test 2025-12-17→2026-12-16 (website_performance)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-WEB-3",
+            "source_type": "website",
+            "title": "Website site3.test",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSC-2",
+            "source_type": "gsc",
+            "title": "GSC Website Performance site2.test 2025-12-17→2026-12-16 (website_performance)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-WEB-2",
+            "source_type": "website",
+            "title": "Website site2.test",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSC-1",
+            "source_type": "gsc",
+            "title": "GSC Website Performance site1.test 2025-12-17→2026-12-16 (website_performance)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-WEB-1",
+            "source_type": "website",
+            "title": "Website site1.test",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-INDUSTRY",
+            "source_type": "industry_context",
+            "title": "Industry Context: Sản xuất & Gia công Balo, Túi xách và Túi vải theo yêu cầu (revision 1)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-9",
+            "source_type": "web",
+            "url": "https://source9.test/trang",
+            "title": "Xưởng may balo theo yêu cầu giá rẻ tại TPHCM số lượng lớn",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-8",
+            "source_type": "web",
+            "url": "https://source8.test/trang",
+            "title": "Sau năm 2025, không lưu hành và sử dụng sản phẩm nhựa sử dụng một lần, bao bì nhựa khó phân hủy ...",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-7",
+            "source_type": "web",
+            "url": "https://source7.test/trang",
+            "title": "Xưởng May Túi Vải Không Dệt Giá Rẻ, In Logo Theo Yêu Cầu TPHCM",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-6",
+            "source_type": "web",
+            "url": "https://source6.test/trang",
+            "title": "May Balo Theo Yêu Cầu: Vải, In Logo, Chi Phí - Đối thủ 3",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-5",
+            "source_type": "web",
+            "url": "https://duckduckgo.com/?q=mau-5",
+            "title": "Kết quả tìm kiếm: xưởng may túi giữ nhiệt túi vải đay in logo báo giá số lượng tối thiểu",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-4",
+            "source_type": "web",
+            "url": "https://duckduckgo.com/?q=mau-4",
+            "title": "Kết quả tìm kiếm: lộ trình hạn chế túi nilon Nghị định 08 2022 2026 túi vải thay thế Việt Nam",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-3",
+            "source_type": "web",
+            "url": "https://duckduckgo.com/?q=mau-3",
+            "title": "Kết quả tìm kiếm: xu hướng thị trường balo túi xách quà tặng doanh nghiệp bao bì túi vải xanh Việt Nam 2025 2026",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-2",
+            "source_type": "web",
+            "url": "https://duckduckgo.com/?q=mau-2",
+            "title": "Kết quả tìm kiếm: xưởng may túi vải canvas túi vải không dệt in logo báo giá MOQ",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-11",
+            "source_type": "web",
+            "url": "https://source11.test/trang",
+            "title": "Thị Trường Quà Tặng Doanh Nghiệp: Xu Hướng Và Cơ Hội Cho Doanh Nghiệp Việt Nam - Đối thủ 1",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-10",
+            "source_type": "web",
+            "url": "https://source10.test/trang",
+            "title": "Túi Vải Canvas: Mẫu Đẹp, Bảng Giá Xưởng",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "WEB-1",
+            "source_type": "web",
+            "url": "https://duckduckgo.com/?q=mau-1",
+            "title": "Kết quả tìm kiếm: xưởng may balo theo yêu cầu quà tặng doanh nghiệp tphcm bảng giá",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSCQ-6",
+            "source_type": "gsc",
+            "title": "GSC query intelligence site6.test (90 ngày, n truy vấn)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSCQ-5",
+            "source_type": "gsc",
+            "title": "GSC query intelligence site5.test (90 ngày, n truy vấn)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSCQ-4",
+            "source_type": "gsc",
+            "title": "GSC query intelligence site4.test (90 ngày, n truy vấn)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSCQ-3",
+            "source_type": "gsc",
+            "title": "GSC query intelligence site3.test (90 ngày, n truy vấn)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSCQ-2",
+            "source_type": "gsc",
+            "title": "GSC query intelligence site2.test (90 ngày, n truy vấn)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        },
+        {
+            "ref": "SYS-GSCQ-1",
+            "source_type": "gsc",
+            "title": "GSC query intelligence site1.test (90 ngày, n truy vấn)",
+            "retrieved_at": "2026-12-17T03:00:00+00:00"
+        }
+    ],
+    "usage_rules": {
+        "verified_fact": "Dùng như dữ kiện, giữ nguồn.",
+        "inference": "Dùng như nhận định, không trình bày là dữ kiện.",
+        "assumption": "Chỉ dùng khi ghi rõ là giả định; giữ giới hạn của giả định, không đặt mục tiêu bắt buộc trên nó.",
+        "missing_evidence": "Không phải dữ liệu đầu vào phân tích. Chỉ liệt kê trong evidence_gaps; không suy diễn, không ước tính. Quyết định phụ thuộc trực tiếp vào một khoảng trống phải ghi id vào depends_on_gaps.",
+        "internal_evidence": "evidence_basis=internal: dữ liệu GSC/website của chính các site, không phải quy mô thị trường.",
+        "site_scope": "Có site_ids: chỉ áp dụng cho các website đó; không có: cấp thị trường."
+    },
+    "consumer_rules": [
+        "Market Research below is an Owner-approved immutable snapshot; cite it by snapshot_ref and finding key.",
+        "verified_fact: may be stated as fact; keep its source refs.",
+        "inference: present as an assessment (\"có khả năng\", \"nhận định\"), never as fact.",
+        "assumption: use only when labelled as an assumption; do not build mandatory targets on it.",
+        "Only verified_fact, inference and assumption findings are analytical input. missing_evidence topics appear only in evidence_gaps: they are not findings; never use them as input or estimate them. You may recommend obtaining the evidence.",
+        "If a recommendation directly depends on an evidence gap, list the gap id (section/key) in depends_on_gaps so the Owner sees it flagged.",
+        "Withdrawn or disproven findings are not part of the research; never reintroduce them.",
+        "Findings with site_ids apply to those websites only; findings without site_ids describe the market.",
+        "Internal GSC numbers describe the Owner websites, not market size.",
+        "An opportunity is a content topic worth covering, not a verified business capability: never turn it into a claim about certificates, capacity, price, MOQ or lead time. Use every reasonable opportunity; do not ask the Owner to confirm each one.",
+        "If research is stale or not approved (available=false), say so and do not use unapproved research."
+    ],
+    "analytical_input": {
+        "claim_types": [
+            "verified_fact",
+            "inference",
+            "assumption"
+        ],
+        "excluded": [
+            "missing_evidence",
+            "withdrawn"
+        ]
+    },
+    "evidence_gaps": {
+        "note": "Không phải phát hiện; không dùng làm đầu vào phân tích.",
+        "count": 6,
+        "by_section": {
+            "market_demand": 1,
+            "search_intent": 1,
+            "competitors": 1,
+            "products_pricing": 1,
+            "seasonality": 1,
+            "market_trends": 1
+        },
+        "capabilities": [],
+        "items": [
+            {
+                "id": "market_demand/missing_external_keyword_search_volume",
+                "section": "market_demand",
+                "key": "missing_external_keyword_search_volume",
+                "statement": "Chưa thể định lượng tổng dung lượng tìm kiếm hằng tháng (search volume) và thị phần hiển thị (impression share) của cụm website Owner trên toàn thị trường Việt Nam cho từng nhóm sản phẩm chính (balo quà tặng, túi vải không dệt, túi canvas, túi đay, túi giữ nhiệt, gia công OEM/ODM).",
+                "what": "Chưa thể định lượng tổng dung lượng tìm kiếm hằng tháng (search volume) và thị phần hiển thị (impression share) của cụm website Owner trên toàn thị trường Việt Nam cho từng nhóm sản phẩm chính (balo quà tặng, túi vải không dệt, túi canvas, túi đay, túi giữ nhiệt, gia công OEM/ODM).",
+                "capability": "keyword_volume_tool"
+            },
+            {
+                "id": "search_intent/missing_full_serp_snapshot_and_features",
+                "section": "search_intent",
+                "key": "missing_full_serp_snapshot_and_features",
+                "statement": "Chưa có dữ liệu ảnh chụp SERP Google Việt Nam đầy đủ (top 10–20 ổn định, tỷ lệ AI Overview, Local Pack/Google Maps, vị trí sàn TMĐT và trang báo) cho toàn bộ bộ từ khóa mục tiêu của cụm 6 website.",
+                "what": "Chưa có dữ liệu ảnh chụp SERP Google Việt Nam đầy đủ (top 10–20 ổn định, tỷ lệ AI Overview, Local Pack/Google Maps, vị trí sàn TMĐT và trang báo) cho toàn bộ bộ từ khóa mục tiêu của cụm 6 website.",
+                "capability": "serp_snapshot"
+            },
+            {
+                "id": "competitors/missing_competitor_traffic_and_authority_metrics",
+                "section": "competitors",
+                "key": "missing_competitor_traffic_and_authority_metrics",
+                "statement": "Chưa có số liệu đo lường lưu lượng tự nhiên (organic traffic), tổng số từ khóa xếp hạng, giao thoa từ khóa (keyword gap), hồ sơ backlink, chỉ số thẩm quyền tên miền (DA/DR) và xác thực kỹ thuật Schema/CWV của 5 đối thủ hàng đầu (competitor5.test, competitor3.test, competitor1.test, competitor8.test,",
+                "what": "Chưa có số liệu đo lường lưu lượng tự nhiên (organic traffic), tổng số từ khóa xếp hạng, giao thoa từ khóa (keyword gap), hồ sơ backlink, chỉ số thẩm quyền tên miền (DA/DR) và xác thực kỹ thuật Schema/CWV của 5 đối thủ hàng đầu (competitor5.test, competitor3.test, competitor1.test, competitor8.test,",
+                "capability": "competitor_traffic_tool"
+            },
+            {
+                "id": "products_pricing/missing_custom_backpack_unit_price_and_owner_pricing",
+                "section": "products_pricing",
+                "key": "missing_custom_backpack_unit_price_and_owner_pricing",
+                "statement": "Chưa có bảng đơn giá tham khảo cụ thể theo từng phân khúc balo (balo quảng cáo 600D, balo laptop chống sốc, balo học sinh chống gù) từ các xưởng lớn và chưa có bảng giá, MOQ, thời gian sản xuất nội bộ của Doanh nghiệp A để đối chiếu trực tiếp vị thế giá của Owner so với đối thủ.",
+                "what": "Chưa có bảng đơn giá tham khảo cụ thể theo từng phân khúc balo (balo quảng cáo 600D, balo laptop chống sốc, balo học sinh chống gù) từ các xưởng lớn và chưa có bảng giá, MOQ, thời gian sản xuất nội bộ của Doanh nghiệp A để đối chiếu trực tiếp vị thế giá của Owner so với đối thủ.",
+                "capability": "imported_research"
+            },
+            {
+                "id": "seasonality/missing_multiyear_market_seasonality_trends",
+                "section": "seasonality",
+                "key": "missing_multiyear_market_seasonality_trends",
+                "statement": "Chưa thể xác nhận mùa vụ thuần túy của toàn thị trường Việt Nam tách biệt khỏi biến động thứ hạng SEO của website Owner (đặc biệt để giải thích phần sụt giảm tháng 10–11/2026 trên site5.test và site4.test).",
+                "what": "Chưa thể xác nhận mùa vụ thuần túy của toàn thị trường Việt Nam tách biệt khỏi biến động thứ hạng SEO của website Owner (đặc biệt để giải thích phần sụt giảm tháng 10–11/2026 trên site5.test và site4.test).",
+                "capability": "trend_tool"
+            },
+            {
+                "id": "market_trends/missing_quantitative_trend_growth_index",
+                "section": "market_trends",
+                "key": "missing_quantitative_trend_growth_index",
+                "statement": "Chưa có dữ liệu định lượng tốc độ tăng trưởng tìm kiếm (% YoY) của các xu hướng mới như túi vải rPET, túi vải đay, túi giữ nhiệt giao hàng và gia công balo OEM/ODM trên toàn thị trường Việt Nam.",
+                "what": "Chưa có dữ liệu định lượng tốc độ tăng trưởng tìm kiếm (% YoY) của các xu hướng mới như túi vải rPET, túi vải đay, túi giữ nhiệt giao hàng và gia công balo OEM/ODM trên toàn thị trường Việt Nam.",
+                "capability": "trend_tool"
+            }
+        ]
+    }
+}

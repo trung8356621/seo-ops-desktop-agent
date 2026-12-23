@@ -1,7 +1,7 @@
 {
   "contract": "market-research.claim-rules.v1",
-  "version": 2,
-  "note": "Signals that a Market Research statement goes beyond its evidence. A signal asks the Agent to re-read the finding; it never deletes, downgrades or blocks one. Patterns: case-insensitive, unicode. A rule fires when every `all` pattern matches and `unless` does not; with `scope: sentence` both are read sentence by sentence, so a limit stated elsewhere does not excuse the claim. The same file ships in the addons repository.",
+  "version": 3,
+  "note": "Signals that a Market Research statement goes beyond its evidence. A signal asks the Agent to re-read the finding; it never deletes, downgrades or blocks one. Patterns: case-insensitive, unicode. A rule fires when every `all` pattern matches and `unless` does not; `ignore_limiter`: a limit stated in the text does not excuse it; with `scope: sentence` both are read sentence by sentence, so a limit stated elsewhere does not excuse the claim. The same file ships in the addons repository.",
   "limiter": "giả thuyết|chưa (đủ|có) (bằng chứng|dữ liệu|cơ sở|căn cứ)|chưa đủ để|chưa (thể )?(kết luận|xác minh|chứng minh|kiểm chứng|đại diện)|không (chứng minh|đại diện|suy ra|đồng nghĩa)|cần (kiểm chứng|xác minh|kiểm tra)",
   "rules": [
     {
@@ -53,6 +53,14 @@
       "fix": "Tách nội dung quy định (phạm vi, ngoại lệ, mốc) khỏi nhu cầu mua. Nhu cầu là giả thuyết cần khảo sát; cơ hội SEO vẫn giữ.",
       "hard": true,
       "all": ["nghị định|quy định|thông tư|luật |lộ trình pháp lý", "động lực cầu|(là|cho thấy|thể hiện) (một )?(tín hiệu )?(nhu )?cầu|nhu cầu [^.;]{0,40}bắt buộc|chuẩn quy định|đón sóng|đánh trúng nhu cầu|buộc [^.;]{0,40}(phải )?(mua|đặt hàng|chuyển sang)|(chịu )?tác động trực tiếp"]
+    },
+    {
+      "code": "legal_scope_omitted",
+      "label": "Nêu mốc cấm hoặc hạn chế mà bỏ phạm vi, ngoại lệ",
+      "fix": "Chép đủ đối tượng, điều kiện và ngoại lệ đúng như nguồn hoặc phát hiện được dẫn; không gắn mốc của việc sản xuất, nhập khẩu với nơi sử dụng. Không đủ căn cứ về phạm vi thì bỏ mốc và chi tiết pháp lý, chỉ nhắc tên văn bản. Cơ hội SEO vẫn giữ dưới dạng giả thuyết.",
+      "ignore_limiter": true,
+      "all": ["nghị định|thông tư|luật |quy định|pháp lý", "(từ|sau|kể từ|trước) (ngày |năm |hết )*(\\d{1,2}/\\d{1,2}/)?20\\d\\d[^.;]{0,60}(không (được )?(sản xuất|nhập khẩu|lưu hành|sử dụng|bán)|hạn chế|cấm|dừng|ngừng|chấm dứt)|(hạn chế|cấm|dừng|ngừng|chấm dứt)[^.;]{0,80}(từ|sau|kể từ|trước) (ngày |năm |hết )*(\\d{1,2}/\\d{1,2}/)?20\\d\\d"],
+      "unless": "trừ (trường hợp|khi|các|sản phẩm|hàng|túi|loại)|(không áp dụng|miễn) (với|cho|đối với)|một số (loại|nhóm|sản phẩm)[^.;]{0,80}ngoại lệ|nguồn (không|chưa) nêu ngoại lệ"
     },
     {
       "code": "capability_unverified",
@@ -133,6 +141,8 @@
     "Không kết luận cannibalization chỉ vì nhiều website cùng xuất hiện ở một truy vấn: cần URL, intent và cùng kỳ.",
     "Không đề xuất noindex, redirect hoặc xóa hàng loạt. Chỉ đề xuất rà soát từng URL.",
     "Quy định pháp luật không phải nhu cầu mua. Tách nội dung quy định khỏi giả thuyết nhu cầu.",
+    "Khi nêu mốc cấm hoặc hạn chế của một văn bản: giữ đủ đối tượng, điều kiện và ngoại lệ như nguồn; thiếu căn cứ về phạm vi thì bỏ chi tiết pháp lý.",
+    "Chi phí một lần (rập, khuôn, mẫu duyệt, cài đặt) không phải đơn giá. Chia theo số lượng thì ghi rõ là chi phí phân bổ, phép tính minh họa, không phải giá thành phẩm.",
     "Cơ hội SEO không phải năng lực doanh nghiệp. Khai thác mọi cơ hội hợp lý trong ngành, nhưng không gán MOQ, giá, thời gian, chứng nhận hoặc công suất cho doanh nghiệp khi chưa có nguồn xác minh.",
     "Không hứa kết quả hay thời hạn. Nguyên nhân tăng hoặc giảm là giả thuyết khi chưa kiểm tra.",
     "Trang kết quả tìm kiếm không đủ cho độ tin cậy high.",
