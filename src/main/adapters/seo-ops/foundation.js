@@ -20,6 +20,7 @@ const {
   exportInventorySnapshot, buildRefLineIndex, linesForRefs, snapshotDir,
 } = require('./foundation-snapshot');
 const { FoundationResultStore } = require('./foundation-result-store');
+const { fitOrientationPayload } = require('./orientation-payload');
 const {
   INLINE_THRESHOLD_BYTES, writeSurveyContextPack, writeBatchKeywordsFile, surveyOptPrompt, FILES: CTX_FILES,
   surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, SURVEY_PROMPT_LEGACY_DEFAULT, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V4_FAMILY, SURVEY_PROMPT_DEFAULT,
@@ -3433,15 +3434,22 @@ class Foundation {
       const promptBytes = Buffer.byteLength(prompt, 'utf8');
       // Native ACP truncates ~192KB — file-back full Orientation Context (Industry + Catalog + Site).
       if (this.isNativeProvider(kind) && promptBytes > ACP_INLINE_PROMPT_SOFT_LIMIT) {
-        const payloadJson = JSON.stringify(payload);
+        const fitted = fitOrientationPayload(payload);
+        const payloadJson = JSON.stringify(fitted.payload);
         workspaceFiles = [{ path: ORIENTATION_INPUT_FILE, content: payloadJson }];
         prompt = orientationFileBackedPrompt({
-          want, rules, inputFile: ORIENTATION_INPUT_FILE, outputTemplate,
+          want,
+          rules: fitted.omitted.length
+            ? [...rules, 'omitted_for_size lists context left out to fit the transport. Do not guess it and do not look for it.']
+            : rules,
+          inputFile: ORIENTATION_INPUT_FILE,
+          outputTemplate,
         });
         this.orientationProgress(siteId, 'loading_context', {
           message: `Loading Context — prompt ${promptBytes} bytes → file ./${ORIENTATION_INPUT_FILE} (tránh ACP truncate).`,
           promptBytes,
-          payloadBytes: Buffer.byteLength(payloadJson, 'utf8'),
+          payloadBytes: fitted.bytes,
+          omittedForSize: fitted.omitted,
           fileBacked: true,
         });
       }
