@@ -60,6 +60,27 @@ test('accepted re-audit updates the current draft finding with the revision it w
   await assert.rejects(review.applyAudit(REF, 'aud_000000000001'), /đã được áp dụng/);
 });
 
+test('findings cited by a revision are sent as references, never as source evidence', async () => {
+  // Same check as the backend (AUDIT_EVIDENCE_REF): an evidence item that is not a source refuses the whole revision.
+  const SOURCE = /^(SERP|TRD|CTX|EXT|API|RPT)-[A-Za-z0-9_.-]{1,48}$/;
+  const session = new Set(['WEB-6']);
+  let sent = null;
+  const research = { applyAudit: async (ref, body) => {
+    const bad = body.evidence.find((e) => !session.has(e.ref) && !SOURCE.test(e.ref));
+    if (bad) throw Object.assign(new Error(`Ref bằng chứng ${bad.ref} không hợp lệ.`), { code: 'market_research_evidence_invalid' });
+    sent = body;
+    return { applied: { verdict: 'revised', finding_id: 41, revision: 2, status: 'active' } };
+  } };
+  const refs = ['competitors/fabric-bags', 'market_demand/other', 'WEB-6', 'SERP-1a2b3c4d'];
+  const revised = { statement: 'Giả thuyết cần thử.', claim_type: 'inference', confidence: 'medium', evidence_refs: refs };
+  // Saved audits do not always carry the evidence kind, so the reference form alone must be enough.
+  const { review } = reviewWith(research, [auditRecord({ revised, evidence: refs.map((ref, i) => (i === 0 ? { ref, kind: 'finding' } : { ref })) })]);
+  await review.applyAudit(REF, 'aud_000000000001');
+  assert.deepEqual(sent.evidence.map((e) => e.ref), ['WEB-6', 'SERP-1a2b3c4d']);
+  assert.deepEqual(sent.revised.evidence_refs, refs, 'the citations stay on the revision');
+  assert.equal(review.auditState(REF).audits[0].apply_error, undefined);
+});
+
 test('needs_evidence never changes a finding; backend refusals are kept on the audit', async () => {
   const research = { applyAudit: async () => { throw Object.assign(new Error('Bằng chứng chưa đủ.'), { code: 'market_research_evidence_insufficient', status: 422 }); } };
   const { review } = reviewWith(research, [auditRecord({ id: 'aud_000000000002', verdict: 'needs_evidence', revised: null }), auditRecord({ id: 'aud_000000000003', finding: 'market_demand/other' })]);

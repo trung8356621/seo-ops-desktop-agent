@@ -1449,7 +1449,9 @@ class MarketResearchReview {
       session_ref: sessionRefArg(ref), finding: a.finding, ...(base.finding_id != null ? { finding_id: base.finding_id } : {}), expected_revision: base.revision,
       verdict: a.verdict, audit_ref: a.id, decision_source: source, objection: clip(a.objection, 4000), reasoning: clip(a.reasoning, 4000), provider: a.provider ? clip(String(a.provider), 64) : null, model: a.model ? clip(String(a.model), 120) : null, audited_at: a.at,
       untraced_numbers: a.untraced_numbers || [],
-      evidence: (a.evidence || []).filter((e) => e && e.ref).map((e) => ({ ref: e.ref, title: e.title || null, url: e.url || null, date: e.date || null, excerpt: e.excerpt || null, ...(e.unverified ? { unverified: true } : {}) })).slice(0, 30),
+      // `evidence` carries source material only. Another finding cited as `section/key` stays in evidence_refs, where the
+      // backend checks it against the active findings; sent as a source it is refused ("Ref bằng chứng … không hợp lệ").
+      evidence: (a.evidence || []).filter((e) => e && e.ref && e.kind !== 'finding' && !String(e.ref).includes('/')).map((e) => ({ ref: e.ref, title: e.title || null, url: e.url || null, date: e.date || null, excerpt: e.excerpt || null, ...(e.unverified ? { unverified: true } : {}) })).slice(0, 30),
       ...(a.verdict === 'revised' && a.revised ? { revised: { statement: a.revised.statement, claim_type: a.revised.claim_type, confidence: a.revised.confidence, evidence_refs: a.revised.evidence_refs || (a.evidence || []).map((e) => e.ref) } } : {}),
     };
     let res;
