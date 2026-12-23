@@ -1588,3 +1588,13 @@ test('KF V5.2 Manager Review: adapter calls review-structure / doubt-resolve wit
     ['doubt-resolve', 'POST', { site_id: 2, run_ref: 'fnd_abcdefgh', ledger_ids: [5], action: 'assign', skill_node_id: 'node_a', tag_ids: [7] }],
   ]);
 });
+
+test('The SEO-OPS adapter hands the model check and the quota hold to the Keyword Foundation', async () => {
+  const { createSeoOpsAdapter } = require('../src/main/adapters/seo-ops');
+  const f = createSeoOpsAdapter().createFoundation({
+    call: async () => ({}), runTask: async () => ({}), store: () => null, emit: () => {},
+    validateProviderSelection: () => 'checked', providerQuotaBlock: () => 'held',
+  });
+  assert.equal(f.validateProviderSelection('x'), 'checked');
+  assert.equal(f.providerQuotaBlock('x'), 'held');
+});

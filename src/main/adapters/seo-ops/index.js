@@ -101,9 +101,9 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
     createPlanningV2({ runTask } = {}) { return new PlanningV2({ adapter, runTask }); },
 
     /** V0.6 Keyword Foundation + Master Strategy (workflow foundation): survey runner, strategy, growth gate. */
-    createFoundation({ call, runTask, store, emit, getConversation, listConversations, providerPrefs, dataDir, workspaceDir, providerCapabilities }) {
+    createFoundation({ call, runTask, store, emit, getConversation, listConversations, providerPrefs, validateProviderSelection, providerQuotaBlock, dataDir, workspaceDir, providerCapabilities }) {
       return new Foundation({
-        call, runTask, store, emit, getConversation, listConversations, providerPrefs, dataDir, workspaceDir, providerCapabilities,
+        call, runTask, store, emit, getConversation, listConversations, providerPrefs, validateProviderSelection, providerQuotaBlock, dataDir, workspaceDir, providerCapabilities,
       });
     },
     createIndustry({ call, runTask, emit, store, getConversation, listConversations }) {
