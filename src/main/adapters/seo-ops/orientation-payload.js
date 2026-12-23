@@ -53,6 +53,7 @@ const capSiteLists = (site) => (!site || typeof site !== 'object' ? site : Objec
 
 const STEPS = [
   ['site_context lists: page URLs and import fields', (p) => ({ ...p, site_context: compactSiteLists(p.site_context) })],
+  ['overview: topics (site_context.topics has them)', (p) => (p.site_context && p.site_context.topics ? { ...p, overview: without(p.overview, ['topics']) } : p)],
   [`site_context lists: rows after the first ${LIST_CAP} (total is kept)`, (p) => ({ ...p, site_context: capSiteLists(p.site_context) })],
   ['industry_context.match: taxonomy, aliases', onIndustry((i) => ({ ...i, match: without(i.match, ['taxonomy', 'aliases']) }))],
   ['industry_context.discovery: query_examples', onIndustry((i) => ({ ...i, discovery: eachItem(i.discovery, ['query_examples']) }))],
@@ -70,6 +71,16 @@ const STEPS = [
   }))],
   ['industry_context.core: demand_drivers, customer_needs', onCore((c) => without(c, ['demand_drivers', 'customer_needs']))],
   ['industry_context.core: content_universe', onCore((c) => without(c, ['content_universe']))],
+  ['cluster_website_directions: content_scope of the topics of other websites (names and goals are kept)', (p) => ({
+    ...p,
+    cluster_website_directions: Array.isArray(p.cluster_website_directions) ? p.cluster_website_directions.map((s) => (
+      s && !s.is_current_site && Array.isArray(s.existing_strategic_topics)
+        ? { ...s, existing_strategic_topics: eachItem(s.existing_strategic_topics, ['content_scope']) } : s)) : p.cluster_website_directions,
+  })],
+  ['industry_context.discovery, breakout: reasons (topic names are kept)', onIndustry((i) => ({
+    ...i, discovery: eachItem(i.discovery, ['attention_reason']), breakout: eachItem(i.breakout, ['attention_angle']),
+  }))],
+  ['industry_context.core.audiences: pain_points', onCore((c) => ({ ...c, audiences: eachItem(c.audiences, ['pain_points']) }))],
 ];
 
 /** @returns {{ payload: object, bytes: number, omitted: string[], fits: boolean }} */
