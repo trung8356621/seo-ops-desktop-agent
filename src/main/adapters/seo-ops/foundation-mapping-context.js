@@ -570,6 +570,9 @@ function generateTagsFiles(plan) {
   return [
     { path: 'catalog-topics.json', content: JSON.stringify({ count: catalog.length, topics: catalog }, null, 1) },
     { path: 'website-topics.json', content: JSON.stringify({ count: website.length, topics: website }, null, 1) },
+    // The prompt names this optional file. When it is absent agy asks to read it, the read-only policy rejects that
+    // and the turn ends with no Tag. The plan carries no candidates: say so. The backend still flags near-duplicates.
+    { path: 'existing-tag-candidates.json', content: JSON.stringify({ count: 0, topics: [] }) },
   ];
 }
 

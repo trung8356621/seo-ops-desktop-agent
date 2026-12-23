@@ -65,7 +65,9 @@ test('B1 Generate Tags: plan → Provider (prompt V3 in code, Topic files only, 
   assert.equal(t.workspaceScope, 'kf-tags', 'isolated workspace (no AGENTS.md / skills)');
   assert.equal(t.kind, 'foundation.tags.generate');
   assert.deepEqual(t.sessionConfig, { model: 'opencode/deepseek', thoughtLevel: 'low' }, 'Owner Model/Effort of the Provider');
-  assert.deepEqual(t.workspaceFiles.map((x) => x.path), ['catalog-topics.json', 'website-topics.json']);
+  assert.deepEqual(t.workspaceFiles.map((x) => x.path), ['catalog-topics.json', 'website-topics.json', 'existing-tag-candidates.json'],
+    'every file the prompt names is sent, so the agent never asks to read a missing one');
+  for (const [name] of t.prompt.matchAll(/[a-z-]+\.json/g)) assert.ok(t.workspaceFiles.some((x) => x.path === name), name);
   const catalog = JSON.parse(t.workspaceFiles[0].content);
   assert.deepEqual(catalog.topics.map((x) => x.id), ['t_mat', 't_use']);
   assert.ok(!t.workspaceFiles.some((x) => /ideas|strategy|keyword/i.test(x.content)), 'Topic data only: no Ideas, Strategy or Keywords');
