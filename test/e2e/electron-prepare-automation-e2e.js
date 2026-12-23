@@ -59,6 +59,9 @@ function seed(mr) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-auto-'));
   // The Owner enabled OpenCode in Settings; a provider that is not enabled cannot be picked in the real app either.
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ riskAcceptance: { opencode: { findingId: 'opencode-acp-unverified-filesystem', at: new Date().toISOString() } } }));
+  // The default provider and its model, as the provider card saves them: selected when the app opens.
+  fs.mkdirSync(path.join(userData, 'provider-auth'), { recursive: true });
+  fs.writeFileSync(path.join(userData, 'provider-auth', 'provider-preferences.json'), JSON.stringify({ defaultProvider: 'opencode', models: { opencode: 'opencode/big-pickle' } }));
   const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData,
     DESKTOP_AGENT_MR_MOCK_AGENT: path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js'), DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1', MOCK_QUALITY_WITHDRAW: withdraw, MOCK_QUALITY_STUBBORN: stubborn, MOCK_SUMMARY: 'garbage' } });
   const R = { started_at: new Date().toISOString(), data: 'SYNTHETIC (fake server, mock agent)', scenarios: {} };
@@ -83,7 +86,10 @@ function seed(mr) {
     await page.locator('[data-p2-overview]').waitFor({ timeout: 30000 });
     await page.locator('[data-scope="provider"] option[value="opencode"]').waitFor({ state: 'attached', timeout: 30000 });
     const pick = (id) => page.evaluate((v) => { const el = document.querySelector('[data-scope="provider"]'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('change', { bubbles: true })); }, id);
-    await pick('opencode');
+    const use = page.locator('[data-provider-use="opencode"]');
+    await use.waitFor({ timeout: 15000 });
+    const useText = await use.innerText();
+    pass('A0_default_provider_in_use_at_start', await page.locator('[data-scope="provider"]').inputValue() === 'opencode' && /Đang sử dụng: .*OpenCode/.test(useText) && /big-pickle/.test(useText) && /Mặc định khi mở app/.test(useText), { useText });
 
     // ── Market Research before the self-review ────────────────────────────────────────────────────────────────
     await go({ module: 'market-research' });
@@ -95,12 +101,12 @@ function seed(mr) {
     await shot('1-truoc');
     pass('A1_overview_numbers', a['rq-total'] === 49 && a['rq-auto'] === 0 && a['rq-todo'] === 43 && c0.unread === 49 && a['rq-exception'] === 0 && a['rq-missing'] === 6 && Object.values(caps).every((n) => n > 0 && n <= 6), { a, caps, approveFirst });
 
-    // ── A locked button says why, on screen (the provider is never remembered across restarts) ─────────────────
+    // ── A locked button says why, on screen (cleared in the header: the default is not put back) ─────────────────
     const button = page.locator('[data-p2-primary="quality-run"]');
     await pick('');
     await page.locator('[data-p2-blocked="provider_required"]').waitFor({ timeout: 10000 });
     const lockedText = await page.locator('[data-p2-blocked]').innerText();
-    const locked = await button.isDisabled();
+    const locked = await button.isDisabled() && await page.locator('[data-provider-problem="provider_required"]').count() === 1;
     await shot('1b-nut-khoa');
     await pick('opencode');
     await page.locator('[data-p2-blocked]').waitFor({ state: 'detached', timeout: 10000 });

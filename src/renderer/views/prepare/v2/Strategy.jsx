@@ -3,6 +3,7 @@ import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Badge, Card, KV, LoadState, Rows, SiteSelect, Table, Title, day } from './ui';
 import { clusterDirectionsConfirmed, compareTopics, expansionGate, initialConditions } from './model.mjs';
 import { MasterStrategyView } from '../../MasterStrategyView';
+import { providerProblem } from '../../../providerChoice.mjs';
 
 /**
  * 4 · Chiến lược chủ đề (per website): strategy and topics only.
@@ -182,6 +183,7 @@ function Expand({ ctx, st, crumbs, right, siteId }) {
   const { go } = ctx;
   const act = useAction();
   const store = useStore();
+  const issue = providerProblem({ provider: ctx.provider, providers: ctx.providers });
   const gate = expansionGate(st.data);
   const si = st.data.strategy_init || {};
   const pa = si.proposed_additions || null;
@@ -194,7 +196,7 @@ function Expand({ ctx, st, crumbs, right, siteId }) {
   const propose = () => act.run('propose', async () => { await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage: ctx.dataLanguage, provider: ctx.provider, additions: true, current: [] })); store.invalidateSite(siteId); }, 'Agent đã đề xuất chủ đề bổ sung (chưa thêm vào chiến lược).');
   let panel;
   if (!gate.allowed) panel = <ActionPanel tone="warn" title="Chưa thể mở rộng chủ đề" text={`Cần: ${gate.missing.join('; ').toLowerCase()}.`} primary={!gate.verified ? { label: 'Mở kho từ khóa', onClick: () => go('foundation', 'main', { siteId }), testId: 'expand-keywords' } : { label: 'Tạo nền ban đầu', onClick: () => go('master-strategy', 'initial', { siteId }) }} testId="expand-locked" />;
-  else if (!fresh.length) panel = <ActionPanel title="Chưa có đề xuất bổ sung" text="Agent đề xuất chủ đề mới từ nghiên cứu và kho từ khóa; chủ đề đã duyệt giữ nguyên." primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : 'Đề xuất bổ sung', onClick: propose, disabled: !!act.busy || !ctx.provider, title: !ctx.provider ? 'Chưa chọn Agent Provider' : undefined, testId: 'expand-propose' }} testId="expand-empty" />;
+  else if (!fresh.length) panel = <ActionPanel title="Chưa có đề xuất bổ sung" text={<>Agent đề xuất chủ đề mới từ nghiên cứu và kho từ khóa; chủ đề đã duyệt giữ nguyên.{issue && <span className="p2-note" data-p2-blocked={issue.code}> <b>Nút đang khóa:</b> {issue.text}</span>}</>} primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : 'Đề xuất bổ sung', onClick: propose, disabled: !!act.busy || !!issue, title: issue ? issue.text : undefined, testId: 'expand-propose' }} testId="expand-empty" />;
   else panel = <ActionPanel title={fresh.length === 1 ? 'Một chủ đề mới cần bạn quyết định' : `${fresh.length} chủ đề mới cần bạn quyết định`} secondary={{ label: act.busy === 'dismiss' ? 'Đang bỏ…' : 'Bỏ đề xuất', onClick: dismiss, disabled: !!act.busy, testId: 'expand-dismiss' }} text="Chủ đề đã duyệt giữ nguyên ID và nội dung; chỉ thêm chủ đề mới." primary={{ label: act.busy === 'add' ? 'Đang thêm…' : `Thêm ${fresh.length} chủ đề`, onClick: add, disabled: !!act.busy, testId: 'expand-add' }} testId="expand-ready" />;
   return (
     <>

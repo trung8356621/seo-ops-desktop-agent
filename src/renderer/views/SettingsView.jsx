@@ -8,7 +8,7 @@ const STATUS_TEXT = {
 };
 
 /** Settings: connection, provider and configuration. The key is never shown back to the renderer. */
-export function SettingsView({ settings, session, providers, onSaved, onRefreshProviders, onReconnect, connecting }) {
+export function SettingsView({ settings, session, providers, provider, onDefaultProvider, onSaved, onRefreshProviders, onReconnect, connecting }) {
   const [form, setForm] = useState(settings ? { ...settings, key: '' } : null);
   const [error, setError] = useState(null);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -54,7 +54,7 @@ export function SettingsView({ settings, session, providers, onSaved, onRefreshP
       </section>
       <StorageCard session={session} />
       <BackupCard enabled={!!(session && session.connected && session.principal && session.principal.verifiedBy === 'backend')} />
-      <ProviderAuthPanel legacyProviders={providers} onChanged={onRefreshProviders} />
+      <ProviderAuthPanel legacyProviders={providers} inUse={provider} onDefaultChanged={onDefaultProvider} onChanged={onRefreshProviders} />
       <section className="card">
         <h3>Runtime &amp; model của Provider</h3>
         <p className="muted small">Đăng nhập, đổi tài khoản và đăng xuất nằm ở mục AI Providers phía trên.</p>
@@ -118,7 +118,7 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
     const hit = list && (list.values || []).find((v) => v.value === value);
     return hit ? (hit.name || hit.value) : value;
   };
-  const savedLabel = [prefs.model ? nameOf(models, prefs.model) : 'Mặc định Provider', prefs.thoughtLevel ? nameOf(thoughts, prefs.thoughtLevel) : 'Mặc định Provider'].join(' · ');
+  const savedLabel = [prefs.model ? nameOf(models, prefs.model) : 'Provider tự chọn', prefs.thoughtLevel ? nameOf(thoughts, prefs.thoughtLevel) : 'Provider tự chọn'].join(' · ');
   const mismatch = effective && ((prefs.model && effective.model !== prefs.model) || (prefs.thoughtLevel && effective.thoughtLevel !== prefs.thoughtLevel));
   const [model, setModel] = useState(prefs.model || '');
   const [thought, setThought] = useState(prefs.thoughtLevel || '');
@@ -178,7 +178,7 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
       )}
       {effective && (effective.model || effective.thoughtLevel) && (
         <div className={mismatch ? 'banner warn small' : 'muted small'} data-model-effective={provider.id}>
-          Đang dùng (Provider xác nhận cho session mới): {label(effective)}{mismatch ? ' — khác lựa chọn đã lưu, bấm Refresh Models.' : ''}
+          Model Provider xác nhận cho lượt mới: {label(effective)}{mismatch ? ' — khác lựa chọn đã lưu, bấm Refresh Models.' : ''}
         </div>
       )}
       {provider.effectiveError && <div className="banner warn small" data-model-effective-error={provider.id}>Provider không xác nhận lựa chọn: {provider.effectiveError}</div>}
@@ -213,7 +213,7 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
       {models && (
         <label className="field">Model
           <select value={model} onChange={(e) => setModel(e.target.value)} data-model-select={provider.id}>
-            <option value="">— Mặc định của Provider —</option>
+            <option value="">— Provider tự chọn —</option>
             {(models.values || []).map((v) => (
               <option key={v.value} value={v.value} disabled={!!holdOf(v.value) && v.value !== model}>
                 {v.name || v.value}{v.tier === 'free' ? ' · Free' : v.tier === 'go' ? ' · Go' : v.tier === 'payg' ? ' · Pay-as-you-go' : ''}{holdOf(v.value) ? ` · hết quota đến ${until(holdOf(v.value))}` : ''}
@@ -225,7 +225,7 @@ function ProviderModelPrefs({ provider, onSaved, setNotice }) {
       {thoughts && (
         <label className="field">Thinking / Reasoning
           <select value={thought} onChange={(e) => setThought(e.target.value)} data-thought-select={provider.id}>
-            <option value="">— Mặc định của Provider —</option>
+            <option value="">— Provider tự chọn —</option>
             {(thoughts.values || []).map((v) => <option key={v.value} value={v.value}>{v.name || v.value}</option>)}
           </select>
         </label>

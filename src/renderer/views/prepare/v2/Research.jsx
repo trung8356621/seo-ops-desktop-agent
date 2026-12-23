@@ -788,7 +788,8 @@ function NewResearch({ ctx, open }) {
   const snap = o && o.cluster && o.cluster.current_snapshot;
   const openSession = o && o.cluster && o.cluster.open_session;
   const dp = disc.provider;
-  const why = !ctx.provider ? 'Chưa chọn Agent Provider ở thanh trên cùng.' : dp && dp.id === ctx.provider && dp.supported === false ? dp.message : openSession ? 'Cụm đang có một phiên nghiên cứu mở.' : null;
+  const issue = agentRunBlock({ provider: ctx.provider, providers: ctx.providers });
+  const why = issue ? issue.text : dp && dp.id === ctx.provider && dp.supported === false ? dp.message : openSession ? 'Cụm đang có một phiên nghiên cứu mở.' : null;
   const start = () => act.run('start', async () => {
     const anchor = o.anchor_site_id ?? (cluster.sites[0] && cluster.sites[0].site_id);
     await unwrap(api.marketResearch.start(anchor, { web: true, skill: true, skillId: (disc.skills && disc.skills.selected && disc.skills.selected.id) || null, market: 'VN', notes, datasetIds: datasets.map((d) => d.id), refresh: !!snap, providerId: ctx.provider || null, industryName: cluster.name }));

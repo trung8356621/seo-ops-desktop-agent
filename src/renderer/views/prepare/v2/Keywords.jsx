@@ -4,6 +4,7 @@ import { ActionPanel, Advanced, Bar, Badge, Card, KV, LoadState, Rows, SiteSelec
 import { autoAllowPlan, coverageSummary, kfCounts, kfFromStatus, ownerGroups, ownerPendingText, ownerQueueState, pct } from './model.mjs';
 import { applyFoundationUntilDone, withApplyLock } from '../../../foundation-apply';
 import { FoundationView } from '../../FoundationView';
+import { providerProblem } from '../../../providerChoice.mjs';
 
 /**
  * 5 · Kho từ khóa (per website): survey, classification, review, apply, verify and coverage.
@@ -124,7 +125,7 @@ function useSemanticReview({ siteId, runRef, dataLanguage, provider, onDone }) {
   return { task: task && (!task.runRef || task.runRef === runRef) ? task : null, run, stop };
 }
 
-function AgentReview({ plan, review, provider, blocked }) {
+function AgentReview({ plan, review, issue, blocked }) {
   const t = review.task;
   const running = !!t && t.status === 'running';
   const p = (t && t.progress) || {};
@@ -134,8 +135,8 @@ function AgentReview({ plan, review, provider, blocked }) {
   if (!plan || !plan.agent) return null;
   return (
     <ActionPanel testId="agent-review" title={`Agent cần phân tích thêm ${fmt(plan.agent)} từ khóa`}
-      text={<>{plan.agentReasons.slice(0, 3).map((r) => `${r.label} (${fmt(r.count)})`).join(' · ')}. Không cần bạn duyệt; mục nào Agent đối chiếu xong vẫn chưa rõ sẽ tạm chưa sử dụng, kèm lý do.{t && t.status === 'failed' && t.error ? <span className="p2-inline-err" data-p2-error="agent-review"> {t.error}</span> : null}</>}
-      primary={{ label: provider ? 'Để Agent phân tích tiếp' : 'Chọn Provider để tiếp tục', onClick: review.run, disabled: !provider || blocked, testId: 'agent-review' }} />
+      text={<>{plan.agentReasons.slice(0, 3).map((r) => `${r.label} (${fmt(r.count)})`).join(' · ')}. Không cần bạn duyệt; mục nào Agent đối chiếu xong vẫn chưa rõ sẽ tạm chưa sử dụng, kèm lý do.{t && t.status === 'failed' && t.error ? <span className="p2-inline-err" data-p2-error="agent-review"> {t.error}</span> : null}{issue || blocked ? <span className="p2-note" data-p2-blocked={issue ? issue.code : 'busy'}> <b>Nút đang khóa:</b> {issue ? issue.text : 'Một thao tác khác trên kho từ khóa đang chạy, chờ xong.'}</span> : null}</>}
+      primary={{ label: 'Để Agent phân tích tiếp', onClick: review.run, disabled: !!issue || blocked, title: issue ? issue.text : undefined, testId: 'agent-review' }} />
   );
 }
 
@@ -166,7 +167,7 @@ function Queue({ ctx, queues: items, oq, crumbs, right, siteId, runRef }) {
           text={[`Tự cho phép ${fmt(plan.auto)}`, plan.corrected ? `tự sửa ${fmt(plan.corrected)}` : null, plan.kept ? `giữ duyệt cũ ${fmt(plan.kept)}` : null, plan.refused ? `giữ từ chối cũ ${fmt(plan.refused)}` : null, plan.parked ? `tạm chưa sử dụng ${fmt(plan.parked)}` : null, plan.agent ? `Agent cần phân tích thêm ${fmt(plan.agent)}` : null, `còn ${fmt(plan.exceptions)} ngoại lệ cần bạn`].filter(Boolean).join(' · ') + '. Chưa áp dụng vào kho từ khóa.'}
           primary={{ label: act.busy === 'auto' ? 'Đang xử lý…' : 'Để hệ thống tự xử lý', onClick: runAuto, disabled: !!act.busy || !oq.usable, testId: 'auto-allow' }} />
       )}
-      {ready && <AgentReview plan={plan} review={review} provider={ctx.provider} blocked={!!act.busy} />}
+      {ready && <AgentReview plan={plan} review={review} issue={providerProblem({ provider: ctx.provider, providers: ctx.providers })} blocked={!!act.busy} />}
       {ready && (groups.groups.length === 0
         ? <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text={plan && plan.agent ? 'Phần còn lại đang chờ Agent, không phải việc của bạn.' : 'Các đề xuất hợp lệ đã được agent tự duyệt.'} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="queue-empty" />
         : <ActionPanel title={`${fmt(total)} từ khóa được gom thành ${groups.groups.length} nhóm`} tone={partial ? 'warn' : ''} text={partial ? `Mới đọc được ${fmt(groups.total)}/${fmt(total)} từ khóa; các nhóm chưa đủ.` : 'Các đề xuất hợp lệ khác đã được agent tự duyệt.'} secondary={{ label: 'Lịch sử', onClick: () => { const el = document.querySelector('[data-p2-advanced="keywords-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } } }} primary={{ label: 'Xem nhóm đầu tiên', ghost: !!(plan && plan.handled), onClick: () => go('foundation', 'group', { siteId, group: groups.groups[0].key }), testId: 'queue-first' }} testId="queue" />)}

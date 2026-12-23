@@ -20,6 +20,7 @@ import sharedExpansion from '../../../../shared/strategy-expansion.js';
 import sharedEvidence from '../../../../shared/evidence-review.js';
 import sharedQuality from '../../../../shared/claim-quality.js';
 import sharedProviders from '../../../../shared/research-providers.js';
+import { providerProblem } from '../../../providerChoice.mjs';
 
 const { expansionGate } = sharedExpansion;
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -935,12 +936,12 @@ export function agentRunBlock({ provider = null, providers = [], state = null } 
   const ready = able.filter((p) => p.usable && !p.quotaBlocked);
   const off = able.filter((p) => !p.usable && p.optIn);
   const how = ready.length ? `Chọn ${ready.map(name).join(' hoặc ')} ở thanh trên cùng.` : off.length ? `Bật ${off.map(name).join(' hoặc ')} trong Settings trước.` : 'Kiểm tra Agent Provider trong Settings.';
-  if (!provider) return { code: 'provider_required', text: `Chưa chọn Agent Provider. ${how}${ready.length && off.length ? ` ${off.map(name).join(', ')} chưa bật trong Settings.` : ''} App không nhớ lựa chọn này sau khi mở lại.` };
+  const problem = providerProblem({ provider, providers });
+  if (!provider && problem.code === 'default_not_usable') return problem;
+  if (!provider) return { code: 'provider_required', text: `Chưa chọn Agent Provider. ${how}${ready.length && off.length ? ` ${off.map(name).join(', ')} chưa bật trong Settings.` : ''} Đặt mặc định trong Settings để app tự chọn khi mở.` };
   const p = providers.find((x) => x.id === provider);
   if (!hasProvider(provider)) return { code: 'provider_unsupported', text: `${(p && p.label) || provider} không rà soát được báo cáo. ${how}` };
-  if (p && !p.usable) return { code: 'provider_not_usable', text: `${name(p)} chưa dùng được: ${p.reason || p.status}` };
-  if (p && p.quotaBlocked) return { code: 'provider_quota', text: `${name(p)} đã hết quota${p.quotaBlocked.reset_at ? ` đến ${new Date(p.quotaBlocked.reset_at).toLocaleString('vi-VN')}` : ''}. Chọn provider hoặc model khác, hoặc chờ.` };
-  return null;
+  return problem;
 }
 export const qualityReasons = (codes) => (codes || []).map((c) => sharedQuality.EXCEPTION_LABEL[c] || c);
 export const qualityFlags = (codes) => sharedQuality.labelsOf(codes);

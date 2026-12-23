@@ -248,7 +248,7 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
     <div className="agent">
       <aside className="agent-side">
         <div className="field" data-agent="provider-exec">
-          <div className="small"><b>Provider đang dùng</b></div>
+          <div className="small"><b>Provider đang sử dụng</b></div>
           <div>{providerInfo ? `${providerInfo.label} · ${STATUS_TEXT[providerInfo.status] || providerInfo.status}` : (provider || '— chưa chọn —')}</div>
           <div className="muted small">Chọn tại thanh trên (cạnh Website / Ngôn ngữ). Model/Thinking tại Settings.</div>
         </div>

@@ -18,6 +18,7 @@ import { WebsiteStrategyView } from './views/WebsiteStrategyView';
 import { PrepareView } from './views/PrepareView';
 import { PlanningView } from './views/PlanningView';
 import { deriveLifecycle, viewAllowed } from './lifecycle';
+import { decorateProviders, modelText, nextProvider, providerProblem } from './providerChoice.mjs';
 
 // V0.6 WP7 navigation. "Content Plans" is gone as a menu (its services live on under Content Projects).
 const NAV = [
@@ -66,7 +67,8 @@ export default function App() {
   const [connectError, setConnectError] = useState(null);
   const [connecting, setConnecting] = useState(false);
   const [providers, setProviders] = useState([]);
-  const [provider, setProvider] = useState('');
+  const [provider, setProvider] = useState(''); // in use for new runs; a started run keeps its own
+  const providerPicked = useRef(false); // the Owner chose in the header: the default no longer applies until the next start
   const [siteId, setSiteId] = useState(null); // null = all websites in scope
   const [dataLanguage, setDataLanguage] = useState('');
   const sitePrefRef = useRef({ siteId: null, dataLanguage: '' }); // preserved across Industry global
@@ -78,11 +80,13 @@ export default function App() {
   const [legacyNav, setLegacyNav] = useState('primary');
 
   const refreshProviders = useCallback(async () => {
-    const list = await unwrap(api.listProviders());
+    const [raw, saved] = await Promise.all([unwrap(api.listProviders()), unwrap(api.providerAuth.preferences()).catch(() => null)]);
+    const list = decorateProviders(raw, saved);
     setProviders(list);
     // Keep the current Provider when still listed (even if temporarily unusable) so a live Keyword Foundation
     // / Agent turn is never auto-switched to another Provider.
-    setProvider((cur) => (cur && list.some((p) => p.id === cur) ? cur : ''));
+    // Nothing in use yet: the default saved in Settings is selected, once it can run. Never another Provider.
+    setProvider((cur) => nextProvider({ current: cur, picked: providerPicked.current, providers: list }));
   }, []);
 
   const pendingLanguage = useRef(null);
@@ -97,7 +101,7 @@ export default function App() {
       const s = await unwrap(api.manager.session());
       setSession(s);
       setTemplates(await unwrap(api.templates.list()));
-      // V0.5 WP1: restore the last website / data language / provider / view (local SQLite state).
+      // V0.5 WP1: restore the last website / data language / view (local SQLite state).
       if (!restored.current && api.ui) {
         restored.current = true;
         const ui = await unwrap(api.ui.get()).catch(() => ({}));
@@ -139,7 +143,7 @@ export default function App() {
   }, [providers, refreshProviders]);
   useEffect(() => { if (settings && settings.keyConfigured && !session.connected) connect(0); }, [settings]); // eslint-disable-line
 
-  // Persist website / language / view (never restore Provider across restarts).
+  // Persist website / language / view. The Provider is not kept here: at start the default of Settings applies.
   useEffect(() => {
     if (!session.connected || !restored.current || !api.ui) return;
     api.ui.set({ siteId: siteId || null, dataLanguage: dataLanguage || null, provider: null, view }).catch(() => {});
@@ -257,6 +261,8 @@ export default function App() {
   const goPlan = (id) => { setOpenPlan(id); setView('plans'); };
   // V0.5 WP10: Plan dialogue — return to the originating conversation (website, language, provider) with a draft.
   const [dialog, setDialog] = useState(null);
+  const inUse = providers.find((x) => x.id === provider) || null;
+  const providerIssue = providerProblem({ provider, providers });
   const askAgent = (req) => {
     if (req.siteId) syncScope({ siteId: req.siteId, dataLanguage: req.dataLanguage });
     const usable = req.provider && providers.some((p) => p.id === req.provider && p.usable);
@@ -320,11 +326,12 @@ export default function App() {
                 </label>
               </>
             )}
-            <label>Agent Provider
+            <label>Agent Provider đang sử dụng
               <select
                 value={provider}
                 onChange={(e) => {
                   const next = e.target.value;
+                  providerPicked.current = true;
                   setProvider(next);
                 }}
                 disabled={!session.connected || providers.length === 0}
@@ -334,7 +341,7 @@ export default function App() {
                 <option value="">Chọn Agent Provider</option>
                 {providers.map((p) => (
                   <option key={p.id} value={p.id} disabled={!p.usable || (!!p.quotaBlocked && p.id !== provider)}>
-                    {p.label} · {p.status}{p.quotaBlocked ? ` · hết quota${p.quotaBlocked.scope === 'model' ? ` (${p.quotaBlocked.modelName || p.quotaBlocked.model})` : ''} đến ${new Date(p.quotaBlocked.reset_at).toLocaleString()}${p.quotaBlocked.reset_estimated ? ' (ước tính)' : ''}` : ''}
+                    {p.label}{p.isDefault ? ' (mặc định)' : ''} · {p.status}{p.quotaBlocked ? ` · hết quota${p.quotaBlocked.scope === 'model' ? ` (${p.quotaBlocked.modelName || p.quotaBlocked.model})` : ''} đến ${new Date(p.quotaBlocked.reset_at).toLocaleString()}${p.quotaBlocked.reset_estimated ? ' (ước tính)' : ''}` : ''}
                   </option>
                 ))}
               </select>
@@ -351,6 +358,9 @@ export default function App() {
             ) : <span className="pill pill-error">{connecting ? 'Đang kết nối…' : 'Chưa kết nối'}</span>}
           </div>
         </header>
+        {session.connected && providers.length > 0 && (providerIssue
+          ? <div className="banner warn small" role="status" data-provider-problem={providerIssue.code}>{providerIssue.text}{!provider || providerIssue.code === 'provider_not_usable' ? ' Đến khi đó, các nút chạy Agent không dùng được.' : ''}{view !== 'settings' && <> <button className="link" onClick={() => setView('settings')} data-act="provider-settings">Mở Settings</button></>}</div>
+          : <div className="provider-use muted small" data-provider-use={provider}>Đang sử dụng: <b>{inUse ? inUse.label : provider}</b> · Model: <b data-provider-model>{modelText(inUse)}</b>{inUse && inUse.isDefault ? ' · Mặc định khi mở app' : ''} · áp dụng cho lượt mới</div>)}
         {connectError && <div className="banner danger" data-error="connect">{connectError} <button onClick={() => connect(0)}>Thử lại</button></div>}
         {session.connected && session.managerApi === false && view !== 'settings' && (
           <div className="banner warn small">Backend SEO-OPS này chưa có Native Manager API: Manager-only access, Operations, Members và một số chỉ số hiển thị “không khả dụng” (capability gap). Không dùng số liệu giả.</div>
@@ -424,7 +434,8 @@ export default function App() {
             />
           )}
           {view === 'settings' && (
-            <SettingsView settings={settings} session={session} providers={providers} connecting={connecting}
+            <SettingsView settings={settings} session={session} providers={providers} provider={provider} connecting={connecting}
+              onDefaultProvider={() => { if (!provider) providerPicked.current = false; return refreshProviders(); }}
               onSaved={async (s) => { setSettings(s); await connect(0); await refreshProviders(); }} onRefreshProviders={refreshProviders} onReconnect={() => connect(0)} />
           )}
           </>}

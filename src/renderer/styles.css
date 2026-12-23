@@ -58,6 +58,7 @@ h2 { font-size: 18px; margin: 0; } h3 { font-size: 15px; margin: 0 0 8px; } h4 {
 .banner { padding: 8px 12px; border-radius: 8px; margin: 0 0 10px; font-size: 12.5px; }
 .content > .banner, .workspace > .banner { margin: 10px 20px 0; }
 .banner.danger { background: var(--err-soft); color: var(--err); }
+.provider-use { padding: 6px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .banner.warn { background: var(--warn-soft); color: var(--warn); }
 .banner.info { background: var(--info-soft); color: #1f4f8a; }
 .banner.neutral { background: #f0f2f7; color: #4a5370; }

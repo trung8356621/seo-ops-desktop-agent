@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../../api';
 import './provider-auth.css';
+import { modelText } from '../../providerChoice.mjs';
 
 /**
  * Settings → AI Providers. Sign-in runs the provider's official flow in a hidden process (Native Agent Core);
@@ -45,7 +46,7 @@ const ERR = {
 const errText = (e) => (e && (ERR[e.code || e.kind] || e.message)) || 'Lỗi không xác định.';
 const pillCls = (ok, warn) => (ok ? 'pill pill-ok' : warn ? 'pill pill-partial' : 'pill pill-error');
 
-export function ProviderAuthPanel({ legacyProviders = [], onChanged }) {
+export function ProviderAuthPanel({ legacyProviders = [], inUse = '', onDefaultChanged, onChanged }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -150,13 +151,13 @@ export function ProviderAuthPanel({ legacyProviders = [], onChanged }) {
         {data.providers.map((p) => p.error ? (
           <div key={p.providerId} className="pa-row" data-provider-card={p.providerId}><b>{p.providerId}</b><span className="pill pill-error">{errText(p.error)}</span></div>
         ) : (
-          <ProviderCard key={p.providerId} p={p} legacy={legacy.get(p.providerId)} busy={busy}
+          <ProviderCard key={p.providerId} p={p} legacy={legacy.get(p.providerId)} inUse={inUse === p.providerId} busy={busy}
             onLogin={() => openLogin(p)}
             onLogout={() => setLogoutFor(p)}
             onPickModel={() => setModelFor(p)}
             onCheck={() => run(p.providerId, 'check', () => reloadOne(p.providerId, true), (s) => `${s.displayName}: ${INSTALL[s.installation.status]} · ${AUTH[s.authentication.status]} · ${AVAIL[s.availability.status]}`)}
             onModels={() => run(p.providerId, 'models', () => unwrap(api.providerAuth.models(p.providerId)), (r) => (r.models ? `Đã lấy ${r.models.length} model từ CLI của nhà cung cấp${r.sessionCatalog ? `; catalog phiên ACP: ${r.sessionCatalog.models} model` : ''}. Không gửi prompt.` : r.sessionCatalog ? `Catalog phiên ACP: ${r.sessionCatalog.models} model. Không gửi prompt.` : 'Nhà cung cấp không cung cấp danh sách model qua CLI.')).then(() => onChanged && onChanged())}
-            onDefault={() => run(p.providerId, 'default', () => unwrap(api.providerAuth.setDefault(p.providerId)), `${p.displayName} là nhà cung cấp mặc định cho lần mở ứng dụng sau.`).then(() => load(false))}
+            onDefault={() => run(p.providerId, 'default', () => unwrap(api.providerAuth.setDefault(p.providerId)), inUse && inUse !== p.providerId ? `${p.displayName} là mặc định: app tự chọn khi mở. Hiện vẫn đang sử dụng ${(legacy.get(inUse) || {}).label || inUse}; muốn đổi ngay, chọn ở thanh trên cùng.` : `${p.displayName} là mặc định: app tự chọn khi mở.`).then(() => { load(false); if (onDefaultChanged) onDefaultChanged(); })}
             onGuide={() => run(p.providerId, 'guide', () => unwrap(api.providerAuth.openGuide(p.providerId)))}
           />
         ))}
@@ -172,7 +173,7 @@ function initials(name) {
   return String(name || '?').replace(/^Mô phỏng:\s*/, 'M ').split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
 }
 
-function ProviderCard({ p, legacy, busy, onLogin, onLogout, onPickModel, onCheck, onModels, onDefault, onGuide }) {
+function ProviderCard({ p, legacy, inUse, busy, onLogin, onLogout, onPickModel, onCheck, onModels, onDefault, onGuide }) {
   const inst = p.installation || {};
   const auth = p.authentication || {};
   const av = p.availability || {};
@@ -182,7 +183,7 @@ function ProviderCard({ p, legacy, busy, onLogin, onLogout, onPickModel, onCheck
   const authed = auth.status === 'authenticated';
   const caps = p.capabilities || {};
   const canLogin = installed && !blocked && (caps.browserLogin !== 'unsupported' || caps.deviceCode !== 'unsupported');
-  const model = legacy && legacy.prefs && legacy.prefs.model ? legacy.prefs.model : (legacy && legacy.effectiveModel && legacy.effectiveModel.model) || p.defaultModel || null;
+  const model = legacy ? modelText(legacy) : p.defaultModel || null;
   const usage = p.usage && p.usage.supported && p.usage.groups && p.usage.groups.length ? p.usage : null;
   const b = (k) => !!busy[`${p.providerId}:${k}`];
   return (
@@ -191,7 +192,8 @@ function ProviderCard({ p, legacy, busy, onLogin, onLogout, onPickModel, onCheck
       <div className="pa-main">
         <div className="pa-title">
           <b>{p.displayName}</b>
-          {p.isDefault && <span className="pill pill-plan-approved">Mặc định</span>}
+          {p.isDefault && <span className="pill pill-plan-approved" title="App tự chọn provider này khi mở" data-pa-default>Mặc định khi mở app</span>}
+          {inUse && <span className="pill pill-ok" title="Các lượt Agent mới dùng provider này" data-pa-in-use>Đang sử dụng</span>}
           {p.simulated && <span className="pill">Mô phỏng</span>}
         </div>
         <div className="pa-pills">
@@ -219,7 +221,7 @@ function ProviderCard({ p, legacy, busy, onLogin, onLogout, onPickModel, onCheck
           {installed && !blocked && <button onClick={onCheck} disabled={b('check')} data-act="pa-check">{b('check') ? 'Đang kiểm tra…' : 'Kiểm tra kết nối'}</button>}
           {installed && !blocked && (authed || auth.required === false) && <button onClick={onPickModel} data-act="pa-model">Chọn model</button>}
           {installed && !blocked && (authed || auth.required === false) && caps.models !== 'unsupported' && <button onClick={onModels} disabled={b('models')} data-act="pa-models">{b('models') ? 'Đang làm mới…' : 'Làm mới danh sách model'}</button>}
-          {installed && !blocked && !p.isDefault && <button onClick={onDefault} disabled={b('default')} data-act="pa-default">Chọn làm mặc định</button>}
+          {installed && !blocked && !p.isDefault && <button onClick={onDefault} disabled={b('default')} data-act="pa-default">Đặt làm mặc định khi mở app</button>}
           {(inst.status === 'not_installed' || inst.status === 'incompatible') && p.guide && p.guide.url && <button onClick={onGuide} data-act="pa-guide">Hướng dẫn cài đặt</button>}
         </div>
         {(inst.status === 'not_installed' || inst.status === 'incompatible') && p.guide && <ul className="pa-guide muted small">{p.guide.steps.map((s) => <li key={s}>{s}</li>)}</ul>}
@@ -330,7 +332,7 @@ export function ModelDialog({ p, onClose, onSaved, initial = null }) {
         {c && (
           <div className="pa-methods" data-pa-model-source={c.source}>
             <div className="muted small">{SOURCE[c.source]}{c.note ? ` ${c.note}` : ''}</div>
-            <label className="pa-radio"><input type="radio" name="pa-model" checked={!model} onChange={() => setModel('')} data-model="" /> <span><b>Mặc định của nhà cung cấp</b><br /><span className="muted small">Không ghim model; nhà cung cấp tự chọn.</span></span></label>
+            <label className="pa-radio"><input type="radio" name="pa-model" checked={!model} onChange={() => setModel('')} data-model="" /> <span><b>Nhà cung cấp tự chọn</b><br /><span className="muted small">Không ghim model.</span></span></label>
             <div className="pa-model-list">
               {c.models.map((m) => (
                 <label key={m.id} className="pa-radio"><input type="radio" name="pa-model" checked={model === m.id} onChange={() => setModel(m.id)} data-model={m.id} /> <span><b>{m.name}</b>{m.name !== m.id && <span className="muted small"> · {m.id}</span>}{m.tier && <span className="pill">{m.tier === 'free' ? 'Miễn phí' : m.tier}</span>}{m.description && <><br /><span className="muted small">{m.description}</span></>}</span></label>
@@ -339,7 +341,7 @@ export function ModelDialog({ p, onClose, onSaved, initial = null }) {
             {c.thoughtLevels && c.thoughtLevels.length > 0 && (
               <label className="field">Mức suy nghĩ (thinking)<select value={thought} onChange={(e) => setThought(e.target.value)} data-field="thought"><option value="">Mặc định</option>{c.thoughtLevels.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
             )}
-            {c.effective && c.effective.model && <div className="muted small">Đang dùng (nhà cung cấp xác nhận): {c.effective.modelName || c.effective.model}</div>}
+            {c.effective && c.effective.model && <div className="muted small">Model nhà cung cấp xác nhận: {c.effective.modelName || c.effective.model}</div>}
             {c.source !== 'session' && <button onClick={() => load(true)} disabled={!!busy} data-act="pa-model-discover">{busy === 'discover' ? 'Đang tải…' : 'Tải danh sách model từ phiên làm việc'}</button>}
           </div>
         )}
