@@ -615,7 +615,7 @@ app.whenReady().then(() => {
       : ([50, 100, 200].includes(Number(batchFromSettings)) ? Number(batchFromSettings) : 50);
     return F().run({
       siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage),
-      provider: str(r && r.provider, 64), providerKind: str(r && r.providerKind, 32) || null,
+      provider: str(r && r.provider, 64), providerKind: str(r && r.providerKind, 32) || null, repin: !!(r && r.repin === true),
       restart: !!(r && r.restart === true),
       batchSize,
       acceptClassificationMix: !!(r && r.acceptClassificationMix === true),

@@ -1361,6 +1361,24 @@ test('Same Provider: a pinned Model the account no longer offers is replaced by 
   assert.equal(h.be.state.proposals.length, 120, 'no Keyword lost or evaluated twice');
 });
 
+test('Same Provider: an explicit repin takes the saved Model/Thinking; without it the pin stays', async () => {
+  const h = switchHarness({ validate: async () => ({ ok: true, models: ['gemini-4-hydrogen'] }) });
+  const stopped = await stopOnQuota(h);
+  h.prefs.agy = { model: 'gemini-4-hydrogen', thoughtLevel: 'low' };
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'agy' });
+  await wait(() => !h.f.runnerState(5).live);
+  assert.equal(h.f.runnerState(5).modelPin.thoughtLevel, stopped.modelPin.thoughtLevel, 'no repin: the pin stays');
+  h.quota = false;
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'agy', repin: true });
+  await wait(() => h.f.runnerState(5).status === 'done');
+  const cp = h.f.runnerState(5);
+  assert.equal(cp.runRef, stopped.runRef);
+  assert.equal(cp.modelPin.thoughtLevel, 'low');
+  assert.equal(cp.pinHistory.length, 1);
+  assert.equal(h.survey[h.survey.length - 1].sessionConfig.thoughtLevel, 'low');
+  assert.equal(h.be.state.proposals.length, 120, 'no Keyword lost or evaluated twice');
+});
+
 test('Provider switch: failed validation changes nothing (pin, checkpoint, backend run)', async () => {
   const h = switchHarness({ validate: async () => ({ ok: false, error: 'Model đã chọn không có trong catalog hiện tại: x' }) });
   const stopped = await stopOnQuota(h);

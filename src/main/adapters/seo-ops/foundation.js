@@ -1481,7 +1481,7 @@ class Foundation {
   }
 
   /** Starts (or resumes) Keyword Audit (Step 2). Backend rejects if Step 1 orientations are not confirmed. */
-  async run({ siteId, dataLanguage, provider, providerKind = null, restart = false, batchSize = BATCH_SIZE, acceptClassificationMix = false }) {
+  async run({ siteId, dataLanguage, provider, providerKind = null, restart = false, batchSize = BATCH_SIZE, acceptClassificationMix = false, repin = false }) {
     const key = this.key(siteId);
     if (this.loops.has(key)) {
       return this.runnerState(siteId); // duplicate suppression — live loop already owns this site
@@ -1509,7 +1509,7 @@ class Foundation {
     // and only after that Provider confirmed it. A failed check changes nothing. No automatic fallback.
     const pinProvider = this.pinProviderOf(prev);
     let providerSwitch = !restart && !!gate.run_ref && prev.runRef === gate.run_ref && !!prev.modelPin
-      && !!pinProvider && pinProvider !== provider;
+      && !!pinProvider && (pinProvider !== provider || repin === true); // repin: explicit request to take the saved Model/Thinking
     let switchCheck = null;
     // Same Provider, but the account no longer offers the pinned Model (e.g. another plan): the Owner's saved Model takes
     // over, like a Provider switch. While the pinned Model is still offered, the pin stays whatever the preference says.
@@ -3088,7 +3088,8 @@ class Foundation {
     if (modelExperiment && !kfKit.tagIndex) {
       throw tagged('rejected', 'Thử nghiệm Model/Effort cần đúng Tag index của 3 lượt trước (tag-index.json trong kit); không sinh lại Tags.');
     }
-    const selectedModel = crossProvider || modelExperiment
+    // A Provider named by the caller is measured with its own saved Model/Thinking, also when the run uses it too.
+    const selectedModel = crossProvider || modelExperiment || (benchProvider && !kfKit)
       ? selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null)
       : (cp.modelPin ? selectionOf(cp.modelPin) : null);
     // Kit = frozen v5 snapshot (never v5.1): transport experiments compare against the same prompt and inputs.
