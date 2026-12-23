@@ -299,7 +299,7 @@ test('Orientation: raw JSON + empty diagnose + file-backed ACP prompt', async ()
 
   const be = fakeBackend({ orientationConfirmed: false });
   // Inflate Industry Context so inline prompt exceeds ACP soft limit.
-  const bigCore = { groups: Array.from({ length: 400 }, (_, i) => ({ id: `g${i}`, name: `Nhóm ${i}`, body: 'x'.repeat(400) })) };
+  const bigCore = { groups: Array.from({ length: 300 }, (_, i) => ({ id: `g${i}`, name: `Nhóm ${i}`, body: 'x'.repeat(400) })) };
   const origCall = be.call;
   be.call = async (wf, action, method, data) => {
     if (action === 'overview') {

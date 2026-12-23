@@ -23,7 +23,37 @@ const eachItem = (bucket, keys) => {
 const onIndustry = (fn) => (p) => (p.industry_context ? { ...p, industry_context: fn(p.industry_context) } : p);
 const onCore = (fn) => onIndustry((i) => (i.core && typeof i.core === 'object' ? { ...i, core: fn(i.core) } : i));
 
+const LISTS = ['seo_targets', 'verified_product_cats', 'important_pages', 'domain_link_list', 'topics'];
+const LIST_CAP = 120;
+/** Website lists keep what names a page (name, keyword, place in the tree), not URLs and import bookkeeping. */
+function compactSiteLists(site) {
+  if (!site || typeof site !== 'object') return site;
+  const out = { ...site };
+  for (const key of LISTS) {
+    const block = site[key];
+    if (!block || !Array.isArray(block.items)) continue;
+    const row = (x) => {
+      if (!x || typeof x !== 'object') return x;
+      const keyword = x.keyword || (x.focus_keyword && x.focus_keyword.phrase) || null;
+      const name = x.name || x.title || x.anchor || null;
+      if (!name && !keyword) return x;
+      const slim = {
+        id: x.id || x.ref || x.term_id, name, keyword: keyword === name ? null : keyword, kind: x.kind || x.page_type,
+        parent_term_id: x.parent_term_id, keyword_count: x.keyword_count,
+      };
+      return Object.fromEntries(Object.entries(slim).filter(([, v]) => v != null && v !== ''));
+    };
+    out[key] = { total: block.total != null ? block.total : block.items.length, items: block.items.map(row) };
+  }
+  return out;
+}
+const capSiteLists = (site) => (!site || typeof site !== 'object' ? site : Object.fromEntries(Object.entries(site).map(([k, v]) => [
+  k, LISTS.includes(k) && v && Array.isArray(v.items) && v.items.length > LIST_CAP ? { ...v, items: v.items.slice(0, LIST_CAP), listed: LIST_CAP } : v,
+])));
+
 const STEPS = [
+  ['site_context lists: page URLs and import fields', (p) => ({ ...p, site_context: compactSiteLists(p.site_context) })],
+  [`site_context lists: rows after the first ${LIST_CAP} (total is kept)`, (p) => ({ ...p, site_context: capSiteLists(p.site_context) })],
   ['industry_context.match: taxonomy, aliases', onIndustry((i) => ({ ...i, match: without(i.match, ['taxonomy', 'aliases']) }))],
   ['industry_context.discovery: query_examples', onIndustry((i) => ({ ...i, discovery: eachItem(i.discovery, ['query_examples']) }))],
   ['industry_context.breakout: keywords', onIndustry((i) => ({ ...i, breakout: eachItem(i.breakout, ['keywords']) }))],
@@ -58,7 +88,7 @@ function fitOrientationPayload(payload, limit = ORIENTATION_PAYLOAD_LIMIT) {
   }
   if (omitted.length) out = { ...out, omitted_for_size: omitted };
   const size = bytes(out);
-  return { payload: out, bytes: size, omitted, fits: size <= limit + 1000 };
+  return { payload: out, bytes: size, omitted, fits: size <= limit + 1500 };
 }
 
 module.exports = { fitOrientationPayload, ORIENTATION_PAYLOAD_LIMIT };

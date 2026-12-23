@@ -3435,6 +3435,8 @@ class Foundation {
       // Native ACP truncates ~192KB — file-back full Orientation Context (Industry + Catalog + Site).
       if (this.isNativeProvider(kind) && promptBytes > ACP_INLINE_PROMPT_SOFT_LIMIT) {
         const fitted = fitOrientationPayload(payload);
+        // The agent would get cut JSON and answer with nothing: stop before spending provider quota.
+        if (!fitted.fits) throw tagged('unsupported', `Ngữ cảnh website quá lớn cho một lượt Agent (${fitted.bytes} byte sau khi rút gọn). Chưa gọi Agent, không tốn quota.`);
         const payloadJson = JSON.stringify(fitted.payload);
         workspaceFiles = [{ path: ORIENTATION_INPUT_FILE, content: payloadJson }];
         prompt = orientationFileBackedPrompt({

@@ -48,3 +48,25 @@ test('a large context is reduced below the transport limit without losing the es
   assert.equal(r.payload.industry_context.core.audiences.length, 20);
   assert.deepEqual(r.payload.industry_context.match.ambiguities, p.industry_context.match.ambiguities);
 });
+
+test('website lists lose bookkeeping before any industry knowledge is cut', () => {
+  const p = payload(1);
+  const target = (i) => ({
+    id: `product_cat:${i}`, kind: 'product_cat', name: `Balo ${i}`, url: `https://site.test/${'balo-'.repeat(30)}${i}`, normalized_url: 'x'.repeat(200),
+    parent_term_id: 1, focus_keyword: { keyword_ref: null, phrase: `balo quà tặng ${i}` }, source_provenance: [{ source: 'verified_product_cat', term_id: i }],
+  });
+  p.site_context.seo_targets = { total: 400, items: Array.from({ length: 400 }, (_, i) => target(i)) };
+  const r = fitOrientationPayload(p);
+  assert.equal(r.fits, true);
+  assert.equal(r.omitted.length, 1);
+  assert.match(r.omitted[0], /site_context lists/);
+  assert.equal(r.payload.site_context.seo_targets.items.length, 400);
+  assert.deepEqual(r.payload.site_context.seo_targets.items[3], { id: 'product_cat:3', name: 'Balo 3', keyword: 'balo quà tặng 3', kind: 'product_cat', parent_term_id: 1 });
+  assert.deepEqual(r.payload.industry_context.match, p.industry_context.match);
+});
+
+test('a context that cannot fit is reported instead of being sent cut', () => {
+  const p = payload(1);
+  p.market_research.sections.big = 'x'.repeat(200000);
+  assert.equal(fitOrientationPayload(p).fits, false);
+});
