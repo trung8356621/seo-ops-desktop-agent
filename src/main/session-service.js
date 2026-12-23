@@ -368,7 +368,7 @@ class SessionService {
     }
     const rt = this.runtimes.get(providerId);
     if (!rt || rt.effectiveError || !rt.effective) return { ok: false, prefs, error: (rt && rt.effectiveError) || 'Provider không xác nhận Model/Thinking đã lưu.' };
-    return { ok: true, prefs, effective: rt.effective };
+    return { ok: true, prefs, effective: rt.effective, models: (rt.catalog && rt.catalog.model ? rt.catalog.model.values : []).map((v) => v.value) };
   }
 
   /**

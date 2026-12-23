@@ -1341,6 +1341,26 @@ test('Provider switch on Resume: OpenCode uses its saved Model/Thinking, same ru
   assert.deepEqual(rows.map((r) => [r.provider, r.model]), [['agy', 'gemini-4-hydrogen'], ['agy', 'gemini-4-hydrogen'], ['opencode', 'opencode/deepseek-v4.1-flash-free']], 'each batch keeps its own Provider/Model');
 });
 
+test('Same Provider: a pinned Model the account no longer offers is replaced by the saved Model; an offered one keeps the pin', async () => {
+  let models = ['gemini-4-hydrogen', 'gemini-helium'];
+  const h = switchHarness({ validate: async () => ({ ok: true, effective: { modelName: 'Gemini Helium' }, models }) });
+  const stopped = await stopOnQuota(h);
+  h.prefs.agy = { model: 'gemini-helium', thoughtLevel: 'high' };
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'agy' });
+  await wait(() => !h.f.runnerState(5).live);
+  assert.equal(h.f.runnerState(5).modelPin.model, 'gemini-4-hydrogen', 'still offered: the pin stays');
+  models = ['gemini-helium'];
+  h.quota = false;
+  await h.f.run({ siteId: 5, dataLanguage: 'vi', provider: 'agy' });
+  await wait(() => h.f.runnerState(5).status === 'done');
+  const cp = h.f.runnerState(5);
+  assert.equal(cp.runRef, stopped.runRef);
+  assert.equal(cp.modelPin.model, 'gemini-helium');
+  assert.equal(cp.pinHistory[0].from.model, 'gemini-4-hydrogen');
+  assert.equal(h.survey[h.survey.length - 1].sessionConfig.model, 'gemini-helium');
+  assert.equal(h.be.state.proposals.length, 120, 'no Keyword lost or evaluated twice');
+});
+
 test('Provider switch: failed validation changes nothing (pin, checkpoint, backend run)', async () => {
   const h = switchHarness({ validate: async () => ({ ok: false, error: 'Model đã chọn không có trong catalog hiện tại: x' }) });
   const stopped = await stopOnQuota(h);

@@ -1508,8 +1508,21 @@ class Foundation {
     // Tags, strategy, checkpoint and ledger; only the execution pin moves to the new Provider's saved Model/Thinking,
     // and only after that Provider confirmed it. A failed check changes nothing. No automatic fallback.
     const pinProvider = this.pinProviderOf(prev);
-    const providerSwitch = !restart && !!gate.run_ref && prev.runRef === gate.run_ref && !!prev.modelPin
+    let providerSwitch = !restart && !!gate.run_ref && prev.runRef === gate.run_ref && !!prev.modelPin
       && !!pinProvider && pinProvider !== provider;
+    let switchCheck = null;
+    // Same Provider, but the account no longer offers the pinned Model (e.g. another plan): the Owner's saved Model takes
+    // over, like a Provider switch. While the pinned Model is still offered, the pin stays whatever the preference says.
+    const pinnedModel = prev.modelPin && prev.modelPin.model;
+    const savedModel = this.providerPrefs ? (this.providerPrefs(provider) || {}).model : null;
+    if (!providerSwitch && !restart && !!gate.run_ref && prev.runRef === gate.run_ref && pinProvider === provider
+      && pinnedModel && savedModel && savedModel !== pinnedModel && this.validateProviderSelection) {
+      const check = await this.validateProviderSelection(provider);
+      if (check && check.ok && Array.isArray(check.models) && check.models.length && !check.models.includes(pinnedModel)) {
+        providerSwitch = true;
+        switchCheck = check;
+      }
+    }
     // Quota hold (Main): refuse before the backend run is touched; the stopped checkpoint stays as it is.
     if (this.providerQuotaBlock) {
       const intended = providerSwitch || !(prev.modelPin && prev.runRef === gate.run_ref && !restart)
@@ -1521,8 +1534,7 @@ class Foundation {
         throw tagged('provider_quota_exhausted', `${hold.scope === 'provider' ? `Provider ${provider}` : `Model ${hold.modelName || hold.model} (${provider})`} đang hết quota — ${until}. Run, checkpoint và ledger giữ nguyên; chọn Provider/Model khác rồi Retry, hoặc chờ reset.`, { providerQuota: { provider, ...hold } });
       }
     }
-    let switchCheck = null;
-    if (providerSwitch && this.validateProviderSelection) {
+    if (providerSwitch && !switchCheck && this.validateProviderSelection) {
       switchCheck = await this.validateProviderSelection(provider);
       if (switchCheck && switchCheck.ok === false) {
         throw tagged('rejected', `Không chuyển run sang ${provider}: ${switchCheck.error} Execution pin giữ nguyên (${pinProvider} · ${prev.modelPin.modelName || prev.modelPin.model || 'mặc định'}). Chọn lại Model/Thinking của ${provider} trong Settings rồi Retry.`);
