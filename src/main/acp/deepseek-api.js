@@ -96,6 +96,35 @@ class DeepSeekBudget {
   }
 }
 
+/**
+ * Spending gate for a DeepSeek request sent by another runtime (Harness gateway): same key, ledger and limits.
+ * `settle(usage)` books real tokens, `settle(null)` the highest price, `settle(false)` nothing.
+ */
+function createDeepSeekAuthorize({ getKey, budget, fetchImpl = fetch, baseUrl = BASE_URL, turnTimeoutMs = TURN_TIMEOUT_MS, now = Date.now }) {
+  const account = new DeepSeekApiConnection({ getKey, budget, fetchImpl, baseUrl });
+  return async ({ bytes, maxTokens }) => {
+    const started = now();
+    const worst = costUsd({ miss: Math.ceil(bytes / 2) + 200, output: maxTokens }, started, started + turnTimeoutMs);
+    const settle = budget.reserve(worst, await account.balanceUsd());
+    return {
+      apiKey: getKey(),
+      settle(u) {
+        if (!u) { settle(u === null ? worst : 0); return; }
+        settle(costUsd({ hit: u.cached, miss: u.input, output: u.output }, started, now()), { input: u.input + u.cached, hit: u.cached, output: u.output });
+      },
+    };
+  };
+}
+
+/** Inputs that did not change since an earlier turn go first: DeepSeek bills a repeated beginning at the cached price. */
+function stableFirst(resources, seen) {
+  const id = (r) => crypto.createHash('sha256').update(`${r.uri}\n${r.text}`).digest('hex');
+  const known = resources.filter((r) => seen.has(id(r)));
+  const fresh = resources.filter((r) => !seen.has(id(r)));
+  for (const r of resources) seen.add(id(r));
+  return [...known, ...fresh];
+}
+
 function attach(text, options) {
   const files = ((options && options.resources) || []).map((r) => `<input_file name="${decodeURIComponent(String(r.uri).split('/').pop())}">\n${r.text}\n</input_file>`);
   return [...files, files.length ? options.note || '' : '', text].filter(Boolean).join('\n\n');
@@ -111,6 +140,7 @@ class DeepSeekApiConnection extends EventEmitter {
     super();
     Object.assign(this, { getKey, budget, trace: trace || (() => {}), fetchImpl, baseUrl, retryDelays, turnTimeoutMs, now });
     this.sessions = new Map();
+    this.seen = new Set();
     this.running = false;
     this.info = null;
   }
@@ -206,7 +236,7 @@ class DeepSeekApiConnection extends EventEmitter {
     const send = (event) => this.emit('session-event', id, event);
     try {
       send({ type: 'run.started' });
-      const answer = await this.turn(s, attach(text, options));
+      const answer = await this.turn(s, attach(text, options && { ...options, resources: stableFirst(options.resources || [], this.seen) }));
       send({ type: 'message.delta', text: answer.text });
       send({ type: 'usage.updated', used: answer.input + answer.output, size: CONTEXT_TOKENS, cost: { amount: answer.usd, currency: 'USD' } });
       send({ type: 'usage.turn', usage: { inputTokens: answer.miss, outputTokens: answer.output, cachedReadTokens: answer.hit, thoughtTokens: answer.reasoning } });
@@ -298,4 +328,4 @@ class DeepSeekApiConnection extends EventEmitter {
   }
 }
 
-module.exports = { DeepSeekApiConnection, DeepSeekBudget, costUsd, isPeak, MAX_OUTPUT_TOKENS };
+module.exports = { createDeepSeekAuthorize, DeepSeekApiConnection, DeepSeekBudget, costUsd, isPeak, MAX_OUTPUT_TOKENS };

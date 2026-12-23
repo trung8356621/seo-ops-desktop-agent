@@ -134,7 +134,7 @@ app.whenReady().then(() => {
   handle('settings:save', async (patch) => {
     const valid = validateSettingsPatch(patch); // throws per-field errors; never echoes the key
     if (valid.key) settingsStore.setKey(valid.key);
-    if (valid.deepseekKey) { settingsStore.setDeepSeekKey(valid.deepseekKey); await service.stopRuntime('deepseek-api'); }
+    if (valid.deepseekKey) { settingsStore.setDeepSeekKey(valid.deepseekKey); await service.stopRuntime('deepseek-api'); await service.stopRuntime('deepseek-harness'); }
     const { key: _omit, deepseekKey: _omitDeepSeek, ...rest } = valid;
     settingsStore.update(rest);
     return publicSettings();

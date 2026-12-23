@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const { DeepSeekApiConnection, DeepSeekBudget, costUsd, isPeak } = require('../src/main/acp/deepseek-api');
+const { DeepSeekApiConnection, DeepSeekBudget, createDeepSeekAuthorize, costUsd, isPeak } = require('../src/main/acp/deepseek-api');
 const { SettingsStore } = require('../src/main/store/settings-store');
 const { validateSettingsPatch } = require('../src/main/store/settings-validation');
 const { buildProviders } = require('../src/main/providers');
@@ -127,6 +127,31 @@ test('a turn that breaks after it was accepted counts at the highest price; canc
   assert.equal(h.budget.reserved, 0);
 });
 
+test('Harness requests use the same ledger, price and limits', async (t) => {
+  const h = await harness(t);
+  const authorize = createDeepSeekAuthorize({ getKey: () => KEY, budget: h.budget, baseUrl: h.conn.baseUrl, now: () => OFF_PEAK });
+  const g = await authorize({ bytes: 4000, maxTokens: 64000 });
+  assert.equal(g.apiKey, KEY);
+  assert.ok(h.budget.reserved > 0.038);
+  g.settle({ input: 800, cached: 200, output: 500, reasoning: 300 });
+  g.settle(null); // already booked
+  assert.ok(Math.abs(h.budget.view().spentUsd - costUsd({ hit: 200, miss: 800, output: 500 }, OFF_PEAK)) < 1e-12);
+  assert.equal(h.budget.reserved, 0);
+  (await authorize({ bytes: 10, maxTokens: 10 })).settle(false);
+  assert.equal(h.budget.view().turns, 1);
+  h.budget.write({ ...h.budget.read(), spentUsd: 7.99 });
+  await assert.rejects(authorize({ bytes: 4000, maxTokens: 64000 }), (e) => e.kind === 'budget_exhausted');
+});
+
+test('inputs already sent go first, so the beginning of the next request repeats', async (t) => {
+  const h = await harness(t);
+  const r = (name, text) => ({ uri: `file:///w/${name}`, text });
+  for (const n of [1, 2, 3]) await h.conn.prompt((await open(h)), `task ${n}`, { resources: [r('batch.json', `B${n}`), r('catalog.json', 'CATALOG')] });
+  const [, second, third] = h.seen.map((b) => b.messages[1].content);
+  assert.ok(second.startsWith('<input_file name="catalog.json">') && third.startsWith('<input_file name="catalog.json">'));
+  assert.ok(second.indexOf('CATALOG') < second.indexOf('B2'));
+});
+
 test('settings: the key is encrypted, never returned, and the provider needs key and budget', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsk-set-'));
   const store = new SettingsStore(dir, { isEncryptionAvailable: () => true, encryptString: (s) => Buffer.from(s).map((b) => b ^ 90), decryptString: (b) => Buffer.from(b.map((x) => x ^ 90)).toString() });
@@ -140,6 +165,9 @@ test('settings: the key is encrypted, never returned, and the provider needs key
   assert.equal((await p.availability()).status, 'auth_required', 'no budget yet');
   store.update(validateSettingsPatch({ deepseekBudgetUsd: '8' }));
   assert.equal((await p.availability()).status, 'available');
+  const hp = buildProviders({ settings: () => store.get(), runtimeDir: path.join(dir, 'rt'), platform: 'linux', deepseek: { hasKey: () => true, getKey: () => KEY, budget } }).find((x) => x.id === 'deepseek-harness');
+  assert.equal((await hp.availability()).status, 'not_installed');
+  assert.equal(hp.isolatedTasksOnly, true);
   assert.equal(store.publicView().deepseekKeyConfigured, true);
   assert.equal(store.hasKey(), false);
   for (const f of fs.readdirSync(dir)) if (fs.statSync(path.join(dir, f)).isFile()) assert.ok(!fs.readFileSync(path.join(dir, f), 'latin1').includes(KEY), f);

@@ -12,7 +12,8 @@ const {
 } = require('./runtime/process-manager');
 const { prepareAgyEnvironment } = require('./runtime/agy-environment');
 const { filteredEnv } = require('./runtime/env');
-const { DeepSeekApiConnection } = require('./acp/deepseek-api');
+const { DeepSeekApiConnection, createDeepSeekAuthorize } = require('./acp/deepseek-api');
+const { DeepSeekHarnessConnection, detectHarness } = require('@trung8356621/native-agent-core/src/providers/deepseek-harness');
 const { STATUS, securityGate, applyRiskAcceptance } = require('./provider-status');
 
 const CLIENT_INFO = { name: 'seo-ops-desktop-agent', title: 'SEO-OPS Desktop Agent', version: '0.2.0' };
@@ -105,6 +106,18 @@ const OPENCODE_SECURITY = Object.freeze({
     default: 'opencode-acp-unverified-filesystem',
   },
 });
+
+/** DeepSeek Harness (ACP) — Owner decision 2026-12-23: DEV trial. No tools (disabled and blocked by Core's gateway), no OS sandbox. */
+const DEEPSEEK_HARNESS_SECURITY = Object.freeze({
+  verifiedPlatforms: [],
+  findings: {
+    default: 'SECURITY_BLOCKED: DeepSeek Harness là bản xem trước, chưa có sandbox hệ điều hành. Mọi công cụ bị tắt và bị cổng nội bộ chặn; chỉ bật cho thử nghiệm DEV cá nhân.',
+  },
+  findingIds: { default: 'deepseek-harness-dev-preview-no-os-sandbox' },
+});
+
+/** Tasks of one workspace that share a Harness session before a new one starts. */
+const HARNESS_REUSE_TURNS = 5;
 
 /** Shown in Settings when free OpenCode models may retain or train on prompts. */
 const OPENCODE_FREE_DATA_WARNING =
@@ -230,6 +243,30 @@ function buildProviders({ settings, deepseek = null, runtimeDir, currentUser = (
       return { status: STATUS.AVAILABLE };
     },
     connect() { return new DeepSeekApiConnection({ getKey: () => deepseek.getKey(), budget: deepseek.budget, trace: traceTo(runtimeDir) }); },
+  });
+
+  if (deepseek) providers.push({
+    id: 'deepseek-harness',
+    kind: 'acp',
+    label: 'DeepSeek Harness (thử nghiệm)',
+    billing: 'Dùng chung key, số dư và ngân sách với DeepSeek API. Giữ ngữ cảnh qua nhiều lượt. Chỉ chạy tác vụ tách riêng, không có công cụ.',
+    isolatedTasksOnly: true,
+    taskInputs: 'embedded',
+    detect: () => detectHarness({ platform }),
+    async availability() {
+      const d = await this.detect();
+      if (!d.available) return { status: STATUS.NOT_INSTALLED, reason: 'Chưa cài DeepSeek Harness.' };
+      const gate = applyRiskAcceptance(securityGate(DEEPSEEK_HARNESS_SECURITY, platform, release), (settings().riskAcceptance || {})['deepseek-harness']);
+      if (gate && gate.status === STATUS.SECURITY_BLOCKED) return { ...gate, version: d.version, installed: true };
+      if (!deepseek.hasKey() || !(deepseek.budget.view().budgetUsd > 0)) return { status: STATUS.AUTH_REQUIRED, reason: 'Cần API key và ngân sách DeepSeek trong Settings.', version: d.version, installed: true };
+      return { ...(gate || { status: STATUS.INSTALLED }), version: d.version, installed: true };
+    },
+    connect(detected, policy) {
+      return new DeepSeekHarnessConnection({
+        clientInfo: CLIENT_INFO, policy, trace: traceTo(runtimeDir), detected, runtimeDir, env, reuseTurns: HARNESS_REUSE_TURNS,
+        authorize: createDeepSeekAuthorize({ getKey: () => deepseek.getKey(), budget: deepseek.budget }),
+      });
+    },
   });
 
   // OpenAI Codex — Owner-approved personal ChatGPT path (2026-12-10). ACP adapter + ChatGPT login only.

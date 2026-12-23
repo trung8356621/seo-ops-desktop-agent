@@ -2359,7 +2359,7 @@ class Foundation {
     for (let i = 0; i <= MAX_TASK_RETRIES; i++) {
       try { return await fn(); } catch (err) {
         lastErr = err;
-        if (['cancelled', 'unavailable', 'provider_stopped', 'provider_quota_exhausted'].includes(err.kind) || !shouldRetry(err)) break;
+        if (['cancelled', 'unavailable', 'provider_stopped', 'provider_quota_exhausted', 'budget_exhausted', 'security_violation', 'auth_required'].includes(err.kind) || !shouldRetry(err)) break;
       }
     }
     throw lastErr;
@@ -3117,7 +3117,8 @@ class Foundation {
         batchNo: Number(batchNo), skillCatalog: ctx.skillCatalog, startLine: baseline.start_line, endLine: baseline.end_line, expectedIds,
         snapDir: cp.snapshot.dir || null, inventoryPath: null, promptVersion: version, persist: false, workspaceScope: BENCHMARK_WORKSPACE_SCOPE,
         sessionConfigOverride: selectedModel,
-        ...(kfKit ? { groups: kfKit.groups, tagIds: kfKit.tagIndex.map((t) => t.id) } : {}),
+        // V6 is decided per Candidate Group: the benchmark must send the same groups as the run it is compared with.
+        ...(kfKit ? { groups: kfKit.groups, tagIds: kfKit.tagIndex.map((t) => t.id) } : { groups: (surveyGroupsOfRun(cp) || {}).groups || null }),
         ...(embeddedExperiment ? { taskInputs: 'embedded' } : {}),
       });
     } catch (err) {
