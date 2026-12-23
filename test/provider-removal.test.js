@@ -35,7 +35,7 @@ test('removed provider: saved key file and retired settings are kept untouched',
 test('removed provider: not listed, and its settings fields are ignored', () => {
   const ids = buildProviders({ settings: () => ({}), runtimeDir: fs.mkdtempSync(path.join(os.tmpdir(), 'pr-rt-')) }).map((p) => p.id);
   assert.ok(!ids.includes('fosta'));
-  assert.ok(ids.every((id) => id === 'seo-ops-data' || !/api/.test(id)));
+  assert.deepEqual(ids.filter((id) => /api/.test(id)), ['deepseek-api'], 'the only paid API (Owner decision 2026-12-23)');
   const patch = validateSettingsPatch({ fostaApiKey: 'x', fostaBaseUrl: 'https://legacy.example.test', fostaModel: 'm' });
   assert.deepEqual(Object.keys(patch).filter((k) => /fosta/i.test(k)), []);
 });

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { api, unwrap } from '../api';
 import { ProviderAuthPanel } from './providers/ProviderAuthPanel';
+import { DeepSeekCard } from './providers/DeepSeekCard';
 
 const STATUS_TEXT = {
   available: 'Khả dụng', installed: 'Đã cài đặt', not_installed: 'Chưa cài đặt', auth_required: 'Chưa đăng nhập',
@@ -55,6 +56,7 @@ export function SettingsView({ settings, session, providers, provider, onDefault
       <StorageCard session={session} />
       <BackupCard enabled={!!(session && session.connected && session.principal && session.principal.verifiedBy === 'backend')} />
       <ProviderAuthPanel legacyProviders={providers} inUse={provider} onDefaultChanged={onDefaultProvider} onChanged={onRefreshProviders} />
+      <DeepSeekCard settings={settings} onSaved={onRefreshProviders} />
       <section className="card">
         <h3>Runtime &amp; model của Provider</h3>
         <p className="muted small">Đăng nhập, đổi tài khoản và đăng xuất nằm ở mục AI Providers phía trên.</p>

@@ -52,7 +52,7 @@ test('registry: SEO-OPS data first, Antigravity blocked, Claude without install,
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reg-'));
   const agy = fakeAgy(dir);
   const providers = buildProviders({ settings: () => ({ agyPath: agy, sandbox: true }), runtimeDir: dir, devMock: false, platform: 'win32', release: '10.0.19045', env: { PATH: '' } });
-  assert.deepEqual(providers.map((p) => p.id), ['seo-ops-data', 'google-antigravity', 'anthropic-claude-code', 'openai-codex', 'opencode']);
+  assert.deepEqual(providers.map((p) => p.id), ['seo-ops-data', 'google-antigravity', 'anthropic-claude-code', 'deepseek-api', 'openai-codex', 'opencode']);
   const byId = Object.fromEntries(await Promise.all(providers.map(async (p) => [p.id, await p.availability()])));
   assert.equal(byId['seo-ops-data'].status, STATUS.AVAILABLE);
   assert.equal(byId['google-antigravity'].status, STATUS.SECURITY_BLOCKED);

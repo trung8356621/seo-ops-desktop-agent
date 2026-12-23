@@ -13,6 +13,8 @@ const DEFAULTS = Object.freeze({
   agyPath: '',
   codexPath: '',
   opencodePath: '',
+  /** Most the app may ever spend on the DeepSeek API, all runs together (USD). 0 = no paid turn. */
+  deepseekBudgetUsd: 0,
   sandbox: true,
   autoAllowSeoTools: true,
   riskAcceptance: {},
@@ -32,6 +34,7 @@ class SettingsStore {
   constructor(dir, safeStorage) {
     this.file = path.join(dir, 'settings.json');
     this.keyFile = path.join(dir, 'seo-ops-key.bin');
+    this.deepseekKeyFile = path.join(dir, 'deepseek-key.bin');
     this.safeStorage = safeStorage;
     fs.mkdirSync(dir, { recursive: true });
   }
@@ -59,23 +62,29 @@ class SettingsStore {
   }
 
   hasKey() { return fs.existsSync(this.keyFile); }
+  setKey(key) { this.writeSecret(this.keyFile, key); }
+  getKey() { return this.readSecret(this.keyFile); }
 
-  setKey(key) {
-    const value = String(key || '').trim();
-    if (value === '') { if (this.hasKey()) fs.unlinkSync(this.keyFile); return; }
+  /** DeepSeek API key: same encryption, own file, sent only to api.deepseek.com. */
+  hasDeepSeekKey() { return fs.existsSync(this.deepseekKeyFile); }
+  setDeepSeekKey(key) { this.writeSecret(this.deepseekKeyFile, key); }
+  getDeepSeekKey() { return this.readSecret(this.deepseekKeyFile); }
+
+  writeSecret(file, secret) {
+    const value = String(secret || '').trim();
+    if (value === '') { if (fs.existsSync(file)) fs.unlinkSync(file); return; }
     if (!this.safeStorage.isEncryptionAvailable()) throw new Error('OS encryption is not available; key not saved.');
-    fs.writeFileSync(this.keyFile, this.safeStorage.encryptString(value));
+    fs.writeFileSync(file, this.safeStorage.encryptString(value));
   }
 
-  getKey() {
-    if (!this.hasKey()) return null;
-    return this.safeStorage.decryptString(fs.readFileSync(this.keyFile));
+  readSecret(file) {
+    if (!fs.existsSync(file)) return null;
+    return this.safeStorage.decryptString(fs.readFileSync(file));
   }
-
 
   /** Renderer-safe view. */
   publicView() {
-    return { ...this.get(), keyConfigured: this.hasKey() };
+    return { ...this.get(), keyConfigured: this.hasKey(), deepseekKeyConfigured: this.hasDeepSeekKey() };
   }
 }
 
@@ -86,6 +95,7 @@ function pick(obj) {
   if (typeof obj.agyPath === 'string') out.agyPath = obj.agyPath.trim();
   if (typeof obj.codexPath === 'string') out.codexPath = obj.codexPath.trim();
   if (typeof obj.opencodePath === 'string') out.opencodePath = obj.opencodePath.trim();
+  if (Number.isFinite(obj.deepseekBudgetUsd) && obj.deepseekBudgetUsd >= 0 && obj.deepseekBudgetUsd <= 100) out.deepseekBudgetUsd = obj.deepseekBudgetUsd;
   if (typeof obj.sandbox === 'boolean') out.sandbox = obj.sandbox;
   if (typeof obj.autoAllowSeoTools === 'boolean') out.autoAllowSeoTools = obj.autoAllowSeoTools;
   if (obj.riskAcceptance && typeof obj.riskAcceptance === 'object' && !Array.isArray(obj.riskAcceptance)) {

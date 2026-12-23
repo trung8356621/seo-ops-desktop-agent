@@ -4,6 +4,7 @@ const path = require('node:path');
 const { app, BrowserWindow, clipboard, dialog, ipcMain, safeStorage, session, shell } = require('electron');
 const { SettingsStore } = require('./store/settings-store');
 const { validateSettingsPatch } = require('./store/settings-validation');
+const { DeepSeekBudget } = require('./acp/deepseek-api');
 const { ConversationStore } = require('./store/conversation-store');
 const { LocalDb, SqliteConversationStore } = require('./store/local-db');
 const { JsonStore } = require('./core/store/json-store');
@@ -87,6 +88,8 @@ app.whenReady().then(() => {
   if (profile.redirected) console.log(`[desktop-agent] AppData is redirected; runtime profile: ${profile.physical}`);
   const settingsStore = new SettingsStore(userData, safeStorage);
   const baseUrl = () => settingsStore.get().baseUrl;
+  const deepseekBudget = new DeepSeekBudget({ file: path.join(userData, 'deepseek-spend.json'), budgetUsd: () => settingsStore.get().deepseekBudgetUsd });
+  const publicSettings = () => ({ ...settingsStore.publicView(), deepseekSpend: deepseekBudget.view() });
   // Web sign-in only opens SEO-OPS pages; the Agent itself uses the MCP connection key.
   const isSignedIn = async () => {
     const res = await webSession.sessionFetch(new URL('/seo', baseUrl()).toString(), { redirect: 'manual' });
@@ -115,7 +118,7 @@ app.whenReady().then(() => {
     settingsStore,
     conversations: localDb ? new SqliteConversationStore(localDb) : new ConversationStore(path.join(userData, 'history')),
     localDb,
-    providers: buildProviders({ settings: () => settingsStore.get(), runtimeDir: path.join(profile.physical, 'runtime'), currentUser: () => (service && service.seo ? service.seo.profileId : null) }),
+    providers: buildProviders({ settings: () => settingsStore.get(), deepseek: { hasKey: () => settingsStore.hasDeepSeekKey(), getKey: () => settingsStore.getDeepSeekKey(), budget: deepseekBudget }, runtimeDir: path.join(profile.physical, 'runtime'), currentUser: () => (service && service.seo ? service.seo.profileId : null) }),
     workspaceRoot: path.join(profile.physical, 'workspaces'),
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
   });
@@ -127,13 +130,14 @@ app.whenReady().then(() => {
     clipboard.writeText(text);
     return { length: text.length };
   });
-  handle('settings:get', () => settingsStore.publicView());
-  handle('settings:save', (patch) => {
+  handle('settings:get', () => publicSettings());
+  handle('settings:save', async (patch) => {
     const valid = validateSettingsPatch(patch); // throws per-field errors; never echoes the key
     if (valid.key) settingsStore.setKey(valid.key);
-    const { key: _omit, ...rest } = valid;
+    if (valid.deepseekKey) { settingsStore.setDeepSeekKey(valid.deepseekKey); await service.stopRuntime('deepseek-api'); }
+    const { key: _omit, deepseekKey: _omitDeepSeek, ...rest } = valid;
     settingsStore.update(rest);
-    return settingsStore.publicView();
+    return publicSettings();
   });
   // Personal-test opt-in for a provider blocked by a known security limitation. Consent is asked by a native
   // dialog in the main process (not by the renderer), tied to the exact finding, and can be withdrawn.

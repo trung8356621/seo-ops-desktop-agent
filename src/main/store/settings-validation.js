@@ -85,6 +85,17 @@ function validateSettingsPatch(patch) {
     else out.opencodePath = v;
   }
 
+  if (patch.deepseekKey !== undefined) {
+    const v = typeof patch.deepseekKey === 'string' ? patch.deepseekKey.trim() : null;
+    if (v === null || (v !== '' && !/^sk-[A-Za-z0-9_-]{16,200}$/.test(v))) fields.deepseekKey = 'API key DeepSeek phải là một chuỗi bắt đầu bằng "sk-". Hãy sao chép lại toàn bộ key.';
+    else if (v !== '') out.deepseekKey = v;
+  }
+  if (patch.deepseekBudgetUsd !== undefined) {
+    const n = patch.deepseekBudgetUsd === '' ? NaN : Number(patch.deepseekBudgetUsd);
+    if (!Number.isFinite(n) || n < 0 || n > 100) fields.deepseekBudgetUsd = 'Ngân sách phải là số từ 0 đến 100 USD.';
+    else out.deepseekBudgetUsd = n;
+  }
+
   for (const b of ['sandbox', 'autoAllowSeoTools']) {
     if (patch[b] === undefined) continue;
     if (typeof patch[b] !== 'boolean') fields[b] = 'Giá trị phải là bật/tắt.';

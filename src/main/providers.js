@@ -12,6 +12,7 @@ const {
 } = require('./runtime/process-manager');
 const { prepareAgyEnvironment } = require('./runtime/agy-environment');
 const { filteredEnv } = require('./runtime/env');
+const { DeepSeekApiConnection } = require('./acp/deepseek-api');
 const { STATUS, securityGate, applyRiskAcceptance } = require('./provider-status');
 
 const CLIENT_INFO = { name: 'seo-ops-desktop-agent', title: 'SEO-OPS Desktop Agent', version: '0.2.0' };
@@ -130,7 +131,7 @@ function codexLoginBinary(detected, { resolveNative = resolveBundledCodexNative 
   return resolveNative() || configured || null;
 }
 
-function buildProviders({ settings, runtimeDir, currentUser = () => null, workspaceRoot = path.join(path.dirname(runtimeDir), 'workspaces'), devMock = process.env.DESKTOP_AGENT_DEV_MOCK === '1', platform = process.platform, release, env = process.env }) {
+function buildProviders({ settings, deepseek = null, runtimeDir, currentUser = () => null, workspaceRoot = path.join(path.dirname(runtimeDir), 'workspaces'), devMock = process.env.DESKTOP_AGENT_DEV_MOCK === '1', platform = process.platform, release, env = process.env }) {
   const providers = [];
 
   providers.push({
@@ -211,6 +212,24 @@ function buildProviders({ settings, runtimeDir, currentUser = () => null, worksp
     connect(detected) {
       return new ClaudeCliConnection({ binary: detected.binary, workDir: path.join(runtimeDir, 'claude-cli'), env, trace: traceTo(runtimeDir) });
     },
+  });
+
+  // DeepSeek API — Owner decision 2026-12-23: paid per token within a budget. Tasks that need no Agent only: no tools.
+  providers.push({
+    id: 'deepseek-api',
+    kind: 'acp',
+    label: 'DeepSeek API (trả theo token)',
+    billing: 'Trừ vào số dư DeepSeek của bạn, dừng trước khi vượt ngân sách trong Settings. Chỉ chạy tác vụ tách riêng (Từ khóa, Tag…), không có công cụ. Dữ liệu tác vụ được gửi tới DeepSeek.',
+    isolatedTasksOnly: true,
+    taskInputs: 'embedded',
+    async detect() { return { available: true, version: null }; },
+    async availability() {
+      if (!deepseek || !deepseek.hasKey()) return { status: STATUS.AUTH_REQUIRED, reason: 'Chưa có API key DeepSeek. Nhập key trong Settings → DeepSeek API.' };
+      const b = deepseek.budget.view();
+      if (!(b.budgetUsd > 0)) return { status: STATUS.AUTH_REQUIRED, reason: 'Chưa đặt ngân sách DeepSeek trong Settings.' };
+      return { status: STATUS.AVAILABLE };
+    },
+    connect() { return new DeepSeekApiConnection({ getKey: () => deepseek.getKey(), budget: deepseek.budget, trace: traceTo(runtimeDir) }); },
   });
 
   // OpenAI Codex — Owner-approved personal ChatGPT path (2026-12-10). ACP adapter + ChatGPT login only.
