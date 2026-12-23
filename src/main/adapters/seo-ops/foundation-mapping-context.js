@@ -543,7 +543,9 @@ function tagIndexFromGenerateOutput(text, siteId) {
  * fenced block. Topic ids map to backend keys: `topic:N` → `site:{siteId}:topic:N`, anything else → `catalog:{id}`.
  * Lines without a label/reuse or Topic list are skipped (counted), never repaired.
  */
-function parseGenerateTagsRecords(text, siteId) {
+function parseGenerateTagsRecords(text, siteId, plan = null) {
+  // Some models drop the "topic:" prefix. A bare number counts only when that Website Topic was planned.
+  const planned = new Set(((plan && plan.website_topics) || []).map((t) => String(t.id)));
   const block = /```[\w-]*\n([\s\S]*?)```/.exec(String(text || ''));
   const raw = (block ? block[1] : String(text || '')).split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith('{'));
   const records = [];
@@ -553,7 +555,7 @@ function parseGenerateTagsRecords(text, siteId) {
     try { r = JSON.parse(line); } catch { skipped += 1; continue; }
     const label = r && (r.label || r.reuse);
     if (!label || !Array.isArray(r.topics) || !r.topics.length) { skipped += 1; continue; }
-    const topics = r.topics.map((t) => (/^topic:\d+$/.test(String(t)) ? `site:${siteId}:${t}` : `catalog:${t}`));
+    const topics = r.topics.map((t) => (planned.has(`topic:${t}`) ? `topic:${t}` : t)).map((t) => (/^topic:\d+$/.test(String(t)) ? `site:${siteId}:${t}` : `catalog:${t}`));
     records.push({
       ...(r.label ? { label: String(r.label) } : { reuse: /^\d+$/.test(String(r.reuse)) ? Number(r.reuse) : String(r.reuse) }),
       topics: [...new Set(topics)],

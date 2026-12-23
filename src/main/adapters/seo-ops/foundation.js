@@ -796,8 +796,8 @@ class Foundation {
             prompt: mappingV5.GENERATE_TAGS_PROMPT_V3, workspaceFiles: mappingV5.generateTagsFiles(plan),
             sessionConfig: selectionOf(this.providerPrefs ? this.providerPrefs(provider) : null), workspaceScope: 'kf-tags',
           });
-          const parsed = mappingV5.parseGenerateTagsRecords(out && out.text, siteId);
-          if (!parsed.records.length) {
+          const parsed = mappingV5.parseGenerateTagsRecords(out && out.text, siteId, plan);
+          if (!parsed.records.length || mappingV5.uncoveredTopics(plan, parsed.records, siteId).length === planned) {
             throw tagged('rejected', 'Generate Tags không trả Tag hợp lệ — chưa lưu gì. Chạy lại Generate Tags.');
           }
           generated = {

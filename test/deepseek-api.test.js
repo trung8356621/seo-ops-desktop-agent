@@ -172,3 +172,11 @@ test('settings: the key is encrypted, never returned, and the provider needs key
   assert.equal(store.hasKey(), false);
   for (const f of fs.readdirSync(dir)) if (fs.statSync(path.join(dir, f)).isFile()) assert.ok(!fs.readFileSync(path.join(dir, f), 'latin1').includes(KEY), f);
 });
+
+test('Tags: a planned Website Topic written without its prefix is recognized; any other number is not', () => {
+  const { parseGenerateTagsRecords, uncoveredTopics } = require('../src/main/adapters/seo-ops/foundation-mapping-context');
+  const plan = { catalog_topics: [{ id: '7' }], website_topics: [{ id: 'topic:112' }, { id: 'topic:113' }] };
+  const { records } = parseGenerateTagsRecords('{"label":"A","topics":["112","topic:113"]}\n{"label":"B","topics":["7","999"]}', 5, plan);
+  assert.deepEqual(records.map((r) => r.topics), [['site:5:topic:112', 'site:5:topic:113'], ['catalog:7', 'catalog:999']]);
+  assert.deepEqual(uncoveredTopics(plan, records, 5), []);
+});
