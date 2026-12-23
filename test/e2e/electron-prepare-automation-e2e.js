@@ -61,7 +61,7 @@ function seed(mr) {
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ riskAcceptance: { opencode: { findingId: 'opencode-acp-unverified-filesystem', at: new Date().toISOString() } } }));
   // The default provider and its model, as the provider card saves them: selected when the app opens.
   fs.mkdirSync(path.join(userData, 'provider-auth'), { recursive: true });
-  fs.writeFileSync(path.join(userData, 'provider-auth', 'provider-preferences.json'), JSON.stringify({ defaultProvider: 'opencode', models: { opencode: 'opencode/big-pickle' } }));
+  fs.writeFileSync(path.join(userData, 'provider-auth', 'provider-preferences.json'), JSON.stringify({ defaultProvider: 'opencode', models: { opencode: 'mock-research' } }));
   const app = await electron.launch({ args: [path.join(__dirname, '..', '..')], env: { ...process.env, DESKTOP_AGENT_DEV_MOCK: '1', DESKTOP_AGENT_USER_DATA: userData,
     DESKTOP_AGENT_MR_MOCK_AGENT: path.join(__dirname, '..', 'fixtures', 'mock-research-agent.js'), DESKTOP_AGENT_MR_MOCK_PROVIDERS: '1', MOCK_QUALITY_WITHDRAW: withdraw, MOCK_QUALITY_STUBBORN: stubborn, MOCK_SUMMARY: 'garbage' } });
   const R = { started_at: new Date().toISOString(), data: 'SYNTHETIC (fake server, mock agent)', scenarios: {} };
@@ -89,7 +89,7 @@ function seed(mr) {
     const use = page.locator('[data-provider-use="opencode"]');
     await use.waitFor({ timeout: 15000 });
     const useText = await use.innerText();
-    pass('A0_default_provider_in_use_at_start', await page.locator('[data-scope="provider"]').inputValue() === 'opencode' && /Đang sử dụng: .*OpenCode/.test(useText) && /big-pickle/.test(useText) && /Mặc định khi mở app/.test(useText), { useText });
+    pass('A0_default_provider_in_use_at_start', await page.locator('[data-scope="provider"]').inputValue() === 'opencode' && /Đang sử dụng: .*OpenCode/.test(useText) && /mock-research/.test(useText) && /Mặc định khi mở app/.test(useText), { useText });
 
     // ── Market Research before the self-review ────────────────────────────────────────────────────────────────
     await go({ module: 'market-research' });
