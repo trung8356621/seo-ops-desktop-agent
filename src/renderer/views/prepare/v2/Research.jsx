@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Badge, Bar, Card, KV, LoadState, Rows, Stat, Table, Title, day } from './ui';
-import { CAPABILITY_LABEL, CLAIMS, CLAIM_BY, QA_PHASES, QUALITY_BUCKET, REVIEW_STATE, VERDICT_LABEL, approvalScope, claimStats, filterFindings, findingsOf, missingByCapability, nextSearchView, qualityFlags, qualityReasons, quickAuditView, reportQuality, researchReview, reviewByFinding, sessionState, sourceRows } from './model.mjs';
+import { agentRunBlock, unreadSplit, CAPABILITY_LABEL, CLAIMS, CLAIM_BY, QA_PHASES, QUALITY_BUCKET, REVIEW_STATE, VERDICT_LABEL, approvalScope, claimStats, filterFindings, findingsOf, missingByCapability, nextSearchView, qualityFlags, qualityReasons, quickAuditView, reportQuality, researchReview, reviewByFinding, sessionState, sourceRows } from './model.mjs';
 import { researchRef, useSession } from './PrepareShell';
 import { MarketResearchView } from '../../MarketResearchView';
 import { useTools, toolActions, QuickAudit } from '../../market-research/ToolReadiness';
@@ -139,19 +139,26 @@ function ReportOverview({ stats, ev, open }) {
 function QualityPanel({ ctx, st, ev, open }) {
   const act = useAction();
   const store = useStore();
+  // How the last self-review ended when it did not finish (quota, unverified CLI, no connection): it runs in the
+  // background, so without this the button would only come back.
+  const [ended, setEnded] = useState(null);
+  useEffect(() => api.onEvent((e) => { if (e.type === 'marketResearch.audit' && e.kind === 'quality' && e.sessionRef === st.ref) setEnded(e.status === 'completed' ? null : { status: e.status, detail: e.detail }); }), [st.ref]);
   const q = ev.quality;
   if (!q || !st.reviewable) return null;
   const c = q.counts;
   const running = ev.state && ev.state.running && ev.state.running.kind === 'quality' ? ev.state.running : null;
-  const busy = !!(ev.state && (ev.state.running || ev.state.serp_running));
+  const block = running ? null : agentRunBlock({ provider: ctx.provider, providers: ctx.providers, state: ev.state });
+  const unread = unreadSplit(q);
   const run = () => act.run('quality', async () => { const r = await unwrap(api.marketResearch.qualityRevise(st.ref, { providerId: ctx.provider || null })); store.invalidate(`mr:audit:${st.ref}`); return r; });
   const stop = () => act.run('stop', async () => { await unwrap(api.marketResearch.stopAudit(st.ref)); ev.reload(); });
   return (
     <>
       {running && <ActionPanel title={`Agent đang đọc lại: ${running.done || 0}/${running.items} phát hiện`} text="Lưu theo từng nhóm. Chỉ dùng bằng chứng đã có, không gọi công cụ trả phí." secondary={{ label: act.busy === 'stop' ? 'Đang dừng…' : 'Dừng', onClick: stop, disabled: !!act.busy, testId: 'quality-stop' }} testId="research-quality-running" />}
-      {!running && c.unread > 0 && <ActionPanel title={`${c.unread} phát hiện Agent chưa đọc lại${c.read ? ` · đã đọc ${c.read}/${c.total}` : ''}`} text="Agent đọc từng phát hiện, tự thu hẹp hoặc hạ mức khẳng định, giữ ID và lịch sử. Bạn không phải duyệt từng mục. Có thể duyệt báo cáo mà không chạy bước này." primary={{ label: act.busy === 'quality' ? 'Đang khởi động…' : c.read ? 'Để Agent đọc tiếp' : 'Để Agent tự rà soát', onClick: run, ghost: true, disabled: busy || !!act.busy || !ctx.provider, title: ctx.provider ? null : 'Chưa chọn Agent Provider ở thanh trên cùng.', testId: 'quality-run' }} testId="research-quality" />}
-      {!running && c.unread === 0 && ev.summaryStale && <ActionPanel title="Tóm tắt chưa khớp với các phát hiện đã sửa" text="Tóm tắt cũ đã được ẩn và không chuyển sang bước sau. Agent viết lại từ phát hiện hiện tại. Không chặn duyệt báo cáo." primary={{ label: act.busy === 'quality' ? 'Đang khởi động…' : 'Cập nhật tóm tắt', onClick: run, ghost: true, disabled: busy || !!act.busy || !ctx.provider, title: ctx.provider ? null : 'Chưa chọn Agent Provider ở thanh trên cùng.', testId: 'summary-sync' }} testId="research-summary-stale" />}
+      {!running && c.unread > 0 && <ActionPanel title={`${c.unread} phát hiện Agent chưa đọc lại${unread.text ? `: ${unread.text}` : ''}${c.read ? ` · đã đọc ${c.read}/${c.total}` : ''}`} text="Agent đọc từng phát hiện, tự thu hẹp hoặc hạ mức khẳng định, giữ ID và lịch sử. Bạn không phải duyệt từng mục. Có thể duyệt báo cáo mà không chạy bước này." primary={{ label: act.busy === 'quality' ? 'Đang khởi động…' : c.read ? 'Để Agent đọc tiếp' : 'Để Agent tự rà soát', onClick: run, ghost: true, disabled: !!block || !!act.busy, title: block ? block.text : null, testId: 'quality-run' }} testId="research-quality" />}
+      {!running && c.unread === 0 && ev.summaryStale && <ActionPanel title="Tóm tắt chưa khớp với các phát hiện đã sửa" text="Tóm tắt cũ đã được ẩn và không chuyển sang bước sau. Agent viết lại từ phát hiện hiện tại. Không chặn duyệt báo cáo." primary={{ label: act.busy === 'quality' ? 'Đang khởi động…' : 'Cập nhật tóm tắt', onClick: run, ghost: true, disabled: !!block || !!act.busy, title: block ? block.text : null, testId: 'summary-sync' }} testId="research-summary-stale" />}
       {!running && c.exception > 0 && <ActionPanel title={`${c.exception} ngoại lệ cần bạn quyết định`} text="Quyết định theo nhóm. Không chặn duyệt báo cáo." primary={{ label: 'Xem ngoại lệ', onClick: () => open('exceptions'), ghost: true, testId: 'quality-exceptions' }} testId="research-exceptions" />}
+      {block && (c.unread > 0 || ev.summaryStale) && <div className="p2-note" role="status" data-p2-blocked={block.code}><b>Nút đang khóa:</b> {block.text}</div>}
+      {!running && ended && <div className={ended.status === 'cancelled' ? 'p2-note' : 'p2-inline-err'} data-p2-error="quality-run">Lượt rà soát chưa xong: {ended.detail || ended.status}</div>}
       {act.error && <div className="p2-inline-err" data-p2-error="quality">{act.error}</div>}
     </>
   );

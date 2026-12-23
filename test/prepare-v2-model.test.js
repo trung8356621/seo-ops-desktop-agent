@@ -842,3 +842,32 @@ test('re-audit without proposed changes: continue to the approval is primary, Sk
   assert.match(screen, /skipAll \? 'Bỏ qua tất cả'/);
   assert.doesNotMatch(screen, /reaudit-skip-all|Bỏ qua tất cả và tiếp tục/);
 });
+
+test('a locked self-review button names its cause, one per condition', async () => {
+  const m = await load('model.mjs');
+  const oc = { id: 'opencode', label: 'OpenCode (ACP)', status: 'installed', usable: true };
+  const agy = { id: 'google-antigravity', label: 'Google Antigravity', status: 'installed', usable: true };
+  const data = { id: 'seo-ops-data', label: 'SEO-OPS dữ liệu', status: 'available', usable: true };
+  const why = (o) => m.agentRunBlock({ providers: [data, agy, oc], ...o });
+  assert.equal(why({ provider: 'opencode', state: {} }), null);
+  assert.equal(why({ provider: '' }).code, 'provider_required');
+  assert.match(why({ provider: '' }).text, /Chọn Antigravity hoặc OpenCode ở thanh trên cùng/);
+  const off = { ...oc, usable: false, optIn: true, status: 'security_blocked', reason: 'SECURITY_BLOCKED: chưa kiểm thử' };
+  assert.match(why({ provider: '', providers: [data, off] }).text, /Bật OpenCode trong Settings trước/);
+  assert.match(why({ provider: '', providers: [agy, off] }).text, /OpenCode chưa bật trong Settings/);
+  assert.equal(why({ provider: 'opencode', providers: [off] }).code, 'provider_not_usable');
+  assert.equal(why({ provider: 'seo-ops-data' }).code, 'provider_unsupported');
+  assert.equal(why({ provider: 'opencode', providers: [{ ...oc, quotaBlocked: { reset_at: '2026-12-24T00:00:00Z' } }] }).code, 'provider_quota');
+  assert.equal(why({ provider: 'opencode', state: { running: { kind: 'evidence' } } }).code, 'agent_running');
+  assert.equal(why({ provider: 'opencode', state: { serp_running: { kind: 'serp_audit' } } }).code, 'quick_audit_running');
+  const { RESEARCH_PROVIDERS } = require('../src/main/market-research/service');
+  assert.equal(RESEARCH_PROVIDERS, require('../src/shared/research-providers').RESEARCH_PROVIDERS, 'the renderer explains the list the main process enforces');
+});
+
+test('unread findings: the banner total is the sum of the two groups shown below it', async () => {
+  const m = await load('model.mjs');
+  const rows = [...Array(43).fill({ queued: true, bucket: 'agent_todo' }), ...Array(6).fill({ queued: true, bucket: 'missing' }), { queued: false, bucket: 'auto' }];
+  assert.deepEqual(m.unreadSplit({ rows }), { total: 49, concluded: 43, missing: 6, text: '43 có kết luận và 6 thiếu bằng chứng' });
+  assert.equal(m.unreadSplit({ rows: rows.slice(0, 43) }).text, '');
+  assert.equal(m.unreadSplit(null).total, 0);
+});

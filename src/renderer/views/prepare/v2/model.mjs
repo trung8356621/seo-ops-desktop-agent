@@ -19,6 +19,7 @@
 import sharedExpansion from '../../../../shared/strategy-expansion.js';
 import sharedEvidence from '../../../../shared/evidence-review.js';
 import sharedQuality from '../../../../shared/claim-quality.js';
+import sharedProviders from '../../../../shared/research-providers.js';
 
 const { expansionGate } = sharedExpansion;
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
@@ -904,10 +905,43 @@ export function withCurrentSummaries(session, auditState) {
 export const QUALITY_BUCKET = Object.freeze({
   auto: { label: 'Agent đã đọc và xử lý', tone: 'ok' },
   decided: { label: 'Bạn đã quyết định', tone: 'ok' },
-  agent_todo: { label: 'Agent chưa đọc lại', tone: 'info' },
+  agent_todo: { label: 'Có kết luận, chờ Agent đọc lại', tone: 'info' },
   exception: { label: 'Ngoại lệ cần bạn quyết định', tone: 'warn' },
   missing: { label: 'Thiếu bằng chứng', tone: 'err' },
 });
+/**
+ * Every finding the Agent has not read yet, split like the overview below it: findings with a conclusion and evidence
+ * gaps (read too, but never counted as "to be corrected"). The parts always add up to `total`.
+ */
+export function unreadSplit(quality) {
+  const rows = ((quality && quality.rows) || []).filter((r) => r.queued);
+  const missing = rows.filter((r) => r.bucket === 'missing').length;
+  const concluded = rows.length - missing;
+  return { total: rows.length, concluded, missing, text: missing && concluded ? `${concluded} có kết luận và ${missing} thiếu bằng chứng` : missing ? 'đều là mục thiếu bằng chứng' : '' };
+}
+
+const RUNNING_TEXT = { objection: 'Agent đang audit lại các phản biện', evidence: 'Agent đang đánh giá lại theo bằng chứng mới', quality: 'Agent đang tự rà soát' };
+const hasProvider = (id) => Object.prototype.hasOwnProperty.call(sharedProviders.RESEARCH_PROVIDERS, id);
+
+/**
+ * Why the Agent cannot start reading the report now, in words the Owner can act on; null = it can start.
+ * Only explains: the main process and the Core security profile decide again when the run starts.
+ */
+export function agentRunBlock({ provider = null, providers = [], state = null } = {}) {
+  if (state && state.running) return { code: 'agent_running', text: `${RUNNING_TEXT[state.running.kind] || 'Một lượt Agent đang chạy'} cho báo cáo này. Chờ xong hoặc dừng lượt đó.` };
+  if (state && state.serp_running) return { code: 'quick_audit_running', text: 'Quick Audit đang chạy cho báo cáo này. Chờ xong hoặc dừng trong Nguồn & công cụ.' };
+  const name = (p) => sharedProviders.RESEARCH_PROVIDERS[p.id].label;
+  const able = providers.filter((p) => hasProvider(p.id) && !sharedProviders.RESEARCH_PROVIDERS[p.id].mock);
+  const ready = able.filter((p) => p.usable && !p.quotaBlocked);
+  const off = able.filter((p) => !p.usable && p.optIn);
+  const how = ready.length ? `Chọn ${ready.map(name).join(' hoặc ')} ở thanh trên cùng.` : off.length ? `Bật ${off.map(name).join(' hoặc ')} trong Settings trước.` : 'Kiểm tra Agent Provider trong Settings.';
+  if (!provider) return { code: 'provider_required', text: `Chưa chọn Agent Provider. ${how}${ready.length && off.length ? ` ${off.map(name).join(', ')} chưa bật trong Settings.` : ''} App không nhớ lựa chọn này sau khi mở lại.` };
+  const p = providers.find((x) => x.id === provider);
+  if (!hasProvider(provider)) return { code: 'provider_unsupported', text: `${(p && p.label) || provider} không rà soát được báo cáo. ${how}` };
+  if (p && !p.usable) return { code: 'provider_not_usable', text: `${name(p)} chưa dùng được: ${p.reason || p.status}` };
+  if (p && p.quotaBlocked) return { code: 'provider_quota', text: `${name(p)} đã hết quota${p.quotaBlocked.reset_at ? ` đến ${new Date(p.quotaBlocked.reset_at).toLocaleString('vi-VN')}` : ''}. Chọn provider hoặc model khác, hoặc chờ.` };
+  return null;
+}
 export const qualityReasons = (codes) => (codes || []).map((c) => sharedQuality.EXCEPTION_LABEL[c] || c);
 export const qualityFlags = (codes) => sharedQuality.labelsOf(codes);
 

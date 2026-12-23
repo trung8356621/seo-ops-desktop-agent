@@ -28,11 +28,7 @@ const BUDGET = Object.freeze({ maxTurns: 4, maxToolCalls: 16, maxDurationMs: 20 
 const MAX_REPAIRS = 2;
 const LIVE_TOOL_STATUSES = new Set(['connected', 'connected_read_only', 'available']);
 /** Providers with a verified Core security profile that can run research; web tools need the restricted profile. */
-const RESEARCH_PROVIDERS = Object.freeze({
-  'google-antigravity': { label: 'Antigravity', web: true },
-  opencode: { label: 'OpenCode', web: true },
-  'mock-acp': { label: 'Mock ACP (giả lập, không phải AI thật)', web: true, mock: true },
-});
+const { RESEARCH_PROVIDERS } = require('../../shared/research-providers');
 // Skill Ecosystem cards: an installed skill is `active` with lifecycle 'approved'; these never run.
 const INACTIVE_LIFECYCLE = ['awaiting_review', 'inactive', 'previous', 'rejected', 'quarantined'];
 const SKILL_TERMS = ['market', 'research', 'competitor', 'plan', 'strategy', 'keyword', 'content', 'thị trường', 'đối thủ', 'chiến lược'];
