@@ -45,7 +45,7 @@ function fakeBackend({ incomplete = [] } = {}) {
         const out = { site_id: data.site_id, topic: data.topic || null, context_ref: 'ctx_1111111111111111', read_id: `rd_${reads.length + 1}`, run_id: data.run_id,
           prepare_complete: !incomplete.includes(data.site_id), market_research_approved: true, inventory: { published_articles: 10, matching_articles: article ? [{ id: article, title: 'Balo chống nước', ref: `inv:3:a${article}` }] : [] },
           cite: { ...c, all: [c.website_direction, c.master_strategy, ...c.master_strategy_directions, c.keyword_foundation, c.market_research, ...c.inventory].filter(Boolean) },
-          candidates: { new: { top: Array.from({ length: 40 }, (_, i) => ({ ref: `k${i}` })) } } };
+          candidates: { new: { top: Array.from({ length: 40 }, (_, i) => ({ ref: `k${i}` })) }, ...(article ? { rewrite: { top: [{ ref: `article:${article}`, title: 'Balo chống nước' }] } } : {}) } };
         reads.push(out);
         return { status: 200, body: out };
       }
@@ -169,17 +169,25 @@ test('a provider without tools gets the context Desktop read: same run id, recor
     adapter: backend.adapter,
     runTask: async (req) => {
       prompts.push(req);
-      return { text: req.kind === 'planning.session' ? answer({ context_ref: 'ctx_from_agent', sites: [] }) : answer({ assessments: [{ key: 'dup:aaaaaaaaaaaa', decision: 'insufficient', reason: 'x', basis: [] }] }) };
+      return { model: { model: 'deepseek-flash', thoughtLevel: 'high' }, text: req.kind === 'planning.session' ? answer({ context_ref: 'ctx_from_agent', sites: [] }) : answer({ assessments: [{ key: 'dup:aaaaaaaaaaaa', decision: 'insufficient', reason: 'x', basis: [] }] }) };
     },
   });
   const r = await pv.analyzeSession({ provider: 'deepseek-api', sessionRef: 'ps_abcdef12' });
   const post = backend.calls.find((c) => c.action === 'session-agent-result').data;
-  assert.equal(r.tool_reads, 3);
-  assert.deepEqual(backend.reads.map((x) => x.site_id).sort(), [2, 3, 4]);
+  assert.equal(prompts[0].workspaceScope, 'planning', 'an isolated task, the only kind these providers run');
+  assert.equal(r.tool_reads, 4);
+  assert.deepEqual(backend.reads.map((x) => x.site_id).sort(), [2, 3, 3, 4]);
+  assert.equal(backend.reads[3].topic, 'Balo chống nước', 'the rewrite candidate is looked up so its inv: ref can be cited');
+  assert.match(prompts[0].prompt, /<planning_context_articles>[\s\S]*inv:3:a501/);
   assert.ok(backend.reads.every((x) => x.run_id === post.agent_run.run_id));
   assert.equal(post.agent_run.planning_context_tool.runtime, 'desktop-reads');
+  assert.equal(post.agent_run.model, 'deepseek-flash', 'the backend takes the model as text');
   assert.equal(post.proposal.context_ref, 'ctx_from_agent', 'Desktop never fills in what the Agent left wrong');
   assert.ok(backend.reads.every((x) => prompts[0].prompt.includes(x.cite.all[0])));
+  const { repeatedFindingsByRef } = require('../src/main/adapters/seo-ops/planning-v2');
+  const f = (ref, s) => ({ ref, statement: s, classification: 'inference' });
+  const out = repeatedFindingsByRef([{ market_research: { findings: [f('a', 'A'), f('b', 'B')] } }, { market_research: { findings: [f('b', 'B'), f('b', 'B2')] } }, {}], { foundation: { market_research: { 7: { findings: [f('a', 'A')] } } } });
+  assert.deepEqual(out.map((x) => x.market_research && x.market_research.findings.map((y) => y.statement || y.text)), [['same as above', 'B'], ['same as above', 'B2'], undefined]);
 
   const n = backend.reads.length;
   const d = await pv.assessDuplicates({ provider: 'deepseek-api', sessionRef: 'ps_abcdef12' });

@@ -28,6 +28,42 @@ function compactRead(payload) {
   return out;
 }
 
+/**
+ * Most Market Research findings are the same for every website. In one prompt each is written once; an identical
+ * repeat keeps only its ref and classification. `context` is what the prompt already holds.
+ */
+function repeatedFindingsByRef(reads, context = null) {
+  const seen = new Set();
+  const contexts = (context && context.foundation && context.foundation.market_research) || {};
+  for (const mr of Object.values(contexts)) for (const f of (mr && Array.isArray(mr.findings) ? mr.findings : [])) seen.add(JSON.stringify(f));
+  return reads.map((r) => {
+    const mr = r && r.market_research;
+    if (!mr || !Array.isArray(mr.findings)) return r;
+    const findings = mr.findings.map((f) => {
+      const key = JSON.stringify(f);
+      if (f && f.ref && seen.has(key)) return { ref: f.ref, classification: f.classification, text: 'same as above' };
+      seen.add(key);
+      return f;
+    });
+    return { ...r, market_research: { ...mr, findings } };
+  });
+}
+
+/** Rewrite candidates per website whose article refs Desktop looks up for a provider without tools. */
+const REWRITE_LOOKUPS = 3;
+
+/** A title as a planning_context topic: whole words only, at most 120 characters (the backend matches every word). */
+function titleTopic(title) {
+  const t = String(title || '').trim();
+  return t.length <= 120 ? t : t.slice(0, 121).replace(/\s+\S*$/, '');
+}
+
+/** The backend stores the model as text; a runtime may report {model, thoughtLevel, ...}. */
+function modelName(m) {
+  const name = m && typeof m === 'object' ? (m.model || m.modelId || m.id || m.name) : m;
+  return typeof name === 'string' && name ? name : null;
+}
+
 const TASK_FENCE = /```manager-task\s*\n([\s\S]*?)```/g;
 
 function tagged(kind, message, extra = {}) {
@@ -85,7 +121,7 @@ class PlanningV2 {
   }
 
   /** One turn of a provider without tools: every planning_context read is done here first and sent as data. */
-  async runHostReadAgent({ provider, sessionRef, runId, wanted, prompt, kind, title, dataLanguage = null }) {
+  async runHostReadAgent({ provider, sessionRef, runId, wanted, prompt, kind, title, dataLanguage = null, context = null, rewriteRefs = false }) {
     let cancelled = false;
     this.activeCancel = () => { cancelled = true; };
     try {
@@ -95,6 +131,17 @@ class PlanningV2 {
         // eslint-disable-next-line no-await-in-loop -- one recorded read at a time, like the tool
         results.push(compactRead(await this.call('session-context-read', 'POST', { session_ref: sessionRef, site_id: siteId, run_id: runId, ...(topic ? { topic } : {}) })));
       }
+      // Article refs come only from reads by topic: look up the best rewrite candidates so a rewrite plan can cite them.
+      const lookups = !rewriteRefs ? [] : results.flatMap((r) => ((((r.candidates || {}).rewrite || {}).top) || []).slice(0, REWRITE_LOOKUPS)
+        .map((c) => ({ site_id: Number(r.site_id), topic: titleTopic(c && c.title) }))).filter((x) => x.site_id > 0 && x.topic);
+      const articles = [];
+      for (let i = 0; i < lookups.length && !cancelled; i += 2) {
+        // eslint-disable-next-line no-await-in-loop -- two at a time keeps the backend responsive
+        articles.push(...await Promise.all(lookups.slice(i, i + 2).map(async (l) => {
+          const r = await this.call('session-context-read', 'POST', { session_ref: sessionRef, site_id: l.site_id, run_id: runId, topic: l.topic });
+          return { site_id: l.site_id, topic: l.topic, matching_articles: ((r.inventory && r.inventory.matching_articles) || []).slice(0, 5), cite: { inventory: ((r.cite && r.cite.inventory) || []).slice(0, 5) } };
+        })));
+      }
       if (cancelled) throw tagged('cancelled', 'Đã dừng lượt Agent của Planning.');
       const out = await this.runTask({
         siteId: null,
@@ -102,14 +149,15 @@ class PlanningV2 {
         provider,
         kind,
         title,
-        prompt: `${prompt}\nYou have no tools in this run. SEO-OPS already made the planning_context calls: wherever a rule says to call planning_context, use these results. Cite only refs from their \`cite\`.\n<planning_context_results>\n${JSON.stringify(results)}\n</planning_context_results>`,
+        workspaceScope: 'planning', // isolated task: no instruction files, no SEO-OPS tools
+        prompt: `${prompt}\nYou have no tools in this run. SEO-OPS already made the planning_context calls: wherever a rule says to call planning_context, use these results. Cite only refs from their \`cite\`.\n<planning_context_results>\n${JSON.stringify(repeatedFindingsByRef(results, context))}\n</planning_context_results>${articles.length ? `\nReads by topic (existing articles worth rewriting). An inv: ref is written exactly as in \`cite.inventory\`; "article:<id>" of a candidate is not a ref.\n<planning_context_articles>\n${JSON.stringify(articles)}\n</planning_context_articles>` : ''}`,
         onStart: ({ cancel }) => { this.activeCancel = cancel; },
       });
       return {
         text: String((out && out.text) || ''),
-        model: (out && (out.model || out.modelId)) || null,
+        model: modelName(out && (out.model || out.modelId)),
         conversationId: (out && out.conversationId) || null,
-        tool_reads: wanted.map((w) => ({ site_id: w.site_id, topic: w.topic || null, ok: true, by: 'desktop' })),
+        tool_reads: [...wanted, ...lookups].map((w) => ({ site_id: w.site_id, topic: w.topic || null, ok: true, by: 'desktop' })),
         events: { tool_calls: [], permissions: [] },
         budget: null,
       };
@@ -340,7 +388,7 @@ class PlanningV2 {
     const contextSites = ((context.foundation && context.foundation.sites) || []).map((x) => Number(x.site_id)).filter((x) => x > 0);
     if (!this.toolProvider(provider) && this.hostReadProvider(provider)) {
       const runId = `ps_${crypto.randomBytes(6).toString('hex')}`;
-      const r = await this.runHostReadAgent({ provider, sessionRef, runId, wanted: contextSites.map((x) => ({ site_id: x })), prompt, kind: 'planning.session', title: 'Kế hoạch tổng quan', dataLanguage: dataLanguage || null });
+      const r = await this.runHostReadAgent({ provider, sessionRef, runId, wanted: contextSites.map((x) => ({ site_id: x })), prompt, kind: 'planning.session', title: 'Kế hoạch tổng quan', dataLanguage: dataLanguage || null, context, rewriteRefs: true });
       out = { text: r.text, model: r.model, conversationId: r.conversationId };
       toolRun = { run_id: runId, tool_reads: r.tool_reads, budget: null, runtime: 'desktop-reads' };
     } else if (this.toolProvider(provider)) {
@@ -371,7 +419,7 @@ class PlanningV2 {
     // What was really sent and received is kept with the session for Owner review/export (backend redacts secrets).
     const agentRun = {
       provider,
-      model: (out && (out.model || out.modelId)) || null,
+      model: modelName(out && (out.model || out.modelId)),
       conversation_id: (out && out.conversationId) || null,
       started_at: startedAt,
       finished_at: new Date().toISOString(),
@@ -452,4 +500,4 @@ function captureToolEvent(rec, e) {
   else if (e.type !== 'tool.allowed' && ev.status) call.status = ev.status;
 }
 
-module.exports = { PlanningV2, parseTaskResult, taskPrompt, writesPlan };
+module.exports = { PlanningV2, parseTaskResult, taskPrompt, writesPlan, repeatedFindingsByRef };

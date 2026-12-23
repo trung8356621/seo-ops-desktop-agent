@@ -45,6 +45,8 @@ class SeoOpsMcpClient {
     if (/workflows\/industry\/(overview|summary|workspace|skill-catalog|direction-context|direction-draft-save|direction-confirm)\b/.test(path)) {
       return Math.max(this.timeoutMs, 120000);
     }
+    // Planning over six websites: context reads, the Agent result and the staff plan each rebuild large candidate pools.
+    if (/workflows\/planning\/(session-|schedule|prepare-readiness)/.test(path)) return Math.max(this.timeoutMs, 180000);
     // The last Apply call maps every kept keyword of the run and verifies it (6,840 keywords take minutes).
     if (/workflows\/foundation\/(apply|verify)\b/.test(path)) return Math.max(this.timeoutMs, 290000);
     // KF V6 Candidate Grouping V2 embeds the whole run inventory + Tag/Catalog concept matches server-side (no
