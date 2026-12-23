@@ -101,15 +101,20 @@ test('cancel stops the process and an earlier session is never resumed', async (
   assert.ok(turnArgs({ model: 'sonnet', effort: 'low' }).includes('dontAsk'));
 });
 
-test('finds the CLI that ships with the Claude desktop app, newest version first', { skip: process.platform !== 'win32' }, () => {
+test('finds the CLI on PATH, else in the official install folder, never inside the Claude desktop app', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-bin-'));
-  for (const v of ['2.1.99', '2.1.355']) {
-    const d = path.join(dir, 'Claude-Data', 'claude_x', 'claude-code', v, 'build');
-    fs.mkdirSync(d, { recursive: true });
-    fs.writeFileSync(path.join(d, 'claude.exe'), '');
-  }
-  assert.match(resolveClaudeBinary({ onPath: () => null, env: { LOCALAPPDATA: dir, USERPROFILE: dir }, platform: 'win32' }), /2\.1\.355/);
-  assert.equal(resolveClaudeBinary({ onPath: () => null, env: { LOCALAPPDATA: path.join(dir, 'none'), USERPROFILE: dir }, platform: 'win32' }), null);
+  const env = { LOCALAPPDATA: dir, USERPROFILE: dir };
+  const bundled = path.join(dir, 'Claude-Data', 'x', 'claude-code', '2.1.355');
+  fs.mkdirSync(bundled, { recursive: true });
+  fs.writeFileSync(path.join(bundled, 'claude.exe'), '');
+  const find = (onPath) => resolveClaudeBinary({ onPath, env, platform: 'win32' });
+  assert.equal(find(() => null), null);
+  const installed = path.join(dir, '.local', 'bin', 'claude.exe');
+  fs.mkdirSync(path.dirname(installed), { recursive: true });
+  fs.writeFileSync(installed, '');
+  assert.equal(find(() => null), installed);
+  assert.equal(find(() => 'C:\\tools\\claude.exe'), 'C:\\tools\\claude.exe');
+  assert.equal(find(() => 'C:\\npm\\claude.cmd'), installed, 'a .cmd shim needs a shell and is not used');
 });
 
 test('the Settings sign-in uses the official CLI and accepts only a subscription', async () => {

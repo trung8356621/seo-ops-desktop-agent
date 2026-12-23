@@ -242,20 +242,13 @@ class ClaudeCliConnection extends EventEmitter {
   }
 }
 
-/** Installed CLI first, then the copy that ships with the Claude desktop app (newest version). */
+/** The installed CLI: on PATH, else where the official installer puts it (an app started earlier has an older PATH). */
 function resolveClaudeBinary({ onPath, env = process.env, platform = process.platform }) {
-  const usable = (f) => { try { return fs.statSync(f).isFile() ? f : null; } catch { return null; } };
-  const exe = platform === 'win32' ? 'claude.exe' : 'claude';
   const found = onPath(['claude'], env, platform);
   if (found && !/\.(cmd|bat)$/i.test(found)) return found;
   const home = env.USERPROFILE || env.HOME;
-  const local = home && usable(path.join(home, '.local', 'bin', exe));
-  if (local || platform !== 'win32' || !env.LOCALAPPDATA) return local || null;
-  const list = (d) => { try { return fs.readdirSync(d).map((n) => path.join(d, n)); } catch { return []; } };
-  const versions = list(path.join(env.LOCALAPPDATA, 'Claude-Data')).flatMap((d) => list(path.join(d, 'claude-code')))
-    .sort((a, b) => path.basename(b).localeCompare(path.basename(a), 'en', { numeric: true }));
-  for (const v of versions) for (const file of [path.join(v, exe), ...list(v).map((b) => path.join(b, exe))]) if (usable(file)) return file;
-  return null;
+  const file = home && path.join(home, '.local', 'bin', platform === 'win32' ? 'claude.exe' : 'claude');
+  try { return file && fs.statSync(file).isFile() ? file : null; } catch { return null; }
 }
 
 module.exports = { ClaudeCliConnection, claudeEnvironment, turnArgs, initProblems, quotaText, isQuotaError, resolveClaudeBinary };
