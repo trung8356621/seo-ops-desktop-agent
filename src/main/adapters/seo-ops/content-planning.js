@@ -42,6 +42,9 @@ function taskPrompt(kind, payload, rules) {
 
 const skillView = (s) => ({ id: s.skill, version: s.version, freshness: s.freshness, knowledge: s.content.knowledge, instructions: s.content.instructions, workflow: s.content.workflow, output_template: s.content.output_template });
 
+/** Everything is in the prompt: an isolated run without tools, so every provider can do it. */
+const PLANNING_SCOPE = 'planning';
+
 class ContentPlanning {
   /**
    * @param {{ adapter, skills: () => import('../../core/skills/skill-registry').SkillRegistry, runTask: (req) => Promise<{text: string, conversationId: string}> }} deps
@@ -127,6 +130,7 @@ class ContentPlanning {
         '`other_titles` are Ideas this website already has in the plan: do not repeat their title or angle.',
         'Write title, description, writing_direction and reason in the website language (`data_language`).',
         regen ? 'Regenerate only these items; respect `manager_instruction` when present.' : 'urgency is 1 (low) to 5 (urgent).',
+        'People read `description`, `writing_direction` and `reason`: name a page by its title, never write ids or field names of this input there.',
         ...(pages.size ? [
           '`internal_links`: existing pages of this website the article should link to, 0 to 3 per Idea, chosen from `link_targets` (each item lists its closest ones in `link_target_ids`). Give the article_id only, never a URL.',
           'Link only where a reader of that article would really want the linked page next; an empty list is fine. Use each page for one Idea only and never link a rewritten article to itself. Skip pages that are only news, recruitment or a customer logo.',
@@ -135,7 +139,7 @@ class ContentPlanning {
       ];
       let ideas;
       try {
-        const run = await this.runTask({ siteId, dataLanguage, provider, kind: regen ? 'content_plan.regen' : 'content_plan.ideas', title: `${regen ? 'Regen' : 'Ideas'} ${plan.plan_ref}`, prompt: taskPrompt('content_plan.ideas', payload, rules), ...(onStart ? { onStart } : {}) });
+        const run = await this.runTask({ siteId, dataLanguage, provider, kind: regen ? 'content_plan.regen' : 'content_plan.ideas', workspaceScope: PLANNING_SCOPE, title: `${regen ? 'Regen' : 'Ideas'} ${plan.plan_ref}`, prompt: taskPrompt('content_plan.ideas', payload, rules), ...(onStart ? { onStart } : {}) });
         out.conversationId = run.conversationId;
         if (stopped()) break;
         const parsed = parseTaskResult(run.text);
@@ -234,7 +238,7 @@ class ContentPlanning {
     if (cands.status !== 'ok') return { status: cands.status, reason: cands.reason || null, entries: [] };
     if (!cands.candidates.length) return { status: 'ok', entries: [], scanned: cands.scanned };
     const payload = { site_ref: `site:${siteId}`, batch_size: 100, candidates: cands.candidates, output_template: '{"entries":[{"article_id":0,"reason":"","anchor_hint":""}]}' };
-    const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'link_pool.replenish', title: `Link Pool replenish site:${siteId}`, prompt: taskPrompt('link_pool.replenish', payload, ['Choose at most 100 candidates that most need inbound internal links and can realistically be linked from upcoming content.', 'Only use article_id values from `candidates`.']) });
+    const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'link_pool.replenish', workspaceScope: PLANNING_SCOPE, title: `Link Pool replenish site:${siteId}`, prompt: taskPrompt('link_pool.replenish', payload, ['Choose at most 100 candidates that most need inbound internal links and can realistically be linked from upcoming content.', 'Only use article_id values from `candidates`.']) });
     const parsed = parseTaskResult(out.text);
     const allowed = new Map(cands.candidates.map((c) => [c.article_id, c]));
     const entries = (Array.isArray(parsed.entries) ? parsed.entries : []).filter((e) => allowed.has(Number(e.article_id))).slice(0, 100)
@@ -298,7 +302,7 @@ class ContentPlanning {
     if (!rows.length) return { matched: 0, skipped: 'no_matchable_items' };
     const skill = this.skills().forTask('internal-link-matching');
     const payload = { items: rows.map((r) => ({ item_ref: `task:${r.id ?? r.task_id}`, title: r.title || r.keyword, primary_keyword: r.keyword })), requirements: waiting.slice(0, 500).map((r) => ({ requirement_id: r.id, target_ref: r.target_ref, target_url: r.target_url, title: r.target_title, anchor_hint: r.anchor_hint })), skill: skillView(skill), output_template: skill.content.output_template };
-    const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'link_pool.match', title: 'Link matching (SEO Audit publish)', prompt: taskPrompt('link_pool.match', payload, ['Match only genuinely related items; at most 5 per item; never self links.']) });
+    const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'link_pool.match', workspaceScope: PLANNING_SCOPE, title: 'Link matching (SEO Audit publish)', prompt: taskPrompt('link_pool.match', payload, ['Match only genuinely related items; at most 5 per item; never self links.']) });
     const parsed = parseTaskResult(out.text);
     const matches = (Array.isArray(parsed.matches) ? parsed.matches : []).map((m) => ({ task_id: Number(String(m.item_ref || '').replace('task:', '')), requirement_id: m.requirement_id, anchor: m.anchor }));
     return this.call('link-pool', 'match-tasks', 'POST', { site_id: siteId, matches });

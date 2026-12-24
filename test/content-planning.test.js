@@ -240,6 +240,7 @@ test('Content Plan: shortage reported (not silently changed), Ideas via Skill-ba
     const ideas = await h.planning.generateIdeas({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi' });
     assert.equal(ideas.updated, 6);
     assert.equal(h.tasks[0].kind, 'content_plan.ideas');
+    assert.equal(h.tasks[0].workspaceScope, 'planning', 'no tools needed, so DeepSeek Harness can do it');
     assert.match(h.tasks[0].prompt, /"rewrite":\{"id":"article-improvement","version":1/);
     const after = (await h.planning.get(plan.plan_ref)).plan;
     assert.deepEqual(after.skill_versions.map((s) => s.skill), ['article-improvement', 'new-content']);

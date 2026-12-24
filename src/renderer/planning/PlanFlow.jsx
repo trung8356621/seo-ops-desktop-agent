@@ -342,7 +342,7 @@ function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onE
             {hasIdea && p.description && <div className="small">{p.description}</div>}
             {hasIdea && p.writing_direction && p.writing_direction !== p.description && <div className="small muted">{p.writing_direction}</div>}
             {hasIdea && p.reason && <div className="small muted">Lý do: {p.reason}</div>}
-            {hasIdea && it.stage !== 'excluded' && it.stage !== 'quarantined' && <IdeaLinks links={it.embed_links || []} />}
+            {hasIdea && it.stage !== 'excluded' && it.stage !== 'quarantined' && (!readOnly || (it.embed_links || []).length > 0) && <IdeaLinks links={it.embed_links || []} />}
             <div className="small muted">{it.kind === 'rewrite' ? 'Bài hiện có: ' : 'Từ khóa gốc: '}{originalTitle(it)}</div>
           </>
         )}
