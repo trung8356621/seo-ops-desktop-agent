@@ -63,7 +63,7 @@ const OTHER_FK = 'business_implications/implication.priority';
     await app.evaluate(({ shell }) => { global.__opened = []; shell.openExternal = async (u) => { global.__opened.push(u); }; });
     await page.locator('[data-nav="settings"]').click({ timeout: 30000 });
     await page.locator('.settings input').nth(0).fill(base);
-    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.locator('.settings input[type=password]').first().fill(MANAGER_KEY);
     await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
     await page.locator('[data-scope="site"]').selectOption('7');

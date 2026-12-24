@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 
 const TASK_FENCE = /```manager-task\s*\n([\s\S]*?)```/g;
 const MAX_HISTORY = 400;
+const IDEA_BATCH = 20;
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind, ...extra }); }
 
@@ -49,6 +50,7 @@ class ContentPlanning {
     this.adapter = adapter;
     this.skills = skills;
     this.runTask = runTask;
+    this.ideaJobs = new Map(); // siteId -> last Idea run of that website
   }
 
   async call(workflow, action, method = 'GET', data = {}) {
@@ -76,48 +78,130 @@ class ContentPlanning {
   }
 
   list(siteId) { return this.call('content-plans', 'list', 'GET', siteId ? { site_id: siteId } : {}); }
-  get(planRef) { return this.call('content-plans', 'show', 'GET', { plan_ref: planRef }); }
+  get(planRef, siteId = null) { return this.call('content-plans', 'show', 'GET', { plan_ref: planRef, ...(siteId ? { site_id: siteId } : {}) }); }
 
   // ---- Step 2 ---------------------------------------------------------------------------------------
-  /** Agent Ideas for all candidates, or a bulk Regen of the selected refs only (identities preserved). */
-  async generateIdeas({ planRef, provider, refs = null, siteId, dataLanguage }) {
-    const { plan, history } = await this.get(planRef);
-    const regen = Array.isArray(refs) && refs.length > 0;
-    const items = plan.items.filter((i) => (regen ? refs.includes(i.ref) : true) && !['quarantined', 'transferred'].includes(i.state));
-    if (!items.length) throw tagged('unsupported', 'Không có mục nào để tạo Idea.');
+  /**
+   * Agent Ideas for one website of one plan: every candidate without an Idea, or only the given refs (an item that
+   * already has an Idea is regenerated, identity kept). A plan can cover several websites, so items are always cut to
+   * `siteId`. Work goes out in batches and each batch is saved at once: a stop or a provider error keeps what is done.
+   */
+  async generateIdeas({ planRef, provider, refs = null, siteId, dataLanguage, instruction = '', batchSize = IDEA_BATCH, onStart = null, onProgress = () => {}, stopped = () => false }) {
+    const { plan, history } = await this.get(planRef, siteId);
+    const own = plan.items.filter((i) => (i.site_id == null ? plan.site_ref === `site:${siteId}` : Number(i.site_id) === Number(siteId)));
+    const wanted = Array.isArray(refs) && refs.length ? new Set(refs) : null;
+    if (wanted && own.filter((i) => wanted.has(i.ref)).length !== wanted.size) throw tagged('rejected', 'Có mục không thuộc website này trong kế hoạch.');
+    const usable = own.filter((i) => (wanted ? wanted.has(i.ref) : true) && ['candidate', 'idea'].includes(i.state) && !i.task_id);
+    const groups = [[false, usable.filter((i) => i.state === 'candidate')], [true, wanted ? usable.filter((i) => i.state === 'idea') : []]];
+    const batches = groups.flatMap(([regen, items]) => Array.from({ length: Math.ceil(items.length / batchSize) }, (_, n) => ({ regen, items: items.slice(n * batchSize, (n + 1) * batchSize) })));
+    if (!batches.length) throw tagged('unsupported', 'Không có mục nào để tạo Idea.');
     const registry = this.skills();
     const rewrite = registry.forTask('article-improvement');
     const create = registry.forTask('new-content');
-    const payload = {
-      plan_ref: plan.plan_ref,
-      site_ref: plan.site_ref,
-      data_language: plan.data_language,
-      mode: regen ? 'regen_selected' : 'initial',
-      items: items.map((i) => ({ ref: i.ref, kind: i.kind, original: i.original, ...(regen ? { current_proposal: i.proposal, manager_instruction: i.instruction || null } : {}) })),
-      history: Object.fromEntries(Object.entries(history || {}).slice(0, MAX_HISTORY)),
-      skills: { rewrite: skillView(rewrite), new: skillView(create) },
-      output_template: '{"ideas":[{"ref":"","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip"}]}',
-    };
-    const rules = [
-      'Return one Idea per item ref in `items`; never add, drop or swap refs.',
-      'Follow skills.rewrite for kind "rewrite" (articles) and skills.new for kind "new" (keywords).',
-      'Use `history` so earlier rejected or repeated suggestions are not proposed again; cite evidence in `reason`.',
-      regen ? 'Regenerate only these items; respect `manager_instruction` when present.' : 'urgency is 1 (low) to 5 (urgent).',
-    ];
-    const out = await this.runTask({ siteId, dataLanguage, provider, kind: regen ? 'content_plan.regen' : 'content_plan.ideas', title: `${regen ? 'Regen' : 'Ideas'} ${plan.plan_ref}`, prompt: taskPrompt('content_plan.ideas', payload, rules) });
-    const parsed = parseTaskResult(out.text);
-    const ideas = Array.isArray(parsed.ideas) ? parsed.ideas : [];
-    const saved = await this.call('content-plans', 'ideas', 'POST', {
-      plan_ref: plan.plan_ref,
-      ideas,
-      regen,
-      skill_versions: [rewrite, create].map((s) => ({ skill: s.skill, version: s.version, hash: s.hash })),
-    });
-    return { ...saved, conversationId: out.conversationId };
+    const titles = new Map(own.filter((i) => i.state === 'idea' && i.proposal && i.proposal.title).map((i) => [i.ref, i.proposal.title]));
+    const total = batches.reduce((n, b) => n + b.items.length, 0);
+    const out = { updated: 0, total, errors: [], batches: batches.length, conversationId: null, plan: null };
+    let badAnswers = 0;
+    for (const { regen, items } of batches) {
+      if (stopped()) break;
+      const inBatch = new Set(items.map((i) => i.ref));
+      const payload = {
+        plan_ref: plan.plan_ref,
+        site_ref: `site:${siteId}`,
+        data_language: dataLanguage || plan.data_language,
+        mode: regen ? 'regen_selected' : 'initial',
+        items: items.map((i) => ({ ref: i.ref, kind: i.kind, original: i.original, ...(regen ? { current_proposal: i.proposal, manager_instruction: instruction || i.instruction || null } : {}) })),
+        history: Object.fromEntries(Object.entries(history || {}).filter(([ref]) => inBatch.has(ref)).slice(0, MAX_HISTORY)),
+        other_titles: [...titles].filter(([ref]) => !inBatch.has(ref)).map(([, t]) => t).slice(-200),
+        skills: { rewrite: skillView(rewrite), new: skillView(create) },
+        output_template: '{"ideas":[{"ref":"","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip"}]}',
+      };
+      const rules = [
+        'Return one Idea per item ref in `items`; never add, drop or swap refs.',
+        'Follow skills.rewrite for kind "rewrite" (articles) and skills.new for kind "new" (keywords).',
+        'Use `history` so earlier rejected or repeated suggestions are not proposed again; cite evidence in `reason`.',
+        '`other_titles` are Ideas this website already has in the plan: do not repeat their title or angle.',
+        'Write title, description, writing_direction and reason in the website language (`data_language`).',
+        regen ? 'Regenerate only these items; respect `manager_instruction` when present.' : 'urgency is 1 (low) to 5 (urgent).',
+      ];
+      let ideas;
+      try {
+        const run = await this.runTask({ siteId, dataLanguage, provider, kind: regen ? 'content_plan.regen' : 'content_plan.ideas', title: `${regen ? 'Regen' : 'Ideas'} ${plan.plan_ref}`, prompt: taskPrompt('content_plan.ideas', payload, rules), ...(onStart ? { onStart } : {}) });
+        out.conversationId = run.conversationId;
+        if (stopped()) break;
+        const parsed = parseTaskResult(run.text);
+        const seen = new Set();
+        ideas = (Array.isArray(parsed.ideas) ? parsed.ideas : []).filter((x) => x && inBatch.has(x.ref) && !seen.has(x.ref) && seen.add(x.ref));
+        if (!ideas.length) throw tagged('unsupported', 'Agent không trả Idea nào cho nhóm bài này.');
+      } catch (err) {
+        if (stopped()) break;
+        // A badly formed answer costs its own batch only; a second one in a row, or any provider error, ends the run.
+        if (err.kind === 'unsupported' && batches.length > 1 && badAnswers === 0) { badAnswers += 1; out.errors.push({ message: err.message, refs: [...inBatch] }); onProgress(out); continue; }
+        throw Object.assign(err, { partial: out });
+      }
+      badAnswers = 0;
+      const saved = await this.call('content-plans', 'ideas', 'POST', {
+        plan_ref: plan.plan_ref, site_id: siteId, ideas, regen,
+        skill_versions: [rewrite, create].map((s) => ({ skill: s.skill, version: s.version, hash: s.hash })),
+      });
+      out.updated += saved.updated || 0;
+      out.errors.push(...(saved.errors || []));
+      out.plan = saved.plan || out.plan;
+      for (const x of ideas) titles.set(x.ref, String(x.title || ''));
+      onProgress(out);
+    }
+    return out;
   }
 
-  edit(planRef, ref, fields) { return this.call('content-plans', 'edit', 'POST', { plan_ref: planRef, ref, fields }); }
-  exclude(planRef, refs, excluded = true) { return this.call('content-plans', excluded ? 'exclude' : 'include', 'POST', { plan_ref: planRef, refs }); }
+  /**
+   * Idea run in the background of the Desktop app: it continues when the Owner opens another screen. One run at a
+   * time; targets are plans of ONE website ([{ planRef, refs? }]).
+   */
+  startIdeas({ siteId, dataLanguage, provider, targets, instruction = '' }) {
+    const running = [...this.ideaJobs.values()].find((j) => j.status === 'running');
+    if (running) throw tagged('conflict', 'Agent đang tạo Content Ideas cho một website khác. Chờ xong hoặc bấm Dừng ở website đó.');
+    const job = { siteId, planRefs: targets.map((t) => t.planRef), status: 'running', updated: 0, total: targets.reduce((n, t) => n + (t.refs ? t.refs.length : 0), 0), errors: 0, message: null, startedAt: new Date().toISOString(), finishedAt: null, stop: false, cancel: null };
+    this.ideaJobs.set(siteId, job);
+    job.done = (async () => {
+      try {
+        let base = 0;
+        for (const t of targets) {
+          if (job.stop) break;
+          const r = await this.generateIdeas({
+            planRef: t.planRef, refs: t.refs || null, siteId, dataLanguage, provider, instruction,
+            stopped: () => job.stop,
+            onStart: ({ cancel }) => { job.cancel = cancel; },
+            onProgress: (o) => { job.updated = base + o.updated; },
+          });
+          base += r.updated;
+          job.updated = base;
+          job.errors += r.errors.length;
+        }
+        job.status = job.stop ? 'cancelled' : 'done';
+      } catch (err) {
+        job.status = job.stop ? 'cancelled' : 'failed';
+        job.message = job.stop ? null : err.message;
+      } finally {
+        job.finishedAt = new Date().toISOString();
+        job.cancel = null;
+      }
+    })();
+    return this.ideaJobView(job);
+  }
+
+  ideaJobView({ siteId, planRefs, status, updated, total, errors, message, startedAt, finishedAt }) { return { siteId, planRefs, status, updated, total, errors, message, startedAt, finishedAt }; }
+  ideasStatus() { return [...this.ideaJobs.values()].map((j) => this.ideaJobView(j)); }
+  cancelIdeas(siteId) {
+    const job = this.ideaJobs.get(siteId);
+    if (!job || job.status !== 'running') return { cancelled: false };
+    job.stop = true;
+    if (job.cancel) job.cancel();
+    return { cancelled: true };
+  }
+
+  // `siteId` (when given) limits a write to that website of a plan that covers several.
+  edit(planRef, ref, fields, siteId = null) { return this.call('content-plans', 'edit', 'POST', { plan_ref: planRef, ref, fields, ...(siteId ? { site_id: siteId } : {}) }); }
+  exclude(planRef, refs, excluded = true, siteId = null) { return this.call('content-plans', excluded ? 'exclude' : 'include', 'POST', { plan_ref: planRef, refs, ...(siteId ? { site_id: siteId } : {}) }); }
   quarantine(planRef, refs, reason) { return this.call('content-plans', 'quarantine', 'POST', { plan_ref: planRef, refs, reason }); }
   cancel(planRef) { return this.call('content-plans', 'cancel', 'POST', { plan_ref: planRef }); }
   writers(month) { return this.call('content-plans', 'writers', 'GET', { month }); }

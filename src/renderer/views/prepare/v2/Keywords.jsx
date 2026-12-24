@@ -3,7 +3,8 @@ import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Bar, Badge, Card, KV, LoadState, Rows, SiteSelect, Stat, Table, Title, day, fmt } from './ui';
 import { autoAllowPlan, coverageSummary, kfCounts, kfFromStatus, ownerGroups, ownerPendingText, ownerQueueState, pct } from './model.mjs';
 import { applyFoundationUntilDone, withApplyLock } from '../../../foundation-apply';
-import { FoundationView } from '../../FoundationView';
+import { CanonicalTags, FoundationView, SkillMapStructure } from '../../FoundationView';
+import { NodeRows, SkillMapCard } from './SkillMap';
 import { providerProblem } from '../../../providerChoice.mjs';
 
 /**
@@ -40,12 +41,39 @@ export function KeywordsModule({ ctx }) {
   return <KeywordsMain {...p} />;
 }
 
-function Legacy({ ctx, siteId, label = 'Công cụ đầy đủ (khảo sát, phân loại chi tiết, từng từ khóa, cách ly)', open = false }) {
+function Legacy({ ctx, siteId, label = 'Công cụ ít dùng (khảo sát lại, xem từng từ khóa, xuất audit, đo tốc độ)', open = false }) {
   return (
     <Advanced label={label} testId="keywords-legacy" open={open}>
       {() => <FoundationView siteId={siteId} dataLanguage={ctx.dataLanguage} provider={ctx.provider} providers={ctx.providers} siteLabel={ctx.siteLabel} onGo={(t) => ctx.go(t)} onUnlocked={ctx.onLifecycleChanged} />}
     </Advanced>
   );
+}
+
+/** The tools used while running the site: open here, one at a time, read only when opened. The rest stays in Legacy. */
+const TOOLS = [
+  ['tree', 'Cây kỹ năng và từ khóa'],
+  ['tags', 'Canonical Tags'],
+];
+function Tools({ ctx, siteId, runRef }) {
+  const [open, setOpen] = useState(null);
+  return (
+    <Card title="Công cụ" testId="keywords-tools">
+      <div className="p2-tools">
+        {TOOLS.map(([id, label]) => <button key={id} type="button" className={`p2-btn ghost${open === id ? ' on' : ''}`} aria-expanded={open === id} disabled={id === 'tree' && !runRef} title={id === 'tree' && !runRef ? 'Cần một lượt khảo sát từ khóa' : undefined} onClick={() => setOpen(open === id ? null : id)} data-p2-tool={id}>{label}</button>)}
+        <button type="button" className="p2-btn ghost" onClick={() => ctx.go('quarantine')} data-p2-tool="quarantine">Từ khóa cách ly</button>
+        <button type="button" className="p2-btn ghost" onClick={() => ctx.go('master-strategy', 'main', { siteId })} data-p2-tool="strategy">Chiến lược chủ đề</button>
+      </div>
+      {open === 'tree' && runRef && <div className="p2-legacy"><SkillMapStructure key={`tree-${siteId}`} siteId={siteId} runRef={runRef} refreshKey={0} /></div>}
+      {open === 'tags' && <div className="p2-legacy"><CanonicalTags key={`tags-${siteId}`} siteId={siteId} dataLanguage={ctx.dataLanguage} provider={ctx.provider} /></div>}
+    </Card>
+  );
+}
+
+/** Coverage reads of one website: metrics and the strategy in effect (same cache keys as the other screens). */
+function useCoverage(siteId, status) {
+  const metrics = useResource(`fnd:metrics:${siteId}`, () => unwrap(api.foundation.metrics(siteId)));
+  const strat = useResource(`fnd:strategy:${siteId}`, () => unwrap(api.foundation.strategy(siteId)));
+  return { metrics, strat, sum: metrics.data ? coverageSummary(status, metrics.data) : null };
 }
 
 /** Owner pending: the whole queue's count once read; null while loading or failed (no fallback counter). */
@@ -55,9 +83,10 @@ function useOwnerQueue(siteId, runRef) {
   return useResource(siteId != null && runRef ? `fnd:ownerq:${siteId}:${runRef}` : null, () => unwrap(api.foundation.reviewQueue(siteId, runRef)));
 }
 
-function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId }) {
+function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef }) {
   const { go } = ctx;
   const s = st.data;
+  const { metrics, strat, sum } = useCoverage(siteId, s);
   const unlocked = !!(s.strategy_init && (s.strategy_init.state === 'confirmed' || s.strategy_init.can_start_keyword_audit));
   const pending = ownerPendingOf(oq);
   const auto = q ? q.autoApproved + (q.caseStudyAuto || 0) : null;
@@ -78,7 +107,7 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId }) {
           <div className="p2-stats">
             <Stat label="Đã khảo sát" value={k.surveyed} display={k.total != null ? `${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : 'Chưa khảo sát'} bar={k.total ? <Bar value={k.surveyed || 0} total={k.total} /> : null} testId="kw-surveyed" />
             <Stat label="Đã áp dụng" value={k.applied} display={k.total ? `${fmt(k.applied)}/${fmt(k.total)}` : fmt(k.applied)} bar={k.total ? <Bar value={k.applied} total={k.total} tone="green" /> : null} onClick={() => go('foundation', 'apply', { siteId })} testId="kw-applied" />
-            <Stat label="Độ phủ theo chủ đề" value={null} display="" onClick={() => go('foundation', 'coverage', { siteId })} testId="kw-coverage" />
+            <Stat label="Độ phủ thực tế" value={sum ? sum.actual.ratio : null} display={!sum ? (metrics.status === 'error' ? 'Chưa đọc được' : 'Đang tải…') : sum.actual.ratio == null ? sum.actual.pendingLabel : `${fmt(sum.actual.numerator)}/${fmt(sum.actual.denominator)} chủ đề · ${pct(sum.actual.ratio)}%`} bar={sum && sum.actual.ratio != null ? <Bar value={sum.actual.numerator} total={sum.actual.denominator} tone="green" /> : null} onClick={() => go('foundation', 'coverage', { siteId })} testId="kw-coverage" />
           </div>
         </Card>
         <Card title="Kết quả xét duyệt" testId="keywords-review">
@@ -98,6 +127,10 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId }) {
           )}
         </Card>
       </div>
+      {sum && sum.available
+        ? <SkillMapCard sum={sum} strategy={strat.data} metrics={metrics.data} onDetail={() => go('foundation', 'coverage', { siteId })} />
+        : <LoadState state={metrics.status === 'ready' ? null : metrics} what="bản đồ kỹ năng" onRetry={metrics.reload} testId="skill-map" />}
+      <Tools ctx={ctx} siteId={siteId} runRef={runRef} />
       <Legacy ctx={ctx} siteId={siteId} />
     </>
   );
@@ -284,45 +317,42 @@ function Apply({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef }) {
 
 function Coverage({ ctx, st, crumbs, right, siteId }) {
   const { go } = ctx;
-  const metrics = useResource(`fnd:metrics:${siteId}`, () => unwrap(api.foundation.metrics(siteId)));
-  const sum = metrics.data ? coverageSummary(st.data, metrics.data) : null;
-  const surveyed = sum ? sum.rows.filter((r) => r.surveyed) : [];
-  const lowest = surveyed[0] || null;
+  const { metrics, strat, sum } = useCoverage(siteId, st.data);
+  const lowest = sum ? sum.nodes.find((r) => r.state === 'actual') || null : null;
   const show = (m) => (m.ratio == null ? m.pendingLabel : `${fmt(m.numerator)}/${fmt(m.denominator)} ${m.unit} · ${pct(m.ratio)}%`);
   const back = { label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) };
+  const ql = sum ? sum.quality : {};
   return (
     <>
       <Title crumbs={[...crumbs, { label: 'Độ phủ' }]} right={right} testId="keywords-coverage" />
       <LoadState state={metrics.status === 'ready' ? null : metrics} what="độ phủ" onRetry={metrics.reload} testId="coverage" />
       {sum && (!sum.available
-        ? <ActionPanel title="Độ phủ chưa khảo sát" text="Cần kho từ khóa đã áp dụng và chiến lược có nhóm kỹ năng để tính độ phủ." secondary={back} testId="coverage-unavailable" />
-        : lowest
-          ? <ActionPanel title={`${lowest.name} có độ phủ Catalog Topic thấp nhất`} text={`${fmt(lowest.numerator)}/${fmt(lowest.denominator)} chủ đề catalog của nhóm đã có từ khóa áp dụng (${pct(lowest.ratio)}%).`} secondary={back} testId="coverage-lowest" />
-          : <ActionPanel title="Chưa có nhóm kỹ năng nào có dữ liệu độ phủ" secondary={back} testId="coverage-none" />)}
-      {sum && (
-        <Card title="Chỉ số độ phủ" testId="coverage-metrics">
-          <div className="p2-stats p2-stats-4">{[sum.catalog, sum.applied, sum.verified, sum.skillMap].map((m) => (
-            <Stat key={m.id} label={m.label} value={m.ratio} display={show(m)} muted={m.ratio == null} bar={m.ratio != null ? <Bar value={m.numerator} total={m.denominator} tone="green" /> : null} testId={`covm-${m.id}`} />
-          ))}</div>
-        </Card>
-      )}
+        ? <ActionPanel title="Chưa có dữ liệu độ phủ" text="Cần kho từ khóa đã áp dụng và chiến lược có nhóm kỹ năng để tính độ phủ." secondary={back} testId="coverage-unavailable" />
+        : sum.actual.ratio == null
+          ? <ActionPanel title={sum.actual.pendingLabel} text="Độ phủ thực tế có số sau khi áp dụng từ khóa." secondary={back} testId="coverage-none" />
+          : lowest.numerator < lowest.denominator
+            ? <ActionPanel title={`${lowest.name} có độ phủ thấp nhất`} text={`${fmt(lowest.numerator)}/${fmt(lowest.denominator)} chủ đề catalog của nhóm đã có từ khóa áp dụng (${pct(lowest.ratio)}%).`} secondary={back} testId="coverage-lowest" />
+            : <ActionPanel title="Mọi chủ đề trong chiến lược đã có từ khóa" text={sum.actual.note} secondary={back} testId="coverage-full" />)}
+      {sum && sum.available && <SkillMapCard sum={sum} strategy={strat.data} metrics={metrics.data} />}
       {sum && sum.available && (
         <div className="p2-grid-wide">
-          <Card title="Độ phủ Catalog Topic theo nhóm kỹ năng" testId="coverage-rows">
-            <div className="p2-stats">{sum.rows.map((r) => (
-              <Stat key={r.id} label={r.name} value={r.ratio} display={r.surveyed ? `${fmt(r.numerator)}/${fmt(r.denominator)} chủ đề · ${pct(r.ratio)}%` : 'Chưa khảo sát'} muted={!r.surveyed} bar={r.surveyed ? <Bar value={r.numerator} total={r.denominator || 1} tone="green" /> : null} testId={`cov-${r.id}`} />
-            ))}</div>
-          </Card>
-          <Card title="Cách tính" testId="coverage-detail">
+          <Card title="Độ phủ thực tế theo nhóm kỹ năng" testId="coverage-rows"><NodeRows sum={sum} /></Card>
+          <Card title="Căn cứ của con số" testId="coverage-detail">
             <KV items={[
-              { label: 'Độ phủ Catalog Topic', value: 'Chủ đề catalog có ít nhất 1 từ khóa hợp lệ đã áp dụng / chủ đề catalog đang dùng của nhóm kỹ năng', plain: true },
-              { label: 'Từ khóa đã áp dụng', value: 'Từ khóa đã áp dụng / tổng từ khóa của website', plain: true },
-              { label: 'Từ khóa đã xác minh', value: 'Từ khóa đã áp dụng được lần xác minh gần nhất xác nhận / tổng từ khóa', plain: true },
-              { label: 'Bản đồ kỹ năng chiến lược', value: 'Độ phủ Catalog Topic chỉ tính các nhóm kỹ năng thuộc chiến lược', plain: true },
-              { label: 'Nhóm chưa khảo sát', value: `${sum.rows.filter((r) => !r.surveyed).length} nhóm, không tính là 0%` },
+              { label: 'Cách tính', value: 'Chủ đề catalog có ít nhất 1 từ khóa hợp lệ đã áp dụng / chủ đề catalog đang dùng của nhóm', plain: true },
+              { label: 'Chủ đề chưa có từ khóa', value: ql.topicsWithoutKeyword != null ? fmt(ql.topicsWithoutKeyword) : null, empty: 'Chưa có dữ liệu' },
+              { label: 'Từ khóa gắn được vào chủ đề', value: ql.considered != null ? `${fmt(ql.reaching ?? 0)}/${fmt(ql.considered)}` : null, empty: 'Chưa có dữ liệu' },
+              { label: 'Nhóm ngoài chiến lược', value: `${sum.nodes.filter((r) => r.state === 'out_of_scope').length} nhóm, không tính là 0%` },
             ]} />
           </Card>
         </div>
+      )}
+      {sum && (
+        <Card title="Tiến độ xử lý từ khóa (không phải độ phủ)" testId="coverage-progress">
+          <div className="p2-stats">{sum.progress.map((m) => (
+            <Stat key={m.id} label={m.label} value={m.ratio} display={show(m)} muted={m.ratio == null} bar={m.ratio != null ? <Bar value={m.numerator} total={m.denominator} /> : null} testId={`covm-${m.id}`} />
+          ))}</div>
+        </Card>
       )}
     </>
   );

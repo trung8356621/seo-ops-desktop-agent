@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bar, StatusLine, monthLabel, num, useAction } from './shared';
+import { Bar, monthLabel, num } from './shared';
 
 function shiftMonth(m, delta) {
   const [y, mm] = m.split('-').map(Number);
@@ -13,11 +13,10 @@ const WRITER_STATUS = { available: ['Còn năng lực', 'pill-ok'], full: ['Đã
  * Lịch triển khai: the backend decides capacity and distribution. No writer checkboxes.
  * Future months are a projection only; assignment happens for the current month.
  */
-export function ScheduleTab({ transport, monthDefault, onOpenProjects }) {
+export function ScheduleTab({ transport, monthDefault, onOpenProjects, onOpenMaster }) {
   const [month, setMonth] = useState(monthDefault || new Date().toISOString().slice(0, 7));
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState('');
-  const { busy, error, notice, run } = useAction();
 
   const load = useCallback(async () => {
     setLoadError('');
@@ -29,7 +28,6 @@ export function ScheduleTab({ transport, monthDefault, onOpenProjects }) {
 
   return (
     <div className="stack" data-panel="schedule">
-      <StatusLine error={error} notice={notice} busy={busy} />
       <section className="card stack">
         <div className="row between">
           <div className="row">
@@ -85,8 +83,8 @@ export function ScheduleTab({ transport, monthDefault, onOpenProjects }) {
           </div>
           <div className="muted small">Mỗi Content Project tối đa {data.pack_limit} bài. Hệ thống chia theo năng lực còn lại, không trùng mục, không tạo project rỗng, không tạo Shared Draft.</div>
           <div className="row">
-            {canTopUp && <button className="primary" data-act="schedule-deploy" disabled={!!busy} onClick={() => run('topup', async () => { const r = await transport.scheduleDeploy(data.session_ref, month); await load(); return r; }, (r) => 'Đã giao thêm ' + ((r && r.assigned) || 0) + ' bài cho tháng này.')}>Giao phần còn lại tháng này</button>}
-            {data.writers.some((w) => w.projects.length > 0) && onOpenProjects && <button onClick={() => onOpenProjects(data.writers.flatMap((w) => w.projects.map((p) => p.id)))}>Mở Content Project</button>}
+            {canTopUp && onOpenMaster && <button data-act="schedule-open-master" onClick={onOpenMaster}>Giao bài ở Kế hoạch tổng quan</button>}
+            {data.writers.some((w) => w.projects.length > 0) && onOpenProjects && <button onClick={() => onOpenProjects(data.writers.flatMap((w) => w.projects.map((p) => p.id)))}>Mở phần viết bài</button>}
           </div>
         </section>
       )}

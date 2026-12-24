@@ -44,13 +44,14 @@ function createContentPlanningFake() {
     return { requested: count, rewrite_percent: pct, rewrite_wanted: rw, new_wanted: nw, rewrite_available: ra, new_available: na, satisfiable: ra >= rw && na >= nw, shortage: { rewrite: Math.max(0, rw - ra), new: Math.max(0, nw - na) } };
   };
   const itemRef = (i) => `${i.object_type}:${i.object_id}`;
-  const presentItem = (i) => ({ ref: itemRef(i), kind: i.kind, object_type: i.object_type, object_id: i.object_id, state: i.state, reserved: i.reserved, original: i.original, proposal: i.proposal, instruction: i.instruction, urgency: i.urgency, embed_links: i.embed_links, regen_count: i.regen_count, task_id: i.task_id });
+  const presentItem = (i) => ({ ref: itemRef(i), site_id: i.site_id || i.plan_site, approved_at: i.approved_at || null, kind: i.kind, object_type: i.object_type, object_id: i.object_id, state: i.state, reserved: i.reserved, original: i.original, proposal: i.proposal, instruction: i.instruction, urgency: i.urgency, embed_links: i.embed_links, regen_count: i.regen_count, task_id: i.task_id });
   const present = (p, items = true) => ({
     plan_ref: p.plan_ref, site_ref: `site:${p.site_id}`, data_language: p.language, status: p.status, step: { candidates: 1, ideas: 2, publishing: 3, completed: 4, cancelled: 2 }[p.status], title: p.title,
     requested_count: p.requested_count, rewrite_percent: p.rewrite_percent, article_scope: p.article_scope, allocation: p.allocation, publish: p.publish, skill_versions: p.skill_versions,
     can_cancel: ['candidates', 'ideas'].includes(p.status), created_at: p.created_at, completed_at: p.completed_at, cancelled_at: p.cancelled_at,
-    ...(items ? { items: p.items.map(presentItem) } : {}),
+    ...(items ? { items: p.items.map((i) => presentItem({ ...i, plan_site: p.site_id })) } : {}),
   });
+  const planning = (p) => ({ ...present(p), id: p.id, site_id: p.site_id, plan_kind: p.session ? 'child' : 'legacy', items: p.items.map((i) => ({ ...presentItem({ ...i, plan_site: p.site_id }), cluster: i.kind === 'rewrite' ? 'bài cũ' : 'chủ đề mới', cluster_source: 'phrase_head' })) });
   const find = (ref, siteIds) => state.plans.find((p) => p.plan_ref === ref && siteIds.includes(p.site_id)) || null;
   const releaseAll = (p) => { for (const i of p.items) if (i.state !== 'quarantined') i.reserved = false; };
 
@@ -113,6 +114,25 @@ function createContentPlanningFake() {
       case 'content-plans.list': return ok({ plans: state.plans.filter((p) => siteIds.includes(p.site_id) && (!sid || p.site_id === sid)).map((p) => present(p, false)) });
       case 'content-plans.show': return ok({ plan: present(plan), history: {} });
       case 'content-plans.writers': return ok({ writers: { month: `${input.month || '2027-01'}-01`, writers: [{ id: 11, name: 'Writer A (fake)', capacity: 20, current: 2, remaining: 18, assignable: true }, { id: 12, name: 'Writer B (fake)', capacity: 10, current: 10, remaining: 0, assignable: false }] } });
+      // Planning side of the same plans (PlanningContentService): Kế hoạch lẻ list, plan detail and approval.
+      case 'planning.prepare-readiness': return ok({ ready: true, steps: [] });
+      case 'planning.plans': return ok({ plans: state.plans.filter((p) => !p.session).map(planning) });
+      case 'planning.plan-show': {
+        const p = find(String(input.plan_ref || ''), siteIds);
+        return p ? ok(planning(p)) : err(404, 'plan_not_found', 'Không tìm thấy kế hoạch.');
+      }
+      case 'planning.plan-approve-bulk': {
+        const p = find(String(input.plan_ref || ''), siteIds);
+        let approved = 0;
+        const skipped = [];
+        for (const ref of input.item_refs || []) {
+          const it = p.items.find((i) => itemRef(i) === ref && (!sid || (i.site_id || p.site_id) === sid));
+          if (!it) return err(422, 'planning_rejected', 'Không tìm thấy Plan Item.');
+          if (it.state === 'excluded') { skipped.push({ ref, reason: 'Bài đã bị loại. Đưa lại trước khi duyệt.' }); continue; }
+          it.state = 'idea'; it.approved_at = new Date().toISOString(); approved++;
+        }
+        return ok({ approved, skipped, plan: planning(p) });
+      }
       case 'content-plans.ideas': {
         if (!['candidates', 'ideas'].includes(plan.status)) return err(409, 'plan_not_editable', 'Ideas can only change before Publish.');
         let updated = 0;
@@ -123,7 +143,7 @@ function createContentPlanningFake() {
           if (idea.recommendation === 'skip') { it.state = 'excluded'; updated++; continue; }
           it.proposal = { title: idea.title, primary_keyword: idea.primary_keyword, description: idea.description, writing_direction: idea.writing_direction || null, reason: idea.reason || null };
           it.urgency = Math.max(1, Math.min(5, Number(idea.urgency) || 3));
-          if (input.regen === true) it.regen_count++;
+          if (input.regen === true) { it.regen_count++; it.approved_at = null; }
           if (it.state === 'candidate') it.state = 'idea';
           updated++;
         }
@@ -142,7 +162,7 @@ function createContentPlanningFake() {
       case 'content-plans.exclude':
       case 'content-plans.include': {
         let n = 0;
-        for (const it of plan.items) if ((input.refs || []).includes(itemRef(it)) && ['candidate', 'idea', 'excluded'].includes(it.state)) { it.state = action === 'exclude' ? 'excluded' : (it.proposal ? 'idea' : 'candidate'); n++; }
+        for (const it of plan.items) if ((input.refs || []).includes(itemRef(it)) && ['candidate', 'idea', 'excluded'].includes(it.state)) { it.approved_at = null; it.state = action === 'exclude' ? 'excluded' : (it.proposal ? 'idea' : 'candidate'); n++; }
         return ok({ changed: n, plan: present(plan) });
       }
       case 'content-plans.quarantine': {

@@ -16,7 +16,7 @@ const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
     await page.setViewportSize({ width: 1440, height: 900 }).catch(() => {});
     await page.locator('[data-nav="settings"]').click({ timeout: 30000 });
     await page.locator('.settings input').nth(0).fill(base);
-    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.locator('.settings input[type=password]').first().fill(MANAGER_KEY);
     await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
     await page.locator('[data-scope="site"]').selectOption('7');

@@ -227,6 +227,13 @@
 .p2 .p2-qa-phase { padding: 6px 12px; border-radius: 999px; background: var(--p2-surface-2, #f1f3f7); color: var(--p2-muted, #6b7280); font-size: 13px; }
 .p2 .p2-qa-phase.done { color: var(--p2-ok, #1f7a4d); }
 .p2 .p2-qa-phase.on { background: var(--p2-brand, #4f5bd5); color: #fff; font-weight: 600; }
+.p2 ol.p2-flow { list-style: none; padding: 0; }
+.p2 .p2-qa-phase.failed { background: var(--p2-red-soft, #fdecec); color: var(--p2-red-ink, #b42318); font-weight: 600; }
+.p2 .p2-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.p2 .p2-tools .p2-btn { min-width: 0; padding: 8px 14px; }
+.p2 .p2-tools .p2-btn.on { background: var(--p2-brand-soft); }
+.p2 .p2-stats.p2-stats-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 32px; margin-bottom: 8px; }
+@media (max-width: 1000px) { .p2 .p2-stats.p2-stats-3 { grid-template-columns: 1fr; } }
 .p2 .p2-qa-details { display: grid; gap: 8px; font-size: 13px; }
 
 /* Re-audit with new evidence (Quick Audit → re-audit lifecycle) */

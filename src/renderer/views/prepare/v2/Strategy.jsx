@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Badge, Card, KV, LoadState, Rows, SiteSelect, Table, Title, day } from './ui';
-import { clusterDirectionsConfirmed, compareTopics, expansionGate, initialConditions } from './model.mjs';
+import { clusterDirectionsConfirmed, compareTopics, expansionGate, initialConditions, topicFlow } from './model.mjs';
 import { MasterStrategyView } from '../../MasterStrategyView';
 import { providerProblem } from '../../../providerChoice.mjs';
 
@@ -43,6 +43,38 @@ function Legacy({ ctx, siteId, open = false }) {
       {() => <MasterStrategyView siteId={siteId} dataLanguage={ctx.dataLanguage} provider={ctx.provider} providers={ctx.providers} siteLabel={ctx.siteLabel} onGo={(t) => ctx.go(t)} onLifecycleChanged={ctx.onLifecycleChanged} />}
     </Advanced>
   );
+}
+
+/** The Agent's topic proposal of one website. It runs in Main: it goes on, and is found again, when the screen changes. */
+function useTopicRun(siteId, onSettled) {
+  const [run, setRun] = useState(null);
+  const settled = useRef(onSettled);
+  settled.current = onSettled;
+  useEffect(() => {
+    let live = true;
+    let was = false;
+    const take = (r) => {
+      const now = !!(r && r.kind === 'foundation.orientations' && (r.live || r.status === 'running'));
+      setRun(r || null);
+      if (was && !now) settled.current();
+      was = now;
+    };
+    setRun(null);
+    unwrap(api.foundation.runner(siteId)).then((r) => { if (live) take(r); }).catch(() => {});
+    const off = api.onEvent((ev) => { if (ev.type === 'foundation.progress' && ev.siteId === siteId && ev.checkpoint) take({ ...ev.checkpoint, live: ev.checkpoint.status === 'running' }); });
+    return () => { live = false; if (typeof off === 'function') off(); };
+  }, [siteId]);
+  return run;
+}
+
+function FlowSteps({ flow }) {
+  return <ol className="p2-qa-phases p2-flow" data-p2-flow="topics">{flow.steps.map((x) => <li key={x.id} className={`p2-qa-phase ${x.state === 'todo' ? '' : x.state}`} data-p2-flow-step={x.id} data-state={x.state} aria-current={x.state === 'on' ? 'step' : undefined}>{x.state === 'done' ? '✓ ' : `${x.id + 1}. `}{x.label}</li>)}</ol>;
+}
+
+/** The running proposal: what the Agent is doing, since when, and Stop. */
+function FlowRunning({ flow, siteId }) {
+  const at = flow.startedAt ? new Date(flow.startedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : null;
+  return <ActionPanel title="Agent đang đề xuất chủ đề" text={`${flow.phase}${at ? ` · bắt đầu ${at}` : ''}. Có thể sang màn hình khác, kết quả được giữ lại ở đây.`} secondary={{ label: 'Dừng', onClick: () => unwrap(api.foundation.orientationsCancel(siteId)).catch(() => {}), testId: 'topics-stop' }} testId="topics-running" />;
 }
 
 function ExportMenu({ rev }) {
@@ -150,16 +182,22 @@ function Initial({ ctx, st, strat, crumbs, right, siteId }) {
     go('master-strategy', 'main', { siteId });
   }, `Đã duyệt ${dirs.length} chủ đề ban đầu.`);
   const ok = cond.conds.filter((c) => c.ok).length;
+  const issue = providerProblem({ provider: ctx.provider, providers: ctx.providers });
+  const run = useTopicRun(siteId, () => store.invalidateSite(siteId));
+  const flow = topicFlow({ mode: 'initial', ready: cond.canStart, proposals: dirs.length, applied: confirmed, run });
+  const propose = () => act.run('propose', async () => { await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage: ctx.dataLanguage, provider: ctx.provider })); store.invalidateSite(siteId); }, 'Agent đã đề xuất chủ đề ban đầu. Chưa dùng cho đến khi bạn duyệt.');
+  const openTools = () => { const el = document.querySelector('[data-p2-advanced="strategy-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } };
   return (
     <>
       <Title crumbs={[...crumbs, { label: 'Tạo nền ban đầu' }]} right={right} sub={confirmed ? ['Giai đoạn A đã hoàn tất'] : [`${ok}/${cond.conds.length} điều kiện đã đạt`, dirs.length ? `${dirs.length} chủ đề agent đề xuất` : null]} testId="strategy-initial" />
-      {confirmed
+      <FlowSteps flow={flow} />
+      {flow.running ? <FlowRunning flow={flow} siteId={siteId} /> : confirmed
         ? <ActionPanel title="Chiến lược ban đầu đã được duyệt" text="Bổ sung chủ đề nằm ở màn mở rộng." primary={{ label: 'Xem chiến lược', onClick: () => go('master-strategy', 'main', { siteId }) }} testId="initial-done" />
         : !cond.canStart
           ? <ActionPanel tone="warn" title="Chưa đủ điều kiện tạo chiến lược mới" text={`${ok}/${cond.conds.length} điều kiện đã đạt.`} primary={cond.conds.find((c) => c.id === 'research' && c.ok === false) ? { label: 'Mở nghiên cứu', onClick: () => go('market-research') } : { label: 'Mở định hướng', onClick: () => go('website-strategy') }} testId="initial-blocked" />
           : dirs.length
-            ? <ActionPanel title={`Agent đề xuất ${dirs.length} chủ đề ban đầu`} secondary={{ label: 'Yêu cầu chỉnh sửa', onClick: () => { const el = document.querySelector('[data-p2-advanced="strategy-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } } }} primary={{ label: act.busy ? 'Đang duyệt…' : `Duyệt ${dirs.length} chủ đề`, onClick: approve, disabled: !!act.busy, testId: 'initial-confirm' }} testId="initial-ready" />
-            : <ActionPanel title="Agent chưa đề xuất chủ đề ban đầu" text="Mở công cụ đầy đủ để agent đề xuất bộ chủ đề." primary={{ label: 'Mở công cụ đề xuất', onClick: () => { const el = document.querySelector('[data-p2-advanced="strategy-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } } }} testId="initial-empty" />}
+            ? <ActionPanel title={`Agent đề xuất ${dirs.length} chủ đề ban đầu`} text="Xem từng chủ đề bên dưới trước khi duyệt." secondary={{ label: 'Chỉnh sửa trước khi duyệt', onClick: openTools }} primary={{ label: act.busy ? 'Đang duyệt…' : `Duyệt ${dirs.length} chủ đề`, onClick: approve, disabled: !!act.busy, testId: 'initial-confirm' }} testId="initial-ready" />
+            : <ActionPanel title={flow.failed ? 'Lượt đề xuất chưa xong' : 'Sẵn sàng tạo chủ đề ban đầu'} tone={flow.failed ? 'warn' : ''} text={<>{flow.failed ? flow.error : 'Agent đề xuất 5 chủ đề từ định hướng và kiến thức ngành. Bạn xem rồi mới duyệt.'}{issue && <span className="p2-note" data-p2-blocked={issue.code}> <b>Nút đang khóa:</b> {issue.text}</span>}</>} secondary={{ label: 'Nhập thủ công', onClick: openTools }} primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : flow.failed ? 'Thử lại' : 'Để Agent đề xuất', onClick: propose, disabled: !!act.busy || !!issue, title: issue ? issue.text : undefined, testId: 'initial-propose' }} testId="initial-empty" />}
       {act.error && <div className="p2-inline-err">{act.error}</div>}
       {!confirmed && <Card title="Điều kiện" testId="initial-conditions">
         <KV items={cond.conds.map((c) => ({ label: c.label, value: <Badge tone={c.ok ? 'ok' : c.ok === false ? 'err' : ''}>{c.ok ? 'Đạt' : c.ok === false ? 'Chưa đạt' : 'Chưa rõ'}</Badge>, testId: `cond-${c.id}` }))} />
@@ -194,13 +232,17 @@ function Expand({ ctx, st, crumbs, right, siteId }) {
   const add = () => act.run('add', async () => { await unwrap(api.foundation.orientationConfirm(siteId)); store.invalidateSite(siteId); go('master-strategy', 'main', { siteId }); }, `Đã thêm ${fresh.length} chủ đề mới. Chủ đề đã duyệt giữ nguyên.`);
   const dismiss = () => act.run('dismiss', async () => { await unwrap(api.foundation.orientationDismissAdditions(siteId)); store.invalidateSite(siteId); }, 'Đã bỏ đề xuất. Chiến lược giữ nguyên.');
   const propose = () => act.run('propose', async () => { await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage: ctx.dataLanguage, provider: ctx.provider, additions: true, current: [] })); store.invalidateSite(siteId); }, 'Agent đã đề xuất chủ đề bổ sung (chưa thêm vào chiến lược).');
+  const run = useTopicRun(siteId, () => store.invalidateSite(siteId));
+  const flow = topicFlow({ mode: 'expand', ready: gate.allowed, proposals: fresh.length, applied: false, run });
   let panel;
-  if (!gate.allowed) panel = <ActionPanel tone="warn" title="Chưa thể mở rộng chủ đề" text={`Cần: ${gate.missing.join('; ').toLowerCase()}.`} primary={!gate.verified ? { label: 'Mở kho từ khóa', onClick: () => go('foundation', 'main', { siteId }), testId: 'expand-keywords' } : { label: 'Tạo nền ban đầu', onClick: () => go('master-strategy', 'initial', { siteId }) }} testId="expand-locked" />;
-  else if (!fresh.length) panel = <ActionPanel title="Chưa có đề xuất bổ sung" text={<>Agent đề xuất chủ đề mới từ nghiên cứu và kho từ khóa; chủ đề đã duyệt giữ nguyên.{issue && <span className="p2-note" data-p2-blocked={issue.code}> <b>Nút đang khóa:</b> {issue.text}</span>}</>} primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : 'Đề xuất bổ sung', onClick: propose, disabled: !!act.busy || !!issue, title: issue ? issue.text : undefined, testId: 'expand-propose' }} testId="expand-empty" />;
+  if (flow.running) panel = <FlowRunning flow={flow} siteId={siteId} />;
+  else if (!gate.allowed) panel = <ActionPanel tone="warn" title="Chưa thể mở rộng chủ đề" text={`Cần: ${gate.missing.join('; ').toLowerCase()}.`} primary={!gate.verified ? { label: 'Mở kho từ khóa', onClick: () => go('foundation', 'main', { siteId }), testId: 'expand-keywords' } : { label: 'Tạo nền ban đầu', onClick: () => go('master-strategy', 'initial', { siteId }) }} testId="expand-locked" />;
+  else if (!fresh.length) panel = <ActionPanel title={flow.failed ? 'Lượt đề xuất chưa xong' : 'Chưa có đề xuất bổ sung'} tone={flow.failed ? 'warn' : ''} text={<>{flow.failed ? flow.error : 'Agent đề xuất chủ đề mới từ nghiên cứu và kho từ khóa; chủ đề đã duyệt giữ nguyên.'}{issue && <span className="p2-note" data-p2-blocked={issue.code}> <b>Nút đang khóa:</b> {issue.text}</span>}</>} primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : flow.failed ? 'Thử lại' : 'Đề xuất bổ sung', onClick: propose, disabled: !!act.busy || !!issue, title: issue ? issue.text : undefined, testId: 'expand-propose' }} testId="expand-empty" />;
   else panel = <ActionPanel title={fresh.length === 1 ? 'Một chủ đề mới cần bạn quyết định' : `${fresh.length} chủ đề mới cần bạn quyết định`} secondary={{ label: act.busy === 'dismiss' ? 'Đang bỏ…' : 'Bỏ đề xuất', onClick: dismiss, disabled: !!act.busy, testId: 'expand-dismiss' }} text="Chủ đề đã duyệt giữ nguyên ID và nội dung; chỉ thêm chủ đề mới." primary={{ label: act.busy === 'add' ? 'Đang thêm…' : `Thêm ${fresh.length} chủ đề`, onClick: add, disabled: !!act.busy, testId: 'expand-add' }} testId="expand-ready" />;
   return (
     <>
       <Title crumbs={[...crumbs, { label: 'Mở rộng chủ đề' }]} right={right} sub={[gate.confirmed ? 'Chiến lược nền đã duyệt' : 'Chiến lược nền chưa duyệt', gate.verified ? 'Kho từ khóa đã áp dụng và xác minh' : 'Kho từ khóa chưa xác minh']} testId="strategy-expand" />
+      <FlowSteps flow={flow} />
       {panel}
       {act.error && <div className="p2-inline-err" data-p2-error="expand">{act.error}</div>}
       {act.notice && <div className="p2-note">{act.notice}</div>}

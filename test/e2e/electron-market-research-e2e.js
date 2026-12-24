@@ -62,7 +62,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
     await page.locator('[data-nav="settings"]').click({ timeout: 30000 }).catch(() => {});
     if (!(await page.locator('.who .pill-ok').isVisible().catch(() => false))) {
       await page.locator('.settings input').nth(0).fill(base);
-      await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+      await page.locator('.settings input[type=password]').first().fill(MANAGER_KEY);
       await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     }
     await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });

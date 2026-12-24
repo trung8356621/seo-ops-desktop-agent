@@ -186,7 +186,7 @@ const SCREENS = [
     await page.setViewportSize({ width: 1366, height: 768 }).catch(() => {});
     await page.locator('[data-nav="settings"]').click({ timeout: 30000 });
     await page.locator('.settings input').nth(0).fill(base);
-    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.locator('.settings input[type=password]').first().fill(MANAGER_KEY);
     await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
     await page.locator('[data-nav="prepare"]').click();
@@ -308,11 +308,11 @@ const SCREENS = [
     pass('11_auto_approved_not_owner_queue', owner5 === '0' && auto5 === '4' && (await page.locator('[data-p2-action="keywords-pending"]').count()) === 0, { owner5, auto5 });
     await go({ module: 'foundation', screen: 'coverage', params: { siteId: 7 } });
     const cov = await page.locator('[data-p2-stat="cov-n2"]').innerText();
-    pass('12_coverage_unavailable_not_zero', /Chưa khảo sát/.test(cov) && !/0%/.test(cov), { cov });
+    pass('12_coverage_unavailable_not_zero', /Chưa có dữ liệu/.test(cov) && !/0%/.test(cov), { cov });
     // P1-4 · four coverage indicators, each with its own unit; Catalog Topic coverage is never a keyword rate.
     const covm = await page.locator('[data-p2-stat^="covm-"]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-stat'), e.innerText.replace(/\s+/g, ' ')])));
     const lowestTxt = await page.locator('[data-p2-action="coverage-lowest"]').innerText();
-    pass('P1-4_coverage_units', /62\/100 chủ đề catalog/.test(covm['covm-catalog'] || '') && /200\/300 từ khóa/.test(covm['covm-applied'] || '') && /200\/300 từ khóa/.test(covm['covm-verified'] || '') && /Chưa khảo sát/.test(covm['covm-skill-map'] || '') && /chủ đề catalog/.test(lowestTxt) && !/từ khóa của nhóm đã được áp dụng/.test(lowestTxt), { covm, lowestTxt });
+    pass('P1-4_coverage_units', !('covm-catalog' in covm) && /62\/100 chủ đề catalog/.test(lowestTxt) && /200\/300 từ khóa/.test(covm['covm-applied'] || '') && /200\/300 từ khóa/.test(covm['covm-verified'] || '') && !/từ khóa của nhóm đã được áp dụng/.test(lowestTxt), { covm, lowestTxt });
 
     // P1-3 · the Owner queue is read to the end (several pages); every counter shows the same Owner number.
     const queueTotal = reviewItems(7).length;
@@ -341,6 +341,8 @@ const SCREENS = [
 
     // ── 13 · HTTP 429 ends loading with retry ──────────────────────────────────────────────────────────────────
     server.force429 = new Set(['foundation/metrics']);
+    // The coverage of a website is read once, already on the main screen: start from a cold app.
+    await page.reload(); await page.locator('[data-nav="prepare"]').click({ timeout: 30000 }); await page.locator('[data-prepare-v2="1"]').waitFor({ timeout: 30000 });
     await go({ module: 'foundation', screen: 'coverage', params: { siteId: 5 } });
     await page.locator('[data-p2-error="coverage"]').waitFor({ timeout: 30000 });
     const kind = await attr('[data-p2-error="coverage"]', 'data-p2-error-kind');

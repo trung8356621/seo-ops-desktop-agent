@@ -31,7 +31,7 @@ const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
     page.on('pageerror', (error) => result.pageErrors.push(String(error)));
     await page.locator('.settings input').nth(0).waitFor({ timeout: 15000 });
     await page.locator('.settings input').nth(0).fill(`http://127.0.0.1:${server.address().port}`);
-    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.locator('.settings input[type=password]').first().fill(MANAGER_KEY);
     await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.who .pill-ok').waitFor({ timeout: 15000 });
     await page.locator('[data-nav="agent"]').click();

@@ -31,14 +31,15 @@ export function deriveLifecycle(status) {
     || status.strategy_init.can_start_keyword_audit
   ));
   const growthReady = status.gate === false || !!status.unlocked;
-  const foundationUnlocked = strategyReady;
+  // A website that already passed Verify keeps its Keyword Foundation, whatever a later strategy draft says.
+  const foundationUnlocked = strategyReady || growthReady;
   const canStartStrategy = !!(status.strategy_init?.can_start_orientations ?? status.industry_init?.can_start_strategy);
   const clusterDirectionReady = !!(status.strategy_init?.cluster_direction_ready ?? status.industry_init?.cluster_direction_ready ?? canStartStrategy);
 
   let phase = 'industry';
-  if (industryReady && !strategyReady) phase = 'strategy';
-  else if (strategyReady && !growthReady) phase = 'foundation';
-  else if (growthReady) phase = 'growth';
+  if (growthReady) phase = 'growth';
+  else if (strategyReady) phase = 'foundation';
+  else if (industryReady) phase = 'strategy';
 
   const access = {
     overview: true,
@@ -90,7 +91,7 @@ export function deriveLifecycle(status) {
     banner = {
       tone: 'warn',
       title: 'Website chưa hoàn tất Keyword Foundation',
-      body: 'Agent tăng trưởng, Plans, Content Projects, SEO Audit và Skills đang khóa cho đến khi Manager duyệt Keyword Audit và kiểm tra đạt.',
+      body: 'Agent tăng trưởng, Plans, Kế hoạch lẻ, SEO Audit, Link Pool và Templates đang khóa cho đến khi Manager duyệt Keyword Audit và kiểm tra đạt.',
     };
     cta = { view: 'foundation', label: 'Mở Keyword Foundation' };
   }
@@ -147,4 +148,17 @@ export function viewAllowed(life, view) {
 export function lockedViews(life) {
   if (!life || !life.access) return [];
   return Object.entries(life.access).filter(([, ok]) => !ok).map(([k]) => k);
+}
+
+/**
+ * Why a menu is locked, in the Owner's words; null when it is open. Three different causes are never mixed:
+ * a Prepare step of this website that is not finished (here), no connection, and a missing permission (the backend
+ * answers permission_denied on the action itself).
+ */
+export function lockReason(life, view, siteLabel = null) {
+  if (viewAllowed(life, view)) return null;
+  const site = siteLabel ? `Website ${siteLabel}` : 'Website đang chọn';
+  if (life.phase === 'industry') return `${site} chưa hoàn tất Kiến thức ngành trong Prepare.`;
+  if (life.phase === 'strategy') return `${site} chưa xác nhận Chiến lược chủ đề trong Prepare.`;
+  return `${site} chưa áp dụng và xác minh Kho từ khóa trong Prepare.`;
 }

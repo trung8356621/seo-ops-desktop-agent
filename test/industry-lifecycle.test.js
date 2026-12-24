@@ -821,3 +821,13 @@ test('generateSemanticCatalog Native file-backs large industry_payload (no ACP t
   assert.ok(!runTaskArgs.prompt.includes('industry_payload_json:'));
   assert.ok(Buffer.byteLength(runTaskArgs.prompt, 'utf8') < 120000);
 });
+
+test('Menu lock: a verified website is open, and a locked menu names the website and the missing Prepare step', () => {
+  const { deriveLifecycle: life, lockReason } = require('../src/renderer/lifecycle');
+  const ready = { ready: true, catalog_ready: true, step0_ready: true, can_start_strategy: true };
+  const done = life({ state: 'ready', gate: true, unlocked: true, industry_init: ready, strategy_init: { state: 'draft', can_start_keyword_audit: false } });
+  for (const v of ['foundation', 'planning', 'content-projects', 'quarantine', 'agent']) assert.equal(lockReason(done, v), null, v);
+  const kf = life({ state: 'review', gate: true, unlocked: false, industry_init: ready, strategy_init: { state: 'confirmed', can_start_keyword_audit: true } });
+  assert.match(lockReason(kf, 'content-projects', 'a.vn'), /^Website a\.vn chưa áp dụng và xác minh Kho từ khóa/);
+  assert.equal(lockReason(kf, 'foundation', 'a.vn'), null);
+});

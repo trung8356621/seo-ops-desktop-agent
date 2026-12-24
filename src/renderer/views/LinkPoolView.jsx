@@ -45,7 +45,7 @@ export function LinkPoolView({ siteId, dataLanguage, provider }) {
       <div className="muted small">Mỗi lần bổ sung tối đa 100 bài (kích thước lô, không phải giới hạn Pool). Agent chỉ đề xuất từ dữ liệu link map của backend; không lưu gì cho đến khi bạn xác nhận.</div>
       {msg && <div className="banner small" data-pool="msg">{msg}</div>}
       <div className="row wrap">
-        <button className="primary" disabled={!!busy || !provider} onClick={propose} data-act="propose">{busy === 'propose' ? 'Agent đang đề xuất…' : 'Đề xuất bổ sung (Agent, ≤100)'}</button>
+        <button className="primary" disabled={!!busy || !provider} title={!provider ? 'Chọn Agent Provider ở thanh trên' : undefined} onClick={propose} data-act="propose">{busy === 'propose' ? 'Agent đang đề xuất…' : 'Đề xuất bổ sung (Agent, ≤100)'}</button>
         <button disabled={!!busy} onClick={verify} data-act="verify">Kiểm tra liên kết đã đạt</button>
         <select value={status} onChange={(e) => setStatus(e.target.value)} data-pool="status"><option value="">Tất cả (trừ đã bỏ)</option>{Object.entries(STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
       </div>
@@ -59,7 +59,7 @@ export function LinkPoolView({ siteId, dataLanguage, provider }) {
                   <td><div>{e.title}</div><div className="muted small">{e.url}</div></td><td className="small">{e.reason}</td><td className="small">{e.anchor_hint}</td></tr>
               ))}</tbody></table></div>
           )}
-          <div className="row"><button className="primary" disabled={!!busy || !Object.values(pick).some(Boolean)} onClick={confirm} data-act="confirm-replenish">Xác nhận thêm vào Pool</button><button onClick={() => setProposal(null)} data-act="discard-proposal">Bỏ đề xuất</button></div>
+          <div className="row"><button className="primary" disabled={!!busy || !Object.values(pick).some(Boolean)} title={!Object.values(pick).some(Boolean) ? 'Chọn ít nhất một bài' : undefined} onClick={confirm} data-act="confirm-replenish">Xác nhận thêm vào Pool</button><button onClick={() => setProposal(null)} data-act="discard-proposal">Bỏ đề xuất</button></div>
         </div>
       )}
       <div className="table-wrap">

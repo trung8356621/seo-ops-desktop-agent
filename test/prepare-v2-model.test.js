@@ -276,20 +276,19 @@ test('11 · auto-approved proposals never appear as Owner work (4 auto + 0 manua
 
 test('12 · coverage that was not surveyed is "chưa khảo sát", never 0%', async () => {
   const { coverageRows, pct } = await load('model.mjs');
-  assert.deepEqual(coverageRows({ available: false }), { available: false, rows: [] });
-  assert.deepEqual(coverageRows({ available: true, node_coverage: { available: false } }), { available: false, rows: [] });
+  assert.deepEqual(coverageRows({ available: false }), { available: false, nodes: [] });
+  assert.deepEqual(coverageRows({ available: true, node_coverage: { available: false } }), { available: false, nodes: [] });
   const c = coverageRows({ available: true, node_coverage: { available: true, nodes: [
     { node_id: 'a', name: 'Vật liệu', status: 'ok', coverage: 0.3, numerator: 3, denominator: 10 },
     { node_id: 'b', name: 'Quà tặng', status: 'unavailable', coverage: null, numerator: null, denominator: 0 },
     { node_id: 'c', name: 'Ngoài phạm vi', status: 'out_of_scope' },
   ] } });
-  assert.equal(c.rows.length, 2);
-  const b = c.rows.find((r) => r.id === 'b');
+  assert.deepEqual(c.nodes.map((r) => r.state), ['actual', 'unavailable', 'out_of_scope']);
+  const b = c.nodes.find((r) => r.id === 'b');
   assert.equal(b.ratio, null);
-  assert.equal(b.surveyed, false);
   assert.equal(pct(null), null);
   assert.equal(pct(0.3), 30);
-  assert.match(src('Keywords.jsx'), /r\.surveyed \? `\$\{fmt\(r\.numerator\)\}\/\$\{fmt\(r\.denominator\)\} chủ đề · \$\{pct\(r\.ratio\)\}%` : 'Chưa khảo sát'/);
+  assert.match(src('SkillMap.jsx'), /'Ngoài chiến lược' : 'Chưa có dữ liệu'/);
 });
 
 test('13 · HTTP 429 ends loading with a retryable error; retry succeeds and keeps the last data', async () => {
@@ -485,34 +484,67 @@ test('P1-3 · the Owner queue covers every page; counters have one definition an
   assert.doesNotMatch(kw, /Đang hiển thị \$\{groups\.total\} từ khóa đầu tiên/);
 });
 
-test('P1-4 · coverage indicators keep their own numerator, denominator and label', async () => {
+test('P1-4 · coverage: actual, strategic and unavailable are separate, and Apply + Verify never make it 100%', async () => {
   const { coverageSummary, pct } = await load('model.mjs');
   const metrics = { available: true, node_coverage: { available: true, basis: 'official_catalog_topics', nodes: [
     { node_id: 'gift', name: 'Quà tặng', status: 'ok', coverage: 0.5, numerator: 2, denominator: 4, keywords: 82 },
     { node_id: 'travel', name: 'Du lịch', status: 'ok', coverage: 0.75, numerator: 3, denominator: 4, keywords: 40 },
     { node_id: 'new', name: 'Mới', status: 'unavailable', coverage: null, numerator: null, denominator: 0 },
-  ] }, industry_coverage: { available: true, numerator: 2, denominator: 4, ratio: 0.5, scope: 'strategy_nodes' } };
-  const st = { ...STATUS[1], coverage: { inventory_total: 985, evaluated: 985, by_state: { applied: 244 } }, applied: 244 };
+    { node_id: 'outside', name: 'Ngoài', status: 'out_of_scope', coverage: null, numerator: null, denominator: 6, keywords: 9 },
+  ] }, data_quality: { keywords_considered: 131, keywords_reaching_catalog_topic: 120, active_catalog_topics_without_keyword: 3 } };
+  const st = { ...STATUS[1], coverage: { inventory_total: 244, evaluated: 244, by_state: { applied: 244 } }, applied: 244 };
   const s = coverageSummary(st, metrics);
-  assert.deepEqual([s.catalog.numerator, s.catalog.denominator, s.catalog.unit], [5, 8, 'chủ đề catalog'], 'Catalog Topic: topics, not keywords');
-  assert.deepEqual([s.applied.numerator, s.applied.denominator, s.applied.unit], [244, 985, 'từ khóa']);
-  assert.equal(pct(s.applied.ratio), 25);
-  assert.deepEqual([s.verified.numerator, s.verified.denominator], [244, 985]);
-  assert.deepEqual([s.skillMap.numerator, s.skillMap.denominator], [2, 4]);
-  assert.notEqual(s.catalog.label, s.applied.label);
-  // Not verified yet: "Chưa xác minh", never 0%.
+  const [applied, verified] = s.progress;
+  // Every keyword applied and verified, yet coverage is what the topics say.
+  assert.deepEqual([pct(applied.ratio), pct(verified.ratio)], [100, 100]);
+  assert.deepEqual([s.actual.numerator, s.actual.denominator, s.actual.unit, pct(s.actual.ratio)], [5, 8, 'chủ đề', 63]);
+  assert.deepEqual([s.strategic.chosen, s.strategic.total, s.unavailable], [3, 4, 1]);
+  assert.deepEqual(s.nodes.map((r) => [r.id, r.state, r.ratio]), [['gift', 'actual', 0.5], ['travel', 'actual', 0.75], ['new', 'unavailable', null], ['outside', 'out_of_scope', null]]);
+  assert.equal(s.nodes[3].keywords, 9, 'out-of-scope nodes stay visible with their keywords');
+  assert.equal(s.quality.topicsWithoutKeyword, 3);
+  // Not verified yet: "Chưa xác minh", never 0%, and the actual number says it is provisional.
   const nv = coverageSummary({ ...st, verified_at: null, unlocked: true, gate: false }, metrics);
-  assert.deepEqual([nv.verified.ratio, nv.verified.pendingLabel], [null, 'Chưa xác minh']);
-  // No data / zero denominators: "Chưa khảo sát", never 0%.
-  const none = coverageSummary({ coverage: {} }, { available: true, node_coverage: { available: false }, industry_coverage: { available: false, reason: 'denominator_invalid', numerator: 0, denominator: 0 } });
-  for (const m of [none.catalog, none.applied, none.verified, none.skillMap]) assert.equal(m.ratio, null, m.id);
-  assert.equal(none.catalog.pendingLabel, 'Chưa khảo sát');
+  assert.deepEqual([nv.progress[1].ratio, nv.progress[1].pendingLabel], [null, 'Chưa xác minh']);
+  assert.match(nv.actual.note, /chưa xác minh/);
+  // Nothing applied / no data / zero denominators: no number, never 0%.
+  const none = coverageSummary({ coverage: {} }, { available: true, node_coverage: { available: false } });
+  for (const m of [none.actual, ...none.progress]) assert.equal(m.ratio, null, m.id);
+  assert.equal(none.unavailable, null);
   const zero = coverageSummary({ coverage: { inventory_total: 0 }, applied: 0 }, metrics);
-  assert.equal(zero.applied.ratio, null, 'denominator 0 is not 0%');
-  // The screen never calls Catalog Topic coverage a keyword rate.
+  assert.deepEqual([zero.progress[0].ratio, zero.actual.ratio, zero.actual.pendingLabel], [null, null, 'Chưa áp dụng từ khóa']);
+  // A real 100% is explained.
+  const full = coverageSummary(st, { available: true, node_coverage: { nodes: [{ node_id: 'a', name: 'A', status: 'ok', coverage: 1, numerator: 4, denominator: 4 }] } });
+  assert.match(full.actual.note, /ít nhất 1 từ khóa/);
   const kw = src('Keywords.jsx');
-  assert.doesNotMatch(kw, /% từ khóa của nhóm đã được áp dụng/);
   assert.match(kw, /chủ đề catalog của nhóm đã có từ khóa áp dụng/);
+  assert.match(kw, /không phải độ phủ/);
+  assert.match(kw, /<SkillMapCard /, 'the Strategic Skill Map is inside Kho từ khóa');
+});
+
+test('Topics: creating and expanding show the real step, a running Agent and a failed run', async () => {
+  const { topicFlow } = await load('model.mjs');
+  const states = (f) => f.steps.map((x) => x.state);
+  assert.deepEqual(states(topicFlow({ mode: 'expand', ready: false, proposals: 0, applied: false, run: null })), ['on', 'todo', 'todo', 'todo']);
+  assert.deepEqual(states(topicFlow({ mode: 'expand', ready: true, proposals: 0, applied: false, run: null })), ['done', 'on', 'todo', 'todo']);
+  const running = topicFlow({ mode: 'expand', ready: true, proposals: 0, applied: false, run: { kind: 'foundation.orientations', live: true, phase: 'agent_running', startedAt: 'x' } });
+  assert.deepEqual([running.running, running.phase], [true, 'Agent đang phân tích']);
+  assert.deepEqual(states(topicFlow({ mode: 'expand', ready: true, proposals: 2, applied: false, run: null })), ['done', 'done', 'on', 'todo']);
+  assert.deepEqual(states(topicFlow({ mode: 'initial', ready: true, proposals: 5, applied: true, run: null })), ['done', 'done', 'done', 'done']);
+  const failed = topicFlow({ mode: 'expand', ready: true, proposals: 0, applied: false, run: { kind: 'foundation.orientations', status: 'interrupted', phase: 'error', error: 'hết quota' } });
+  assert.deepEqual([failed.failed, failed.error, failed.steps[1].state], [true, 'hết quota', 'failed']);
+  // A keyword survey uses the same runner: it is not a topic proposal.
+  assert.equal(topicFlow({ mode: 'expand', ready: true, proposals: 0, applied: false, run: { kind: 'foundation.survey', live: true } }).running, false);
+});
+
+test('Lock refresh: every per-website change in Prepare tells the app to read its menus again', async () => {
+  const { createStore } = await load('store.mjs');
+  const seen = [];
+  const store = createStore(() => {}, { onSiteChanged: (id) => seen.push(id) });
+  store.invalidateSite(5);
+  store.invalidate('ind:');
+  store.invalidate('ind:', 'fnd:status:');
+  assert.deepEqual(seen, [5, null]);
+  assert.match(src('PrepareShell.jsx'), /onSiteChanged=\{props\.onLifecycleChanged\}/);
 });
 
 test('P2 · website detail lists only assets in effect under "Tài sản đang dùng"', async () => {

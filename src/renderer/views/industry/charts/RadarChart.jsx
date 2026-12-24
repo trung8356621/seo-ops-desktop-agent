@@ -83,7 +83,7 @@ export function RadarChart({
   });
 
   const coveragePoly = !isKnowledge && withCoverage.length >= 3
-    ? series.map((a, i) => point(i, a.value != null ? a.value : 0).join(',')).join(' ')
+    ? series.map((a, i) => (a.value != null ? point(i, a.value).join(',') : null)).filter(Boolean).join(' ') // no number: skipped, not pulled to 0
     : null;
 
   const labels = series.map((a, i) => {

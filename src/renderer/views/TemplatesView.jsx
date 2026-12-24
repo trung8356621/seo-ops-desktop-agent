@@ -85,7 +85,7 @@ export function TemplatesView({ scope, initialId, onOpenPlan }) {
     <div className="templates">
       <aside className="tpl-list">
         <b>Templates</b>
-        <div className="row"><input placeholder="id-template-moi" value={newId} onChange={(e) => setNewId(e.target.value)} /><button onClick={newTemplate} disabled={!info}>+ Mới</button></div>
+        <div className="row"><input placeholder="id-template-moi" value={newId} onChange={(e) => setNewId(e.target.value)} /><button onClick={newTemplate} disabled={!info} title={!info ? 'Chưa đọc được danh sách template' : undefined}>+ Mới</button></div>
         <ul>{list.map((t) => (
           <li key={t.id} className={t.id === id ? 'active' : ''} onClick={() => setId(t.id)}>
             <div>{t.title}</div>

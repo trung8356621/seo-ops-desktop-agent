@@ -305,10 +305,16 @@ app.whenReady().then(() => {
   handle('cp:stats', (r) => P().stats({ ...scopeOf(r), scope: ARTICLE_SCOPES.includes(r && r.scope) ? r.scope : 'outside_projects', count: r && r.count ? int(r.count) : null, rewritePercent: Math.max(0, Math.min(100, Number(r && r.rewritePercent) || 0)) }));
   handle('cp:create', (r) => P().createPlan({ ...scopeOf(r), scope: ARTICLE_SCOPES.includes(r.scope) ? r.scope : 'outside_projects', count: int(r.count), rewritePercent: Math.max(0, Math.min(100, Number(r.rewritePercent) || 0)), acceptShortage: r.acceptShortage === true, title: r.title ? str(r.title, 300) : '', expectedRewrite: Number.isInteger(r.expectedRewrite) ? r.expectedRewrite : null, expectedNew: Number.isInteger(r.expectedNew) ? r.expectedNew : null }));
   handle('cp:list', (siteId) => P().list(siteId ? int(siteId) : null));
-  handle('cp:get', (planRef) => P().get(ref(planRef)));
+  handle('cp:get', (planRef, siteId) => P().get(ref(planRef), siteId ? int(siteId) : null));
+  handle('cp:ideasStart', (r) => P().startIdeas({
+    ...scopeOf(r), provider: str(r.provider, 64), instruction: r.instruction ? str(r.instruction, 4000) : '',
+    targets: (() => { if (!Array.isArray(r.targets) || !r.targets.length || r.targets.length > 10) throw new Error('invalid targets'); return r.targets.map((t) => ({ planRef: ref(t.planRef), refs: t.refs ? refs(t.refs) : null })); })(),
+  }));
+  handle('cp:ideasStatus', () => P().ideasStatus());
+  handle('cp:ideasCancel', (siteId) => P().cancelIdeas(int(siteId)));
   handle('cp:ideas', (r) => P().generateIdeas({ ...scopeOf(r), planRef: ref(r.planRef), provider: str(r.provider, 64), refs: r.refs ? refs(r.refs) : null }));
-  handle('cp:edit', (planRef, itemRef, fields) => P().edit(ref(planRef), str(itemRef, 40), obj(fields, 20000)));
-  handle('cp:exclude', (planRef, list, excluded) => P().exclude(ref(planRef), refs(list), excluded !== false));
+  handle('cp:edit', (planRef, itemRef, fields, siteId) => P().edit(ref(planRef), str(itemRef, 40), obj(fields, 20000), siteId ? int(siteId) : null));
+  handle('cp:exclude', (planRef, list, excluded, siteId) => P().exclude(ref(planRef), refs(list), excluded !== false, siteId ? int(siteId) : null));
   handle('cp:quarantine', (planRef, list, reason) => P().quarantine(ref(planRef), refs(list), reason ? str(reason, 1000) : null));
   handle('cp:cancel', (planRef) => P().cancel(ref(planRef)));
   handle('cp:writers', (m) => P().writers(month(m)));
@@ -376,7 +382,7 @@ app.whenReady().then(() => {
   handle('planning:sessionRevise', (body) => PV2().call('session-revise', 'POST', obj(body, 40000)));
   handle('planning:planShow', (planRef) => PV2().call('plan-show', 'GET', { plan_ref: ref(planRef) }));
   handle('planning:planCandidates', (planRef, q) => PV2().call('plan-candidates', 'GET', { plan_ref: ref(planRef), q: q ? str(q, 200) : '' }));
-  handle('planning:approveBulk', (planRef, itemRefs) => PV2().call('plan-approve-bulk', 'POST', { plan_ref: ref(planRef), item_refs: Array.isArray(itemRefs) ? itemRefs.slice(0, 100).map((x) => str(String(x), 40)) : [] }));
+  handle('planning:approveBulk', (planRef, itemRefs, siteId) => PV2().call('plan-approve-bulk', 'POST', { plan_ref: ref(planRef), ...siteOrEmpty(siteId), item_refs: refs(itemRefs) }));
   handle('planning:removeItem', (planRef, itemRef) => PV2().call('plan-remove-item', 'POST', { plan_ref: ref(planRef), item_ref: str(itemRef, 40) }));
   handle('planning:saveProposal', (planRef, itemRef, proposal) => PV2().call('plan-save-proposal', 'POST', { plan_ref: ref(planRef), item_ref: str(itemRef, 40), proposal: obj(proposal, 20000) }));
   handle('planning:ideasIntake', (siteId, keywords) => PV2().call('ideas-intake', 'POST', { site_id: int(siteId), keywords: Array.isArray(keywords) ? keywords.slice(0, 100) : [] }));

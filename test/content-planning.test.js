@@ -184,6 +184,50 @@ async function harness(opts = {}) {
   return { server, adapter, reg, planning, tasks, close: () => new Promise((r) => server.close(r)) };
 }
 
+test('Content Ideas: batches of one website, kept after a stop or a provider error, never another website', async () => {
+  const h = await harness();
+  try {
+    const { plan } = await h.planning.createPlan({ siteId: 5, dataLanguage: 'vi', scope: 'outside_projects', count: 6, rewritePercent: 50 });
+    const stored = h.server.contentPlanning.state.plans[0];
+    stored.items[5].site_id = 7; // one item of the plan belongs to another website
+    const ref = (i) => `${stored.items[i].object_type}:${stored.items[i].object_id}`;
+
+    // The second batch fails: the first one is saved, the error is shown, nothing else is touched.
+    const run = h.planning.runTask;
+    h.planning.runTask = async (req) => { if (h.tasks.length === 1) throw Object.assign(new Error('hết hạn mức'), { kind: 'quota' }); return run(req); };
+    const big = h.planning.generateIdeas.bind(h.planning);
+    h.planning.generateIdeas = (r) => big({ ...r, batchSize: 2 });
+    h.planning.startIdeas({ siteId: 5, dataLanguage: 'vi', provider: 'mock', targets: [{ planRef: plan.plan_ref, refs: [0, 1, 2, 3, 4].map(ref) }] });
+    assert.throws(() => h.planning.startIdeas({ siteId: 7, provider: 'mock', targets: [{ planRef: plan.plan_ref }] }), { kind: 'conflict' });
+    await h.planning.ideaJobs.get(5).done;
+    let [job] = h.planning.ideasStatus();
+    assert.deepEqual([job.status, job.updated, job.total, job.message], ['failed', 2, 5, 'hết hạn mức']);
+    assert.deepEqual(stored.items.map((i) => i.state), ['idea', 'idea', 'candidate', 'candidate', 'candidate', 'candidate']);
+
+    // Continue: only what is missing on this website, with the titles already written.
+    h.planning.runTask = run;
+    h.planning.startIdeas({ siteId: 5, dataLanguage: 'vi', provider: 'mock', targets: [{ planRef: plan.plan_ref }] });
+    await h.planning.ideaJobs.get(5).done;
+    [job] = h.planning.ideasStatus();
+    assert.deepEqual([job.status, job.updated], ['done', 3]);
+    assert.equal(stored.items[5].state, 'candidate', 'the item of site 7 is untouched');
+    const sent = JSON.parse(h.tasks[1].prompt.match(/<manager_task[^>]*>\n([\s\S]*?)\n<\/manager_task>/)[1]);
+    assert.equal(sent.site_ref, 'site:5');
+    assert.equal(sent.other_titles.length, 2);
+    await assert.rejects(() => big({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, refs: [ref(5)] }), { kind: 'rejected' });
+
+    // Regeneration needs a new approval; a stop keeps what is saved.
+    await h.planning.call('planning', 'plan-approve-bulk', 'POST', { plan_ref: plan.plan_ref, site_id: 5, item_refs: [ref(0)] });
+    assert.ok(stored.items[0].approved_at);
+    h.planning.startIdeas({ siteId: 5, dataLanguage: 'vi', provider: 'mock', instruction: 'ngắn hơn', targets: [{ planRef: plan.plan_ref, refs: [0, 1, 2, 3].map(ref) }] });
+    h.planning.runTask = async (req) => { h.planning.cancelIdeas(5); return run(req); };
+    await h.planning.ideaJobs.get(5).done;
+    assert.equal(h.planning.ideasStatus()[0].status, 'cancelled');
+    assert.equal(stored.items[3].regen_count, 0);
+    assert.equal(stored.items[0].approved_at ? stored.items[0].regen_count : 0, 0, 'a regenerated Idea is no longer approved');
+  } finally { await h.close(); }
+});
+
 test('Content Plan: shortage reported (not silently changed), Ideas via Skill-backed task, regen only selected, publish', async () => {
   const h = await harness();
   try {

@@ -262,7 +262,7 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
         {providerInfo && providerInfo.prefs && (providerInfo.prefs.model || providerInfo.prefs.thoughtLevel) && !(providerInfo.activeModel && providerInfo.activeModel.model) && (
           <div className="muted small">Ưu tiên đã lưu: {[providerInfo.prefs.model, providerInfo.prefs.thoughtLevel].filter(Boolean).join(' · ')} (áp dụng khi mở session)</div>
         )}
-        <div className="row between"><b className="small">Hội thoại</b><button onClick={newConversation} disabled={!seo.connected || !siteId || !provider}>+ Mới</button></div>
+        <div className="row between"><b className="small">Hội thoại</b><button onClick={newConversation} disabled={!seo.connected || !siteId || !provider} title={!seo.connected ? 'Chưa kết nối SEO-OPS' : !siteId ? 'Chọn một website ở thanh trên' : !provider ? 'Chọn Agent Provider ở thanh trên' : undefined}>+ Mới</button></div>
         <ul className="convs">
           {conversations.map((c) => <li key={c.id} className={conv && conv.id === c.id ? 'active' : ''} onClick={() => openConversation(c.id)}>{c.running && <span className="run-dot" title="Đang chạy">●</span>}{c.title}</li>)}
           {conversations.length === 0 && <li className="muted small">Chưa có hội thoại cho {siteLabel}.</li>}
@@ -317,7 +317,7 @@ export function AgentView({ seo, siteId, dataLanguage, providers, provider, setP
               if (e.key === 'Escape' && suggest.length) { stopSuggest(); return; }
               if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); stopSuggest(); send(); }
             }} />
-          {running ? <button className="danger" onClick={cancel}>Dừng</button> : <button className="primary" onClick={() => send()} disabled={!input.trim() || !provider}>Gửi</button>}
+          {running ? <button className="danger" onClick={cancel}>Dừng</button> : <button className="primary" onClick={() => send()} disabled={!input.trim() || !provider} title={!provider ? 'Chọn Agent Provider ở thanh trên' : !input.trim() ? 'Nhập nội dung trước khi gửi' : undefined}>Gửi</button>}
         </footer>
       </section>
     </div>

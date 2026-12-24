@@ -4,15 +4,13 @@ import { fmt } from '../output/format';
 import { summarizeSeoIntelligence, siteBadge, blankEligible, fmtDay, shortNum, queryBadge, siteTotals } from './seo-intelligence.mjs';
 import { errText, fmtTime, ageSeconds, siteLabel, monthLabel, num, Bar } from './shared';
 import { MasterPlanTab } from './MasterPlanTab';
-import { StandalonePlansTab } from './StandalonePlansTab';
 import { ScheduleTab } from './ScheduleTab';
 import { HistoryTab } from './HistoryTab';
 
-// Kế hoạch tổng quan holds the Owner-wide session and its child plans; Kế hoạch lẻ holds standalone plans only.
+// The Owner-wide plan only. Single plans have their own menu (Kế hoạch lẻ).
 const TABS = [
   ['overview', 'Tổng quan'],
   ['master', 'Kế hoạch tổng quan'],
-  ['content', 'Kế hoạch lẻ'],
   ['schedule', 'Lịch triển khai'],
   ['history', 'Lịch sử'],
 ];
@@ -124,7 +122,7 @@ function LifecycleCard({ life, onGo, onGoPrepare }) {
  * Portable Planning UI. Transport is injected. No Node, fs, preload, or Laravel fetch.
  * Database IDs stay internal. Owner picks website, keyword, article, topic, writer, session, plan.
  */
-export function PlanningApp({ transport, siteId, monthDefault, provider, providers, setProvider, dataLanguage, onOpenProjects, onGoPrepare }) {
+export function PlanningApp({ transport, siteId, monthDefault, provider, providers, setProvider, dataLanguage, onOpenProjects, onGoPrepare, language }) {
   const [tab, setTab] = useState('overview');
   const [openRef, setOpenRef] = useState(null);
   const [month, setMonth] = useState(monthDefault || new Date().toISOString().slice(0, 7));
@@ -668,14 +666,10 @@ export function PlanningApp({ transport, siteId, monthDefault, provider, provide
 
 
       {tab === 'master' && (
-        <MasterPlanTab key={masterKey + ':' + (openRef || '')} transport={transport} sites={sites} provider={provider} providers={providers} setProvider={setProvider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onChanged={load} sessionRef={openRef} onOpenSession={(ref) => { setOpenRef(ref || null); setMasterKey((k) => k + 1); }} onGoPrepare={onGoPrepare} />
+        <MasterPlanTab key={masterKey + ':' + (openRef || '')} transport={transport} language={language} sites={sites} provider={provider} providers={providers} setProvider={setProvider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onChanged={load} sessionRef={openRef} onOpenSession={(ref) => { setOpenRef(ref || null); setMasterKey((k) => k + 1); }} onGoPrepare={onGoPrepare} />
       )}
 
-      {tab === 'content' && (
-        <StandalonePlansTab transport={transport} sites={sites} filter={filter} provider={provider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onGoPrepare={onGoPrepare} />
-      )}
-
-      {tab === 'schedule' && <ScheduleTab transport={transport} monthDefault={month} onOpenProjects={onOpenProjects} />}
+      {tab === 'schedule' && <ScheduleTab transport={transport} monthDefault={month} onOpenProjects={onOpenProjects} onOpenMaster={() => { setOpenRef(null); setTab('master'); setMasterKey((k) => k + 1); }} />}
 
       {tab === 'history' && <HistoryTab transport={transport} sites={sites} onOpenSession={(ref) => { setOpenRef(ref || null); setTab('master'); setMasterKey((k) => k + 1); }} />}
     </div>

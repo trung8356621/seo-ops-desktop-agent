@@ -17,17 +17,18 @@ import { IndustryView } from './views/IndustryView';
 import { WebsiteStrategyView } from './views/WebsiteStrategyView';
 import { PrepareView } from './views/PrepareView';
 import { PlanningView } from './views/PlanningView';
-import { deriveLifecycle, viewAllowed } from './lifecycle';
+import { deriveLifecycle, lockReason, viewAllowed } from './lifecycle';
 import { decorateProviders, modelText, nextProvider, providerProblem } from './providerChoice.mjs';
 
-// V0.6 WP7 navigation. "Content Plans" is gone as a menu (its services live on under Content Projects).
+// Main navigation. "Kế hoạch lẻ" (key content-projects) manages the plans outside the Owner-wide session and the native
+// writing queue; Content Projects themselves (staff, review) stay on the Web.
 const NAV = [
   ['overview', 'Overview', '◧'],
   ['prepare', 'Prepare', '◉'],
   ['quarantine', 'Quarantine', '⊘'],
   ['agent', 'Agent', '✦'],
   ['planning', 'Planning', '▦'],
-  ['content-projects', 'Content Projects', '✎'],
+  ['content-projects', 'Kế hoạch lẻ', '✎'],
   ['skills', 'Skills & Knowledge', '❖'],
   ['settings', 'Settings', '⛭'],
 ];
@@ -71,6 +72,8 @@ export default function App() {
   const providerPicked = useRef(false); // the Owner chose in the header: the default no longer applies until the next start
   const [siteId, setSiteId] = useState(null); // null = all websites in scope
   const [dataLanguage, setDataLanguage] = useState('');
+  const [planTab, setPlanTab] = useState('plans'); // part of Kế hoạch lẻ to open; the menu always opens the plans
+  useEffect(() => { if (view !== 'content-projects') setPlanTab('plans'); }, [view]);
   const sitePrefRef = useRef({ siteId: null, dataLanguage: '' }); // preserved across Industry global
   const [templates, setTemplates] = useState([]);
   const [report, setReport] = useState('article-report');
@@ -251,13 +254,17 @@ export default function App() {
     }
   }, [session.connected, lifeSiteId, lifeStatus, life, view]);
   const [moreOpen, setMoreOpen] = useState(false);
-  const navTitle = (k) => {
-    if (!lifeSiteId || viewAllowed(life, k)) return undefined;
-    if (life.phase === 'industry') return 'Khóa đến khi hoàn tất Industry Context (Step 0)';
-    if (life.phase === 'strategy') return 'Khóa đến khi xác nhận Master Strategy / định hướng';
-    return 'Khóa đến khi hoàn tất Keyword Foundation';
+  const onGoPrepare = (step, targetSite) => { goLifecycle(PREPARE_STEP_BY_VIEW[step] ? step : 'prepare'); if (targetSite) setSiteId(targetSite); };
+  const siteName = (id) => (resources.find((r) => r.id === id) || {}).label || null;
+  const navTitle = (k) => (lifeSiteId ? lockReason(life, k, siteName(lifeSiteId)) || undefined : undefined);
+  // A locked menu says why and offers the step that opens it; it never jumps to another screen by itself.
+  const [lockNotice, setLockNotice] = useState(null);
+  useEffect(() => { setLockNotice(null); }, [view, lifeSiteId, life.phase]);
+  const openNav = (k, label) => {
+    if (!lifeSiteId || viewAllowed(life, k)) { setLockNotice(null); setView(k); return; }
+    setLockNotice({ view: k, label });
+    loadLife(); // the reason shown must be the current one
   };
-
   const goPlan = (id) => { setOpenPlan(id); setView('plans'); };
   // V0.5 WP10: Plan dialogue — return to the originating conversation (website, language, provider) with a draft.
   const [dialog, setDialog] = useState(null);
@@ -281,7 +288,7 @@ export default function App() {
         {primaryNav.map(([k, label, icon]) => {
           const blocked = !!(lifeSiteId && !viewAllowed(life, k));
           return (
-            <button key={k} className={`nav ${view === k ? 'on' : ''}`} onClick={() => { if (blocked) goLifecycle(life.cta && life.cta.view); else setView(k); }} disabled={!session.connected && !['settings', 'skills'].includes(k)} data-nav={k} title={navTitle(k)}>
+            <button key={k} className={`nav ${view === k ? 'on' : ''}`} onClick={() => openNav(k, label)} disabled={!session.connected && !['settings', 'skills'].includes(k)} data-nav={k} title={!session.connected && !['settings', 'skills'].includes(k) ? 'Chưa kết nối SEO-OPS' : navTitle(k)}>
               <span className="ico">{icon}</span><span>{label}</span>{blocked && <span className="nav-lock">🔒</span>}
             </button>
           );
@@ -290,7 +297,7 @@ export default function App() {
         {(moreOpen || moreNav.some(([k]) => k === view)) && moreNav.map(([k, label, icon]) => {
           const blocked = !!(lifeSiteId && !viewAllowed(life, k));
           return (
-            <button key={k} className={`nav nav-sub ${view === k ? 'on' : ''}`} onClick={() => { if (blocked) goLifecycle(life.cta && life.cta.view); else setView(k); }} disabled={!session.connected} data-nav={k} title={navTitle(k)}>
+            <button key={k} className={`nav nav-sub ${view === k ? 'on' : ''}`} onClick={() => openNav(k, label)} disabled={!session.connected} data-nav={k} title={!session.connected ? 'Chưa kết nối SEO-OPS' : navTitle(k)}>
               <span className="ico">{icon}</span><span>{label}</span>{blocked && <span className="nav-lock">🔒</span>}
             </button>
           );
@@ -305,11 +312,9 @@ export default function App() {
               </div>
             ) : (
               <>
-                {/* Prepare picks the website inside the steps that are per website (Direction, Strategy, Foundation);
-                    Industry Context and Market Research are cluster-wide. Every other module keeps this selector. */}
-                {view === 'prepare' ? (
-                  <span className="muted small" data-scope="prepare-sections">Website: chọn trong từng bước</span>
-                ) : (
+                {/* Prepare and Planning cover the whole cluster and pick a website inside the part that needs one, so the
+                    global selector can never narrow or mislabel what they show. Every other module keeps it. */}
+                {!['prepare', 'planning', 'content-projects'].includes(view) && (
                   <label>Website
                     <select value={siteId ?? ''} onChange={(e) => setSiteId(e.target.value ? Number(e.target.value) : null)} disabled={!session.connected} data-scope="site">
                       {!needsSite && <option value="">Toàn bộ website ({resources.length})</option>}
@@ -317,13 +322,13 @@ export default function App() {
                     </select>
                   </label>
                 )}
-                <label>Ngôn ngữ dữ liệu
+                {!['planning', 'content-projects'].includes(view) && <label>Ngôn ngữ dữ liệu
                   <select value={site ? dataLanguage : ''} onChange={(e) => setDataLanguage(e.target.value)} disabled={!site} data-scope="language">
                     {!site && <option value="">ngôn ngữ chính mỗi site</option>}
                     {site && site.languages.map((l) => <option key={l.code} value={l.code}>{l.label}{l.code === site.primaryLanguage ? ' · chính' : ''}</option>)}
                     {site && <option value="all">Tất cả ngôn ngữ</option>}
                   </select>
-                </label>
+                </label>}
               </>
             )}
             <label>Agent Provider đang sử dụng
@@ -364,6 +369,12 @@ export default function App() {
         {connectError && <div className="banner danger" data-error="connect">{connectError} <button onClick={() => connect(0)}>Thử lại</button></div>}
         {session.connected && session.managerApi === false && view !== 'settings' && (
           <div className="banner warn small">Backend SEO-OPS này chưa có Native Manager API: Manager-only access, Operations, Members và một số chỉ số hiển thị “không khả dụng” (capability gap). Không dùng số liệu giả.</div>
+        )}
+        {lockNotice && !viewAllowed(life, lockNotice.view) && (
+          <div className="banner warn lock-banner" role="status" data-lock-notice={lockNotice.view}>
+            <b>{lockNotice.label} đang khóa.</b> {lockReason(life, lockNotice.view, siteName(lifeSiteId))}
+            {life.cta && <button className="primary" onClick={() => { setLockNotice(null); goLifecycle(life.cta.view); }} data-act="lock-notice-go">{life.cta.label}</button>}
+          </div>
         )}
         {/* Prepare explains prerequisites next to the restricted action, never as a page-wide lock banner. */}
         {session.connected && lifeSiteId && life.banner && view !== 'settings' && view !== 'prepare' && !isIndustryGlobal && (
@@ -410,8 +421,8 @@ export default function App() {
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
-          {view === 'planning' && session.connected && <PlanningView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers} setProvider={setProvider} onOpenProjects={() => setView('content-projects')} onGoPrepare={(step, targetSite) => { goLifecycle(PREPARE_STEP_BY_VIEW[step] ? step : 'prepare'); if (targetSite) setSiteId(targetSite); }} />}
-          {view === 'content-projects' && session.connected && siteId && <ContentPlansView siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} siteLabel={siteLabel} onGo={goLifecycle} />}
+          {view === 'planning' && session.connected && <PlanningView siteId={null} resources={resources} dataLanguage={null} provider={provider} providers={providers} setProvider={setProvider} onOpenProjects={() => { setPlanTab('write'); setView('content-projects'); }} onGoPrepare={onGoPrepare} />}
+          {view === 'content-projects' && session.connected && resources.length > 0 && <ContentPlansView initialTab={planTab} siteId={siteId} resources={resources} provider={provider} onGo={goLifecycle} onGoPrepare={onGoPrepare} />}
           {view === 'prepare' && session.connected && <PrepareView
             tab={prepareTab} onTabChange={setPrepareTab} step={prepareStep} onStepChange={setPrepareStep}
             siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers}

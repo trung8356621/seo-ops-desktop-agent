@@ -70,7 +70,7 @@ const FILES = ['ahrefs_site7.test-organic-keywords_2026-12-10.csv', 'semrush_key
 
     // ---- 2. SEO-OPS (synthetic) + datasets through the real import pipeline --------------------------------
     await page.locator('.settings input').nth(0).fill(base);
-    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.locator('.settings input[type=password]').first().fill(MANAGER_KEY);
     await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
     await page.locator('[data-scope="site"]').selectOption('7');

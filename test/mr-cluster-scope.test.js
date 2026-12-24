@@ -109,7 +109,8 @@ test('Market Research view: reject needs a confirmation and a reason; rejected s
 
 test('Prepare: no header website selector; cluster scope for Industry/Market Research; selector inside per-website steps', () => {
   const app = src('src/renderer/App.jsx');
-  assert.match(app, /view === 'prepare' \? \(\s*<span className="muted small" data-scope="prepare-sections">/);
+  assert.match(app, /!\['prepare', 'planning', 'content-projects'\]\.includes\(view\) && \(\s*<label>Website/, 'cluster-wide modules never show the global website selector');
+  assert.doesNotMatch(app, /chọn trong từng bước/);
   assert.match(app, /data-scope="language"/, 'language selector unchanged');
   assert.match(app, /data-scope="provider"/, 'Agent Provider selector unchanged');
   assert.equal((app.match(/data-scope="site"/g) || []).length, 1, 'other modules keep the header website selector');

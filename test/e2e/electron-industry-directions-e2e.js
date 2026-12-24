@@ -85,7 +85,7 @@ const TASK_LIMIT = 400000;
 
     await page.locator('.settings input').nth(0).waitFor({ timeout: 15000 });
     await page.locator('.settings input').nth(0).fill(base);
-    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.locator('.settings input[type=password]').first().fill(MANAGER_KEY);
     await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.who .pill-ok').waitFor({ timeout: 15000 });
     await page.locator('[data-scope="provider"]').selectOption('mock-acp');

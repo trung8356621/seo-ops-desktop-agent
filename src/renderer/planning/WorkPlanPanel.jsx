@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { errText, siteLabel, monthLabel, dayLabel, num } from './shared';
 
 const DECISION_LABEL = {
@@ -34,14 +34,12 @@ const REJECT_LABEL = (r) => {
   return s;
 };
 
-const KIND = { new: 'Viết mới', rewrite: 'Tối ưu bài cũ' };
-const STATUS = { planned: 'Dự kiến', held: 'Tạm giữ', unplaced: 'Vượt năng lực' };
 
 /**
  * Draft staff plan for one month (backend session-work-plan). Read only except the Owner's exception decisions.
  * Nothing here assigns work: the month assignment is a separate button that follows this draft.
  */
-export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, provider = null }) {
+export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, provider = null, refreshKey = 0 }) {
   const [plan, setPlan] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -68,13 +66,7 @@ export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, 
     }
   }, [transport, sessionRef, onLoaded]);
 
-  useEffect(() => { load(); }, [load]);
-
-  const writerName = useMemo(() => {
-    const map = {};
-    for (const w of (plan && plan.writers) || []) map[w.id] = w.name;
-    return (id) => (id == null ? '—' : (map[id] || ('Nhân viên ' + id)));
-  }, [plan]);
+  useEffect(() => { load(); }, [load, refreshKey]);
 
   if (!transport.sessionWorkPlan) return null;
   if (loading && !plan) return <section className="card" data-section="work-plan"><div className="muted">Đang tải bảng phân công nháp…</div></section>;
@@ -269,51 +261,6 @@ export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, 
         </div>
       </div>
 
-      <details data-section="clusters">
-        <summary>Cụm chủ đề theo website ({(plan.clusters || []).length})</summary>
-        <div className="table-wrap">
-          <table className="dt">
-            <thead><tr><th>Website</th><th>Cụm</th><th>Nguồn</th><th>Viết mới</th><th>Tối ưu</th><th>P1</th><th>Nhân viên</th></tr></thead>
-            <tbody>
-              {(plan.clusters || []).map((c) => (
-                <tr key={c.key}>
-                  <td>{siteLabel(sites, c.site_id)}</td>
-                  <td>{c.label}</td>
-                  <td className="small">{c.source === 'keyword_foundation_topic' ? 'Topic KF' : 'Từ cụm từ khóa'}</td>
-                  <td className="num">{c.new}</td>
-                  <td className="num">{c.rewrite}</td>
-                  <td className="num">{c.p1}</td>
-                  <td className="small">{c.writers.map(writerName).join(', ') || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
-
-      <details data-section="items">
-        <summary>Danh sách mục ({(plan.items || []).length})</summary>
-        <div className="table-wrap">
-          <table className="dt">
-            <thead><tr><th>Website</th><th>Cụm</th><th>Loại</th><th>Từ khóa / bài</th><th>Ưu tiên</th><th>Nhân viên duyệt</th><th>Agent soạn xong</th><th>Hạn duyệt</th><th>Trạng thái</th></tr></thead>
-            <tbody>
-              {(plan.items || []).map((r) => (
-                <tr key={r.key} data-status={r.status}>
-                  <td>{siteLabel(sites, r.site_id)}</td>
-                  <td className="small">{r.cluster}</td>
-                  <td className="small">{KIND[r.kind]}</td>
-                  <td>{r.kind === 'rewrite' ? r.title : r.keyword}</td>
-                  <td title={r.priority_reason || ''}>{r.priority}</td>
-                  <td className="small">{writerName(r.staff_id != null ? r.staff_id : r.writer_id)}</td>
-                  <td>{dayLabel(r.prepare_due)}</td>
-                  <td>{dayLabel(r.review_due)}</td>
-                  <td className="small">{STATUS[r.status] || r.status}{r.exception_keys && r.exception_keys.length > 0 ? ' · ngoại lệ' : ''}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </details>
       <div className="muted small">Bảng này là bản nháp: không tạo Content Project, không giao việc, không đặt chỗ keyword. Ưu tiên theo Keyword Foundation, Master Strategy, GSC (volume nếu có); tối ưu theo SEO Score. Agent soạn nội dung, một nhân viên phụ trách duyệt mỗi mục.</div>
     </section>
   );

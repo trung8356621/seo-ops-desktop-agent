@@ -56,7 +56,7 @@ const EXPECT_REF = process.env.MR_EXPECT_REF || 'mr_01ma56p96qabz01mqv9s69re1g';
     await page.locator('[data-prepare-tab="settings"]').click();
     await page.waitForTimeout(800);
     const header = { site: await page.locator('[data-scope="site"]').count(), language: await page.locator('[data-scope="language"]').count(), provider: await page.locator('[data-scope="provider"]').count(), note: await page.locator('[data-scope="prepare-sections"]').count() };
-    pass('P2_prepare_header_without_website_selector', header.site === 0 && header.language === 1 && header.provider === 1 && header.note === 1, header);
+    pass('P2_prepare_header_without_website_selector', header.site === 0 && header.language === 1 && header.provider === 1 && header.note === 0, header);
 
     // Industry Context: cluster scope.
     await page.locator('[data-prepare-step="industry"]').click();

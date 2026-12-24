@@ -54,7 +54,7 @@ const PLAN_ACTIONS = ['standalone-candidates', 'standalone-approve', 'standalone
     await page.setViewportSize({ width: 1366, height: 900 }).catch(() => {});
     await page.locator('.settings input').nth(0).waitFor({ timeout: 30000 });
     await page.locator('.settings input').nth(0).fill(`http://127.0.0.1:${server.address().port}`);
-    await page.locator('.settings input[type=password]').fill(MANAGER_KEY);
+    await page.locator('.settings input[type=password]').first().fill(MANAGER_KEY);
     await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
     await page.locator('[data-nav="planning"]').click();

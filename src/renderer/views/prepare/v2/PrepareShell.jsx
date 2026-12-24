@@ -187,5 +187,5 @@ function Inner(props) {
 }
 
 export function PrepareShell(props) {
-  return <StoreProvider><Inner {...props} /></StoreProvider>;
+  return <StoreProvider onSiteChanged={props.onLifecycleChanged}><Inner {...props} /></StoreProvider>;
 }

@@ -614,44 +614,56 @@ export function kfCounts(status, queues, ownerQueue = null) {
 }
 
 /**
- * Coverage rows per topic node: a node with no surveyed data is "chưa khảo sát" (value null), never 0%.
- * Source: fnd:metrics().node_coverage.nodes.
+ * Skill Nodes of the website from fnd:metrics().node_coverage.nodes, each in exactly one state:
+ *   actual        a real number exists (Catalog Topics with ≥ 1 valid applied keyword / active Catalog Topics)
+ *   unavailable   in the strategy, but nothing to compute from
+ *   out_of_scope  not chosen in the Master Strategy; it may still hold keywords, and has no coverage
+ * Lowest coverage first, then unavailable, then out of scope. Only "actual" carries a ratio.
  */
 export function coverageRows(metrics) {
   const nc = metrics && metrics.node_coverage;
-  if (!metrics || metrics.available === false || !nc || nc.available === false) return { available: false, rows: [] };
-  const rows = (nc.nodes || []).filter((n) => n.status !== 'out_of_scope').map((n) => {
-    const covered = n.status === 'ok' && num(n.coverage) != null;
-    return { id: n.node_id, name: n.name, numerator: covered ? num(n.numerator) : null, denominator: num(n.denominator), ratio: covered ? num(n.coverage) : null, keywords: num(n.keywords), surveyed: covered };
+  if (!metrics || metrics.available === false || !nc || nc.available === false) return { available: false, nodes: [] };
+  const nodes = (nc.nodes || []).map((n) => {
+    const actual = n.status === 'ok' && num(n.coverage) != null && num(n.denominator) > 0;
+    return { id: String(n.node_id), name: n.name || String(n.node_id), state: actual ? 'actual' : n.status === 'out_of_scope' ? 'out_of_scope' : 'unavailable', numerator: actual ? num(n.numerator) : null, denominator: actual ? num(n.denominator) : null, ratio: actual ? num(n.coverage) : null, keywords: num(n.keywords) };
   });
-  rows.sort((a, b) => (a.ratio == null) - (b.ratio == null) || (a.ratio ?? 0) - (b.ratio ?? 0));
-  return { available: true, rows };
+  const order = { actual: 0, unavailable: 1, out_of_scope: 2 };
+  nodes.sort((a, b) => order[a.state] - order[b.state] || (a.ratio ?? 0) - (b.ratio ?? 0));
+  return { available: true, nodes };
 }
 
 /**
- * The four coverage indicators, each with its own numerator, denominator and unit (FlaUI P1, 2026-12-21). An
- * unknown or zero denominator gives ratio null ("Chưa khảo sát" / "Chưa xác minh"), never 0%.
- *   catalog   Độ phủ Catalog Topic        Catalog Topics with ≥ 1 valid applied keyword / active Catalog Topics
- *                                         (every applicable Skill Node with data; source node_coverage, official)
- *   applied   Từ khóa đã áp dụng          applied keywords / keywords of the website inventory
- *   verified  Từ khóa đã xác minh         applied keywords covered by the last successful Verify / inventory
- *   skillMap  Bản đồ kỹ năng chiến lược   Catalog Topic coverage limited to the Skill Nodes of the Master Strategy
- *                                         (industry_coverage)
+ * Coverage and progress of one website, never mixed (Owner audit 2026-12-24): finishing Apply and Verify does not make
+ * coverage 100%.
+ *   actual       Catalog Topics covered inside the strategy; null until keywords are applied ("Chưa áp dụng")
+ *   strategic    Skill Nodes chosen in the Master Strategy / Skill Nodes of the industry
+ *   unavailable  strategic nodes without a number
+ *   progress     applied / verified keywords over the inventory: work done, not coverage
+ *   quality      how the number was built: keywords that reach a Catalog Topic, topics still without a keyword
  */
 export function coverageSummary(status, metrics) {
   const k = kfFromStatus(status);
   const cov = coverageRows(metrics);
-  const ok = cov.rows.filter((r) => r.surveyed && r.denominator > 0);
-  const metric = (id, label, unit, n, d, pendingLabel = 'Chưa khảo sát') => ({ id, label, unit, numerator: n, denominator: d, ratio: n != null && d != null && d > 0 ? n / d : null, pendingLabel });
-  const ic = metrics && metrics.industry_coverage;
-  const icOk = !!(ic && ic.available === true && num(ic.denominator) > 0);
+  const ok = cov.nodes.filter((r) => r.state === 'actual');
+  const inScope = cov.nodes.filter((r) => r.state !== 'out_of_scope');
+  const metric = (id, label, unit, n, d, pendingLabel = 'Chưa có dữ liệu') => ({ id, label, unit, numerator: n, denominator: d, ratio: n != null && d != null && d > 0 ? n / d : null, pendingLabel });
+  const known = ok.length > 0 && k.applied > 0;
+  const actual = metric('actual', 'Độ phủ thực tế', 'chủ đề', known ? ok.reduce((a, r) => a + r.numerator, 0) : null, known ? ok.reduce((a, r) => a + r.denominator, 0) : null, k.applied > 0 ? 'Chưa có dữ liệu' : 'Chưa áp dụng từ khóa');
+  const dq = (metrics && metrics.data_quality) || {};
+  actual.note = actual.ratio == null ? null
+    : !k.verified ? 'Số tạm tính từ từ khóa đã áp dụng; chưa xác minh.'
+      : actual.numerator === actual.denominator ? 'Mỗi chủ đề đã có ít nhất 1 từ khóa. Đây là độ phủ từ khóa, không phải số bài đã viết.' : null;
   return {
     available: cov.available,
-    rows: cov.rows,
-    catalog: metric('catalog', 'Độ phủ Catalog Topic', 'chủ đề catalog', ok.length ? ok.reduce((a, r) => a + r.numerator, 0) : null, ok.length ? ok.reduce((a, r) => a + r.denominator, 0) : null),
-    applied: metric('applied', 'Từ khóa đã áp dụng', 'từ khóa', k.total ? k.applied : null, k.total || null),
-    verified: metric('verified', 'Từ khóa đã xác minh', 'từ khóa', k.verified && k.total ? k.applied : null, k.verified ? k.total || null : null, k.total ? 'Chưa xác minh' : 'Chưa khảo sát'),
-    skillMap: metric('skill-map', 'Bản đồ kỹ năng chiến lược', 'chủ đề catalog', icOk ? num(ic.numerator) : null, icOk ? num(ic.denominator) : null),
+    nodes: cov.nodes,
+    actual,
+    strategic: { chosen: cov.available ? inScope.length : null, total: cov.nodes.length || null },
+    unavailable: cov.available ? inScope.length - ok.length : null,
+    progress: [
+      metric('applied', 'Từ khóa đã áp dụng', 'từ khóa', k.total ? k.applied : null, k.total || null, 'Chưa khảo sát'),
+      metric('verified', 'Từ khóa đã xác minh', 'từ khóa', k.verified && k.total ? k.applied : null, k.verified ? k.total || null : null, k.total ? 'Chưa xác minh' : 'Chưa khảo sát'),
+    ],
+    quality: { considered: num(dq.keywords_considered), reaching: num(dq.keywords_reaching_catalog_topic), unspecified: num(dq.keywords_catalog_topic_unspecified), topicsWithoutKeyword: num(dq.active_catalog_topics_without_keyword) },
   };
 }
 
@@ -661,6 +673,27 @@ export const pct = (ratio) => (ratio == null ? null : Math.round((ratio > 1 ? ra
 
 /** Phase B (expansion) gate: one rule shared with Electron main (src/shared/strategy-expansion.js). */
 export { expansionGate };
+
+/**
+ * Where the topic work of a website stands, for creating the first topics and for adding more: four steps, the current
+ * one, and never "done" for something that did not happen.
+ * @param run checkpoint of the Agent's proposal run (foundation.runner / foundation.progress), any kind
+ */
+export function topicFlow({ mode, ready, proposals, applied, run }) {
+  const mine = run && run.kind === 'foundation.orientations' ? run : null;
+  const running = !!(mine && (mine.live || mine.status === 'running'));
+  const failed = !running && !proposals && !!(mine && mine.status === 'interrupted' && mine.phase !== 'cancelled' && mine.error);
+  const at = applied ? 4 : running ? 1 : proposals ? 2 : ready ? 1 : 0;
+  const labels = ['Điều kiện', 'Agent đề xuất', 'Bạn xem và quyết định', mode === 'expand' ? 'Thêm vào chiến lược' : 'Chiến lược đang dùng'];
+  return {
+    running, failed,
+    error: failed ? mine.error : null,
+    startedAt: running ? mine.startedAt || null : null,
+    phase: running ? TOPIC_PHASE[mine.phase] || 'Đang chuẩn bị' : null,
+    steps: labels.map((label, i) => ({ id: i, label, state: i < at ? 'done' : i === at ? (failed && i === 1 ? 'failed' : 'on') : 'todo' })),
+  };
+}
+const TOPIC_PHASE = { preparing: 'Kiểm tra điều kiện', loading_context: 'Đọc dữ liệu website và ngành', connecting_provider: 'Kết nối Agent', agent_running: 'Agent đang phân tích', validating: 'Kiểm tra kết quả', persisting: 'Lưu đề xuất', review: 'Hoàn tất' };
 
 /** Phase A (initial strategy) conditions from foundation.status().strategy_init. */
 /** All websites of the cluster have a confirmed direction without a pending draft (same rows as the Overview); null = unknown. */

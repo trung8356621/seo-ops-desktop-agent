@@ -922,3 +922,12 @@ button.mini { padding: 1px 8px; font-size: 11px; min-height: 0; }
 .mr-ref-unverified { border-style: dashed; }
 .mr-audit-old { padding: 3px 0; border-bottom: 1px dashed var(--line2); }
 .mr-ftools button.linklike { border: none; background: none; padding: 0; color: #2f5bd3; text-decoration: underline; font-size: inherit; }
+
+/* Plan detail shared by Planning and Kế hoạch lẻ */
+.pf-site { display: grid; grid-template-columns: minmax(200px, 1.3fr) minmax(170px, 1fr) minmax(200px, 1.3fr) auto; gap: 12px; align-items: center; width: 100%; text-align: left; border: none; background: none; padding: 4px 0; }
+.pf-site .pill { justify-self: end; }
+button.chip.on { background: var(--brand); color: #fff; }
+.pf-ideas td { vertical-align: top; }
+.pf-ideas td:nth-child(3) { min-width: 320px; }
+.pf-ideas textarea, .pf-ideas input:not([type=checkbox]), .pl-child textarea { width: 100%; }
+@media (max-width: 1100px) { .pf-site { grid-template-columns: 1fr auto; } }

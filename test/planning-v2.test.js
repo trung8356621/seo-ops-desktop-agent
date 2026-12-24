@@ -37,7 +37,8 @@ test('Planning UI is portable and Desktop menu is wired', () => {
   assert.equal(app.includes('fetch('), false);
   assert.match(app, /Tổng quan/);
   assert.match(app, /Kế hoạch tổng quan/);
-  assert.match(app, /'Kế hoạch lẻ'/);
+  assert.match(shell, /\['content-projects', 'Kế hoạch lẻ'/, 'single plans have their own menu');
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'planning', 'PlanningApp.jsx'), 'utf8'), /StandalonePlansTab/, 'and no second screen in Planning');
   assert.equal(app.includes("'Kế hoạch nội dung'"), false);
   assert.match(app, /Lịch triển khai/);
   assert.match(app, /Lịch sử/);
@@ -51,7 +52,7 @@ test('Planning UI is portable and Desktop menu is wired', () => {
   assert.equal(app.includes('placeholder="keyword_id"'), false);
   assert.equal(app.includes('session_ref kỳ'), false);
   assert.match(app, /Tạo kế hoạch bằng Agent/);
-  assert.match(app, /Generate Ideas/);
+  assert.match(app, /Tạo Content Ideas/);
   assert.match(view, /sessionAnalyze/);
   assert.match(preload, /agentAnalyze/);
   assert.match(app, /Kết nối Google Search Console/);
@@ -324,7 +325,10 @@ test('Draft staff plan: approval never assigns staff; month assignment waits for
   // Panel: read only except decisions; Agent prepares, ONE employee reviews (no staff reviewer split); draft label.
   assert.match(panel, /Nháp · chưa giao việc/);
   assert.match(panel, /sessionWorkPlanDecide/);
-  for (const col of ['Nhân viên duyệt', 'Agent soạn xong', 'Hạn duyệt', 'Ưu tiên']) assert.ok(panel.includes('<th>' + col + '</th>'), col);
+  const flow = fs.readFileSync(path.join(dir, 'PlanFlow.jsx'), 'utf8');
+  for (const col of ['Nhân viên duyệt', 'Agent soạn xong', 'Hạn duyệt', 'Ưu tiên']) assert.ok(flow.includes('<th>' + col + '</th>'), col);
+  assert.doesNotMatch(panel, /data-section="(clusters|items)"/, 'no flat list of every website');
+  assert.match(deploying, /undecidedInMonth\(workPlan, detail\.plans\)/, 'only approved Ideas are handed over');
   for (const gone of ['Người viết', 'Kiểm duyệt', 'reviewer_id', 'write_due']) assert.ok(!panel.includes(gone), gone);
   // Duplicates: Agent assessment through the Planning Context tool; resolved ones show their source and stay overridable.
   assert.ok(panel.includes('data-act="agent-assess"') && panel.includes('sessionWorkPlanAssess'));
@@ -393,12 +397,39 @@ test('Prepare gate for content plans: every plan write is refused before it is s
 
 test('Standalone plans screen: plan actions are locked by the gate, lists and details are not', () => {
   const tab = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'planning', 'StandalonePlansTab.jsx'), 'utf8');
-  for (const act of ['standalone-new', 'standalone-rewrite', 'standalone-candidates', 'standalone-add', 'standalone-approve', 'standalone-approve-all', 'standalone-deploy', 'ideas-generate', 'agent-ideas']) {
+  for (const act of ['new-plan', 'standalone-create', 'standalone-deploy', 'resume-publish']) {
     const i = tab.indexOf(`data-act="${act}"`);
     assert.ok(i > 0, act);
     const tag = tab.slice(tab.lastIndexOf('<button', i), i + 400);
     assert.match(tag, /gate\.locked/, act);
   }
+  assert.match(tab, /const why = gate\.why \|\| ready\.why/, 'hand-over waits for the gate and for every Idea');
+  assert.match(tab, /locked=\{gate\.why\}/, 'Ideas and approvals follow the gate');
+  assert.doesNotMatch(tab, /planCandidates|addItems/, 'no manual candidate picking');
+  const flow = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'planning', 'PlanFlow.jsx'), 'utf8');
+  for (const act of ['ideas-approve', 'ideas-exclude', 'ideas-include', 'ideas-regen', 'create-ideas']) {
+    const i = flow.indexOf(`data-act="${act}"`);
+    assert.match(flow.slice(i, i + 200), /disabled=\{(off|!!act\.busy \|\| !!why)/, act);
+  }
   assert.match(tab, /const locked = state\.status !== 'ready'/, 'loading and unreadable are locked');
   assert.doesNotMatch(tab, /setInterval/);
+});
+
+test('Plan detail model: every count and target follows the website of the item', async () => {
+  const m = await import('../src/renderer/planning/plan-flow.mjs');
+  const it = (site_id, id, state, extra = {}) => ({ site_id, ref: 'keyword:' + id, kind: 'new', object_type: 'keyword', state, original: { phrase: 'k' + id }, proposal: { title: 'sẵn' }, cluster: 'Balo', ...extra });
+  const plans = [
+    { plan_ref: 'n', items: [it(1, 1, 'candidate'), it(2, 2, 'idea'), it(1, 3, 'idea', { approved_at: 'x' }), it(1, 4, 'excluded')] },
+    { plan_ref: 'r', items: [it(1, 5, 'candidate', { ref: 'article:5', kind: 'rewrite', cluster: 'balo' }), it(3, 6, 'transferred')] },
+  ];
+  const work = { items: [{ site_id: 1, ref: 'keyword:1', priority: 'P1', status: 'planned' }, { site_id: 1, ref: 'keyword:3', priority: 'P2', status: 'planned' }, { site_id: 2, ref: 'keyword:2', priority: 'P1', status: 'held' }] };
+  const rows = m.websiteRows(plans, [{ id: 1, domain: 'a' }, { id: 2, domain: 'b' }, { id: 9, domain: 'trống' }], work);
+  assert.deepEqual(rows.map((r) => [r.siteId, r.new, r.rewrite, r.clusters, r.p1]), [[1, 2, 1, 1, 1], [2, 1, 0, 1, 1], [9, 0, 0, 0, 0]]);
+  assert.equal(rows[0].stages.missing, 2, 'a prefilled candidate is not an Idea');
+  assert.deepEqual(m.missingTargets(m.itemsOf(plans, 1)), [{ planRef: 'n', refs: ['keyword:1'] }, { planRef: 'r', refs: ['article:5'] }]);
+  assert.deepEqual(m.undecidedInMonth(work, plans).map((r) => r.ref), ['keyword:1'], 'held articles do not block the month');
+  assert.equal(m.handoffGate(m.itemsOf(plans, 1)).ok, false);
+  assert.match(m.handoffGate(m.itemsOf(plans, 2)).why, /1 Idea chờ duyệt/);
+  assert.equal(m.handoffGate(m.itemsOf([{ plan_ref: 'x', items: [it(1, 3, 'idea', { approved_at: 'x' }), it(1, 4, 'excluded')] }])).ok, true);
+  assert.deepEqual(m.chunkByPlan(Array.from({ length: 105 }, (_, i) => ({ planRef: 'n', ref: 'k' + i }))).map((x) => x.refs.length), [100, 5]);
 });

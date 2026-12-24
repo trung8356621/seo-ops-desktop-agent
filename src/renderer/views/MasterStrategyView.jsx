@@ -160,7 +160,8 @@ function StrategyPreview({ body, title }) {
   );
 }
 
-export function StrategyScopeRadar({ body, metrics, catalogNodes = [], confirmed = false }) {
+/** bare: only the map, for a host that shows its own title and numbers (Kho từ khóa). */
+export function StrategyScopeRadar({ body, metrics, catalogNodes = [], confirmed = false, bare = false, onSelect = null, selectedId = null }) {
   const fromDirs = strategicNodeIdsFromDirections(body?.directions || []);
   const strategicIds = fromDirs.length
     ? fromDirs
@@ -179,8 +180,11 @@ export function StrategyScopeRadar({ body, metrics, catalogNodes = [], confirmed
     strategicIds,
     coverageNodes: hasActual ? nodeCov : null,
   });
-  const buckets = <ClassificationBuckets metrics={metrics} scope="master-strategy" />;
+  const buckets = bare ? null : <ClassificationBuckets metrics={metrics} scope="master-strategy" />;
   if (strategicIds.length === 0 || axes.length < 3) return buckets;
+  if (bare) {
+    return <div data-ms="skill-radar" data-ms-bare="1"><RadarChart axes={axes} mode={hasActual ? 'auto' : 'knowledge'} legendCards={false} onSelect={onSelect} selectedId={selectedId} coverageLegend="Thực tế: chủ đề đã có từ khóa áp dụng · chấm viền đậm: thuộc chiến lược" /></div>;
+  }
   const strategicStage = confirmed ? 'Strategic chính thức' : 'Strategic Preview (chưa xác nhận)';
   const surveyStatus = metrics && metrics.survey && metrics.survey.status;
   const actualStage = hasActual

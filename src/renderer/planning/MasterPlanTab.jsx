@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkPlanPanel } from './WorkPlanPanel';
+import { WebsitePlans } from './WebsitePlans';
+import { usePlans } from './PlanFlow';
+import { childRefs, itemsOf, undecidedInMonth } from './plan-flow.mjs';
 import { Bar, ExportButton, StatusLine, StepPill, dayLabel, fmtTime, monthLabel, num, siteLabel, useAction } from './shared';
 
 const ADVANCE_MS = 3500;
@@ -9,7 +12,7 @@ const ADVANCE_MS = 3500;
  * A none → create card · B analyzing → stepper · C review → result + approve · D deploying → progress.
  * The backend owns every state; this tab only polls short requests and runs the Agent step in Desktop.
  */
-export function MasterPlanTab({ transport, sites, provider, providers, setProvider, dataLanguage, onOpenProjects, onChanged, sessionRef: openRef = null, onOpenSession, onGoPrepare }) {
+export function MasterPlanTab({ transport, sites, provider, providers, setProvider, dataLanguage, onOpenProjects, onChanged, sessionRef: openRef = null, onOpenSession, onGoPrepare, language }) {
   const [board, setBoard] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const { busy, error, notice, run, setError, setNotice } = useAction();
@@ -42,7 +45,7 @@ export function MasterPlanTab({ transport, sites, provider, providers, setProvid
   const eligibility = (board.session && board.session.eligibility) || null;
   const ineligible = !!(eligibility && eligibility.eligible === false);
   const locked = prepareBlocked || ineligible;
-  const common = { transport, board, setBoard, sites, busy, run, setError, setNotice, reload: load, onChanged, locked, prepareBlocked, ineligible };
+  const common = { transport, board, setBoard, sites, busy, run, setError, setNotice, reload: load, onChanged, locked, prepareBlocked, ineligible, language };
   return (
     <div className="stack" data-panel="master" data-phase={phase}>
       <StatusLine error={error} notice={notice} busy={busy} />
@@ -319,7 +322,7 @@ function List({ title, items }) {
 }
 
 /** State C — Agent result, allocation, child plans. The Owner approves; nothing is assigned before that. */
-function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, locked, prepareBlocked, ineligible, provider }) {
+function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, locked, prepareBlocked, ineligible, provider, language }) {
   const ref = board.session.session_ref;
   const rows = board.allocation_rows || [];
   const [editing, setEditing] = useState(false);
@@ -331,6 +334,12 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
   const summary = board.summary || {};
   const names = (ids) => (ids || []).map((id) => siteLabel(sites, id));
   const dq = summary.data_quality || {};
+  const [workPlan, setWorkPlan] = useState(null);
+  const [ideasRev, setIdeasRev] = useState(0);
+  const detail = usePlans(transport, childRefs(board));
+  // Adjusting or analysing again builds new child plans: Ideas already written belong to the plans being replaced.
+  const written = itemsOf(detail.plans).filter((it) => ['review', 'approved'].includes(it.stage)).length;
+  const dropIdeas = written > 0 ? ' ' + written + ' Content Ideas đã tạo thuộc phiên bản này sẽ không chuyển sang phiên bản mới.' : '';
 
   return (
     <div className="stack" data-state="review">
@@ -411,6 +420,7 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
               return b;
             }, 'Đã lưu phiên bản mới và tạo lại kế hoạch con theo phân bổ mới.')}>Lưu điều chỉnh</button>
             <button className="link" onClick={() => setEditing(false)}>Hủy</button>
+            {dropIdeas && <span className="danger-text small" data-field="drop-ideas">{dropIdeas.trim()}</span>}
           </div>
         )}
         <div className="muted small">Tỷ trọng là phần sản lượng bài viết, không phải tỷ trọng traffic. Năng lực được kiểm tra lại khi lưu.</div>
@@ -424,14 +434,19 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
           return (
             <details key={g} open data-group={g}>
               <summary>{g === 'new' ? 'Viết mới' : 'Viết lại'} · {list.length} kế hoạch · {list.reduce((s, p) => s + p.target, 0)} bài</summary>
-              {list.map((p) => <ChildPlan key={p.plan_ref} plan={p} sites={sites} transport={transport} />)}
+              {list.map((p) => <ChildPlan key={p.plan_ref} plan={p} sites={sites} />)}
             </details>
           );
         })}
         {((board.child_plans && board.child_plans.new) || []).length + ((board.child_plans && board.child_plans.rewrite) || []).length === 0 && <div className="muted">Chưa có kế hoạch con.</div>}
       </section>
 
-      {!ineligible && <WorkPlanPanel transport={transport} sessionRef={ref} sites={sites} locked={locked} provider={provider} />}
+      {!ineligible && <WorkPlanPanel transport={transport} sessionRef={ref} sites={sites} locked={locked} provider={provider} onLoaded={setWorkPlan} refreshKey={ideasRev} />}
+
+      <WebsitePlans transport={transport} plans={detail.plans} error={detail.error} reload={detail.reload} sites={sites} workPlan={workPlan} provider={provider} language={language}
+        readOnly={ineligible ? 'Phiên này chỉ để xem: được tạo khi Prepare chưa hoàn tất.' : ''} locked={prepareBlocked ? 'Prepare hiện chưa hoàn tất nên chưa tạo hay duyệt Ideas được.' : ''}
+        onIdeasChanged={() => setIdeasRev((n) => n + 1)}
+        assignNote="Bài được giao theo tháng cho cả cụm website: duyệt Kế hoạch tổng thể trước, sau đó bấm Giao bài tháng. Chỉ giao được khi mọi bài trong tháng đã có Idea được duyệt." />
 
       <section className="card stack" data-section="approve">
         {locked ? (
@@ -453,7 +468,7 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
             ? <button disabled={!!busy || editing} data-act="reanalyze" onClick={() => setConfirmRe(true)}>Yêu cầu Agent phân tích lại</button>
             : (
               <span className="row banner warn">
-                <span>Agent sẽ phân tích lại và tạo phiên bản mới. Phiên bản hiện tại vẫn còn trong lịch sử.</span>
+                <span>Agent sẽ phân tích lại và tạo phiên bản mới. Phiên bản hiện tại vẫn còn trong lịch sử.{dropIdeas}</span>
                 <button data-act="reanalyze-confirm" disabled={!!busy} onClick={() => run('reanalyze', async () => { const b = await transport.sessionReanalyze(ref); setBoard(b); setConfirmRe(false); return b; }, 'Đã yêu cầu phân tích lại.')}>Xác nhận</button>
                 <button className="link" onClick={() => setConfirmRe(false)}>Hủy</button>
               </span>
@@ -466,16 +481,7 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
   );
 }
 
-function ChildPlan({ plan, sites, transport }) {
-  const [items, setItems] = useState(null);
-  const [open, setOpen] = useState(false);
-  const toggle = async () => {
-    const next = !open;
-    setOpen(next);
-    if (next && !items && transport.planShow) {
-      try { const r = await transport.planShow(plan.plan_ref); setItems((r && r.plan && r.plan.items) || (r && r.items) || []); } catch (e) { setItems([]); }
-    }
-  };
+function ChildPlan({ plan, sites }) {
   return (
     <div className="pl-child stack" data-plan={plan.group}>
       <div className="row between">
@@ -487,23 +493,25 @@ function ChildPlan({ plan, sites, transport }) {
       <div className="muted small">Website: {Object.entries(plan.site_counts || {}).map(([id, n]) => siteLabel(sites, id) + ' (' + n + ')').join(', ')}</div>
       {plan.reason && <div className="muted small">Lý do: {plan.reason}</div>}
       {plan.shortage > 0 && <div className="banner warn small">Thiếu {plan.shortage} mục vì chưa đủ keyword hoặc bài phù hợp. Bổ sung ở Prepare hoặc Kho Idea.</div>}
-      {transport.planShow && <button className="link" onClick={toggle}>{open ? 'Ẩn danh sách' : 'Xem danh sách mục'}</button>}
-      {open && (items == null ? <div className="muted small">Đang tải…</div> : (
-        <ul className="small">{items.map((it) => <li key={it.ref}>{siteLabel(sites, it.site_id)} · {(it.proposal && (it.proposal.title || it.proposal.primary_keyword)) || 'Chưa có tiêu đề'}{it.task_id ? ' · đã giao' : ''}</li>)}</ul>
-      ))}
     </div>
   );
 }
 
 /** State D — production progress, kept apart from publishing and SEO effect. */
-function DeployingView({ transport, board, setBoard, sites, busy, run, onOpenProjects, locked, provider }) {
+function DeployingView({ transport, board, setBoard, sites, busy, run, onOpenProjects, locked, ineligible, provider, language }) {
   const p = board.progress || {};
   const ref = board.session.session_ref;
   const currentMonth = board.today ? board.today.slice(0, 7) : null;
   const deployed = currentMonth && board.deployments && board.deployments[currentMonth];
   const [workPlan, setWorkPlan] = useState(undefined);
   const [confirmAssign, setConfirmAssign] = useState(false);
-  const ready = !!(workPlan && workPlan.owner_review && workPlan.owner_review.ready_to_assign);
+  const [ideasRev, setIdeasRev] = useState(0);
+  const detail = usePlans(transport, childRefs(board));
+  const exceptionsDone = !!(workPlan && workPlan.owner_review && workPlan.owner_review.ready_to_assign);
+  // Step 3 hands over approved Ideas only: an article of the month without one keeps the button closed.
+  const undecided = workPlan && detail.plans ? undecidedInMonth(workPlan, detail.plans) : [];
+  const ready = exceptionsDone && !!detail.plans && undecided.length === 0;
+  const waitWhy = !workPlan || !detail.plans ? 'Đang đọc kế hoạch' : !exceptionsDone ? 'Còn ngoại lệ chưa quyết định ở bảng phân công nháp.' : undecided.length ? 'Còn ' + undecided.length + ' bài trong tháng chưa có Idea được duyệt. Mở từng website bên dưới để tạo và duyệt.' : '';
   const planned = (workPlan && workPlan.totals && workPlan.totals.planned) || 0;
   const writersUsed = (workPlan && workPlan.totals && workPlan.totals.writers_used) || 0;
   return (
@@ -521,24 +529,29 @@ function DeployingView({ transport, board, setBoard, sites, busy, run, onOpenPro
           <div><span className="muted small">Tiến độ</span><b>{p.percent == null ? '—' : p.percent + '%'}</b><span className="muted small">Bài thuộc Content Project đã archive hoàn thành / mục tiêu</span></div>
         </div>
         <Bar value={p.completed} total={p.target} />
-        {board.phase === 'deploying' && !deployed && !locked && (
+        {board.phase === 'deploying' && (!deployed || deployed.unfilled > 0) && !locked && (
           <div className="row">
             {!confirmAssign ? (
-              <button className="primary" disabled={!!busy || !ready || planned === 0} data-act="deploy-month" title={ready ? '' : 'Xử lý ngoại lệ trong bảng phân công nháp trước'} onClick={() => setConfirmAssign(true)}>Giao bài tháng {monthLabel(currentMonth)}</button>
+              <button className="primary" disabled={!!busy || !ready || planned === 0} data-act="deploy-month" title={waitWhy} onClick={() => setConfirmAssign(true)}>{deployed ? 'Giao phần còn lại tháng ' : 'Giao bài tháng '}{monthLabel(currentMonth)}</button>
             ) : (
               <span className="row banner warn" data-state="assign-confirm">
                 <span>Giao {planned} bài cho {writersUsed} nhân viên theo bảng phân công nháp. Thao tác này tạo Content Project thật cho nhân viên.</span>
-                <button className="primary" data-act="deploy-month-confirm" disabled={!!busy} onClick={() => run('deploy', async () => { const b = await transport.sessionDeploy(ref, (workPlan && workPlan.approval && workPlan.approval.hash) || ''); setBoard(b); setConfirmAssign(false); return b; }, 'Đã giao bài tháng này theo bảng phân công nháp.')}>Xác nhận giao bài</button>
+                <button className="primary" data-act="deploy-month-confirm" disabled={!!busy} onClick={() => run('deploy', async () => { if (deployed) { const r = await transport.scheduleDeploy(ref, currentMonth); setBoard(await transport.sessionBoard(ref)); setConfirmAssign(false); return r; } const b = await transport.sessionDeploy(ref, (workPlan && workPlan.approval && workPlan.approval.hash) || ''); setBoard(b); setConfirmAssign(false); return b; }, 'Đã giao bài tháng này theo bảng phân công nháp.')}>Xác nhận giao bài</button>
                 <button className="link" onClick={() => setConfirmAssign(false)}>Hủy</button>
               </span>
             )}
-            {workPlan !== undefined && !ready && <span className="muted small">Còn ngoại lệ chưa quyết định ở bảng phân công nháp.</span>}
+            {workPlan !== undefined && !ready && <span className="muted small" data-field="deploy-wait">{waitWhy}</span>}
           </div>
         )}
         {deployed && <div className="muted small">Tháng {monthLabel(currentMonth)}: đã giao {deployed.assigned} bài{deployed.unfilled > 0 ? ' · còn ' + deployed.unfilled + ' bài chưa đủ mục hoặc năng lực' : ''}.</div>}
       </section>
 
-      {board.phase === 'deploying' && !locked && <WorkPlanPanel transport={transport} sessionRef={ref} sites={sites} locked={locked} onLoaded={setWorkPlan} provider={provider} />}
+      {board.phase === 'deploying' && !locked && <WorkPlanPanel transport={transport} sessionRef={ref} sites={sites} locked={locked} onLoaded={setWorkPlan} provider={provider} refreshKey={ideasRev} />}
+
+      <WebsitePlans transport={transport} plans={detail.plans} error={detail.error} reload={detail.reload} sites={sites} workPlan={workPlan || null} provider={provider} language={language}
+        readOnly={board.phase === 'completed' ? 'Kế hoạch đã kết thúc kỳ, chỉ xem.' : ineligible ? 'Phiên này chỉ để xem.' : ''} locked={locked && !ineligible ? 'Prepare hiện chưa hoàn tất nên chưa tạo hay duyệt Ideas được.' : ''}
+        onIdeasChanged={() => setIdeasRev((n) => n + 1)}
+        assignNote="Bài được giao theo tháng cho cả cụm website bằng nút Giao bài tháng ở đầu trang, khi mọi bài trong tháng đã có Idea được duyệt." />
 
       <section className="card stack" data-section="by-plan">
         <h3>Tiến độ kế hoạch con</h3>
@@ -559,7 +572,7 @@ function DeployingView({ transport, board, setBoard, sites, busy, run, onOpenPro
             <tbody>{p.projects.map((pr) => <tr key={pr.id}><td>{pr.name}</td><td>{pr.writer || '—'}</td><td>{monthLabel(pr.month)}</td><td className="num">{pr.tasks}</td><td>{pr.archived ? 'Đã archive' : pr.status}</td></tr>)}</tbody>
           </table>
         )}
-        {(p.projects || []).length > 0 && onOpenProjects && <div><button onClick={() => onOpenProjects(p.projects.map((x) => x.id))}>Mở Content Project</button></div>}
+        {(p.projects || []).length > 0 && onOpenProjects && <div><button onClick={() => onOpenProjects(p.projects.map((x) => x.id))}>Mở phần viết bài</button></div>}
       </section>
 
       <section className="card stack" data-section="by-site">

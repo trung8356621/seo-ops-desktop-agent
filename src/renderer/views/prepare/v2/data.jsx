@@ -14,10 +14,13 @@ const StoreCtx = createContext(null);
 
 // The context value changes with every store change (tick), so every screen that reads the store re-renders when a
 // read settles. A stable value would let React skip consumers and leave a finished read showing "Đang tải".
-export function StoreProvider({ children }) {
+/** onSiteChanged: a step of a website was changed here (apply, verify, confirm…), so the app must read its locks again. */
+export function StoreProvider({ children, onSiteChanged }) {
+  const changed = useRef(onSiteChanged);
+  changed.current = onSiteChanged;
   const [tick, setTick] = useState(0);
   const ref = useRef(null);
-  if (!ref.current) ref.current = createStore(() => setTick((n) => n + 1));
+  if (!ref.current) ref.current = createStore(() => setTick((n) => n + 1), { onSiteChanged: (id) => { if (changed.current) changed.current(id); } });
   const value = useMemo(() => ({ store: ref.current, tick }), [tick]);
   return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }

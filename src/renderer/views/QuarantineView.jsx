@@ -33,7 +33,7 @@ export function QuarantineView({ siteId, dataLanguage }) {
       {type === 'remediation' && siteId ? <RemediationView siteId={siteId} dataLanguage={dataLanguage} /> : <>
       <div className="muted small">Cách ly là lâu dài và dùng chung giữa Web (Bỏ qua gợi ý) và Desktop (Cách ly trong Content Plan). Mục bị cách ly không được đề xuất lại cho đến khi khôi phục. Từ khóa bị cách ly và bài có từ khóa chính bị cách ly nằm ngoài phạm vi tăng trưởng của Agent.</div>
       {msg && <div className="banner small" data-q="msg">{msg}</div>}
-      <div className="row"><button disabled={!chosen.length} onClick={() => restore(chosen)} data-act="restore-selected">Khôi phục ({chosen.length})</button><span className="muted small">{data.total} mục</span></div>
+      <div className="row"><button disabled={!chosen.length} title={!chosen.length ? 'Chọn ít nhất một mục' : undefined} onClick={() => restore(chosen)} data-act="restore-selected">Khôi phục ({chosen.length})</button><span className="muted small">{data.total} mục</span></div>
       <div className="table-wrap">
         <table className="rt-table" data-q="items">
           <thead><tr><th style={{ width: 28 }} /><th>Đối tượng</th><th>Website</th><th>Lý do</th><th>Nguồn</th><th>Thời gian</th><th /></tr></thead>

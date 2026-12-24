@@ -1,0 +1,98 @@
+/**
+ * Read model of one plan detail, shared by Planning (child plans of the overview) and Kế hoạch lẻ. Pure functions:
+ * the website of an item is always the item's own `site_id`, never a selector on screen.
+ */
+export const STAGE_LABEL = {
+  missing: 'Chưa có Idea', review: 'Chờ duyệt', approved: 'Đã duyệt', excluded: 'Đã loại', quarantined: 'Cách ly', handed: 'Đã bàn giao', failed: 'Lỗi chuyển',
+};
+export const STAGE_PILL = { missing: '', review: 'pill-partial', approved: 'pill-ok', excluded: '', quarantined: '', handed: 'pill-ok', failed: 'pill-danger' };
+
+export function stageOf(item) {
+  if (item.task_id || item.state === 'transferred') return 'handed';
+  if (item.state === 'idea') return item.approved_at ? 'approved' : 'review';
+  if (item.state === 'candidate') return 'missing';
+  return STAGE_LABEL[item.state] ? item.state : 'missing';
+}
+
+/** Items of the given plans on one website (null = every website of the plan), in plan order. */
+export function itemsOf(plans, siteId = null) {
+  return (plans || []).flatMap((p) => (p.items || [])
+    .filter((it) => siteId == null || Number(it.site_id) === Number(siteId))
+    .map((it) => ({ ...it, planRef: p.plan_ref, key: p.plan_ref + '|' + it.ref, stage: stageOf(it) })));
+}
+
+export function countStages(items) {
+  const out = { missing: 0, review: 0, approved: 0, excluded: 0, quarantined: 0, handed: 0, failed: 0, total: items.length };
+  for (const it of items) out[it.stage] += 1;
+  out.active = out.total - out.excluded - out.quarantined;
+  out.ideas = out.review + out.approved + out.handed + out.failed;
+  return out;
+}
+
+const active = (it) => it.stage !== 'excluded' && it.stage !== 'quarantined';
+const workKey = (it) => it.site_id + ':' + it.ref;
+/** `${site}:${ref}` → row of the staff plan (priority, reviewer, dates). */
+export const workIndex = (workPlan) => new Map(((workPlan && workPlan.items) || []).map((r) => [r.site_id + ':' + r.ref, r]));
+
+/** Topic clusters with the number of new and rewritten articles and the priority of the staff plan. */
+export function clusterRows(items, work = new Map()) {
+  const map = new Map();
+  for (const it of items.filter(active)) {
+    const label = it.cluster || 'Khác';
+    const id = it.site_id + '|' + label.toLowerCase();
+    const row = map.get(id) || { key: id, site_id: it.site_id, label, source: it.cluster_source, new: 0, rewrite: 0, p1: 0, ideas: 0, total: 0 };
+    row[it.kind === 'rewrite' ? 'rewrite' : 'new'] += 1;
+    row.total += 1;
+    const w = work.get(workKey(it));
+    if (w && w.priority === 'P1') row.p1 += 1;
+    if (['review', 'approved', 'handed'].includes(it.stage)) row.ideas += 1;
+    map.set(id, row);
+  }
+  return [...map.values()].sort((a, b) => b.p1 - a.p1 || b.total - a.total || a.label.localeCompare(b.label, 'vi'));
+}
+
+/** One row per connected website, in the order the server lists them, also when the plan has nothing for it. */
+export function websiteRows(plans, sites, workPlan = null) {
+  const work = workIndex(workPlan);
+  return (sites || []).map((s) => {
+    const items = itemsOf(plans, s.id);
+    const live = items.filter(active);
+    const p = (k) => live.filter((it) => { const w = work.get(workKey(it)); return w && w.priority === k; }).length;
+    return {
+      siteId: s.id, domain: s.domain, items, new: live.filter((i) => i.kind !== 'rewrite').length, rewrite: live.filter((i) => i.kind === 'rewrite').length,
+      clusters: clusterRows(items, work).length, p1: p('P1'), p2: p('P2'), p3: p('P3'), stages: countStages(items),
+    };
+  });
+}
+
+/** What the Agent still has to write, per plan: [{ planRef, refs }]. */
+export function missingTargets(items) {
+  const map = new Map();
+  for (const it of items) if (it.stage === 'missing') map.set(it.planRef, [...(map.get(it.planRef) || []), it.ref]);
+  return [...map].map(([planRef, refs]) => ({ planRef, refs }));
+}
+
+/** Selected keys → one call per plan, at most `size` items each. */
+export function chunkByPlan(items, size = 100) {
+  const map = new Map();
+  for (const it of items) map.set(it.planRef, [...(map.get(it.planRef) || []), it.ref]);
+  return [...map].flatMap(([planRef, refs]) => Array.from({ length: Math.ceil(refs.length / size) }, (_, n) => ({ planRef, refs: refs.slice(n * size, (n + 1) * size) })));
+}
+
+/** Single plan: it can be handed over when the Owner has decided every Idea and at least one is approved. */
+export function handoffGate(items) {
+  const c = countStages(items);
+  if (c.missing) return { ok: false, why: `Còn ${c.missing} bài chưa có Idea. Tạo Idea hoặc loại các bài này.` };
+  if (c.review) return { ok: false, why: `Còn ${c.review} Idea chờ duyệt.` };
+  if (!c.approved) return { ok: false, why: c.handed ? 'Đã bàn giao hết Idea đã duyệt.' : 'Chưa có Idea nào được duyệt.' };
+  return { ok: true, why: '' };
+}
+
+/** Overview plan: articles of the month that would be assigned without an Idea the Owner approved. */
+export function undecidedInMonth(workPlan, plans) {
+  const stage = new Map(itemsOf(plans).map((it) => [workKey(it), it.stage]));
+  return ((workPlan && workPlan.items) || []).filter((r) => r.status === 'planned' && !['approved', 'handed'].includes(stage.get(r.site_id + ':' + r.ref)));
+}
+
+/** Refs of the child plans on a session board. */
+export const childRefs = (board) => ['new', 'rewrite'].flatMap((g) => ((board && board.child_plans && board.child_plans[g]) || []).map((p) => p.plan_ref));
