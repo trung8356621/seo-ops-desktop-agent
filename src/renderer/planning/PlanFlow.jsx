@@ -133,7 +133,7 @@ function StepScope(ctx) {
         <>
           <div className="table-wrap">
             <table className="dt" data-table="clusters">
-              <thead><tr><th>STT</th><th>Cụm chủ đề</th><th>Viết mới</th><th>Viết lại</th>{workPlan && <th>P1</th>}<th>Đã có Idea</th></tr></thead>
+              <thead><tr><th className="num">STT</th><th>Cụm chủ đề</th><th className="num">Viết mới</th><th className="num">Viết lại</th>{workPlan && <th className="num">P1</th>}<th className="num">Đã có Idea</th></tr></thead>
               <tbody>
                 {clusters.map((cl, i) => (
                   <tr key={cl.key}>
@@ -152,7 +152,7 @@ function StepScope(ctx) {
             <summary>Xem từ khóa và bài cần viết lại ({items.length}) · chỉ tham khảo</summary>
             <div className="table-wrap">
               <table className="dt">
-                <thead><tr><th>STT</th><th>Loại</th><th>Từ khóa / bài hiện có</th><th>Cụm</th><th>Volume / SEO Score</th>{workPlan && <><th>Ưu tiên</th><th>Nhân viên duyệt</th><th>Agent soạn xong</th><th>Hạn duyệt</th></>}</tr></thead>
+                <thead><tr><th className="num">STT</th><th>Loại</th><th>Từ khóa / bài hiện có</th><th>Cụm</th><th className="num">Volume / SEO Score</th>{workPlan && <><th>Ưu tiên</th><th>Nhân viên duyệt</th><th>Agent soạn xong</th><th>Hạn duyệt</th></>}</tr></thead>
                 <tbody>
                   {items.map((it, i) => {
                     const o = it.original || {};
@@ -244,7 +244,7 @@ function StepIdeas(ctx) {
           <thead>
             <tr>
               <th>{!readOnly && <input type="checkbox" aria-label="Chọn tất cả" data-act="select-all" checked={all} disabled={!pickable.length} onChange={() => setPicked(all ? new Set() : new Set(pickable.map((i) => i.key)))} />}</th>
-              <th>STT</th><th>Content Idea</th><th>Từ khóa chính</th><th>Loại</th><th>Trạng thái</th><th />
+              <th className="num">STT</th><th>Content Idea</th><th>Từ khóa chính</th><th>Loại</th><th>Trạng thái</th><th />
             </tr>
           </thead>
           <tbody>

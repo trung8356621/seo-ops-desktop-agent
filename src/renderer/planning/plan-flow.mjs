@@ -34,13 +34,17 @@ const workKey = (it) => it.site_id + ':' + it.ref;
 /** `${site}:${ref}` → row of the staff plan (priority, reviewer, dates). */
 export const workIndex = (workPlan) => new Map(((workPlan && workPlan.items) || []).map((r) => [r.site_id + ':' + r.ref, r]));
 
+/** The same topic written with or without Vietnamese marks is one cluster. */
+const fold = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().trim();
+
 /** Topic clusters with the number of new and rewritten articles and the priority of the staff plan. */
 export function clusterRows(items, work = new Map()) {
   const map = new Map();
   for (const it of items.filter(active)) {
     const label = it.cluster || 'Khác';
-    const id = it.site_id + '|' + label.toLowerCase();
+    const id = it.site_id + '|' + fold(label);
     const row = map.get(id) || { key: id, site_id: it.site_id, label, source: it.cluster_source, new: 0, rewrite: 0, p1: 0, ideas: 0, total: 0 };
+    if (row.source === 'phrase_head' && it.cluster_source === 'keyword_foundation_topic') Object.assign(row, { label, source: it.cluster_source });
     row[it.kind === 'rewrite' ? 'rewrite' : 'new'] += 1;
     row.total += 1;
     const w = work.get(workKey(it));

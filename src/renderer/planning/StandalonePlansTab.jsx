@@ -124,7 +124,7 @@ export function StandalonePlansTab({ transport, sites, provider, language, onOpe
         ) : (
           <div className="table-wrap">
             <table className="dt" data-table="plans">
-              <thead><tr><th>{group === 'open' && <input type="checkbox" aria-label="Chọn tất cả kế hoạch" data-act="plans-select-all" checked={all} disabled={!pickable.length} onChange={() => setPicked(all ? new Set() : new Set(pickable.map((p) => p.plan_ref)))} />}</th><th>STT</th><th>Kế hoạch</th><th>Website</th><th>Viết mới</th><th>Viết lại</th><th>Idea đã duyệt</th><th>Trạng thái</th><th>Ngày tạo</th><th /></tr></thead>
+              <thead><tr><th>{group === 'open' && <input type="checkbox" aria-label="Chọn tất cả kế hoạch" data-act="plans-select-all" checked={all} disabled={!pickable.length} onChange={() => setPicked(all ? new Set() : new Set(pickable.map((p) => p.plan_ref)))} />}</th><th className="num">STT</th><th>Kế hoạch</th><th>Website</th><th className="num">Viết mới</th><th className="num">Viết lại</th><th className="num">Idea đã duyệt</th><th>Trạng thái</th><th>Ngày tạo</th><th /></tr></thead>
               <tbody>
                 {shown.map((p, i) => {
                   const c = countStages(itemsOf([p]));

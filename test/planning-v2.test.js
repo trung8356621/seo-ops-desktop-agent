@@ -426,6 +426,8 @@ test('Plan detail model: every count and target follows the website of the item'
   const rows = m.websiteRows(plans, [{ id: 1, domain: 'a' }, { id: 2, domain: 'b' }, { id: 9, domain: 'trống' }], work);
   assert.deepEqual(rows.map((r) => [r.siteId, r.new, r.rewrite, r.clusters, r.p1]), [[1, 2, 1, 1, 1], [2, 1, 0, 1, 1], [9, 0, 0, 0, 0]]);
   assert.equal(rows[0].stages.missing, 2, 'a prefilled candidate is not an Idea');
+  const mixed = [{ plan_ref: 'n', items: [it(1, 1, 'candidate', { cluster: 'vai oxford', cluster_source: 'phrase_head' }), it(1, 2, 'candidate', { cluster: 'Vải Oxford', cluster_source: 'keyword_foundation_topic' })] }];
+  assert.deepEqual(m.clusterRows(m.itemsOf(mixed, 1)).map((r) => [r.label, r.total]), [['Vải Oxford', 2]], 'one topic with or without marks');
   assert.deepEqual(m.missingTargets(m.itemsOf(plans, 1)), [{ planRef: 'n', refs: ['keyword:1'] }, { planRef: 'r', refs: ['article:5'] }]);
   assert.deepEqual(m.undecidedInMonth(work, plans).map((r) => r.ref), ['keyword:1'], 'held articles do not block the month');
   assert.equal(m.handoffGate(m.itemsOf(plans, 1)).ok, false);

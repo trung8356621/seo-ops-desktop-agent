@@ -242,7 +242,7 @@ export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, 
         <h4>Khối lượng theo nhân viên · Agent soạn, nhân viên phụ trách duyệt (tối đa theo năng lực tháng)</h4>
         <div className="table-wrap">
           <table className="dt">
-            <thead><tr><th>Nhân viên</th><th>Website</th><th>Cụm</th><th>Viết mới</th><th>Tối ưu</th><th>P1</th><th>Giao / còn năng lực</th><th>Hạn duyệt cuối</th></tr></thead>
+            <thead><tr><th>Nhân viên</th><th>Website</th><th className="num">Cụm</th><th className="num">Viết mới</th><th className="num">Tối ưu</th><th className="num">P1</th><th className="num">Giao / còn năng lực</th><th>Hạn duyệt cuối</th></tr></thead>
             <tbody>
               {(plan.writers || []).map((w) => (
                 <tr key={w.id}>
