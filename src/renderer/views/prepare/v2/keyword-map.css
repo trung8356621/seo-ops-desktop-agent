@@ -102,6 +102,9 @@
 .p2 .km-radars .radar-svg-wrap, .p2 .km-radars svg { overflow: visible; }
 .p2 .km-radars h4 { margin: 0 0 2px; font-size: 15px; }
 .p2 .km-expand { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 10px; }
+.p2 .km-toggle { display: flex; align-items: center; gap: 6px; margin: 6px 0; }
+.p2 .km-toggle input, .p2 .km-expansion label input[type="checkbox"] { width: auto; flex: none; margin: 0; }
+.p2 .km-new { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
 .p2 .km-expansion { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
 .p2 .km-grid { display: flex; flex-direction: column; }
 .p2 .km-grid-row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; padding: 10px 0; border-top: 1px solid var(--p2-line2); }

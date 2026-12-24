@@ -719,6 +719,26 @@ export function expansionHint(sum, status) {
   };
 }
 
+/**
+ * What the Actual Skill Map draws first (Owner 2026-12-24): groups not fully covered, and groups with new expansion
+ * topics. Fully covered groups are only hidden; `sum`, its numerator and its denominator are never touched.
+ * @returns {{ nodes: object[], covered: number, topics: {name: string, kind: string, state: 'pending'|'added', groups: string[]}[] }}
+ */
+export function actualFocus(sum, status, body, showCovered = false) {
+  const nodes = (sum && sum.nodes) || [];
+  const name = new Map(nodes.map((r) => [r.id, r.name]));
+  const pending = ((((status && status.strategy_init) || {}).proposed_additions || {}).new || []).map((d) => ({ d, state: 'pending' }));
+  const added = ((body && body.directions) || []).filter((d) => d && d.status !== 'paused' && /^(Đào sâu Topic|Mở rộng nhóm kiến thức)/.test(d.focus || '')).map((d) => ({ d, state: 'added' }));
+  const news = [...pending, ...added];
+  const touched = new Set(news.flatMap(({ d }) => d.skill_node_ids || []));
+  const full = (r) => r.state === 'actual' && r.numerator >= r.denominator;
+  return {
+    nodes: showCovered ? nodes : nodes.filter((r) => touched.has(r.id) || (r.state !== 'out_of_scope' && !full(r))),
+    covered: nodes.filter((r) => full(r) && !touched.has(r.id)).length,
+    topics: news.map(({ d, state }) => ({ name: d.name, kind: d.focus || '', state, groups: (d.skill_node_ids || []).map((id) => name.get(id)).filter(Boolean) })),
+  };
+}
+
 export const pct = (ratio) => (ratio == null ? null : Math.round((ratio > 1 ? ratio : ratio * 100)));
 
 // ───────────────────────────── Master Strategy ─────────────────────────────

@@ -240,6 +240,7 @@ contextBridge.exposeInMainWorld('agent', {
   foundation: {
     status: (siteId) => call('fnd:status', siteId),
     runner: (siteId) => call('fnd:runner', siteId),
+    topicRunner: (siteId) => call('fnd:topicRunner', siteId),
     run: (req) => call('fnd:run', req),
     pause: (siteId) => call('fnd:pause', siteId),
     benchmark: (siteId, batchNo, provider = null) => call('fnd:benchmark', siteId, batchNo, provider),

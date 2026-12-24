@@ -25,7 +25,7 @@ export function useTopicRun(siteId, onSettled) {
       was = now;
     };
     setRun(null);
-    unwrap(api.foundation.runner(siteId)).then((r) => { if (live) take(r); }).catch(() => {});
+    unwrap(api.foundation.topicRunner(siteId)).then((r) => { if (live) take(r); }).catch(() => {});
     const off = api.onEvent((ev) => { if (ev.type === 'foundation.progress' && ev.siteId === siteId && ev.checkpoint) take({ ...ev.checkpoint, live: ev.checkpoint.status === 'running' }); });
     return () => { live = false; if (typeof off === 'function') off(); };
   }, [siteId]);

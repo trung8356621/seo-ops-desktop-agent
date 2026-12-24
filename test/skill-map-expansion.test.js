@@ -79,6 +79,21 @@ test('The Agent reads that evidence; a deeper Topic and a wider group are saved 
   assert.equal(a.calls.some((c) => ['start', 'apply', 'orientation-confirm'].includes(c[0])), false, 'no survey, no apply, nothing confirmed');
 });
 
+test('A running proposal is found again on a surveyed website; one cut off by a restart is not shown as running', async () => {
+  const a = app({ directions: [DIR({ name: 'Mới', expansion: 'widen' })] });
+  const answer = a.f.runTask;
+  let release;
+  const started = new Promise((r) => { a.f.runTask = async (x) => { r(); await new Promise((ok) => { release = ok; }); return answer(x); }; });
+  const p = go(a);
+  await started;
+  assert.deepEqual([a.f.topicRunner(5).live, a.f.topicRunner(5).kind], [true, 'foundation.orientations']);
+  release();
+  await p;
+  assert.equal(a.f.topicRunner(5).live, false);
+  a.f.saveOrientationCheckpoint(5, { status: 'running', live: true });
+  assert.deepEqual([a.f.topicRunner(5).status, a.f.topicRunner(5).live], ['interrupted', false]);
+});
+
 test('A deeper Topic that does not exist is not called one', () => {
   const e = buildSkillMapEvidence({ metrics: METRICS, structure: STRUCTURE, strategy: STRATEGY });
   assert.equal(checkAddition({ expansion: 'deepen', parent_topic: 'Topic bịa' }, DIR({}), e).focus, 'Mở rộng nhóm kiến thức: Balo');

@@ -1455,6 +1455,14 @@ class Foundation {
     return { ...(cp || { status: 'idle' }), live, kind: (cp && cp.kind) || 'foundation.orientations' };
   }
 
+  /** The topic proposal of a website on its own: `runner` shows the keyword survey first, which every surveyed website has. */
+  topicRunner(siteId) {
+    const cp = this.orientationCheckpoint(siteId) || { status: 'idle' };
+    const live = this.orientBusy.has(siteId);
+    const orphan = !live && cp.status === 'running';
+    return { ...cp, live, kind: 'foundation.orientations', ...(orphan ? { status: 'interrupted', phase: 'error', error: 'Lượt đề xuất trước bị ngắt khi đóng ứng dụng. Hãy chạy lại.' } : {}) };
+  }
+
   /** Isolate legacy local checkpoints — never present RC1/RC2 survey as current execution. */
   async runner(siteId) {
     const survey = this.runnerState(siteId);

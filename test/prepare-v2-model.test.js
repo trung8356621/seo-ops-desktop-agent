@@ -539,6 +539,16 @@ test('P1-4 · coverage: actual, strategic and unavailable are separate, and Appl
   assert.match(kw, /chủ đề catalog của nhóm đã có từ khóa áp dụng/);
   assert.match(kw, /không phải độ phủ/);
   assert.match(kw, /<SkillMapCard /, 'the Strategic Skill Map is inside Kho từ khóa');
+  // Actual map: what still needs work and what is new first; fully covered groups are hidden, never dropped from the figures.
+  const { actualFocus } = await load('model.mjs');
+  const N = (id, n, d, state = 'actual') => ({ id, name: id.toUpperCase(), state, numerator: n, denominator: d });
+  const fs1 = { nodes: [N('a', 4, 4), N('b', 1, 4), N('c', 3, 3), N('d', null, null, 'out_of_scope'), N('e', null, null, 'unavailable')], actual: { numerator: 8, denominator: 11 } };
+  const before = JSON.stringify(fs1);
+  assert.deepEqual([actualFocus(fs1, {}, null).nodes.map((r) => r.id), actualFocus(fs1, {}, null).covered], [['b', 'e'], 2]);
+  assert.equal(actualFocus(fs1, {}, null, true).nodes.length, 5);
+  const nx = actualFocus(fs1, { strategy_init: { proposed_additions: { new: [{ name: 'M', focus: 'x', skill_node_ids: ['d'] }] } } }, { directions: [{ name: 'S', status: 'active', focus: 'Đào sâu Topic: A', skill_node_ids: ['a'] }, { name: 'Cũ', focus: 'khác', skill_node_ids: ['c'] }] });
+  assert.deepEqual([nx.nodes.map((r) => r.id), nx.covered, nx.topics.map((t) => [t.name, t.state])], [['a', 'b', 'd', 'e'], 1, [['M', 'pending'], ['S', 'added']]]);
+  assert.equal(JSON.stringify(fs1), before);
   // The Owner proposes, reads and decides an expansion here, next to the Actual map; no trip to Chiến lược chủ đề.
   const map = src('SkillMap.jsx');
   assert.match(map, /Actual Skill Map[\s\S]*<ExpandButton /);

@@ -340,6 +340,9 @@ const SCREENS = [
     await go({ module: 'foundation', screen: 'main', params: { siteId: 7 } });
     const inMap = page.locator('[data-p2-section="skill-map-expansion"]');
     const mapReview = { button: await page.locator('[data-p2-radar="actual"] [data-p2-act="skill-map-expand"]').count(), add: await inMap.locator('[data-p2-primary="expand-add"]').count(), topic: await inMap.locator('[data-p2-card="expand-topic"]').innerText().catch(() => '') };
+    // Actual map: groups still to cover first; the covered ones come back with the toggle; the new topic is listed.
+    const focusTxt = await page.locator('[data-p2-radar="actual"]').innerText();
+    pass('10c_actual_map_focus', /Chủ đề mới mở rộng/.test(focusTxt) && /Chờ duyệt/.test(focusTxt) && /Balo du lịch/.test(focusTxt) && /62\/100/.test(focusTxt), { focusTxt: focusTxt.slice(0, 400) });
     pass('10b_skill_map_expansion_in_keywords', mapOff && mapReview.button === 1 && mapReview.add === 1 && /Balo du lịch/.test(mapReview.topic) && /balo phượt/.test(mapReview.topic), { mapOff, mapReview });
 
     // Keyword map · tabs, steps, Structure / Network / Treemap / table, Topic → its keywords → keyword table.

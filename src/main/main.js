@@ -621,6 +621,7 @@ app.whenReady().then(() => {
   const after = (siteId) => (r) => { manager.forgetFoundation(siteId); return r; };
   handle('fnd:status', (siteId) => F().status(int(siteId), { fresh: true }));
   handle('fnd:runner', (siteId) => F().runner(int(siteId)));
+  handle('fnd:topicRunner', (siteId) => F().topicRunner(int(siteId)));
   handle('fnd:run', (r) => {
     const settings = settingsStore.publicView();
     const batchFromSettings = settings && settings.foundationReasoningBatchSize;
