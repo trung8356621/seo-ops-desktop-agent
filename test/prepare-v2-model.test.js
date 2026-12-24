@@ -539,6 +539,11 @@ test('P1-4 · coverage: actual, strategic and unavailable are separate, and Appl
   assert.match(kw, /chủ đề catalog của nhóm đã có từ khóa áp dụng/);
   assert.match(kw, /không phải độ phủ/);
   assert.match(kw, /<SkillMapCard /, 'the Strategic Skill Map is inside Kho từ khóa');
+  // The Owner proposes, reads and decides an expansion here, next to the Actual map; no trip to Chiến lược chủ đề.
+  const map = src('SkillMap.jsx');
+  assert.match(map, /Actual Skill Map[\s\S]*<ExpandButton /);
+  assert.match(map, /<ExpansionView /);
+  assert.doesNotMatch(map + kw, /'master-strategy', 'expand'/);
 });
 
 test('Topics: creating and expanding show the real step, a running Agent and a failed run', async () => {

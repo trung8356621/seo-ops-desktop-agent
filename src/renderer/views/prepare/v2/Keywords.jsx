@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Bar, Badge, Card, KV, LoadState, Rows, SiteSelect, Stat, Table, Title, day, fmt } from './ui';
-import { autoAllowPlan, coverageMissing, coverageSummary, expansionHint, kfCounts, kfFromStatus, ownerGroups, ownerPendingText, ownerQueueState, pct } from './model.mjs';
+import { autoAllowPlan, coverageMissing, coverageSummary, kfCounts, kfFromStatus, ownerGroups, ownerPendingText, ownerQueueState, pct } from './model.mjs';
 import { applyFoundationUntilDone, withApplyLock } from '../../../foundation-apply';
 import { FoundationView, SkillMapStructure } from '../../FoundationView';
-import { ExpandHint, NodeRows, SkillMapCard } from './SkillMap';
+import { NodeRows, SkillMapCard } from './SkillMap';
 import { CatalogGrid, HistoryScreen, KeywordSteps, KeywordTabs, KeywordsTable, TagsScreen, TopicsScreen } from './KeywordScreens';
 import { providerProblem } from '../../../providerChoice.mjs';
 
@@ -104,7 +104,6 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef
       <Title crumbs={crumbs} right={right} sub={[`Đã áp dụng ${fmt(k.applied)} thay đổi`, k.total != null ? `Khảo sát ${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : 'Chưa khảo sát', k.verified ? `Đã xác minh${k.verifiedAt ? ` ${day(k.verifiedAt)}` : ''}` : 'Chưa xác minh']} testId="keywords" />
       <KeywordSteps k={k} q={q} ownerPending={pending} byState={byState} queueFailed={oq.state === 'error'} />
       {panel}
-      <ExpandHint ctx={ctx} sum={sum} status={s} siteId={siteId} />
       <div className="p2-grid2">
         <Card title="Kết quả khảo sát" testId="keywords-survey" link={{ label: 'Xem chi tiết', onClick: () => go('foundation', 'coverage', { siteId }) }}>
           <div className="p2-stats">
@@ -133,7 +132,7 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef
         </Card>
       </div>
       {sum && sum.available
-        ? <SkillMapCard sum={sum} strategy={strat.data} onDetail={() => go('foundation', 'coverage', { siteId })} />
+        ? <SkillMapCard key={siteId} ctx={ctx} status={s} siteId={siteId} sum={sum} strategy={strat.data} onDetail={() => go('foundation', 'coverage', { siteId })} />
         : sum ? <ActionPanel {...coverageMissing(s, metrics.data)} testId="skill-map-missing" />
         : <LoadState state={metrics.status === 'ready' ? null : metrics} what="bản đồ kỹ năng" onRetry={metrics.reload} testId="skill-map" />}
       <Tools ctx={ctx} siteId={siteId} runRef={runRef} />
@@ -338,9 +337,8 @@ function Coverage({ ctx, st, k, crumbs, right, siteId, runRef }) {
           ? <ActionPanel title={sum.actual.pendingLabel} text="Độ phủ thực tế có số sau khi áp dụng từ khóa." secondary={back} testId="coverage-none" />
           : lowest.numerator < lowest.denominator
             ? <ActionPanel title={`${lowest.name} có độ phủ thấp nhất`} text={`${fmt(lowest.numerator)}/${fmt(lowest.denominator)} chủ đề catalog của nhóm đã có từ khóa áp dụng (${pct(lowest.ratio)}%).`} secondary={back} testId="coverage-lowest" />
-            : !expansionHint(sum, st.data) && <ActionPanel title="Mọi chủ đề trong chiến lược đã có từ khóa" text={sum.actual.note} secondary={back} testId="coverage-full" />)}
-      <ExpandHint ctx={ctx} sum={sum} status={st.data} siteId={siteId} />
-      {sum && sum.available && <SkillMapCard sum={sum} strategy={strat.data} />}
+            : <ActionPanel title="Mọi chủ đề trong chiến lược đã có từ khóa" text={sum.actual.note} secondary={back} testId="coverage-full" />)}
+      {sum && sum.available && <SkillMapCard key={siteId} ctx={ctx} status={st.data} siteId={siteId} sum={sum} strategy={strat.data} />}
       <CatalogGrid ctx={ctx} k={k} siteId={siteId} runRef={runRef} />
       {sum && sum.available && (
         <div className="p2-grid-wide">

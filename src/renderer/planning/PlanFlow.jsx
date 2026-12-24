@@ -139,7 +139,7 @@ function ContentMix({ items }) {
           <tbody>{mix.map((r) => <tr key={r.type} data-type={r.type}><td>{r.label}</td><td className="num">{r.new}</td><td className="num">{r.rewrite}</td><td className="num">{r.total}</td></tr>)}</tbody>
         </table>
       </div>
-      <div className="muted small">Bài viết lại theo loại của trang hiện có. Bài mới mặc định là bài viết; đổi sang sản phẩm hoặc Case Study khi sửa Idea. Hệ thống không tự đặt tỷ lệ.</div>
+      <div className="muted small">Bài mới: Agent đề xuất loại theo từ khóa, chiến lược và nhu cầu tìm kiếm. Bài viết lại: theo loại của trang hiện có. Cơ cấu này độc lập với tỷ lệ viết mới / viết lại.</div>
     </div>
   );
 }
@@ -399,27 +399,24 @@ function LinksEditor({ links, setLinks, loadTargets }) {
   );
 }
 
-const PRODUCT_INFO_MIN = 30;
-
-/** Type of a new article. A product needs its data and a Case Study its page: SEO-OPS checks both, the Agent invents neither. */
+/** Type of a new item: the Agent proposed it, the Owner can still change it. Product data is optional: a new design needs no older page. */
 function TypeEditor({ draft, setDraft }) {
   return (
     <>
       <label className="field">Loại nội dung
         <select value={draft.content_type} onChange={(e) => setDraft({ ...draft, content_type: e.target.value })} data-field="content_type">
-          {['article', 'product', 'case_study'].map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
+          {['article', 'product'].map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
         </select>
       </label>
-      {draft.content_type === 'product' && <label className="field">Thông tin sản phẩm<textarea rows={3} value={draft.product_info} onChange={(e) => setDraft({ ...draft, product_info: e.target.value })} data-field="product_info" placeholder="Chất liệu, kích thước, công dụng, quy cách in… Agent chỉ dùng thông tin ở đây." /></label>}
-      {draft.content_type === 'case_study' && <label className="field">Trang sản phẩm hoặc dự án làm dữ liệu gốc<input value={draft.content_source} onChange={(e) => setDraft({ ...draft, content_source: e.target.value })} data-field="content_source" placeholder="Địa chỉ trang đã xuất bản trên website này" /></label>}
+      {draft.content_type === 'product' && <label className="field">Thông tin sản phẩm (nếu có)<textarea rows={3} value={draft.product_info} onChange={(e) => setDraft({ ...draft, product_info: e.target.value })} data-field="product_info" placeholder="Chất liệu, kích thước, quy cách in, mẫu tham khảo… Để trống thì Agent đề xuất mẫu thiết kế mới, không nêu thông số như số liệu thật." /></label>}
     </>
   );
 }
 
 /** Only what changed: an untouched type is not sent. */
 function typeFields(draft, own) {
-  if (draft.content_type === undefined || ['content_type', 'product_info', 'content_source'].every((k) => draft[k] === own[k])) return {};
-  return { content_type: draft.content_type, ...(draft.content_type === 'product' ? { product_info: draft.product_info } : {}), ...(draft.content_type === 'case_study' ? { content_source: draft.content_source } : {}) };
+  if (draft.content_type === undefined || ['content_type', 'product_info'].every((k) => draft[k] === own[k])) return {};
+  return { content_type: draft.content_type, ...(draft.content_type === 'product' ? { product_info: draft.product_info } : {}) };
 }
 
 function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onEdit, onSave, loadTargets }) {
@@ -430,11 +427,11 @@ function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onE
   // A link typed by hand elsewhere has no article: it stays as it is unless the list is changed.
   const own = (it.embed_links || []).filter((l) => linkId(l)).map((l) => ({ article_id: linkId(l), anchor: l.anchor || l.anchor_hint || '', title: l.target_title || l.target_url, url: l.target_url }));
   const changed = JSON.stringify(links) !== JSON.stringify(own);
-  const type = it.kind === 'rewrite' || !it.content_type ? {} : { content_type: it.content_type, product_info: p.product_info || '', content_source: (p.content_source && p.content_source.url) || '' };
+  const type = it.kind === 'rewrite' || !it.content_type ? {} : { content_type: it.content_type, product_info: p.product_info || '' };
   const editable = !readOnly && ['review', 'approved'].includes(it.stage);
   useEffect(() => { setDraft(editing ? { title: p.title || '', primary_keyword: p.primary_keyword || '', description: p.description || '', ...type } : null); setLinks(own); }, [editing]);
-  const why = !draft ? '' : !draft.title.trim() ? 'Nhập tiêu đề' : draft.content_type === 'product' && draft.product_info.trim().length < PRODUCT_INFO_MIN ? 'Nhập thông tin sản phẩm' : draft.content_type === 'case_study' && !draft.content_source.trim() ? 'Nhập trang làm dữ liệu gốc' : '';
-  const save = () => { const { content_type: t, product_info: i, content_source: s, ...text } = draft; onSave({ ...text, ...typeFields(draft, type) }, changed ? links.map((l) => ({ article_id: l.article_id, anchor: l.anchor })) : null); };
+  const why = draft && !draft.title.trim() ? 'Nhập tiêu đề' : '';
+  const save = () => { const { content_type: t, product_info: i, ...text } = draft; onSave({ ...text, ...typeFields(draft, type) }, changed ? links.map((l) => ({ article_id: l.article_id, anchor: l.anchor })) : null); };
   return (
     <tr data-item={it.ref} data-stage={it.stage} data-type={it.content_type}>
       <td>{!readOnly && <input type="checkbox" aria-label={'Chọn bài ' + n} checked={checked} disabled={!canPick} onChange={onPick} />}</td>
@@ -456,7 +453,6 @@ function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onE
             {hasIdea && p.writing_direction && p.writing_direction !== p.description && <div className="small muted">{p.writing_direction}</div>}
             {hasIdea && p.reason && <div className="small muted">Lý do: {p.reason}</div>}
             {hasIdea && it.stage !== 'excluded' && it.stage !== 'quarantined' && (!readOnly || (it.embed_links || []).length > 0) && <IdeaLinks links={it.embed_links || []} />}
-            {it.content_type === 'case_study' && p.content_source && <div className="small"><span className="muted">Dữ liệu gốc:</span> <span title={p.content_source.url}>{p.content_source.title}</span></div>}
             {it.content_type === 'product' && p.product_info && <div className="small"><span className="muted">Thông tin sản phẩm:</span> {p.product_info}</div>}
             <div className="small muted">{it.kind === 'rewrite' ? 'Bài hiện có: ' : 'Từ khóa gốc: '}{originalTitle(it)}</div>
           </>

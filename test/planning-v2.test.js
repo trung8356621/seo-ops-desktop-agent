@@ -440,9 +440,9 @@ test('Content mix and internal links of a plan: work type and content type are c
   const m = await import('../src/renderer/planning/plan-flow.mjs');
   const it = (id, kind, type, links = [], state = 'idea') => ({ site_id: 1, ref: 'k:' + id, kind, state, stage: state, content_type: type, original: {}, embed_links: links });
   const link = (id) => ({ target_article_id: id, target_title: 'T' + id, target_url: '/' + id });
-  const items = [it(1, 'new', 'article', [link(7), link(8)]), it(2, 'new', 'product', [link(7)]), it(3, 'rewrite', 'case_study'), it(4, 'rewrite', 'article'), it(5, 'new', 'article', [link(7)], 'excluded')];
-  assert.deepEqual(m.contentMix(items).map((r) => [r.type, r.new, r.rewrite, r.total]), [['article', 1, 1, 2], ['product', 1, 0, 1], ['case_study', 0, 1, 1]]);
-  assert.equal(m.mixText(m.contentMix(items)), '2 bài viết · 1 sản phẩm · 1 Case Study');
+  const items = [it(1, 'new', 'article', [link(7), link(8)]), it(2, 'new', 'product', [link(7)]), it(3, 'rewrite', 'product'), it(4, 'rewrite', 'article'), it(5, 'new', 'article', [link(7)], 'excluded')];
+  assert.deepEqual(m.contentMix(items).map((r) => [r.type, r.new, r.rewrite, r.total]), [['article', 1, 1, 2], ['product', 1, 1, 2]]);
+  assert.equal(m.mixText(m.contentMix(items)), '2 bài viết · 2 sản phẩm');
   assert.equal(m.contentMix([{ kind: 'new', state: 'idea' }]), null, 'an older server gives no guess');
   const res = m.linkResult(items);
   assert.deepEqual([res.links, res.articles, res.targets.size], [3, 2, 2], 'an excluded article does not count');

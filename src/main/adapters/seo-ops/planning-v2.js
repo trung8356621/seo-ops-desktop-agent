@@ -375,6 +375,7 @@ class PlanningV2 {
       'Separate facts (assessment) from judgement (strategy).',
       'sites[].weight is the share of articles to write, not traffic share; weights sum to 100; with 2+ sites no site above 70.',
       'child_plans: group new or rewrite; skip a group whose capacity is 0; counts are suggestions per site.',
+      'child_plans[].sites[].product_count: how many of count are product pages (the rest are articles). Product and Case Study are one group for this B2B business: a page that shows a design customers can order. Decide it per website from candidates.new|rewrite.by_content_type (what the website can really write or improve), its role, Master Strategy, topics, GSC demand and Market Research, for new and for rewrite separately, and explain it in mix_reason. The Owner does not set types by hand. It does not change the new/rewrite share. Never above what by_content_type offers.',
       'Do not approve, assign work, create projects, or change Prepare.',
       'Copy context_ref from the context into the result unchanged.',
       'Every site you decide on lists in sites[].sources the refs that planning_context returned for THAT site: Website Direction (wd:), Master Strategy version (ms:<site>:<v>) and at least one topic id (ms:<site>:<v>:dir:<id>), Keyword Foundation (kf:), approved Market Research (mr:); a gsc: ref when you call the site growing or declining. Never invent a ref or use one from another site.',

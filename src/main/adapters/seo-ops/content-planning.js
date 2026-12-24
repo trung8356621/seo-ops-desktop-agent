@@ -45,8 +45,11 @@ const skillView = (s) => ({ id: s.skill, version: s.version, freshness: s.freshn
 /** Everything is in the prompt: an isolated run without tools, so every provider can do it. */
 const PLANNING_SCOPE = 'planning';
 
-/** Facts behind the content type of a new item, as the Owner gave them. */
-const typeFacts = ({ content_type: t, proposal: p }) => (t === 'product' && p && p.product_info ? { product_info: p.product_info } : t === 'case_study' && p && p.content_source ? { case_source: p.content_source.title } : {});
+/** What the Owner knows about a new product. It is optional: a new design needs no older page or order behind it. */
+const typeFacts = ({ kind, content_type: t, proposal: p }) => ({
+  ...(t === 'product' && p && p.product_info ? { product_info: p.product_info } : {}),
+  ...(kind === 'new' && p && p.content_type_by === 'owner' ? { content_type_set_by_owner: true } : {}),
+});
 
 class ContentPlanning {
   /**
@@ -124,13 +127,15 @@ class ContentPlanning {
         other_titles: [...titles].filter(([ref]) => !inBatch.has(ref)).map(([, t]) => t).slice(-200),
         ...(pages.size ? { link_targets: [...pages.values()].map((t) => ({ article_id: t.article_id, title: t.title, keyword: t.focus_keyword || null, topic: t.topic || undefined, anchor_hint: t.anchor_hint || undefined, why: t.why })) } : {}),
         skills: { rewrite: skillView(rewrite), new: skillView(create) },
-        output_template: `{"ideas":[{"ref":"","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip"${pages.size ? ',"internal_links":[{"article_id":0,"anchor":""}]' : ''}}]}`,
+        output_template: `{"ideas":[{"ref":"","content_type":"article|product","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip"${pages.size ? ',"internal_links":[{"article_id":0,"anchor":""}]' : ''}}]}`,
       };
       const rules = [
         'Return one Idea per item ref in `items`; never add, drop or swap refs.',
         'Follow skills.rewrite for kind "rewrite" (articles) and skills.new for kind "new" (keywords).',
         'Use `history` so earlier rejected or repeated suggestions are not proposed again; cite evidence in `reason`.',
-        '`content_type` is what will be published and is not yours to change: article, product (the page of one product), category or case_study. For a product use only `product_info` and `original`; for a case_study write about the project on `case_source` (its title is all you know now, the writer gets the page). Never invent a customer, a figure, a specification or a quote; when the facts are thin, say in `writing_direction` what is missing.',
+        '`content_type` is what will be published: article, or product. For this B2B workshop a product page is its Case Study: it shows one design the workshop offers to make, so that a business orders its own. It needs no older page and no finished order behind it.',
+        'You propose `content_type` for every item of kind "new". Start from the one given (the plan\'s mix) and change it only when the keyword clearly asks for the other: one specific bag, backpack or case somebody could order → product; a question, advice, comparison, material, process or price list → article. Say why in `reason`. Keep it when `content_type_set_by_owner` is true and for kind "rewrite" (the page decides).',
+        'For a new product, `description` is the design itself: shape, use, who it suits, material and colour directions, printing or embroidery ideas, in a way that could also brief a concept image. Present it as a design to order. Take real specifications only from `product_info`; suggest the rest as options. Never invent a customer, a finished project, an order, a price, a figure or a quote.',
         '`other_titles` are Ideas this website already has in the plan: do not repeat their title or angle.',
         'Write title, description, writing_direction and reason in the website language (`data_language`).',
         regen ? 'Regenerate only these items; respect `manager_instruction` when present.' : 'urgency is 1 (low) to 5 (urgent).',

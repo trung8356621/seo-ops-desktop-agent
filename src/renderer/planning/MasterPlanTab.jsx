@@ -493,6 +493,7 @@ function ChildPlan({ plan, sites }) {
       {plan.goal && <div>Mục tiêu: {plan.goal}</div>}
       {plan.topics && plan.topics.length > 0 && <div className="muted small">Nhóm chủ đề: {plan.topics.join(', ')}</div>}
       <div className="muted small">Website: {Object.entries(plan.site_counts || {}).map(([id, n]) => siteLabel(sites, id) + ' (' + n + ')').join(', ')}</div>
+      {plan.products != null && <div className="small" data-field="plan-mix">Cơ cấu Agent đề xuất: {num(plan.target - plan.products)} bài viết · {num(plan.products)} sản phẩm (Case Study){plan.mix_reason ? '. ' + plan.mix_reason : ''}</div>}
       {plan.reason && <div className="muted small">Lý do: {plan.reason}</div>}
       {plan.shortage > 0 && <div className="banner warn small">Thiếu {plan.shortage} mục vì chưa đủ keyword hoặc bài phù hợp. Bổ sung ở Prepare hoặc Kho Idea.</div>}
     </div>

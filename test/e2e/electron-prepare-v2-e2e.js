@@ -334,6 +334,13 @@ const SCREENS = [
     const covm = await page.locator('[data-p2-stat^="covm-"]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-stat'), e.innerText.replace(/\s+/g, ' ')])));
     const lowestTxt = await page.locator('[data-p2-action="coverage-lowest"]').innerText();
     pass('P1-4_coverage_units', !('covm-catalog' in covm) && /62\/100 chủ đề catalog/.test(lowestTxt) && /200\/300 từ khóa/.test(covm['covm-applied'] || '') && /200\/300 từ khóa/.test(covm['covm-verified'] || '') && !/từ khóa của nhóm đã được áp dụng/.test(lowestTxt), { covm, lowestTxt });
+    // Owner 2026-12-24 · the expansion is proposed, read and decided in Kho từ khóa, next to the Actual Skill Map.
+    await go({ module: 'foundation', screen: 'coverage', params: { siteId: 5 } });
+    const mapOff = await page.locator('[data-p2-radar="actual"] [data-p2-act="skill-map-expand"]').isDisabled();
+    await go({ module: 'foundation', screen: 'main', params: { siteId: 7 } });
+    const inMap = page.locator('[data-p2-section="skill-map-expansion"]');
+    const mapReview = { button: await page.locator('[data-p2-radar="actual"] [data-p2-act="skill-map-expand"]').count(), add: await inMap.locator('[data-p2-primary="expand-add"]').count(), topic: await inMap.locator('[data-p2-card="expand-topic"]').innerText().catch(() => '') };
+    pass('10b_skill_map_expansion_in_keywords', mapOff && mapReview.button === 1 && mapReview.add === 1 && /Balo du lịch/.test(mapReview.topic) && /balo phượt/.test(mapReview.topic), { mapOff, mapReview });
 
     // Keyword map · tabs, steps, Structure / Network / Treemap / table, Topic → its keywords → keyword table.
     await go({ module: 'foundation', params: { siteId: 7 } });

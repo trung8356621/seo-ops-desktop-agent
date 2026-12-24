@@ -69,6 +69,15 @@ const STEPS = [
     discovery: eachItem(i.discovery, ['keywords', 'bridge']),
     breakout: eachItem(i.breakout, ['possible_bridges']),
   }))],
+  ['skill_map: tags after the first 25, searches after the first 30', (p) => (p.skill_map ? {
+    ...p,
+    skill_map: {
+      ...p.skill_map,
+      tags: { ...p.skill_map.tags, items: p.skill_map.tags.items.slice(0, 25) },
+      search_demand: Array.isArray(p.skill_map.search_demand.searches_without_keyword)
+        ? { ...p.skill_map.search_demand, searches_without_keyword: p.skill_map.search_demand.searches_without_keyword.slice(0, 30) } : p.skill_map.search_demand,
+    },
+  } : p)],
   ['industry_context.core: demand_drivers, customer_needs', onCore((c) => without(c, ['demand_drivers', 'customer_needs']))],
   ['industry_context.core: content_universe', onCore((c) => without(c, ['content_universe']))],
   ['cluster_website_directions: content_scope of the topics of other websites (names and goals are kept)', (p) => ({

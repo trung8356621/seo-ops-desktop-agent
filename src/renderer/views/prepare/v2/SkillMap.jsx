@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { RadarChart } from '../../industry/charts/RadarChart';
-import { ActionPanel, Badge, Bar, Card, Stat, fmt } from './ui';
+import { Badge, Bar, Card, Stat, fmt } from './ui';
+import { ExpansionView, useExpansion } from './Expansion';
 import { GAP_LABEL, expansionHint, pct } from './model.mjs';
 
 /**
@@ -18,14 +19,19 @@ export function nodeText(r) {
   return r.state === 'out_of_scope' ? 'Ngoài chiến lược' : GAP_LABEL[r.gap];
 }
 
-/** Coverage near or at 100%: the way on is a wider strategy, through the existing "Mở rộng chủ đề" screen. */
-export function ExpandHint({ ctx, sum, status, siteId }) {
-  const h = expansionHint(sum, status);
-  if (!h) return null;
-  return <ActionPanel tone="warn" title={h.title} text={h.text} primary={{ label: h.label, onClick: () => ctx.go('master-strategy', 'expand', { siteId }), testId: 'skill-map-expand' }} testId="skill-map-expand" />;
+/** Next to the Actual map: the Agent proposes a wider knowledge group or a deeper Topic; review and decision follow in the card. */
+function ExpandButton({ x, hint }) {
+  const why = !x.gate.allowed ? `Cần: ${x.gate.missing.join('; ').toLowerCase()}.` : x.issue ? x.issue.text : null;
+  return (
+    <div className="km-expand" data-p2-panel="skill-map-expand">
+      <button type="button" className="p2-btn" data-p2-act="skill-map-expand" disabled={!!why || !!x.act.busy || x.flow.running || x.fresh.length > 0} title={why || undefined} onClick={x.propose}>{x.flow.running || x.act.busy === 'propose' ? 'Agent đang đề xuất…' : 'Đề xuất mở rộng Skill Map'}</button>
+      <span className="p2-note">{hint ? <b>{hint.title}. </b> : null}{why || (x.fresh.length ? `${x.fresh.length} đề xuất chờ bạn quyết định bên dưới.` : 'Agent đề xuất nhóm kiến thức mới hoặc đào sâu Topic từ dữ liệu của website. Không khảo sát lại từ đầu.')}</span>
+    </div>
+  );
 }
 
-export function SkillMapCard({ sum, strategy, onDetail = null }) {
+export function SkillMapCard({ ctx, status, siteId, sum, strategy, onDetail = null }) {
+  const x = useExpansion(ctx, status, siteId);
   const known = sum.actual.ratio != null; // before Apply no node has a number, not even 0
   const [selected, setSelected] = useState(null);
   const body = (strategy && strategy.active && strategy.active.body) || null;
@@ -52,8 +58,10 @@ export function SkillMapCard({ sum, strategy, onDetail = null }) {
           <div className="p2-note">Phần chủ đề catalog đã có từ khóa áp dụng.</div>
           {drawn >= 3 ? <RadarChart axes={axes} mode="coverage" outward legend={false} legendCards={false} onSelect={pick} selectedId={selected} />
             : <div className="p2-empty">{sum.actual.ratio == null ? sum.actual.pendingLabel : 'Cần ít nhất 3 nhóm có số liệu để vẽ; xem số từng nhóm ở mục độ phủ.'}</div>}
+          <ExpandButton x={x} hint={expansionHint(sum, status)} />
         </div>
       </div>
+      {x.active && <div className="km-expansion" data-p2-section="skill-map-expansion"><ExpansionView x={x} /></div>}
       {node && (
         <div className="p2-note" data-p2-skill-node={node.id}>
           <b>{node.name}</b>: {nodeText(node)}{node.keywords != null ? ` · ${fmt(node.keywords)} từ khóa` : ''}

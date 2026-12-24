@@ -21,6 +21,7 @@ const {
 } = require('./foundation-snapshot');
 const { FoundationResultStore } = require('./foundation-result-store');
 const { fitOrientationPayload } = require('./orientation-payload');
+const { buildSkillMapEvidence, checkAddition, EXPANSION_RULES } = require('./skill-map-evidence');
 const {
   INLINE_THRESHOLD_BYTES, writeSurveyContextPack, writeBatchKeywordsFile, surveyOptPrompt, FILES: CTX_FILES,
   surveyPromptV4, reviewFlags, resolveSurveyPromptVersion, SURVEY_PROMPT_LEGACY_DEFAULT, CONTEXT_PACK_BY_PROMPT, SURVEY_PROMPT_V4, SURVEY_PROMPT_V41, SURVEY_PROMPT_V4_FAMILY, SURVEY_PROMPT_DEFAULT,
@@ -1259,7 +1260,16 @@ class Foundation {
     return this.call('remediation', 'GET', { site_id: siteId, page, links_page: linksPage, per_page: 50, ...(dataLanguage && dataLanguage !== 'all' ? { data_language: dataLanguage } : {}) });
   }
   strategy(siteId, version = null) { return this.call('strategy', 'GET', { site_id: siteId, ...(version ? { version } : {}) }); }
-  metrics(siteId) { return this.call('metrics', 'GET', { site_id: siteId }); }
+  metrics(siteId, { demand = false } = {}) { return this.call('metrics', 'GET', { site_id: siteId, ...(demand ? { demand: 1 } : {}) }); }
+  /** Evidence for an expansion proposal. Without it the Agent would guess, so the proposal stops before any Provider call. */
+  async skillMapEvidence(siteId) {
+    try {
+      const [metrics, structure, strategy] = await Promise.all([this.metrics(siteId, { demand: true }), this.reviewStructure(siteId, null, 'official'), this.strategy(siteId)]);
+      return buildSkillMapEvidence({ metrics, structure, strategy });
+    } catch (err) {
+      throw tagged('unavailable', `Chưa đọc được dữ liệu Skill Map của website nên chưa gọi Agent. ${err.message || ''}`.trim());
+    }
+  }
   /**
    * Prepare Step 1.5: the Owner-approved Market Research snapshot for the website's cluster (compact contract),
    * or null when none is approved / the backend has no market-research workflow (advisory gate: never blocks).
@@ -3314,7 +3324,7 @@ class Foundation {
     );
   }
 
-  normalizeOrientationDraft(parsed, payload, { want, provider, conversationId }) {
+  normalizeOrientationDraft(parsed, payload, { want, provider, conversationId, additions = false }) {
     const catalogNodes = Array.isArray(payload.skill_catalog && payload.skill_catalog.nodes)
       ? payload.skill_catalog.nodes
       : (Array.isArray(payload.skill_catalog && payload.skill_catalog.active && payload.skill_catalog.active.nodes)
@@ -3322,7 +3332,8 @@ class Foundation {
         : []);
     const allowed = new Set(catalogNodes.map((n) => n && n.id).filter(Boolean));
     const filterNodes = (ids) => (Array.isArray(ids) ? ids : []).map(String).map((x) => x.trim()).filter((id) => id && (!allowed.size || allowed.has(id))).slice(0, 20);
-    const directions = (Array.isArray(parsed.directions) ? parsed.directions : []).filter((d) => d && d.name).slice(0, want === 5 ? 8 : 1).map((d) => ({
+    const raw = (Array.isArray(parsed.directions) ? parsed.directions : []).filter((d) => d && d.name).slice(0, additions ? 5 : want === 5 ? 8 : 1);
+    let directions = raw.map((d) => ({
       name: String(d.name),
       goal: String(d.goal || ''),
       objective: String(d.objective || ''),
@@ -3339,9 +3350,10 @@ class Foundation {
       supports_product: typeof d.supports_product === 'boolean' ? d.supports_product : null,
       selected: true,
     }));
-    if (want === 5 && directions.length < 3) throw tagged('unsupported', 'Agent chưa đề xuất đủ Direction cho Step 1.');
+    if (additions) directions = directions.map((d, i) => checkAddition(raw[i], d, payload.skill_map || null)).filter(Boolean);
+    else if (want === 5 && directions.length < 3) throw tagged('unsupported', 'Agent chưa đề xuất đủ Direction cho Step 1.');
     if (want === 1 && !directions.length) throw tagged('unsupported', 'Agent chưa đề xuất Direction mới.');
-    for (const d of directions) {
+    for (const d of additions ? [] : directions) {
       while (d.content_ideas.length < 5) d.content_ideas.push(`Ý tưởng bổ sung cho hướng ${d.name}`.slice(0, 240));
       d.content_ideas = d.content_ideas.slice(0, 5);
     }
@@ -3354,6 +3366,7 @@ class Foundation {
       .slice(0, 40);
     return {
       directions,
+      ...(additions && !directions.length ? { none_reason: String(parsed.none_reason || '').slice(0, 600) || 'Agent chưa thấy hướng mở rộng nào đủ căn cứ từ dữ liệu hiện có.' } : {}),
       skill_node_ids: unionIds,
       skill_node_reasons: scopeReasons,
       provenance: { source: 'agent_orientation_v1', provider, conversationId },
@@ -3406,6 +3419,7 @@ class Foundation {
       provider,
       providerKind: kind,
       startedAt: new Date().toISOString(),
+      noneReason: null,
       error: null,
       recoverError: null,
       conversationId: null,
@@ -3438,30 +3452,32 @@ class Foundation {
           })),
         };
       }
-      const outputTemplate = '{"directions":[{"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","reason":"","supports_product":false,"content_ideas":["","","","",""],"skill_node_ids":["node_id"],"skill_node_reasons":[{"node_id":"","reason":""}]}],"skill_node_ids":[],"skill_node_reasons":[]}';
+      const outputTemplate = (additions ? '{"none_reason":"","directions":[{"expansion":"widen|deepen","parent_topic":"","keywords_hint":[""],' : '{"directions":[{') + '"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","reason":"","supports_product":false,"content_ideas":["","","","",""],"skill_node_ids":["node_id"],"skill_node_reasons":[{"node_id":"","reason":""}]}],"skill_node_ids":[],"skill_node_reasons":[]}';
       const marketResearch = await this.marketResearchFor(siteId);
+      const skillMap = additions ? await this.skillMapEvidence(siteId) : null;
       const payload = {
         website: `site:${siteId}`,
         data_language: dataLanguage,
+        ...(skillMap ? { skill_map: skillMap } : {}),
         site_context: this.siteContextForAgent(siteContext),
         ...(marketResearch ? { market_research: marketResearch } : {}),
         industry_context: (siteContext && siteContext.industry_context) || null,
         confirmed_group_direction: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_group_direction) || null,
         confirmed_website_strategy: (siteContext && siteContext.industry_context && siteContext.industry_context.confirmed_website_strategy) || null,
         cluster_website_directions: (siteContext && siteContext.industry_context && siteContext.industry_context.cluster_website_directions) || null,
-        existing_directions: Array.isArray(current) ? current.map((d) => ({ name: d.name, goal: d.goal, objective: d.objective })) : null,
+        ...(additions ? {} : { existing_directions: Array.isArray(current) ? current.map((d) => ({ name: d.name, goal: d.goal, objective: d.objective })) : null }),
         mode: replaceIndex != null ? 'replace_one' : (extra ? 'add_one' : (additions ? 'propose_additions' : 'initial_five')),
         overview: {
           inventory_total: overview.inventory_total,
           inventory_roles: overview.inventory_roles,
           topics_total: overview.topics_total,
-          topics: (overview.topics || []).slice(0, 80),
+          ...(skillMap ? {} : { topics: (overview.topics || []).slice(0, 80) }),
         },
         skill_catalog: skillCatalog,
         output_template: outputTemplate,
       };
       const rules = [
-        want === 5
+        additions ? 'Propose additions to the topics of THIS website from skill_map (not a generic template).' : want === 5
           ? 'Propose exactly 5 distinct growth Directions tailored to THIS website (not a generic template).'
           : 'Propose exactly 1 new Direction that does not duplicate existing_directions names.',
         'Each Direction MUST include exactly 5 concrete Content Ideas as string[] (not objects). Ideas must be specific and distinct.',
@@ -3479,8 +3495,8 @@ class Foundation {
       ];
       if (marketResearch) rules.push(...marketResearchRules(marketResearch));
       if (additions) {
-        // Accumulated registry: approved topics keep their ids and content; research only proposes additions.
-        rules.push('mode propose_additions: existing_directions is the Owner-approved topic registry. Propose only NEW topics that it does not cover; never rename, merge, replace or pause an existing topic. Return an empty list when nothing new is justified.');
+        // Accumulated registry: approved topics keep their ids and content; the Agent only proposes additions.
+        rules.push(...EXPANSION_RULES);
       }
       let prompt = taskPrompt('foundation.orientations', payload, rules);
       let workspaceFiles = null;
@@ -3493,7 +3509,7 @@ class Foundation {
         const payloadJson = JSON.stringify(fitted.payload);
         workspaceFiles = [{ path: ORIENTATION_INPUT_FILE, content: payloadJson }];
         prompt = orientationFileBackedPrompt({
-          want,
+          want: additions ? '0-5' : want,
           rules: fitted.omitted.length
             ? [...rules, 'omitted_for_size lists context left out to fit the transport. Do not guess it and do not look for it.']
             : rules,
@@ -3514,7 +3530,7 @@ class Foundation {
       const out = await this.withRetry(() => this.runTask({
         siteId, dataLanguage, provider,
         kind: 'foundation.orientations',
-        title: want === 5 ? 'Step 1 · Định hướng phát triển' : 'Step 1 · Gen hướng',
+        title: additions ? 'Đề xuất mở rộng Skill Map' : want === 5 ? 'Step 1 · Định hướng phát triển' : 'Step 1 · Gen hướng',
         prompt,
         workspaceFiles,
         workspaceScope: 'ms-orientations',
@@ -3546,7 +3562,12 @@ class Foundation {
         });
         throw tagged('unsupported', diag.message, { conversationId: out.conversationId, parseErrorCode: diag.code });
       }
-      const draft = this.normalizeOrientationDraft(parsed, payload, { want, provider, conversationId: out.conversationId });
+      const draft = this.normalizeOrientationDraft(parsed, payload, { want, provider, conversationId: out.conversationId, additions });
+      if (additions && !draft.directions.length) {
+        // A proposal that is waiting stays as it is; an empty answer is an answer, not a failure.
+        this.saveOrientationCheckpoint(siteId, { status: 'idle', phase: 'review', live: false, error: null, noneReason: draft.none_reason, message: draft.none_reason });
+        return { ...draft, conversationId: out.conversationId };
+      }
       if (want === 5) {
         this.orientationProgress(siteId, 'persisting', { message: 'Persisting orientation draft…', conversationId: out.conversationId });
         await this.orientationSave(siteId, draft);
@@ -3681,7 +3702,7 @@ class Foundation {
       }
       const payload = { skill_catalog: skillCatalog };
       const draft = this.normalizeOrientationDraft(parsed, payload, {
-        want, provider: provider || conv.provider, conversationId: convId,
+        want, provider: provider || conv.provider, conversationId: convId, additions: registryConfirmed(st),
       });
       draft.provenance = { ...(draft.provenance || {}), recovered: true, source: 'agent_orientation_v1_recover' };
       this.orientationProgress(siteId, 'persisting', { message: 'Recover — lưu bản nháp (không auto-confirm)…', conversationId: convId });

@@ -55,11 +55,11 @@ export function clusterRows(items, work = new Map()) {
   return [...map.values()].sort((a, b) => b.p1 - a.p1 || b.total - a.total || a.label.localeCompare(b.label, 'vi'));
 }
 
-/** What an article is, next to its work type (Viết mới / Viết lại). The server decides it: a page by its post type, a new article by the Idea. */
-export const TYPE_LABEL = { article: 'Bài viết', product: 'Sản phẩm', case_study: 'Case Study', category: 'Danh mục', unknown: 'Chưa rõ loại' };
-const MAIN_TYPES = ['article', 'product', 'case_study'];
+/** What an item is, next to its work type (Viết mới / Viết lại): a page by its post type, a new item as the Agent proposed. A product page is the Case Study of this business. */
+export const TYPE_LABEL = { article: 'Bài viết', product: 'Sản phẩm (Case Study)', category: 'Danh mục', unknown: 'Chưa rõ loại' };
+const MAIN_TYPES = ['article', 'product'];
 
-/** Content mix of the live items: the three main types always, the others when there are any. Null: an older server does not say. */
+/** Content mix of the live items: the two main types always, the others when there are any. Null: an older server does not say. */
 export function contentMix(items) {
   const live = items.filter(active);
   if (live.some((it) => !it.content_type)) return null;
@@ -69,7 +69,7 @@ export function contentMix(items) {
     return { type, label: TYPE_LABEL[type], new: own.length - rewrite, rewrite, total: own.length };
   }).filter((r) => r.total > 0 || MAIN_TYPES.includes(r.type));
 }
-export const mixText = (mix) => (mix || []).map((r) => r.total + ' ' + (r.type === 'case_study' ? r.label : r.label.toLowerCase())).join(' · ');
+export const mixText = (mix) => (mix || []).map((r) => r.total + ' ' + (r.type === 'product' ? 'sản phẩm' : r.label.toLowerCase())).join(' · ');
 
 export const linkId = (l) => Number(l.target_article_id || String(l.target_ref || '').replace('article:', '')) || 0;
 
