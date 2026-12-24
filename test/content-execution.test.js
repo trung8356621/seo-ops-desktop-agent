@@ -211,3 +211,43 @@ test('Rewrite: an article that mentions "bài gốc" to its reader is corrected 
   assert.ok(seen[1].includes('Cách từ bài gốc vẫn phù hợp'));
   assert.equal(srv.calls.find((c) => c.action === 'submit').data.article_body, '# Bài\nDùng cồn. Cách này phù hợp với vải.');
 });
+
+test('Writing: a table with empty cells is corrected once; rows still empty never reach the article', async () => {
+  const table = (rows) => `# Bài\n\nMở.\n\n| Tiêu chí | Tay | Máy |\n|---|:-:|---|\n${rows.join('\n')}\n\nKết.`;
+  const run = async (answers) => {
+    const srv = fakeServer();
+    const seen = [];
+    const cx = new ContentExecution({ call: srv.call, runTask: async (r) => { if (r.kind !== 'content.paid_writing') return runTask(r); seen.push(r.prompt); return { conversationId: 'c', text: answers[seen.length - 1] }; } });
+    cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [51] });
+    await wait(cx);
+    return { turns: seen.length, asked: seen[1] || '', body: srv.calls.find((c) => c.action === 'submit').data.article_body };
+  };
+  const blank = table(['| An toàn | | |', '| Thời gian | | |']);
+  const full = table(['| An toàn | Cao | Trung bình |', '| Thời gian | Lâu | Nhanh |']);
+  const fixed = await run([blank, full]);
+  assert.deepEqual([fixed.turns, fixed.asked.includes('empty cells'), fixed.body], [2, true, full]);
+  assert.equal((await run([full])).turns, 1);
+  assert.equal((await run([blank, table(['| An toàn | Cao | Trung bình |', '| Thời gian | | |'])])).body, table(['| An toàn | Cao | Trung bình |']));
+  assert.equal((await run([blank, blank])).body.includes('|'), false);
+  assert.ok((await run([blank, blank])).body.endsWith('Kết.'));
+});
+
+test('Rewrite: internal links that were all dropped are asked back once; an image is used one time', async () => {
+  const src = { title: 'x', url: 'https://w.test/giat/', content: 'A [gia công](https://w.test/gia-cong/) [chủ](https://w.test/) [cũ](https://w.test/xoa/) [ngoài](https://o.test/a/) ![i](https://w.test/i.jpg)', unverified_links: ['https://w.test/xoa/'] };
+  const run = async (answers) => {
+    const srv = fakeServer();
+    const call = async (wf, action, method, data) => { const r = await srv.call(wf, action, method, data); return action === 'item' ? { ...r, article_id: 5, document_version: 2, rewrite_source: src } : r; };
+    const seen = [];
+    const cx = new ContentExecution({ call, runTask: async (r) => { if (r.kind !== 'content.paid_writing') return runTask(r); seen.push(r.prompt); return { conversationId: 'c', text: answers[seen.length - 1] }; } });
+    cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [51] });
+    await wait(cx);
+    return { seen, body: srv.calls.find((c) => c.action === 'submit').data.article_body };
+  };
+  const img = '![i](https://w.test/i.jpg)';
+  const none = `# Bài\n\nMột.\n\n${img}\n\nHai.\n\n${img}\n\nBa.`;
+  const r = await run([none, none]);
+  assert.equal(r.seen.length, 2);
+  assert.match(r.seen[1], /does not fit: https:\/\/w\.test\/gia-cong\/\n/);
+  assert.equal(r.body, `# Bài\n\nMột.\n\n${img}\n\nHai.\n\nBa.`, 'no link is forced in');
+  assert.equal((await run(['Xem [gia công](https://w.test/gia-cong/).'])).seen.length, 1);
+});

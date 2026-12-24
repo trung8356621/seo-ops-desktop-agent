@@ -71,7 +71,7 @@ function sourceNote(src, note) {
       ...(src.meta_description ? [`Meta description: ${src.meta_description}`] : []),
       ...(src.reason ? ['Why it is being optimised (evidence about the old page, not text to copy):', src.reason] : []),
       ...(perf && perf.queries && perf.queries.length ? [
-        perf.scope === 'page' ? `Search queries of this page, last ${perf.days} days:` : `Search queries of the whole website close to this topic, last ${perf.days} days (not measured for this page):`,
+        perf.scope === 'page' ? `Search queries of this page, last ${perf.days} days:` : `Search queries of the whole website close to this topic, last ${perf.days} days (not measured for this page, so they say nothing about how it performs):`,
         ...perf.queries.map((q) => `- ${q.query}: ${q.impressions} impressions, ${q.clicks} clicks${q.position != null ? `, position ${q.position}` : ''}`),
       ] : []),
       ...((src.unverified_links || []).length ? ['Links SEO-OPS cannot confirm still exist (use one only if it is essential):', ...src.unverified_links.map((u) => `- ${u}`)] : []),
@@ -85,6 +85,46 @@ function sourceNote(src, note) {
 
 /** A rewritten article that talks to its reader about "the original article". */
 const MENTIONS_SOURCE = /[^.!?\n]*\bbài (?:viết )?(?:gốc|cũ|trước đó)(?![\p{L}])[^.!?\n]*/iu;
+
+/** Rows of Markdown tables whose cells after the first are blank: [{ line, all }] (all = every one of them). */
+function blankRows(md) {
+  const lines = String(md).split('\n');
+  const out = [];
+  let inBody = false;
+  lines.forEach((l, i) => {
+    if (!/^\s*\|.*\|\s*$/.test(l)) { inBody = false; return; }
+    if (/^\s*\|(\s*:?-+:?\s*\|)+\s*$/.test(l)) { inBody = true; return; }
+    if (!inBody) return;
+    const cells = l.trim().slice(1, -1).split('|').slice(1).map((c) => c.trim());
+    if (cells.some((c) => !c)) out.push({ line: i, all: cells.every((c) => !c) });
+  });
+  return out;
+}
+
+/** Drops table rows that only have a label, and a table that has no other row. */
+function withoutBlankRows(md) {
+  const drop = new Set(blankRows(md).filter((r) => r.all).map((r) => r.line));
+  if (!drop.size) return md;
+  return md.split('\n').filter((_, i) => !drop.has(i)).join('\n')
+    .replace(/^[ \t]*\|.*\|[ \t]*\n[ \t]*\|(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*(?:\n(?![ \t]*\|)|(?![\s\S]))/gm, '');
+}
+
+/** Links of the old article to other known pages of the same website, when the new text keeps none of them. */
+function droppedLinks(src, body) {
+  let host = null;
+  try { host = new URL(src.url).host; } catch { return []; }
+  const known = [...String(src.content || '').matchAll(/(?<!!)\[[^\]]*\]\((https?:\/\/[^\s)]+)\)/g)].map((m) => m[1]).filter((u) => {
+    try { const x = new URL(u); return x.host === host && x.pathname.length > 1 && x.href !== src.url && !(src.unverified_links || []).includes(u); } catch { return false; }
+  });
+  const links = [...new Set(known)];
+  return links.some((u) => body.includes(`](${u})`)) ? [] : links;
+}
+
+/** The same image a second time adds nothing: only the first place stays. */
+function withoutRepeatedImages(md) {
+  const seen = new Set();
+  return md.replace(/^[ \t]*!\[[^\]\n]*\]\(([^)\s]+)\)[ \t]*(?:\n+|$)/gm, (line, url) => { if (seen.has(url)) return ''; seen.add(url); return line; }).trim();
+}
 
 /** The outline's marker for the introduction is an instruction, not text of the article. */
 const INTRO_MARKER = /^[ \t]*[*_#]*[ \t]*\[MỞ BÀI[^\]\n]*\][*_ \t]*\n+/gimu;
@@ -105,7 +145,7 @@ function refusedStep(err) {
 function retryNote({ message, output }) {
   return [
     '', '', '## Your previous answer was refused', '',
-    `Reason: ${String(message).slice(0, 600)}`,
+    `Reason: ${String(message).slice(0, 1600)}`,
     ...(/missing_shortcode/.test(message) ? ['The text of every CTA must contain the allowed_shortcode of its placement, written literally in square brackets, exactly once. Example: allowed_shortcode "website" → [website].'] : []),
     'Previous answer:', String(output).slice(0, 60000), '',
     'Correct only what the reason names and output the complete result again in the same format.',
@@ -277,7 +317,14 @@ class ContentExecution {
     if (w.compile_error) throw tagged('rejected', `Không dựng được prompt Paid Writing: ${w.compile_error}`);
     let body = await this.model(job, it, 'paid_writing', w.compiled_prompt);
     const mention = this.source && MENTIONS_SOURCE.exec(body);
-    if (mention) body = await this.model(job, it, 'paid_writing', w.compiled_prompt, { message: `The article tells its reader about the old article, for example: "${mention[0].trim().slice(0, 200)}". Rewrite every such sentence so it stands on its own.`, output: body });
+    const links = this.source ? droppedLinks(this.source, body).slice(0, 5) : [];
+    const faults = [
+      mention && `The article tells its reader about the old article, for example: "${mention[0].trim().slice(0, 200)}". Rewrite every such sentence so it stands on its own.`,
+      blankRows(body).length && 'A table has empty cells. Fill every cell with a short, specific answer that the article or the input supports. Leave out a row you cannot fill; if few rows remain, use a list instead of the table. Keep the rest of the article as it is.',
+      links.length && `The article keeps no internal link of the page. Put back each of these where its page helps the reader at that point, as [natural text](address), and leave out one that does not fit: ${links.join(' ')}`,
+    ].filter(Boolean);
+    if (faults.length) body = await this.model(job, it, 'paid_writing', w.compiled_prompt, { message: faults.join(' '), output: body });
+    body = withoutRepeatedImages(withoutBlankRows(body));
 
     const spec = item.specialized_features || {};
     let specialized = null;
