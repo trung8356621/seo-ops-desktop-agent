@@ -73,7 +73,7 @@ export function ContentExecutionPanel({ siteId, dataLanguage, provider }) {
       </div>
       {job && (
         <div className="banner info small">
-          <b>{running ? 'Đang viết' : job.state === 'completed' ? 'Đã xong lượt viết' : job.state === 'cancelled' ? 'Đã dừng' : 'Xong (có lỗi)'}</b> · {job.items.filter((i) => i.state === 'ready_for_review').length}/{job.items.length} bài đã lưu vào Content Project
+          <b>{running ? 'Đang viết' : job.state === 'completed' ? 'Đã xong lượt viết' : job.state === 'cancelled' ? 'Đã dừng' : job.state === 'interrupted' ? 'Bị gián đoạn khi app đóng' : 'Xong (có lỗi)'}</b> · {job.items.filter((i) => i.state === 'ready_for_review').length}/{job.items.length} bài đã lưu vào Content Project
           {running && <button className="danger-ghost" onClick={cancel}>Dừng sau bài hiện tại</button>}
           <ul>{job.items.map((i) => <li key={i.taskId}>{i.title || `Việc #${i.taskId}`} — {JOB_ITEM[i.state] || i.state}{i.step ? ` · ${STEP[i.step] || i.step}` : ''}{timing(i)}{i.error ? ` · ${i.error.message}` : ''}</li>)}</ul>
         </div>

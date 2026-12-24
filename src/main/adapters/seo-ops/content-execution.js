@@ -31,6 +31,22 @@ const STEP_PREFIX = [
   '',
 ].join('\n');
 
+/** The website the article is for (approved Website Direction + Master Strategy): decides what an ambiguous keyword means. */
+function websiteNote(w) {
+  if (!w || !(w.direction || (w.strategy || []).length)) return '';
+  return [
+    '## The website this article is for',
+    ...(w.domain ? [`Domain: ${w.domain}`] : []),
+    ...(w.direction ? [`Role: ${w.direction}`] : []),
+    ...((w.strategy || []).length ? ['Approved strategy:', ...w.strategy.map((s) => `- ${s}`)] : []),
+    'Read the title and keyword in the sense that fits what this website makes and sells, and write for its readers. A material or component name means its use in those products, never another industry. Do not turn the article into an advertisement and do not state facts about the company that the input does not give.',
+    '', '',
+  ].join('\n');
+}
+
+/** The outline's marker for the introduction is an instruction, not text of the article. */
+const INTRO_MARKER = /^[ \t]*[*_#]*[ \t]*\[MỞ BÀI[^\]\n]*\][*_ \t]*\n+/gimu;
+
 /** Strips a single wrapping code fence a model sometimes adds around the whole answer. */
 function rawOutput(text) {
   const t = String(text || '').trim();
@@ -89,7 +105,21 @@ class ContentExecution {
     return this.call('generation', 'queue', 'GET', { site_id: siteId, ...(month ? { month } : {}), ...(taskIds && taskIds.length ? { task_ids: taskIds } : {}) });
   }
 
-  status() { return this.job ? JSON.parse(JSON.stringify(this.job)) : (this.store && this.store.load('last')) || null; }
+  status() {
+    if (this.job) return JSON.parse(JSON.stringify(this.job));
+    const last = (this.store && this.store.load('last')) || null;
+    // A saved job nobody runs any more: the application was closed while it was writing.
+    if (last && last.state === 'running') {
+      last.state = 'interrupted';
+      for (const it of last.items || []) {
+        if (it.state !== 'writing' && it.state !== 'queued') continue;
+        it.state = 'cancelled';
+        it.step = null;
+        it.error = { kind: 'interrupted', code: null, message: 'Ứng dụng đã đóng khi đang viết. Chọn bài và viết lại: các bước đã xong được dùng lại.' };
+      }
+    }
+    return last;
+  }
 
   cancel() { if (this.job && this.job.state === 'running') this.job.cancelRequested = true; return this.status(); }
 
@@ -137,15 +167,18 @@ class ContentExecution {
   async model(job, it, step, prompt, refused = null) {
     if (job.cancelRequested) throw tagged('cancelled', 'Đã dừng.');
     if (!prompt) throw tagged('rejected', `SEO-OPS không trả prompt cho bước ${step}.`);
+    prompt = websiteNote(job.website) + prompt;
     it.step = step;
     this.persist();
     const sha = crypto.createHash('sha256').update(`${job.provider}\n${prompt}`).digest('hex');
     const kept = this.draft(it.taskId).steps[step];
     if (!refused && kept && kept.sha === sha) { it.metrics.reusedSteps += 1; return kept.output; }
-    const out = await this.runTask({ siteId: job.siteId, dataLanguage: job.dataLanguage, provider: job.provider, kind: `content.${step}`, title: `Viết bài · Task ${it.taskId} · ${step}`, prompt: STEP_PREFIX + prompt + (refused ? retryNote(refused) : ''), workspaceScope: 'content' });
+    const ask = () => this.runTask({ siteId: job.siteId, dataLanguage: job.dataLanguage, provider: job.provider, kind: `content.${step}`, title: `Viết bài · Task ${it.taskId} · ${step}`, prompt: STEP_PREFIX + prompt + (refused ? retryNote(refused) : ''), workspaceScope: 'content' });
+    // Starting a runtime on a busy machine can time out before anything is sent: one more try, then the item fails.
+    const out = await ask().catch((err) => { if (!['timeout', 'offline'].includes(err.kind) || job.cancelRequested) throw err; return ask(); });
     it.conversations.push(out.conversationId);
     addMetrics(it.metrics, step, out);
-    const output = rawOutput(out.text);
+    const output = step === 'paid_writing' ? rawOutput(out.text).replace(INTRO_MARKER, '').trim() : rawOutput(out.text);
     if (!output) throw tagged('rejected', `Agent không trả nội dung cho bước ${step}.`);
     this.keep(it.taskId, step, { sha, output });
     return output;
@@ -175,6 +208,7 @@ class ContentExecution {
     const item = await this.call('generation', 'item', 'GET', { site_id: job.siteId, task_id: it.taskId });
     it.title = item.title || item.keyword || null;
     it.articleId = item.article_id || null;
+    job.website = item.website || null;
     const el = item.eligibility || {};
     if (el.state !== 'eligible') throw tagged('skipped', el.state === 'generated' ? 'Bài đã được viết — không viết lại (tránh tạo trùng).' : `Chưa thể viết: ${el.reason || el.state}.`, { code: el.state });
     it.state = 'writing';

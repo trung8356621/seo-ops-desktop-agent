@@ -129,3 +129,43 @@ test('gen bài: a refused CTA is corrected once by the Agent; refused again, the
     assert.equal(new Set(bodies.map((b) => b.article_body)).size, 1);
   }
 });
+
+test('gen bài: the application closed while writing: the job reads as interrupted and the next run reuses the finished steps', async () => {
+  const kv = new Map();
+  const store = { load: (k) => (kv.has(k) ? JSON.parse(kv.get(k)) : null), save: (k, v) => kv.set(k, JSON.stringify(v)) };
+  const srv = fakeServer();
+  let hang = true;
+  const kinds = [];
+  const run = async (r) => { kinds.push(r.kind); if (hang && r.kind === 'content.paid_writing') return new Promise(() => {}); return runTask(r); };
+  const before = new ContentExecution({ call: srv.call, runTask: run, store });
+  before.start({ siteId: 5, dataLanguage: 'vi', provider: 'x', taskIds: [31, 32] });
+  for (let i = 0; i < 100 && !kinds.includes('content.paid_writing'); i++) await new Promise((r) => setTimeout(r, 5));
+  const after = new ContentExecution({ call: srv.call, runTask: run, store });
+  const st = after.status();
+  assert.equal(st.state, 'interrupted');
+  assert.deepEqual(st.items.map((i) => [i.state, i.error.kind]), [['cancelled', 'interrupted'], ['cancelled', 'interrupted']]);
+  hang = false;
+  kinds.length = 0;
+  after.start({ siteId: 5, dataLanguage: 'vi', provider: 'x', taskIds: [31] });
+  assert.equal((await wait(after)).items[0].state, 'ready_for_review');
+  assert.deepEqual(kinds, ['content.paid_writing']);
+});
+
+test('gen bài: the Agent knows the website, the introduction marker never reaches the article, a runtime start that times out is tried once more', async () => {
+  const srv = fakeServer();
+  const call = async (wf, action, method, data) => {
+    const r = await srv.call(wf, action, method, data);
+    return action === 'item' ? { ...r, website: { domain: 'congtybalo.com', direction: 'Website chuyên về balo đồng phục', strategy: ['Balo trường học'] } } : r;
+  };
+  const prompts = [];
+  let timeouts = 1;
+  const cx = new ContentExecution({ call, runTask: async (r) => {
+    if (r.kind === 'content.outline' && timeouts-- > 0) throw Object.assign(new Error('start timed out after 30000 ms'), { kind: 'timeout' });
+    prompts.push(r.prompt);
+    return { conversationId: 'c', text: r.kind === 'content.paid_writing' ? 'SEO title: X\n\n**[MỞ BÀI — KHÔNG HEADING]**\n\nMở bài thật.\n\n## Mục 1\nNội dung' : 'out' };
+  } });
+  cx.start({ siteId: 2, dataLanguage: 'vi', provider: 'x', taskIds: [41] });
+  assert.equal((await wait(cx)).items[0].state, 'ready_for_review');
+  for (const p of prompts) assert.match(p, /congtybalo\.com[\s\S]*balo đồng phục[\s\S]*- Balo trường học/);
+  assert.equal(srv.calls.find((c) => c.action === 'submit').data.article_body, 'SEO title: X\n\nMở bài thật.\n\n## Mục 1\nNội dung');
+});
