@@ -9,16 +9,25 @@ export function splitCount(count, percent) {
   return { rewrite, new: count - rewrite };
 }
 
-/** Ratio of the active Master Strategy: undefined = loading, 'legacy' = backend without it, null = not configured. */
-function useStrategyRatio(siteId) {
-  const [state, setState] = useState({ siteId: null, ratio: undefined });
+/** The new-article share the Owner set in Planning settings. */
+const planningRatio = async () => {
+  const s = await unwrap(api.planning.settings(new Date().toISOString().slice(0, 7))).catch(() => null);
+  return s && s.new_percent != null ? Number(s.new_percent) : null;
+};
+
+/**
+ * New-article ratio: the active Master Strategy's own, else the one in Planning settings.
+ * undefined = loading, 'legacy' = backend without it, null = not configured anywhere.
+ */
+function useNewArticleRatio(siteId) {
+  const [state, setState] = useState({ siteId: null, ratio: undefined, from: '' });
   useEffect(() => {
     let alive = true;
-    const put = (ratio) => { if (alive) setState({ siteId, ratio }); };
-    unwrap(api.foundation.strategy(siteId)).then((d) => put(d && d.active && d.active.new_article_ratio != null ? d.active.new_article_ratio : null)).catch((e) => put(e.kind === 'capability_required' ? 'legacy' : null));
+    const put = (ratio, from = 'Master Strategy') => { if (alive) setState({ siteId, ratio, from }); };
+    unwrap(api.foundation.strategy(siteId)).then(async (d) => (d && d.active && d.active.new_article_ratio != null ? put(d.active.new_article_ratio) : put(await planningRatio(), 'cài đặt Planning'))).catch((e) => put(e.kind === 'capability_required' ? 'legacy' : null));
     return () => { alive = false; };
   }, [siteId]);
-  return state.siteId === siteId ? state.ratio : undefined;
+  return state.siteId === siteId ? state : { ratio: undefined, from: '' };
 }
 
 /** New single plan: website, amount and scope. The backend picks the articles and keywords; nothing is ticked by hand. */
@@ -35,12 +44,12 @@ export function CreatePlanForm({ sites, language, initialSite, onCreated, onGo }
 }
 
 function CreatePlanFields({ siteId, dataLanguage, onCreated, onGo }) {
-  const strategyRatio = useStrategyRatio(siteId);
+  const { ratio: strategyRatio, from: ratioFrom } = useNewArticleRatio(siteId);
   const [title, setTitle] = useState('');
   const [count, setCount] = useState(20);
   const [legacyPercent, setPercent] = useState(50);
   const legacy = strategyRatio === 'legacy';
-  // Rewrite share = 100 − new-article ratio of the active Master Strategy (WP7).
+  // Rewrite share = 100 − new-article ratio.
   const percent = legacy ? legacyPercent : typeof strategyRatio === 'number' ? 100 - strategyRatio : null;
   const [scope, setScope] = useState('outside_projects');
   const [stats, setStats] = useState(null);
@@ -91,11 +100,11 @@ function CreatePlanFields({ siteId, dataLanguage, onCreated, onGo }) {
         <div className="field">
           {percent === null ? (
             <div className="banner warn small" data-cp="ratio-missing">
-              {strategyRatio === undefined ? 'Đang đọc tỷ lệ từ Master Strategy…' : 'Tỷ lệ bài mới / bài cũ chưa được cấu hình trong Master Strategy — không tự giả định.'}
+              {strategyRatio === undefined ? 'Đang đọc tỷ lệ bài mới / bài cũ…' : 'Tỷ lệ bài mới / bài cũ chưa được cấu hình trong Master Strategy hay cài đặt Planning.'}
               {strategyRatio === null && onGo && <button onClick={() => onGo('master-strategy')} data-act="go-ratio">Cấu hình trong Master Strategy</button>}
             </div>
           ) : <>
-          <div className="row between small"><span>Viết lại {percent}%</span><span>Viết mới {100 - percent}%</span>{!legacy && <span className="muted">theo Master Strategy</span>}</div>
+          <div className="row between small"><span>Viết lại {percent}%</span><span>Viết mới {100 - percent}%</span>{!legacy && <span className="muted" data-cp="ratio-from">theo {ratioFrom}</span>}</div>
           {legacy && <input type="range" min={0} max={100} step={5} value={percent} onChange={(e) => setPercent(Number(e.target.value))} data-cp="ratio" style={{ width: '100%' }} />}
           <div className="row between small muted"><span data-cp="rewrite-wanted">{want.rewrite} bài viết lại</span><span data-cp="new-wanted">{want.new} bài viết mới</span></div>
           </>}

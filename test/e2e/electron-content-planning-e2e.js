@@ -22,7 +22,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const log = [];
   const server = await start(0, { log });
   const fake = server.contentPlanning.state;
-  const strategy = { 'foundation/strategy': () => ({ active: { version: 1, new_article_ratio: 50 } }), 'planning/bootstrap': () => ({ sites: [5, 7, 9].map((id) => ({ id, domain: `site${id}.test` })), gsc: {} }) };
+  const strategy = { 'foundation/strategy': () => ({ active: { version: 1, new_article_ratio: null } }), 'planning/settings': () => ({ new_percent: 50, rewrite_percent: 50 }), 'planning/bootstrap': () => ({ sites: [5, 7, 9].map((id) => ({ id, domain: `site${id}.test` })), gsc: {} }) };
   server.workflowFixtures = strategy;
   const base = `http://127.0.0.1:${server.address().port}`;
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'nm-ud-v03-'));
