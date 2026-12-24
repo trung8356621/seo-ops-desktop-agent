@@ -80,7 +80,13 @@ function handle(channel, fn) {
 const int = (v) => { const n = Number(v); if (!Number.isInteger(n) || n <= 0) throw new Error('invalid id'); return n; };
 const str = (v, max = 200) => { if (typeof v !== 'string' || v.length > max) throw new Error('invalid string'); return v; };
 
+// One window per profile: a second one would read a running job as interrupted and could write the same article twice.
+const firstInstance = app.requestSingleInstanceLock();
+if (!firstInstance) app.quit();
+app.on('second-instance', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } });
+
 app.whenReady().then(() => {
+  if (!firstInstance) return;
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   const userData = app.getPath('userData');
   // B-43: native runtimes see the physical folder when %APPDATA% is redirected (MSIX); hand them that path.
@@ -259,7 +265,7 @@ app.whenReady().then(() => {
   // --- V0.5 WP9 Native content execution (Content Project items; no WordPress publish) -------------------
   const taskList = (v) => { if (!Array.isArray(v) || v.length > 50) throw new Error('invalid task ids'); return v.map(int); };
   handle('content:queue', (req) => manager.contentQueue({ siteId: int(req && req.siteId), month: req && req.month ? str(req.month, 7) : null, taskIds: req && req.taskIds ? req.taskIds.map(int).slice(0, 500) : null }));
-  handle('content:start', (req) => manager.contentStart({ siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 8), provider: str(req && req.provider, 80), taskIds: taskList(req && req.taskIds), origin: req && req.origin ? { planId: req.origin.planId ? str(req.origin.planId, 80) : null } : null, save: !(req && req.save === false) }));
+  handle('content:start', (req) => manager.contentStart({ siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 8), provider: str(req && req.provider, 80), taskIds: taskList(req && req.taskIds), origin: req && req.origin ? { planId: req.origin.planId ? str(req.origin.planId, 80) : null } : null, save: !(req && req.save === false), regenerate: !!(req && req.regenerate === true), note: req && req.note ? str(req.note, 1000) : null }));
   handle('content:status', () => manager.contentStatus());
   handle('content:cancel', () => manager.contentCancel());
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------

@@ -169,3 +169,45 @@ test('gen bài: the Agent knows the website, the introduction marker never reach
   for (const p of prompts) assert.match(p, /congtybalo\.com[\s\S]*balo đồng phục[\s\S]*- Balo trường học/);
   assert.equal(srv.calls.find((c) => c.action === 'submit').data.article_body, 'SEO title: X\n\nMở bài thật.\n\n## Mục 1\nNội dung');
 });
+
+test('Rewrite: the existing article reaches Outline and Paid Writing once each; new articles and other steps never get one', async () => {
+  const src = { title: 'Mẹo tẩy mực', url: 'https://w.test/tay-muc/', focus_keyword: 'tẩy mực', meta_description: 'Meta cũ', reason: 'Thiếu H2', content: '## Cồn\n\nXưởng dùng [cồn](https://w.test/con/) OLD-BODY', content_truncated: false, unverified_links: ['https://w.test/con/'], performance: { scope: 'website_queries', days: 90, queries: [{ query: 'tẩy mực cặp vải', impressions: 92, clicks: 0, position: 14 }] } };
+  const srv = fakeServer({ spec: { any_required: true, faq: { required: true } } });
+  const call = async (wf, action, method, data) => { const r = await srv.call(wf, action, method, data); return action === 'item' && data.task_id === 31 ? { ...r, article_id: 5, document_version: 2, rewrite_source: src } : r; };
+  const seen = [];
+  const cx = new ContentExecution({ call, runTask: async (r) => { seen.push(r); return runTask(r); } });
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [31, 32] });
+  const st = await wait(cx);
+  assert.deepEqual(seen.map((r) => [r.kind.slice(8), r.prompt.split('OLD-BODY').length - 1]), [['outline', 1], ['vocabulary', 0], ['paid_writing', 1], ['faq', 0], ['outline', 0], ['vocabulary', 0], ['paid_writing', 0], ['faq', 0]]);
+  for (const s of ['https://w.test/tay-muc/', 'Meta cũ', 'Thiếu H2', 'tẩy mực cặp vải: 92 impressions', 'not measured for this page']) assert.ok(seen[0].prompt.includes(s), s);
+  const head = (r) => r.prompt.slice(0, r.prompt.indexOf('OLD ARTICLE>>>'));
+  assert.equal(head(seen[0]), head(seen[2]), 'the shared part comes first, so it can be cached');
+  assert.deepEqual([!!st.items[0].source, st.items[1].source], [true, null]);
+  assert.equal(JSON.stringify(st).includes('OLD-BODY'), false);
+  assert.equal(srv.calls.some((c) => 'regenerate_existing' in c.data), false);
+});
+
+test('Writing again: one item, explicit, with the reason in the prompt and the flag on every call', async () => {
+  const srv = fakeServer();
+  const seen = [];
+  const cx = new ContentExecution({ call: srv.call, runTask: async (r) => { seen.push(r); return runTask(r); } });
+  assert.throws(() => cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [1, 2], regenerate: true }), /một bài/);
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [41], regenerate: true, note: 'Bản cũ viết về ghế ngồi' });
+  const st = await wait(cx);
+  assert.equal(st.items[0].state, 'ready_for_review');
+  assert.ok(srv.calls.every((c) => c.data.regenerate_existing));
+  assert.deepEqual(seen.map((r) => r.prompt.includes('Bản cũ viết về ghế ngồi')), [true, false, true]);
+});
+
+test('Rewrite: an article that mentions "bài gốc" to its reader is corrected once before it is saved', async () => {
+  const srv = fakeServer();
+  const call = async (wf, action, method, data) => { const r = await srv.call(wf, action, method, data); return action === 'item' ? { ...r, article_id: 5, document_version: 2, rewrite_source: { title: 'x', content: 'y' } } : r; };
+  let n = 0;
+  const seen = [];
+  const cx = new ContentExecution({ call, runTask: async (r) => { if (r.kind !== 'content.paid_writing') return runTask(r); seen.push(r.prompt); n += 1; return { conversationId: `c${n}`, text: n === 1 ? '# Bài\nDùng cồn. Cách từ bài gốc vẫn phù hợp.' : '# Bài\nDùng cồn. Cách này phù hợp với vải.' }; } });
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [51] });
+  await wait(cx);
+  assert.equal(seen.length, 2);
+  assert.ok(seen[1].includes('Cách từ bài gốc vẫn phù hợp'));
+  assert.equal(srv.calls.find((c) => c.action === 'submit').data.article_body, '# Bài\nDùng cồn. Cách này phù hợp với vải.');
+});

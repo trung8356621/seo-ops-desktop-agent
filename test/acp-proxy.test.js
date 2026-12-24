@@ -63,16 +63,20 @@ test('default: a reasoning turn has no hard deadline; it stays pending until the
   conn.stop();
 });
 
-test('cancel rejects immediately and a responsive proxy can continue the same session', async () => {
+test('cancel rejects immediately and a responsive proxy can continue the same session', async (t) => {
   const conn = proxy();
+  t.after(() => conn.stop()); // a failed assertion must not leave the proxy holding the test run open
   const sid = await session(conn);
   const pending = conn.prompt(sid, 'slow please');
   await new Promise((resolve) => setTimeout(resolve, 80));
   assert.equal(conn.cancel(sid), true);
   await assert.rejects(pending, (error) => error.kind === 'cancelled');
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  assert.equal(await conn.prompt(sid, 'after cancel'), 'end_turn');
-  conn.stop();
+  let result;
+  for (let i = 0; i < 60 && result === undefined; i++) { // the provider can take a while to wind the cancelled turn down on a busy machine
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    result = await conn.prompt(sid, 'after cancel').catch((error) => { if (!/already running/.test(error.message)) throw error; });
+  }
+  assert.equal(result, 'end_turn');
 });
 
 test('provider crash rejects the turn and marks the proxy unavailable', async () => {

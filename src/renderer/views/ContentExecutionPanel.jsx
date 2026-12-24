@@ -31,6 +31,7 @@ export function ContentExecutionPanel({ siteId, dataLanguage, provider }) {
   const [msg, setMsg] = useState(null);
   const [filter, setFilter] = useState('awaiting');
   const [month, setMonth] = useState(''); // '' = the current month
+  const [again, setAgain] = useState(null); // the written article the Manager asks to write again: { item, note }
   const timer = useRef(null);
 
   const load = async () => { setQ(await unwrap(api.content.queue({ siteId, ...(month ? { month } : {}) }))); };
@@ -42,11 +43,11 @@ export function ContentExecutionPanel({ siteId, dataLanguage, provider }) {
   };
   useEffect(() => { setSel(new Set()); load().catch((e) => setMsg(e.message)); poll(); return () => clearTimeout(timer.current); }, [siteId, month]);
 
-  const start = async (save = true) => {
+  const start = async (save = true, extra = {}) => {
     setMsg(null);
     try {
-      const j = await unwrap(api.content.start({ siteId, dataLanguage, provider, taskIds: [...sel], save }));
-      setJob(j); setSel(new Set());
+      const j = await unwrap(api.content.start({ siteId, dataLanguage, provider, taskIds: [...sel], save, ...extra }));
+      setJob(j); setSel(new Set()); setAgain(null);
       clearTimeout(timer.current); timer.current = setTimeout(poll, 1500);
     } catch (e) { setMsg(e.message); }
   };
@@ -75,7 +76,7 @@ export function ContentExecutionPanel({ siteId, dataLanguage, provider }) {
         <div className="banner info small">
           <b>{running ? 'Đang viết' : job.state === 'completed' ? 'Đã xong lượt viết' : job.state === 'cancelled' ? 'Đã dừng' : job.state === 'interrupted' ? 'Bị gián đoạn khi app đóng' : 'Xong (có lỗi)'}</b> · {job.items.filter((i) => i.state === 'ready_for_review').length}/{job.items.length} bài đã lưu vào Content Project
           {running && <button className="danger-ghost" onClick={cancel}>Dừng sau bài hiện tại</button>}
-          <ul>{job.items.map((i) => <li key={i.taskId}>{i.title || `Việc #${i.taskId}`} — {JOB_ITEM[i.state] || i.state}{i.step ? ` · ${STEP[i.step] || i.step}` : ''}{timing(i)}{i.error ? ` · ${i.error.message}` : ''}</li>)}</ul>
+          <ul>{job.items.map((i) => <li key={i.taskId}>{i.title || `Việc #${i.taskId}`} — {JOB_ITEM[i.state] || i.state}{i.step ? ` · ${STEP[i.step] || i.step}` : ''}{timing(i)}{i.source ? ' · đã đọc bài cũ' : ''}{i.error ? ` · ${i.error.message}` : ''}</li>)}</ul>
         </div>
       )}
       <table className="rt-table">
@@ -90,16 +91,26 @@ export function ContentExecutionPanel({ siteId, dataLanguage, provider }) {
               <td>{TYPE[i.type] || i.type}</td>
               <td className="small">{i.project}</td>
               <td>{i.seo_score != null ? i.seo_score : <span className="muted small">chưa có</span>}</td>
-              <td><span className={`pill pill-${st[1]}`}>{st[0]}</span></td>
+              <td><span className={`pill pill-${st[1]}`}>{st[0]}</span>{i.state === 'ready_for_review' && ['', 'draft', null].includes(i.review_status) && !running && <button className="link small" aria-label={`Viết lại: ${i.title || i.keyword}`} onClick={() => setAgain({ item: i, note: '' })}>Viết lại</button>}</td>
             </tr>
           );
         })}{rows.length === 0 && <tr><td colSpan={6} className="muted small">Không có bài trong trạng thái này.</td></tr>}</tbody>
       </table>
+      {again && (
+        <div className="banner warn small" data-cp="content-again">
+          <b>Viết lại “{again.item.title || again.item.keyword}”</b> · bản hiện tại được giữ trong lịch sử phiên bản của bài.
+          <div className="row">
+            <input aria-label="Lý do viết lại" placeholder="Bản cũ sai ở đâu, bản mới cần gì" maxLength={1000} style={{ flex: 1 }} value={again.note} onChange={(e) => setAgain({ ...again, note: e.target.value })} />
+            <button className="primary" disabled={!provider || !again.note.trim()} onClick={() => start(true, { taskIds: [again.item.task_id], regenerate: true, note: again.note })}>Viết lại bài này</button>
+            <button onClick={() => setAgain(null)}>Hủy</button>
+          </div>
+        </div>
+      )}
       <div className="row">
         <button className="primary" disabled={!sel.size || running || !provider} onClick={() => start(true)}>Viết {sel.size} bài bằng Agent</button>
         <button disabled={!sel.size || running || !provider} onClick={() => start(false)} title="Viết đủ các bước nhưng không lưu vào SEO-OPS. Bấm Viết sau đó sẽ dùng lại phần đã viết.">Viết thử, chưa lưu</button>
         {!provider && <span className="muted small">Chọn provider ở thanh trên.</span>}
-        <span className="muted small">Mỗi lượt tối đa 50 bài, viết lần lượt từng bài; bài đã viết không bị viết lại.</span>
+        <span className="muted small">Mỗi lượt tối đa 50 bài, viết lần lượt từng bài; bài đã viết chỉ được viết lại khi bạn bấm Viết lại.</span>
       </div>
     </div>
   );
