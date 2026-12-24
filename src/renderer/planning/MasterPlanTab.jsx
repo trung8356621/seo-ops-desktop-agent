@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WorkPlanPanel } from './WorkPlanPanel';
 import { WebsitePlans } from './WebsitePlans';
 import { usePlans } from './PlanFlow';
-import { childRefs, itemsOf, undecidedInMonth } from './plan-flow.mjs';
+import { childRefs, contentMix, itemsOf, undecidedInMonth } from './plan-flow.mjs';
+import { MixFact } from './PlanFlow';
 import { Bar, ExportButton, StatusLine, StepPill, dayLabel, fmtTime, monthLabel, num, siteLabel, useAction } from './shared';
 
 const ADVANCE_MS = 3500;
@@ -356,6 +357,7 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
           <div><span className="muted small">Website</span><b>{summary.scope_sites}</b></div>
           <div><span className="muted small">Tổng bài</span><b>{num(summary.target)}</b></div>
           <div><span className="muted small">Viết mới / Viết lại</span><b>{num(summary.new)} / {num(summary.rewrite)}</b></div>
+          {detail.plans && <MixFact mix={contentMix(itemsOf(detail.plans))} />}
           <div><span className="muted small">Năng lực khả dụng</span><b>{num(summary.capacity_available)}</b></div>
           <div><span className="muted small">Dữ liệu GSC</span><b>{summary.data_readiness ? summary.data_readiness.ready_sites + '/' + summary.data_readiness.eligible_sites + ' website đủ' : '—'}</b>{dq.metric_source && dq.metric_source !== 'website_performance' && <span className="muted small">Clicks tạm tính từ truy vấn</span>}</div>
         </div>

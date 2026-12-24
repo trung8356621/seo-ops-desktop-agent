@@ -435,3 +435,17 @@ test('Plan detail model: every count and target follows the website of the item'
   assert.equal(m.handoffGate(m.itemsOf([{ plan_ref: 'x', items: [it(1, 3, 'idea', { approved_at: 'x' }), it(1, 4, 'excluded')] }])).ok, true);
   assert.deepEqual(m.chunkByPlan(Array.from({ length: 105 }, (_, i) => ({ planRef: 'n', ref: 'k' + i }))).map((x) => x.refs.length), [100, 5]);
 });
+
+test('Content mix and internal links of a plan: work type and content type are counted apart, links per target page', async () => {
+  const m = await import('../src/renderer/planning/plan-flow.mjs');
+  const it = (id, kind, type, links = [], state = 'idea') => ({ site_id: 1, ref: 'k:' + id, kind, state, stage: state, content_type: type, original: {}, embed_links: links });
+  const link = (id) => ({ target_article_id: id, target_title: 'T' + id, target_url: '/' + id });
+  const items = [it(1, 'new', 'article', [link(7), link(8)]), it(2, 'new', 'product', [link(7)]), it(3, 'rewrite', 'case_study'), it(4, 'rewrite', 'article'), it(5, 'new', 'article', [link(7)], 'excluded')];
+  assert.deepEqual(m.contentMix(items).map((r) => [r.type, r.new, r.rewrite, r.total]), [['article', 1, 1, 2], ['product', 1, 0, 1], ['case_study', 0, 1, 1]]);
+  assert.equal(m.mixText(m.contentMix(items)), '2 bài viết · 1 sản phẩm · 1 Case Study');
+  assert.equal(m.contentMix([{ kind: 'new', state: 'idea' }]), null, 'an older server gives no guess');
+  const res = m.linkResult(items);
+  assert.deepEqual([res.links, res.articles, res.targets.size], [3, 2, 2], 'an excluded article does not count');
+  const rows = m.linkRows({ targets: [{ article_id: 9, title: 'N', inbound_sources: 0 }, { article_id: 7, title: 'S', inbound_sources: 1 }] }, res);
+  assert.deepEqual(rows.map((r) => [r.key, r.inbound, r.assigned]), [[7, 1, 2], [8, null, 1], [9, 0, 0]]);
+});

@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { num } from './shared';
 import { PlanFlow, useIdeaJobs } from './PlanFlow';
-import { websiteRows } from './plan-flow.mjs';
+import { mixText, websiteRows } from './plan-flow.mjs';
 
 /**
  * Kế hoạch theo website: one row per website of the overview plan, opened in place. Each website shows only its own
@@ -27,7 +27,7 @@ export function WebsitePlans({ transport, plans, error, reload, sites, workPlan,
             <button className="pf-site" aria-expanded={isOpen} data-act="website-open" onClick={() => setOpen(isOpen ? null : r.siteId)}>
               <b>{isOpen ? '▾' : '▸'} {r.domain}</b>
               <span>{num(r.new)} viết mới · {num(r.rewrite)} viết lại</span>
-              <span className="muted small">{num(r.clusters)} cụm chủ đề{workPlan ? ' · P1 ' + r.p1 + ' · P2 ' + r.p2 + ' · P3 ' + r.p3 : ''}</span>
+              <span className="muted small">{r.mix && r.stages.active > 0 ? mixText(r.mix) + ' · ' : ''}{num(r.clusters)} cụm chủ đề{workPlan ? ' · P1 ' + r.p1 + ' · P2 ' + r.p2 + ' · P3 ' + r.p3 : ''}</span>
               <span className={'pill ' + (running || s.review ? 'pill-partial' : s.active && s.approved + s.handed === s.active ? 'pill-ok' : '')} data-field="website-ideas">
                 {running ? 'Agent đang tạo Ideas' : s.ideas === 0 ? 'Chưa có Idea' : (s.approved + s.handed) + '/' + s.active + ' Idea đã duyệt' + (s.review ? ' · ' + s.review + ' chờ duyệt' : '')}
               </span>

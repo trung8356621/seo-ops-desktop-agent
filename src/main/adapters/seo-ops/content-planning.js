@@ -45,6 +45,9 @@ const skillView = (s) => ({ id: s.skill, version: s.version, freshness: s.freshn
 /** Everything is in the prompt: an isolated run without tools, so every provider can do it. */
 const PLANNING_SCOPE = 'planning';
 
+/** Facts behind the content type of a new item, as the Owner gave them. */
+const typeFacts = ({ content_type: t, proposal: p }) => (t === 'product' && p && p.product_info ? { product_info: p.product_info } : t === 'case_study' && p && p.content_source ? { case_source: p.content_source.title } : {});
+
 class ContentPlanning {
   /**
    * @param {{ adapter, skills: () => import('../../core/skills/skill-registry').SkillRegistry, runTask: (req) => Promise<{text: string, conversationId: string}> }} deps
@@ -116,7 +119,7 @@ class ContentPlanning {
         site_ref: `site:${siteId}`,
         data_language: dataLanguage || plan.data_language,
         mode: regen ? 'regen_selected' : 'initial',
-        items: items.map((i) => ({ ref: i.ref, kind: i.kind, original: i.original, ...(pages.size ? { link_target_ids: links.items[i.ref] || [] } : {}), ...(regen ? { current_proposal: i.proposal, manager_instruction: instruction || i.instruction || null } : {}) })),
+        items: items.map((i) => ({ ref: i.ref, kind: i.kind, content_type: i.content_type || 'article', ...typeFacts(i), original: i.original, ...(pages.size ? { link_target_ids: links.items[i.ref] || [] } : {}), ...(regen ? { current_proposal: i.proposal, manager_instruction: instruction || i.instruction || null } : {}) })),
         history: Object.fromEntries(Object.entries(history || {}).filter(([ref]) => inBatch.has(ref)).slice(0, MAX_HISTORY)),
         other_titles: [...titles].filter(([ref]) => !inBatch.has(ref)).map(([, t]) => t).slice(-200),
         ...(pages.size ? { link_targets: [...pages.values()].map((t) => ({ article_id: t.article_id, title: t.title, keyword: t.focus_keyword || null, topic: t.topic || undefined, anchor_hint: t.anchor_hint || undefined, why: t.why })) } : {}),
@@ -127,6 +130,7 @@ class ContentPlanning {
         'Return one Idea per item ref in `items`; never add, drop or swap refs.',
         'Follow skills.rewrite for kind "rewrite" (articles) and skills.new for kind "new" (keywords).',
         'Use `history` so earlier rejected or repeated suggestions are not proposed again; cite evidence in `reason`.',
+        '`content_type` is what will be published and is not yours to change: article, product (the page of one product), category or case_study. For a product use only `product_info` and `original`; for a case_study write about the project on `case_source` (its title is all you know now, the writer gets the page). Never invent a customer, a figure, a specification or a quote; when the facts are thin, say in `writing_direction` what is missing.',
         '`other_titles` are Ideas this website already has in the plan: do not repeat their title or angle.',
         'Write title, description, writing_direction and reason in the website language (`data_language`).',
         regen ? 'Regenerate only these items; respect `manager_instruction` when present.' : 'urgency is 1 (low) to 5 (urgent).',
@@ -217,6 +221,7 @@ class ContentPlanning {
   edit(planRef, ref, fields, siteId = null) { return this.call('content-plans', 'edit', 'POST', { plan_ref: planRef, ref, fields, ...(siteId ? { site_id: siteId } : {}) }); }
   /** Published pages the given items could link to, most useful first (address and need come from SEO-OPS). */
   linkTargets(planRef, siteId, refs, perItem = 6) { return this.call('link-pool', 'targets', 'GET', { plan_ref: planRef, site_id: siteId, refs: refs.join(','), per_item: perItem }); }
+  linkNeeds(siteId, planRefs) { return this.call('link-pool', 'needs', 'GET', { site_id: siteId, plan_refs: planRefs.join(',') }); }
   setLinks(planRef, siteId, ref, links) { return this.call('link-pool', 'set-links', 'POST', { plan_ref: planRef, site_id: siteId, ref, links }); }
   exclude(planRef, refs, excluded = true, siteId = null) { return this.call('content-plans', excluded ? 'exclude' : 'include', 'POST', { plan_ref: planRef, refs, ...(siteId ? { site_id: siteId } : {}) }); }
   quarantine(planRef, refs, reason) { return this.call('content-plans', 'quarantine', 'POST', { plan_ref: planRef, refs, reason }); }

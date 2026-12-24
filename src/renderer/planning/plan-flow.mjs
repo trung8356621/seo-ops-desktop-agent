@@ -55,6 +55,51 @@ export function clusterRows(items, work = new Map()) {
   return [...map.values()].sort((a, b) => b.p1 - a.p1 || b.total - a.total || a.label.localeCompare(b.label, 'vi'));
 }
 
+/** What an article is, next to its work type (Viết mới / Viết lại). The server decides it: a page by its post type, a new article by the Idea. */
+export const TYPE_LABEL = { article: 'Bài viết', product: 'Sản phẩm', case_study: 'Case Study', category: 'Danh mục', unknown: 'Chưa rõ loại' };
+const MAIN_TYPES = ['article', 'product', 'case_study'];
+
+/** Content mix of the live items: the three main types always, the others when there are any. Null: an older server does not say. */
+export function contentMix(items) {
+  const live = items.filter(active);
+  if (live.some((it) => !it.content_type)) return null;
+  return Object.keys(TYPE_LABEL).map((type) => {
+    const own = live.filter((it) => (TYPE_LABEL[it.content_type] ? it.content_type : 'unknown') === type);
+    const rewrite = own.filter((it) => it.kind === 'rewrite').length;
+    return { type, label: TYPE_LABEL[type], new: own.length - rewrite, rewrite, total: own.length };
+  }).filter((r) => r.total > 0 || MAIN_TYPES.includes(r.type));
+}
+export const mixText = (mix) => (mix || []).map((r) => r.total + ' ' + (r.type === 'case_study' ? r.label : r.label.toLowerCase())).join(' · ');
+
+export const linkId = (l) => Number(l.target_article_id || String(l.target_ref || '').replace('article:', '')) || 0;
+
+/** Internal links the Ideas already hold: how many articles link out, how many links, to which pages. */
+export function linkResult(items) {
+  const targets = new Map();
+  let links = 0;
+  let articles = 0;
+  for (const it of items.filter(active)) {
+    const own = it.embed_links || [];
+    links += own.length;
+    if (own.length) articles += 1;
+    for (const l of own) {
+      const key = linkId(l) || l.target_url;
+      const row = targets.get(key) || { key, title: l.target_title || l.target_url, url: l.target_url, articles: 0 };
+      row.articles += 1;
+      targets.set(key, row);
+    }
+  }
+  return { links, articles, targets };
+}
+
+/** Pages to support, with what the Ideas gave them; a page chosen outside the suggestions is listed too. */
+export function linkRows(need, result) {
+  const rows = ((need && need.targets) || []).map((t) => ({ key: t.article_id, title: t.title, url: t.url, inbound: t.inbound_sources, why: t.why || [], assigned: (result.targets.get(t.article_id) || {}).articles || 0 }));
+  const known = new Set(rows.map((r) => r.key));
+  for (const t of result.targets.values()) if (!known.has(t.key)) rows.push({ key: t.key, title: t.title, url: t.url, inbound: null, why: [], assigned: t.articles });
+  return rows.sort((a, b) => b.assigned - a.assigned);
+}
+
 /** One row per connected website, in the order the server lists them, also when the plan has nothing for it. */
 export function websiteRows(plans, sites, workPlan = null) {
   const work = workIndex(workPlan);
@@ -64,7 +109,7 @@ export function websiteRows(plans, sites, workPlan = null) {
     const p = (k) => live.filter((it) => { const w = work.get(workKey(it)); return w && w.priority === k; }).length;
     return {
       siteId: s.id, domain: s.domain, items, new: live.filter((i) => i.kind !== 'rewrite').length, rewrite: live.filter((i) => i.kind === 'rewrite').length,
-      clusters: clusterRows(items, work).length, p1: p('P1'), p2: p('P2'), p3: p('P3'), stages: countStages(items),
+      mix: contentMix(items), clusters: clusterRows(items, work).length, p1: p('P1'), p2: p('P2'), p3: p('P3'), stages: countStages(items),
     };
   });
 }

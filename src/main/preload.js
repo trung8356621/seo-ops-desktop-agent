@@ -123,6 +123,7 @@ contextBridge.exposeInMainWorld('agent', {
     cancel: (planRef) => call('cp:cancel', planRef),
     writers: (month) => call('cp:writers', month),
     linkTargets: (planRef, siteId, itemRef) => call('cp:linkTargets', planRef, siteId, itemRef),
+    linkNeeds: (siteId, planRefs) => call('cp:linkNeeds', siteId, planRefs),
     setLinks: (planRef, siteId, itemRef, links) => call('cp:setLinks', planRef, siteId, itemRef, links),
     publish: (planRef, month, writerIds) => call('cp:publish', planRef, month, writerIds),
   },

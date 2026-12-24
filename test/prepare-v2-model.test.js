@@ -288,7 +288,17 @@ test('12 · coverage that was not surveyed is "chưa khảo sát", never 0%', as
   assert.equal(b.ratio, null);
   assert.equal(pct(null), null);
   assert.equal(pct(0.3), 30);
-  assert.match(src('SkillMap.jsx'), /'Ngoài chiến lược' : 'Chưa có dữ liệu'/);
+  // Each missing number says why (Owner audit 2026-12-24), never one "Chưa có dữ liệu" for all of them.
+  const { GAP_LABEL } = await load('model.mjs');
+  const node = (over, k) => coverageRows({ available: true, node_coverage: { available: true, nodes: [{ node_id: 'x', name: 'X', status: 'unavailable', denominator: 4, keywords: 0, ...over }] } }, k).nodes[0];
+  const done = { surveyed: 10, applied: 10 };
+  assert.deepEqual([node({}, { surveyed: 0, applied: 0 }), node({}, { surveyed: 10, applied: 0 }), node({}, done), node({ denominator: 0 }, done), node({ keywords: 3 }, done)].map((r) => GAP_LABEL[r.gap]),
+    ['Chưa khảo sát', 'Thiếu dữ liệu tính độ phủ', 'Chưa có từ khóa', 'Thiếu dữ liệu tính độ phủ', 'Thiếu dữ liệu tính độ phủ']);
+  assert.deepEqual([node({ status: 'out_of_scope' }, done).state, node({ status: 'out_of_scope' }, done).gap], ['out_of_scope', null]);
+  const zero = node({ status: 'ok', coverage: 0, numerator: 0 }, done);
+  assert.deepEqual([zero.state, zero.ratio, zero.gap], ['actual', 0, 'no_keyword'], 'a real 0 stays 0 and says there is no keyword');
+  assert.equal(node({ status: 'ok', coverage: 0.5, numerator: 2, keywords: 9 }, { surveyed: 10, applied: 0 }).ratio, null, 'nothing applied: no number');
+  assert.doesNotMatch(src('SkillMap.jsx'), /unavailable: <Badge>Chưa có dữ liệu/);
 });
 
 test('13 · HTTP 429 ends loading with a retryable error; retry succeeds and keeps the last data', async () => {
@@ -511,10 +521,20 @@ test('P1-4 · coverage: actual, strategic and unavailable are separate, and Appl
   for (const m of [none.actual, ...none.progress]) assert.equal(m.ratio, null, m.id);
   assert.equal(none.unavailable, null);
   const zero = coverageSummary({ coverage: { inventory_total: 0 }, applied: 0 }, metrics);
-  assert.deepEqual([zero.progress[0].ratio, zero.actual.ratio, zero.actual.pendingLabel], [null, null, 'Chưa áp dụng từ khóa']);
+  assert.deepEqual([zero.progress[0].ratio, zero.actual.ratio, zero.actual.pendingLabel], [null, null, 'Chưa khảo sát']);
   // A real 100% is explained.
   const full = coverageSummary(st, { available: true, node_coverage: { nodes: [{ node_id: 'a', name: 'A', status: 'ok', coverage: 1, numerator: 4, denominator: 4 }] } });
   assert.match(full.actual.note, /ít nhất 1 từ khóa/);
+  // Near or at 100% the way on is a wider strategy, through the existing expansion screen.
+  const { expansionHint } = await load('model.mjs');
+  const at = (n) => ({ actual: { ratio: n / 36, numerator: n, denominator: 36 }, outside: 1 });
+  assert.equal(expansionHint(at(32), st), null);
+  assert.equal(expansionHint(s, st), null);
+  assert.match(expansionHint(at(34), st).title, /gần phủ hết: 94% \(34\/36/);
+  assert.match(expansionHint(at(36), st).title, /100%/);
+  assert.equal(expansionHint(at(36), st).label, 'Đề xuất mở rộng Skill Map');
+  assert.match(expansionHint(at(36), { ...st, verified_at: null }).text, /Cần trước khi mở rộng: kho từ khóa chưa áp dụng và xác minh/);
+  assert.match(expansionHint(at(36), { ...st, strategy_init: { ...st.strategy_init, proposed_additions: { new: [{}, {}] } } }).text, /2 đề xuất mở rộng chờ/);
   const kw = src('Keywords.jsx');
   assert.match(kw, /chủ đề catalog của nhóm đã có từ khóa áp dụng/);
   assert.match(kw, /không phải độ phủ/);

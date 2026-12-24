@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusLine, dayLabel, num, siteLabel, useAction } from './shared';
-import { STAGE_LABEL, STAGE_PILL, chunkByPlan, clusterRows, countStages, itemsOf, missingTargets, workIndex } from './plan-flow.mjs';
+import { STAGE_LABEL, STAGE_PILL, TYPE_LABEL, chunkByPlan, clusterRows, contentMix, countStages, itemsOf, linkId, linkResult, linkRows, missingTargets, workIndex } from './plan-flow.mjs';
 
 const POLL_MS = 2500;
 const KIND = { new: 'Viết mới', rewrite: 'Viết lại' };
@@ -72,6 +72,7 @@ function JobLine({ job, sites, onCancel }) {
 export function PlanFlow({ transport, plans, siteId, sites, provider, language, readOnly = '', locked = '', jobs, refreshJobs, reload, workPlan = null, handoff, extraActions = null }) {
   const items = useMemo(() => itemsOf(plans, siteId), [plans, siteId]);
   const c = countStages(items);
+  const linkNeeds = useLinkNeeds(transport, siteId, plans.map((p) => p.plan_ref));
   const [step, setStep] = useState(() => (countStages(items).ideas > 0 ? 'ideas' : 'scope'));
   const act = useAction();
   const planRefs = plans.map((p) => p.plan_ref);
@@ -85,7 +86,7 @@ export function PlanFlow({ transport, plans, siteId, sites, provider, language, 
     setStep('ideas');
   });
   const cancel = () => act.run('cancel', async () => { await transport.ideasCancel(siteId); await refreshJobs(); });
-  const ctx = { transport, items, counts: c, siteId, sites, act, reload, readOnly, locked, why, start, workPlan, extraActions };
+  const ctx = { transport, items, counts: c, siteId, sites, act, reload, readOnly, locked, why, start, workPlan, extraActions, linkNeeds };
 
   return (
     <div className="stack pf" data-flow={step} data-flow-site={siteId}>
@@ -99,6 +100,88 @@ export function PlanFlow({ transport, plans, siteId, sites, provider, language, 
       {step === 'scope' && <StepScope {...ctx} />}
       {step === 'ideas' && <StepIdeas {...ctx} />}
       {step === 'handoff' && <div className="stack" data-panel="handoff">{handoff({ items, counts: c, act })}</div>}
+    </div>
+  );
+}
+
+/** What internal links this website needs, read once per plan (the calculation covers every page of the website). */
+function useLinkNeeds(transport, siteId, refs) {
+  const key = siteId + '|' + refs.join(',');
+  const [state, setState] = useState({ key: '', data: null, error: '' });
+  const load = useCallback(() => {
+    let alive = true;
+    setState({ key, data: null, error: '' });
+    transport.linkNeeds(siteId, refs).then((data) => alive && setState({ key, data, error: '' }), (e) => alive && setState({ key, data: null, error: (e && e.message) || 'Không đọc được.' }));
+    return () => { alive = false; };
+  }, [transport, key]);
+  useEffect(load, [load]);
+  return { ...state, reload: load };
+}
+
+const typeLabel = (it) => TYPE_LABEL[it.content_type] || '—';
+
+/** Content mix in one fact box of the overview. */
+export function MixFact({ mix }) {
+  if (!mix) return null;
+  return <div data-field="content-mix"><span className="muted small">{mix.map((r) => r.label).join(' / ')}</span><b>{mix.map((r) => num(r.total)).join(' / ')}</b></div>;
+}
+
+/** Work type × content type. The counts are what the articles are; nothing here is a target. */
+function ContentMix({ items }) {
+  const mix = contentMix(items);
+  if (!mix) return null;
+  return (
+    <div className="stack" data-panel="content-mix">
+      <b>Cơ cấu nội dung</b>
+      <div className="table-wrap">
+        <table className="dt">
+          <thead><tr><th>Loại nội dung</th><th className="num">Viết mới</th><th className="num">Viết lại</th><th className="num">Tổng</th></tr></thead>
+          <tbody>{mix.map((r) => <tr key={r.type} data-type={r.type}><td>{r.label}</td><td className="num">{r.new}</td><td className="num">{r.rewrite}</td><td className="num">{r.total}</td></tr>)}</tbody>
+        </table>
+      </div>
+      <div className="muted small">Bài viết lại theo loại của trang hiện có. Bài mới mặc định là bài viết; đổi sang sản phẩm hoặc Case Study khi sửa Idea. Hệ thống không tự đặt tỷ lệ.</div>
+    </div>
+  );
+}
+
+const LINK_ROWS = 10;
+
+/** Internal links of this website next to the plan: the need, the pages to support, and what the Ideas gave them. */
+function LinkNeeds({ items, counts, linkNeeds }) {
+  const [all, setAll] = useState(false);
+  const { data, error, reload } = linkNeeds;
+  const result = useMemo(() => linkResult(items), [items]);
+  const rows = useMemo(() => linkRows(data, result), [data, result]);
+  const need = data && data.need;
+  const shown = all ? rows : rows.slice(0, LINK_ROWS);
+  return (
+    <div className="stack" data-panel="link-needs">
+      <b>Liên kết nội bộ</b>
+      <div className="pl-facts">
+        <div data-link="need"><span className="muted small">Trang chưa có bài nào liên kết tới</span><b>{need ? num(need.without_links) + ' / ' + num(need.pages) : '—'}</b></div>
+        <div data-link="waiting"><span className="muted small">Đang chờ trong Link Pool</span><b>{need ? num(need.waiting) : '—'}</b></div>
+        <div data-link="articles"><span className="muted small">Idea đã có liên kết</span><b>{counts.ideas ? num(result.articles) + ' / ' + num(counts.ideas) : 'Chưa có Idea'}</b></div>
+        <div data-link="assigned"><span className="muted small">Liên kết đã phân bổ</span><b>{counts.ideas ? num(result.links) + ' tới ' + num(result.targets.size) + ' trang' : 'Chờ Content Ideas'}</b></div>
+      </div>
+      {error ? <div className="banner warn row between"><span>Chưa đọc được nhu cầu liên kết: {error}</span><button onClick={reload}>Thử lại</button></div>
+        : !data ? <div className="muted small" data-state="links-loading">Đang tính nhu cầu liên kết…</div>
+          : data.status === 'link_map_unavailable' ? <div className="muted small">Website chưa có dữ liệu liên kết nội bộ, nên chưa biết trang nào cần hỗ trợ.</div>
+            : rows.length === 0 && <div className="muted small">Không có trang nào vừa thiếu liên kết vừa liên quan tới các bài của kế hoạch.</div>}
+      {rows.length > 0 && (
+        <div className="table-wrap">
+          <table className="dt" data-table="link-targets">
+            <thead><tr><th>Trang đích cần hỗ trợ</th><th className="num">Bài đang liên kết tới</th><th>Vì sao</th><th>Trong kế hoạch này</th></tr></thead>
+            <tbody>{shown.map((r) => (
+              <tr key={r.key} data-target={r.key}>
+                <td title={r.url}>{r.title}</td><td className="num">{r.inbound == null ? '—' : r.inbound}</td><td className="small">{r.why.slice(1).join('; ') || (r.inbound === 0 ? 'Chưa có liên kết' : '—')}</td>
+                <td className="small">{r.assigned ? <span className="pill pill-ok">Gắn ở {r.assigned} bài</span> : counts.missing > 0 ? 'Chờ Content Ideas' : 'Chưa phân bổ'}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+      {rows.length > LINK_ROWS && <div><button className="link" data-act="links-all" onClick={() => setAll(!all)}>{all ? 'Thu gọn' : 'Xem đủ ' + rows.length + ' trang'}</button></div>}
+      <div className="muted small">Liên kết của từng bài xem và sửa trong Content Ideas.</div>
     </div>
   );
 }
@@ -148,11 +231,13 @@ function StepScope(ctx) {
               </tbody>
             </table>
           </div>
+          <ContentMix items={items} />
+          <LinkNeeds {...ctx} />
           <details data-panel="scope-items">
             <summary>Xem từ khóa và bài cần viết lại ({items.length}) · chỉ tham khảo</summary>
             <div className="table-wrap">
               <table className="dt">
-                <thead><tr><th className="num">STT</th><th>Loại</th><th>Từ khóa / bài hiện có</th><th>Cụm</th><th className="num">Volume / SEO Score</th>{workPlan && <><th>Ưu tiên</th><th>Nhân viên duyệt</th><th>Agent soạn xong</th><th>Hạn duyệt</th></>}</tr></thead>
+                <thead><tr><th className="num">STT</th><th>Công việc</th><th>Nội dung</th><th>Từ khóa / bài hiện có</th><th>Cụm</th><th className="num">Volume / SEO Score</th>{workPlan && <><th>Ưu tiên</th><th>Nhân viên duyệt</th><th>Agent soạn xong</th><th>Hạn duyệt</th></>}</tr></thead>
                 <tbody>
                   {items.map((it, i) => {
                     const o = it.original || {};
@@ -161,6 +246,7 @@ function StepScope(ctx) {
                       <tr key={it.key} data-item={it.ref}>
                         <td className="num">{i + 1}</td>
                         <td className="small">{KIND[it.kind] || it.kind}</td>
+                        <td className="small">{typeLabel(it)}</td>
                         <td>{originalTitle(it)}{!['missing', 'review', 'approved'].includes(it.stage) && <span className="muted small"> · {STAGE_LABEL[it.stage]}</span>}</td>
                         <td className="small">{it.cluster || '—'}</td>
                         <td className="num">{it.kind === 'rewrite' ? (o.seo_score ?? '—') : num(o.search_volume)}</td>
@@ -244,7 +330,7 @@ function StepIdeas(ctx) {
           <thead>
             <tr>
               <th>{!readOnly && <input type="checkbox" aria-label="Chọn tất cả" data-act="select-all" checked={all} disabled={!pickable.length} onChange={() => setPicked(all ? new Set() : new Set(pickable.map((i) => i.key)))} />}</th>
-              <th className="num">STT</th><th>Content Idea</th><th>Từ khóa chính</th><th>Loại</th><th>Trạng thái</th><th />
+              <th className="num">STT</th><th>Content Idea</th><th>Từ khóa chính</th><th>Công việc</th><th>Nội dung</th><th>Trạng thái</th><th />
             </tr>
           </thead>
           <tbody>
@@ -262,7 +348,7 @@ function StepIdeas(ctx) {
                   return r;
                 }, (r) => 'Đã lưu Idea.' + (r && r.rejected && r.rejected.length ? ' Không gắn được ' + r.rejected.length + ' liên kết: ' + (LINK_REJECT[r.rejected[0].reason] || r.rejected[0].reason) + '.' : ''))} />
             ))}
-            {shown.length === 0 && <tr><td colSpan={7} className="muted">Không có bài nào ở mục này.</td></tr>}
+            {shown.length === 0 && <tr><td colSpan={8} className="muted">Không có bài nào ở mục này.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -272,7 +358,6 @@ function StepIdeas(ctx) {
 
 const LINK_REJECT = { target_not_available: 'trang đích không còn xuất bản trên website này', self_link: 'bài không tự liên kết tới chính nó', duplicate_target_url: 'trang đích bị trùng', too_many_links: 'tối đa 5 liên kết mỗi bài' };
 const MAX_LINKS = 5;
-const linkId = (l) => Number(l.target_article_id || String(l.target_ref || '').replace('article:', '')) || 0;
 
 /** Internal links the Agent chose for this article. */
 function IdeaLinks({ links }) {
@@ -313,6 +398,29 @@ function LinksEditor({ links, setLinks, loadTargets }) {
   );
 }
 
+const PRODUCT_INFO_MIN = 30;
+
+/** Type of a new article. A product needs its data and a Case Study its page: SEO-OPS checks both, the Agent invents neither. */
+function TypeEditor({ draft, setDraft }) {
+  return (
+    <>
+      <label className="field">Loại nội dung
+        <select value={draft.content_type} onChange={(e) => setDraft({ ...draft, content_type: e.target.value })} data-field="content_type">
+          {['article', 'product', 'case_study'].map((t) => <option key={t} value={t}>{TYPE_LABEL[t]}</option>)}
+        </select>
+      </label>
+      {draft.content_type === 'product' && <label className="field">Thông tin sản phẩm<textarea rows={3} value={draft.product_info} onChange={(e) => setDraft({ ...draft, product_info: e.target.value })} data-field="product_info" placeholder="Chất liệu, kích thước, công dụng, quy cách in… Agent chỉ dùng thông tin ở đây." /></label>}
+      {draft.content_type === 'case_study' && <label className="field">Trang sản phẩm hoặc dự án làm dữ liệu gốc<input value={draft.content_source} onChange={(e) => setDraft({ ...draft, content_source: e.target.value })} data-field="content_source" placeholder="Địa chỉ trang đã xuất bản trên website này" /></label>}
+    </>
+  );
+}
+
+/** Only what changed: an untouched type is not sent. */
+function typeFields(draft, own) {
+  if (draft.content_type === undefined || ['content_type', 'product_info', 'content_source'].every((k) => draft[k] === own[k])) return {};
+  return { content_type: draft.content_type, ...(draft.content_type === 'product' ? { product_info: draft.product_info } : {}), ...(draft.content_type === 'case_study' ? { content_source: draft.content_source } : {}) };
+}
+
 function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onEdit, onSave, loadTargets }) {
   const p = it.proposal || {};
   const hasIdea = it.stage !== 'missing' && !!p.title;
@@ -321,10 +429,13 @@ function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onE
   // A link typed by hand elsewhere has no article: it stays as it is unless the list is changed.
   const own = (it.embed_links || []).filter((l) => linkId(l)).map((l) => ({ article_id: linkId(l), anchor: l.anchor || l.anchor_hint || '', title: l.target_title || l.target_url, url: l.target_url }));
   const changed = JSON.stringify(links) !== JSON.stringify(own);
+  const type = it.kind === 'rewrite' || !it.content_type ? {} : { content_type: it.content_type, product_info: p.product_info || '', content_source: (p.content_source && p.content_source.url) || '' };
   const editable = !readOnly && ['review', 'approved'].includes(it.stage);
-  useEffect(() => { setDraft(editing ? { title: p.title || '', primary_keyword: p.primary_keyword || '', description: p.description || '' } : null); setLinks(own); }, [editing]);
+  useEffect(() => { setDraft(editing ? { title: p.title || '', primary_keyword: p.primary_keyword || '', description: p.description || '', ...type } : null); setLinks(own); }, [editing]);
+  const why = !draft ? '' : !draft.title.trim() ? 'Nhập tiêu đề' : draft.content_type === 'product' && draft.product_info.trim().length < PRODUCT_INFO_MIN ? 'Nhập thông tin sản phẩm' : draft.content_type === 'case_study' && !draft.content_source.trim() ? 'Nhập trang làm dữ liệu gốc' : '';
+  const save = () => { const { content_type: t, product_info: i, content_source: s, ...text } = draft; onSave({ ...text, ...typeFields(draft, type) }, changed ? links.map((l) => ({ article_id: l.article_id, anchor: l.anchor })) : null); };
   return (
-    <tr data-item={it.ref} data-stage={it.stage}>
+    <tr data-item={it.ref} data-stage={it.stage} data-type={it.content_type}>
       <td>{!readOnly && <input type="checkbox" aria-label={'Chọn bài ' + n} checked={checked} disabled={!canPick} onChange={onPick} />}</td>
       <td className="num">{n}</td>
       <td>
@@ -333,8 +444,9 @@ function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onE
             <label className="field">Tiêu đề<input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} data-field="title" /></label>
             <label className="field">Từ khóa chính<input value={draft.primary_keyword} onChange={(e) => setDraft({ ...draft, primary_keyword: e.target.value })} data-field="primary_keyword" /></label>
             <label className="field">Hướng viết<textarea rows={3} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} data-field="description" /></label>
+            {draft.content_type && <TypeEditor draft={draft} setDraft={setDraft} />}
             <LinksEditor links={links} setLinks={setLinks} loadTargets={loadTargets} />
-            <div className="row"><button className="primary" data-act="idea-save" disabled={busy || !draft.title.trim()} title={draft.title.trim() ? '' : 'Nhập tiêu đề'} onClick={() => onSave(draft, changed ? links.map((l) => ({ article_id: l.article_id, anchor: l.anchor })) : null)}>Lưu</button><button className="link" onClick={() => onEdit(null)}>Hủy</button></div>
+            <div className="row"><button className="primary" data-act="idea-save" disabled={busy || !!why} title={why} onClick={save}>Lưu</button><button className="link" onClick={() => onEdit(null)}>Hủy</button></div>
           </div>
         ) : (
           <>
@@ -343,12 +455,15 @@ function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onE
             {hasIdea && p.writing_direction && p.writing_direction !== p.description && <div className="small muted">{p.writing_direction}</div>}
             {hasIdea && p.reason && <div className="small muted">Lý do: {p.reason}</div>}
             {hasIdea && it.stage !== 'excluded' && it.stage !== 'quarantined' && (!readOnly || (it.embed_links || []).length > 0) && <IdeaLinks links={it.embed_links || []} />}
+            {it.content_type === 'case_study' && p.content_source && <div className="small"><span className="muted">Dữ liệu gốc:</span> <span title={p.content_source.url}>{p.content_source.title}</span></div>}
+            {it.content_type === 'product' && p.product_info && <div className="small"><span className="muted">Thông tin sản phẩm:</span> {p.product_info}</div>}
             <div className="small muted">{it.kind === 'rewrite' ? 'Bài hiện có: ' : 'Từ khóa gốc: '}{originalTitle(it)}</div>
           </>
         )}
       </td>
       <td className="small">{hasIdea ? (p.primary_keyword || '—') : '—'}</td>
       <td className="small">{KIND[it.kind] || it.kind}</td>
+      <td className="small">{typeLabel(it)}</td>
       <td><span className={'pill ' + STAGE_PILL[it.stage]}>{STAGE_LABEL[it.stage]}</span>{it.stage === 'excluded' && p.recommendation === 'skip' && <div className="small muted">Agent đề nghị bỏ</div>}{it.regen_count > 0 && <div className="small muted">Tạo lại {it.regen_count} lần</div>}</td>
       <td>{editable && !draft && <button className="link" data-act="idea-edit" disabled={busy} onClick={() => onEdit(it.key)}>Sửa</button>}</td>
     </tr>

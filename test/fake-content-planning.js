@@ -44,7 +44,7 @@ function createContentPlanningFake() {
     return { requested: count, rewrite_percent: pct, rewrite_wanted: rw, new_wanted: nw, rewrite_available: ra, new_available: na, satisfiable: ra >= rw && na >= nw, shortage: { rewrite: Math.max(0, rw - ra), new: Math.max(0, nw - na) } };
   };
   const itemRef = (i) => `${i.object_type}:${i.object_id}`;
-  const presentItem = (i) => ({ ref: itemRef(i), site_id: i.site_id || i.plan_site, approved_at: i.approved_at || null, kind: i.kind, object_type: i.object_type, object_id: i.object_id, state: i.state, reserved: i.reserved, original: i.original, proposal: i.proposal, instruction: i.instruction, urgency: i.urgency, embed_links: i.embed_links, regen_count: i.regen_count, task_id: i.task_id });
+  const presentItem = (i) => ({ ref: itemRef(i), site_id: i.site_id || i.plan_site, approved_at: i.approved_at || null, kind: i.kind, content_type: i.content_type || 'article', object_type: i.object_type, object_id: i.object_id, state: i.state, reserved: i.reserved, original: i.original, proposal: i.proposal, instruction: i.instruction, urgency: i.urgency, embed_links: i.embed_links, regen_count: i.regen_count, task_id: i.task_id });
   const present = (p, items = true) => ({
     plan_ref: p.plan_ref, site_ref: `site:${p.site_id}`, data_language: p.language, status: p.status, step: { candidates: 1, ideas: 2, publishing: 3, completed: 4, cancelled: 2 }[p.status], title: p.title,
     requested_count: p.requested_count, rewrite_percent: p.rewrite_percent, article_scope: p.article_scope, allocation: p.allocation, publish: p.publish, skill_versions: p.skill_versions,
@@ -258,6 +258,11 @@ function createContentPlanningFake() {
         // The last three pages of the website need links; never the article itself.
         const targets = articles[sid].slice(-3).map((a) => ({ article_id: a.id, title: a.title, url: a.url, focus_keyword: a.focus_keyword, topic: 'Chủ đề A', inbound_sources: a.inbound || 0, anchor_hint: a.focus_keyword, why: ['Chưa có bài nào liên kết tới'] }));
         return ok({ status: 'ok', targets, items: Object.fromEntries(String(input.refs || '').split(',').filter(Boolean).map((r) => [r, targets.map((t) => t.article_id).filter((id) => r !== `article:${id}`)])) });
+      }
+      case 'link-pool.needs': {
+        const pages = articles[sid];
+        const targets = pages.slice(-3).map((a) => ({ article_id: a.id, title: a.title, url: a.url, focus_keyword: a.focus_keyword, inbound_sources: a.inbound || 0, why: ['Chưa có bài nào liên kết tới'], fits: 1 }));
+        return ok({ status: 'ok', need: { pages: pages.length, without_links: pages.filter((a) => !a.inbound).length, waiting: state.pool.filter((r) => r.site_id === sid && r.status === 'waiting').length }, targets });
       }
       case 'link-pool.set-links': {
         const it = plan.items.find((i) => itemRef(i) === input.ref);

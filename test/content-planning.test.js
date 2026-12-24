@@ -262,6 +262,10 @@ test('Content Plan: shortage reported (not silently changed), Ideas via Skill-ba
     assert.match(prompt, /"link_targets":\[\{"article_id":5010/);
     assert.ok(!/site5\.test\/bai-10/.test(prompt.slice(prompt.indexOf('"link_targets"'), prompt.indexOf('"skills"'))), 'the Agent is not given the address');
     assert.ok(regen.items.every((i) => i.embed_links.length === 1 && i.embed_links[0].target_url.startsWith('https://site5.test/')));
+    const need = await h.planning.linkNeeds(5, [plan.plan_ref]);
+    assert.deepEqual([need.status, need.targets.length, need.need.waiting >= 0], ['ok', 3, true]);
+    assert.match(prompt, /"content_type":"article"/);
+    assert.match(prompt, /Never invent a customer/);
     const set = await h.planning.setLinks(plan.plan_ref, 5, b.ref, [{ article_id: 5012, anchor: 'mẫu balo' }, { article_id: 5012, anchor: 'trùng' }]);
     assert.deepEqual([set.item.embed_links.map((l) => [l.target_url, l.anchor]), set.rejected.map((r) => r.reason)], [[['https://site5.test/bai-12', 'mẫu balo']], ['duplicate_target_url']]);
     const pub = await h.planning.publish(plan.plan_ref, '2027-01', [11]);

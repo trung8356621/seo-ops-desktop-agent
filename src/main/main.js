@@ -319,6 +319,7 @@ app.whenReady().then(() => {
   handle('cp:cancel', (planRef) => P().cancel(ref(planRef)));
   handle('cp:writers', (m) => P().writers(month(m)));
   handle('cp:linkTargets', (planRef, siteId, itemRef) => P().linkTargets(ref(planRef), int(siteId), [str(itemRef, 40)], 12));
+  handle('cp:linkNeeds', (siteId, planRefs) => P().linkNeeds(int(siteId), (Array.isArray(planRefs) ? planRefs : []).slice(0, 20).map(ref)));
   handle('cp:setLinks', (planRef, siteId, itemRef, links) => P().setLinks(ref(planRef), int(siteId), str(itemRef, 40), (Array.isArray(links) ? links : []).slice(0, 10).map((l) => ({ article_id: int(l && l.article_id), anchor: str((l && l.anchor) || '', 200) }))));
   handle('cp:publish', (planRef, m, writerIds) => P().publish(ref(planRef), month(m), ids(writerIds)));
   const PV2 = () => { if (!manager.planningV2) throw Object.assign(new Error('Sản phẩm này không có Planning V2.'), { kind: 'unsupported' }); return manager.planningV2; };

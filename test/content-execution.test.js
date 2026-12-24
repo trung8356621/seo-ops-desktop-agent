@@ -187,6 +187,24 @@ test('Rewrite: the existing article reaches Outline and Paid Writing once each; 
   assert.equal(srv.calls.some((c) => 'regenerate_existing' in c.data), false);
 });
 
+test('Case Study: Outline and Paid Writing get the project page as the only source of facts; other types never do', async () => {
+  const srv = fakeServer();
+  const call = async (wf, action, method, data) => {
+    const r = await srv.call(wf, action, method, data);
+    if (action !== 'item') return r;
+    if (data.task_id === 61) return { ...r, content_type: 'case_study', case_source: { article_id: 9, title: 'Balo Mead Johnson', url: 'https://w.test/mj/', content: 'CASE-FACTS 500 chiếc' } };
+    return data.task_id === 62 ? { ...r, content_type: 'case_study', article_id: 5, document_version: 2, rewrite_source: { title: 'x', content: 'OWN PAGE' } } : { ...r, content_type: 'product' };
+  };
+  const seen = [];
+  const cx = new ContentExecution({ call, runTask: async (r) => { seen.push(r); return runTask(r); } });
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [61, 62, 63] });
+  await wait(cx);
+  const of = (kind) => seen.filter((r) => r.kind === 'content.' + kind).map((r) => [r.prompt.includes('CASE-FACTS 500'), r.prompt.includes('Never invent a customer')]);
+  assert.deepEqual(of('outline'), [[true, true], [false, true], [false, false]]);
+  assert.deepEqual(of('paid_writing'), of('outline'));
+  assert.ok(of('vocabulary').every(([facts, rule]) => !facts && !rule));
+});
+
 test('Writing again: one item, explicit, with the reason in the prompt and the flag on every call', async () => {
   const srv = fakeServer();
   const seen = [];

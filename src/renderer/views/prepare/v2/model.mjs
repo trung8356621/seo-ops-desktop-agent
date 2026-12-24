@@ -616,16 +616,43 @@ export function kfCounts(status, queues, ownerQueue = null) {
 /**
  * Skill Nodes of the website from fnd:metrics().node_coverage.nodes, each in exactly one state:
  *   actual        a real number exists (Catalog Topics with ≥ 1 valid applied keyword / active Catalog Topics)
- *   unavailable   in the strategy, but nothing to compute from
+ *   unavailable   in the strategy, but no number; `gap` says why (GAP_LABEL)
  *   out_of_scope  not chosen in the Master Strategy; it may still hold keywords, and has no coverage
  * Lowest coverage first, then unavailable, then out of scope. Only "actual" carries a ratio.
  */
-export function coverageRows(metrics) {
+export const GAP_LABEL = { not_surveyed: 'Chưa khảo sát', no_keyword: 'Chưa có từ khóa', missing_data: 'Thiếu dữ liệu tính độ phủ' };
+
+/**
+ * Why a node of the strategy has no coverage: nobody looked yet, the survey found no keyword for it, or the calculation
+ * lacks an input. A node with a real 0 also says "Chưa có từ khóa".
+ * @param k kfFromStatus(status); null = progress of the website not known
+ */
+function coverageGap(n, k) {
+  if (k && !k.surveyed && !k.applied) return { gap: 'not_surveyed', why: 'Website chưa khảo sát từ khóa.' };
+  if (k && !k.applied) return { gap: 'missing_data', why: 'Từ khóa đã khảo sát nhưng chưa áp dụng.' };
+  if (!num(n.denominator)) return { gap: 'missing_data', why: 'Nhóm chưa có chủ đề catalog đang dùng để chia.' };
+  if (num(n.keywords) === 0) return { gap: 'no_keyword', why: 'Đã khảo sát, chưa có từ khóa nào thuộc nhóm này.' };
+  return { gap: 'missing_data', why: 'Có từ khóa nhưng hệ thống chưa tính được độ phủ của nhóm.' };
+}
+
+/** Why the whole website has no Skill Map numbers. */
+export function coverageMissing(status, metrics) {
+  const k = kfFromStatus(status);
+  if (!k.surveyed && !k.applied) return { title: 'Chưa khảo sát', text: 'Skill Map có số sau khi khảo sát và áp dụng từ khóa của website.' };
+  if (!k.applied) return { title: 'Chưa áp dụng từ khóa', text: 'Đã khảo sát từ khóa. Độ phủ có số sau khi áp dụng.' };
+  const nc = metrics && metrics.node_coverage;
+  const reason = (metrics && metrics.available === false && metrics.reason) || (nc && nc.reason) || '';
+  return { title: GAP_LABEL.missing_data, text: reason === 'catalog_missing' ? 'Ngành chưa có Skill Catalog đang dùng.' : reason === 'industry_or_owner_missing' ? 'Website chưa gắn với kiến thức ngành.' : 'Cần chiến lược có nhóm kỹ năng và từ khóa đã gắn chủ đề.' };
+}
+
+export function coverageRows(metrics, k = null) {
   const nc = metrics && metrics.node_coverage;
   if (!metrics || metrics.available === false || !nc || nc.available === false) return { available: false, nodes: [] };
   const nodes = (nc.nodes || []).map((n) => {
-    const actual = n.status === 'ok' && num(n.coverage) != null && num(n.denominator) > 0;
-    return { id: String(n.node_id), name: n.name || String(n.node_id), state: actual ? 'actual' : n.status === 'out_of_scope' ? 'out_of_scope' : 'unavailable', numerator: actual ? num(n.numerator) : null, denominator: actual ? num(n.denominator) : null, ratio: actual ? num(n.coverage) : null, keywords: num(n.keywords) };
+    const actual = n.status === 'ok' && num(n.coverage) != null && num(n.denominator) > 0 && (!k || k.applied > 0);
+    const gap = n.status === 'out_of_scope' ? { gap: null, why: 'Nhóm này không thuộc chiến lược của website nên không tính độ phủ.' }
+      : actual ? { gap: num(n.keywords) === 0 ? 'no_keyword' : null, why: null } : coverageGap(n, k);
+    return { ...gap, id: String(n.node_id), name: n.name || String(n.node_id), state: actual ? 'actual' : n.status === 'out_of_scope' ? 'out_of_scope' : 'unavailable', numerator: actual ? num(n.numerator) : null, denominator: actual ? num(n.denominator) : null, ratio: actual ? num(n.coverage) : null, keywords: num(n.keywords) };
   });
   const order = { actual: 0, unavailable: 1, out_of_scope: 2 };
   nodes.sort((a, b) => order[a.state] - order[b.state] || (a.ratio ?? 0) - (b.ratio ?? 0));
@@ -643,12 +670,12 @@ export function coverageRows(metrics) {
  */
 export function coverageSummary(status, metrics) {
   const k = kfFromStatus(status);
-  const cov = coverageRows(metrics);
+  const cov = coverageRows(metrics, k);
   const ok = cov.nodes.filter((r) => r.state === 'actual');
   const inScope = cov.nodes.filter((r) => r.state !== 'out_of_scope');
-  const metric = (id, label, unit, n, d, pendingLabel = 'Chưa có dữ liệu') => ({ id, label, unit, numerator: n, denominator: d, ratio: n != null && d != null && d > 0 ? n / d : null, pendingLabel });
+  const metric = (id, label, unit, n, d, pendingLabel = GAP_LABEL.missing_data) => ({ id, label, unit, numerator: n, denominator: d, ratio: n != null && d != null && d > 0 ? n / d : null, pendingLabel });
   const known = ok.length > 0 && k.applied > 0;
-  const actual = metric('actual', 'Độ phủ thực tế', 'chủ đề', known ? ok.reduce((a, r) => a + r.numerator, 0) : null, known ? ok.reduce((a, r) => a + r.denominator, 0) : null, k.applied > 0 ? 'Chưa có dữ liệu' : 'Chưa áp dụng từ khóa');
+  const actual = metric('actual', 'Độ phủ thực tế', 'chủ đề', known ? ok.reduce((a, r) => a + r.numerator, 0) : null, known ? ok.reduce((a, r) => a + r.denominator, 0) : null, k.applied > 0 ? GAP_LABEL.missing_data : k.surveyed ? 'Chưa áp dụng từ khóa' : 'Chưa khảo sát');
   const dq = (metrics && metrics.data_quality) || {};
   actual.note = actual.ratio == null ? null
     : !k.verified ? 'Số tạm tính từ từ khóa đã áp dụng; chưa xác minh.'
@@ -659,11 +686,36 @@ export function coverageSummary(status, metrics) {
     actual,
     strategic: { chosen: cov.available ? inScope.length : null, total: cov.nodes.length || null },
     unavailable: cov.available ? inScope.length - ok.length : null,
+    // Nodes per reason; out of scope is a choice, not a gap.
+    gaps: Object.keys(GAP_LABEL).map((id) => ({ id, label: GAP_LABEL[id], count: inScope.filter((r) => r.gap === id).length })).filter((g) => g.count > 0),
+    outside: cov.nodes.length - inScope.length,
     progress: [
       metric('applied', 'Từ khóa đã áp dụng', 'từ khóa', k.total ? k.applied : null, k.total || null, 'Chưa khảo sát'),
       metric('verified', 'Từ khóa đã xác minh', 'từ khóa', k.verified && k.total ? k.applied : null, k.verified ? k.total || null : null, k.total ? 'Chưa xác minh' : 'Chưa khảo sát'),
     ],
     quality: { considered: num(dq.keywords_considered), reaching: num(dq.keywords_reaching_catalog_topic), unspecified: num(dq.keywords_catalog_topic_unspecified), topicsWithoutKeyword: num(dq.active_catalog_topics_without_keyword) },
+  };
+}
+
+/** From here on new keywords mostly repeat topics that are covered: the strategy needs new topics. */
+export const EXPAND_FROM = 0.9;
+
+/** Hint to widen the strategy with the existing expansion flow. Coverage itself is not touched. */
+export function expansionHint(sum, status) {
+  const a = sum && sum.actual;
+  if (!a || a.ratio == null || a.ratio < EXPAND_FROM) return null;
+  const waiting = (((status && status.strategy_init) || {}).proposed_additions || {}).new || [];
+  const gate = expansionGate(status);
+  const full = a.numerator === a.denominator;
+  return {
+    full,
+    title: full ? `Skill Map đã phủ 100% (${a.numerator}/${a.denominator} chủ đề)` : `Skill Map gần phủ hết: ${Math.floor(a.ratio * 100)}% (${a.numerator}/${a.denominator} chủ đề)`,
+    text: [
+      waiting.length ? `Đang có ${waiting.length} đề xuất mở rộng chờ bạn quyết định.` : 'Từ khóa mới sẽ chủ yếu lặp lại chủ đề đã có. Nên thêm chủ đề mới vào chiến lược.',
+      sum.outside ? `${sum.outside} nhóm kỹ năng còn ngoài chiến lược.` : '',
+      gate.allowed ? '' : `Cần trước khi mở rộng: ${gate.missing.join('; ').toLowerCase()}.`,
+    ].filter(Boolean).join(' '),
+    label: waiting.length ? 'Xem đề xuất mở rộng' : 'Đề xuất mở rộng Skill Map',
   };
 }
 

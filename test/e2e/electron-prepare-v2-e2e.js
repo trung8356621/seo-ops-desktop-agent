@@ -329,7 +329,7 @@ const SCREENS = [
     pass('11_auto_approved_not_owner_queue', owner5 === '0' && auto5 === '4' && (await page.locator('[data-p2-action="keywords-pending"]').count()) === 0, { owner5, auto5 });
     await go({ module: 'foundation', screen: 'coverage', params: { siteId: 7 } });
     const cov = await page.locator('[data-p2-stat="cov-n2"]').innerText();
-    pass('12_coverage_unavailable_not_zero', /Chưa có dữ liệu/.test(cov) && !/0%/.test(cov), { cov });
+    pass('12_coverage_unavailable_not_zero', /Thiếu dữ liệu tính độ phủ/.test(cov) && !/0%/.test(cov), { cov });
     // P1-4 · four coverage indicators, each with its own unit; Catalog Topic coverage is never a keyword rate.
     const covm = await page.locator('[data-p2-stat^="covm-"]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-stat'), e.innerText.replace(/\s+/g, ' ')])));
     const lowestTxt = await page.locator('[data-p2-action="coverage-lowest"]').innerText();
