@@ -200,11 +200,27 @@ export function topicalMap(structure, index) {
     return { basis: 'share', groupLabel: 'Tag', topics, groups, total: m.topic_count == null ? topics.length : Number(m.topic_count) };
   }
   const topics = index.topics.map((t) => ({ id: t.id, name: t.name, value: t.keywords, label: t.keywords.toLocaleString('vi-VN'), groups: t.nodeId ? [{ id: t.nodeId, name: index.nodeById.get(t.nodeId).name }] : [], articles: null, coverage: null, dna: null, keywords: t.keywords }));
+  return { basis: 'keywords', topics, ...nodeGroups(topics, index), total: topics.length };
+}
+
+/** Tags group the map once at least half of the Topics have one; else one "Chưa gắn tag" group would hold them all. */
+export const defaultGrouping = (map) => (map.basis === 'share' && map.topics.filter((t) => t.groups.length).length * 2 >= map.topics.length ? 'tag' : 'node');
+
+/** The same Topics and shares, grouped by the Skill Node that holds most of a Topic's keywords. */
+export function groupByNode(map, index) {
+  const topics = map.topics.map((t) => {
+    const own = index.topicById.get(t.id);
+    return { ...t, groups: own && own.nodeId ? [{ id: own.nodeId, name: index.nodeById.get(own.nodeId).name }] : [] };
+  });
+  return { ...map, topics, ...nodeGroups(topics, index) };
+}
+
+function nodeGroups(topics, index) {
   const count = new Map();
   for (const t of topics) bump(count, t.groups.length ? t.groups[0].id : UNTAGGED);
   const groups = index.nodes.filter((n) => count.has(n.id)).map((n) => ({ id: n.id, name: n.name, count: count.get(n.id) }));
   if (count.has(UNTAGGED)) groups.push({ id: UNTAGGED, name: 'Chưa có nhóm kỹ năng', count: count.get(UNTAGGED) });
-  return { basis: 'keywords', groupLabel: 'Nhóm kỹ năng', topics, groups, total: topics.length };
+  return { groupLabel: 'Nhóm kỹ năng', groups };
 }
 
 /** Tags are OR (web rule), "Chưa gắn tag" is one of them; range [min, max) on the value; none chosen = all. */

@@ -53,6 +53,11 @@ test('topical map: real share and user tags; without them keywords, and never a 
   assert.deepEqual(map.groups.map((g) => [g.name, g.count]), [['B2B', 1], ['OEM', 1], ['Chưa gắn tag', 2]]);
   assert.deepEqual(m.filterTopics(map.topics, { groups: [m.UNTAGGED] }).map((t) => t.id), ['2', '3']);
   assert.deepEqual(m.filterTopics(map.topics, { groups: ['8', m.UNTAGGED], min: 1 }).map((t) => t.id), ['1']);
+  assert.equal(m.defaultGrouping(map), 'node'); // 1 of 3 Topics has a tag
+  assert.equal(m.defaultGrouping({ ...map, topics: map.topics.slice(0, 2) }), 'tag');
+  const byNode = m.groupByNode(map, m.keywordIndex(s));
+  assert.deepEqual(byNode.topics.map((t) => t.label), map.topics.map((t) => t.label));
+  assert.deepEqual(byNode.groups.map((g) => [g.name, g.count]), [['Công sở', 2], ['Chưa có nhóm kỹ năng', 1]]);
   const old = m.topicalMap(structure(), m.keywordIndex(structure()));
   assert.equal(old.basis, 'keywords'); assert.equal(old.groupLabel, 'Nhóm kỹ năng');
   assert.ok(old.topics.every((t) => !/%/.test(t.label)));

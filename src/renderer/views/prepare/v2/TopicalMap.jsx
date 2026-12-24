@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChartCanvas } from './ChartCanvas';
 import { Badge, Card, Table, fmt } from './ui';
-import { UNTAGGED, filterKeywords, filterTopics, focusLayout, networkLayout, relatedTopics, sharePct, structureLayout, treemapLayout } from './keywordMap.mjs';
+import { UNTAGGED, defaultGrouping, filterKeywords, filterTopics, focusLayout, groupByNode, networkLayout, relatedTopics, sharePct, structureLayout, treemapLayout } from './keywordMap.mjs';
 
 /**
  * Topical Map of one website: the web's Structure / Network / Treemap with the same data and rules (share, user Tags,
@@ -16,7 +16,10 @@ const RANGES = {
 
 const heightNow = (full) => (full ? Math.max(320, window.innerHeight - 130) : Math.max(420, Math.min(640, window.innerHeight - 460)));
 
-export function TopicalMap({ map, index, siteLabel, params, onParams, onKeywords }) {
+export function TopicalMap({ map: source, index, siteLabel, params, onParams, onKeywords }) {
+  const [picked, setPicked] = useState(null);
+  const by = source.basis === 'share' ? picked || defaultGrouping(source) : 'node';
+  const map = useMemo(() => (source.basis === 'share' && by === 'node' ? groupByNode(source, index) : source), [source, index, by]);
   const [full, setFull] = useState(false);
   const [height, setHeight] = useState(() => heightNow(false));
   useEffect(() => {
@@ -47,6 +50,12 @@ export function TopicalMap({ map, index, siteLabel, params, onParams, onKeywords
         <select className="km-select" value={range[0]} onChange={(e) => setRangeId(e.target.value)} aria-label={map.basis === 'share' ? 'Tỷ trọng' : 'Số từ khóa'} data-km-range="1">
           {RANGES[map.basis].map((r) => <option key={r[0]} value={r[0]}>{r[1]}</option>)}
         </select>
+        {map.basis === 'share' && (
+          <select className="km-select" value={by} onChange={(e) => { setPicked(e.target.value); setChosen([]); if (params.tag) onParams({ view }); }} aria-label="Nhóm theo" data-km-by={by}>
+            <option value="tag">Nhóm theo Tag</option>
+            <option value="node">Nhóm theo nhóm kỹ năng</option>
+          </select>
+        )}
         <details className="km-pick" data-km-chips={map.groups.length}>
           <summary data-km-chips-toggle="1">{map.groupLabel}: {chosen.length ? map.groups.filter((g) => chosen.includes(g.id)).map((g) => g.name).join(', ') : 'Tất cả'}</summary>
           <div>
@@ -160,7 +169,7 @@ function TopicTable({ topics, map, topic, pickTopic }) {
     <div className="km-table">
       <Table testId="topics" rows={rows} rowKey={(t) => t.id} onRow={(t) => pickTopic(t.id)} columns={[
         { key: 'name', label: head('name', 'Topic'), strong: true, render: (t) => <span className={topic && topic.id === t.id ? 'km-on' : ''}>{t.name}</span> },
-        { key: 'groups', label: map.groupLabel, render: (t) => (t.groups.length ? t.groups.map((g) => g.name).join(', ') : <span className="p2-note">{share ? 'Chưa gắn tag' : 'Chưa có'}</span>) },
+        { key: 'groups', label: map.groupLabel, render: (t) => (t.groups.length ? t.groups.map((g) => g.name).join(', ') : <span className="p2-note">{map.groupLabel === 'Tag' ? 'Chưa gắn tag' : 'Chưa có'}</span>) },
         ...(share ? [{ key: 'value', label: head('value', 'Tỷ trọng'), render: (t) => <span className="km-meter"><i style={{ width: `${(t.value / max) * 100}%` }} /><b>{t.label}</b></span> }] : []),
         { key: 'keywords', label: head(share ? 'keywords' : 'value', 'Từ khóa'), render: (t) => (t.keywords == null ? 'Chưa khảo sát' : fmt(t.keywords)) },
         ...(share ? [
