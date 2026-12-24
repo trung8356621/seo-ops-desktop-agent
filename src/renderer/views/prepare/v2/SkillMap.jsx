@@ -37,7 +37,7 @@ export function SkillMapCard({ sum, strategy, onDetail = null }) {
     <Card title="Skill Map" testId="skill-map" link={onDetail ? { label: 'Xem độ phủ từng nhóm', onClick: onDetail, testId: 'skill-map-detail' } : null}>
       <div className="p2-stats p2-stats-3">
         <Stat label="Thực tế" value={sum.actual.ratio} display={sum.actual.ratio == null ? sum.actual.pendingLabel : `${fmt(sum.actual.numerator)}/${fmt(sum.actual.denominator)} chủ đề · ${pct(sum.actual.ratio)}%`} muted={sum.actual.ratio == null} bar={sum.actual.ratio != null ? <Bar value={sum.actual.numerator} total={sum.actual.denominator} tone="green" /> : null} testId="cov-actual" />
-        <Stat label="Chiến lược" value={sum.strategic.chosen} display={sum.strategic.total ? `${fmt(sum.strategic.chosen)}/${fmt(sum.strategic.total)} nhóm kỹ năng` : 'Chưa có dữ liệu'} muted={!sum.strategic.total} testId="cov-strategic" />
+        <Stat label="Chiến lược" value={sum.strategic.chosen} display={sum.strategic.total ? `${fmt(sum.strategic.chosen)}/${fmt(sum.strategic.total)} nhóm kỹ năng` : 'Chưa có nhóm kỹ năng'} muted={!sum.strategic.total} testId="cov-strategic" />
         <Stat label="Nhóm còn thiếu" value={sum.unavailable} display={sum.unavailable == null ? 'Chưa đọc được' : sum.gaps.length ? sum.gaps.map((g) => `${g.label}: ${fmt(g.count)}`).join(' · ') : 'Không có'} muted={!sum.gaps.length} testId="cov-unavailable" />
       </div>
       {sum.actual.note && <div className="p2-note" data-p2-note="actual">{sum.actual.note}</div>}

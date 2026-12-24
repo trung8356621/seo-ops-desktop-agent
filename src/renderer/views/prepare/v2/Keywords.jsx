@@ -348,8 +348,8 @@ function Coverage({ ctx, st, k, crumbs, right, siteId, runRef }) {
           <Card title="Căn cứ của con số" testId="coverage-detail">
             <KV items={[
               { label: 'Cách tính', value: 'Chủ đề catalog có ít nhất 1 từ khóa hợp lệ đã áp dụng / chủ đề catalog đang dùng của nhóm', plain: true },
-              { label: 'Chủ đề chưa có từ khóa', value: ql.topicsWithoutKeyword != null ? fmt(ql.topicsWithoutKeyword) : null, empty: 'Chưa có dữ liệu' },
-              { label: 'Từ khóa gắn được vào chủ đề', value: ql.considered != null ? `${fmt(ql.reaching ?? 0)}/${fmt(ql.considered)}` : null, empty: 'Chưa có dữ liệu' },
+              { label: 'Chủ đề chưa có từ khóa', value: ql.topicsWithoutKeyword != null ? fmt(ql.topicsWithoutKeyword) : sum.actual.ratio != null ? fmt(sum.actual.denominator - sum.actual.numerator) : null, empty: sum.actual.pendingLabel },
+              ...(ql.considered != null ? [{ label: 'Từ khóa gắn được vào chủ đề', value: `${fmt(ql.reaching ?? 0)}/${fmt(ql.considered)}` }] : []),
               { label: 'Nhóm ngoài chiến lược', value: `${sum.nodes.filter((r) => r.state === 'out_of_scope').length} nhóm, không tính là 0%` },
             ]} />
           </Card>

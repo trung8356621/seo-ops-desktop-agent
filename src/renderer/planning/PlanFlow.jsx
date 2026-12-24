@@ -214,6 +214,9 @@ function StepScope(ctx) {
       </div>
       {items.length === 0 ? <div className="muted" data-state="empty">Kế hoạch này không có bài nào cho website.</div> : (
         <>
+          <ContentMix items={items} />
+          <LinkNeeds {...ctx} />
+          <b>Cụm chủ đề</b>
           <div className="table-wrap">
             <table className="dt" data-table="clusters">
               <thead><tr><th className="num">STT</th><th>Cụm chủ đề</th><th className="num">Viết mới</th><th className="num">Viết lại</th>{workPlan && <th className="num">P1</th>}<th className="num">Đã có Idea</th></tr></thead>
@@ -231,8 +234,6 @@ function StepScope(ctx) {
               </tbody>
             </table>
           </div>
-          <ContentMix items={items} />
-          <LinkNeeds {...ctx} />
           <details data-panel="scope-items">
             <summary>Xem từ khóa và bài cần viết lại ({items.length}) · chỉ tham khảo</summary>
             <div className="table-wrap">

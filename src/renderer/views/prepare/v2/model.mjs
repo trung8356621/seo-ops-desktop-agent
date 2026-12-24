@@ -709,7 +709,7 @@ export function expansionHint(sum, status) {
   const full = a.numerator === a.denominator;
   return {
     full,
-    title: full ? `Skill Map đã phủ 100% (${a.numerator}/${a.denominator} chủ đề)` : `Skill Map gần phủ hết: ${Math.floor(a.ratio * 100)}% (${a.numerator}/${a.denominator} chủ đề)`,
+    title: full ? `Skill Map đã phủ 100% (${a.numerator}/${a.denominator} chủ đề)` : `Skill Map gần phủ hết: ${Math.min(99, pct(a.ratio))}% (${a.numerator}/${a.denominator} chủ đề)`,
     text: [
       waiting.length ? `Đang có ${waiting.length} đề xuất mở rộng chờ bạn quyết định.` : 'Từ khóa mới sẽ chủ yếu lặp lại chủ đề đã có. Nên thêm chủ đề mới vào chiến lược.',
       sum.outside ? `${sum.outside} nhóm kỹ năng còn ngoài chiến lược.` : '',
