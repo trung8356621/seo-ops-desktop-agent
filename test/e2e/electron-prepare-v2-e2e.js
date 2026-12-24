@@ -81,6 +81,22 @@ const industryWorkspace = () => ({ key: 'balo', name: 'Balo túi xách', branche
   discovery: { revisions: [{ id: 21, is_active: true, updated_at: '2026-12-01T00:00:00Z', context: {} }] },
   match: { revisions: [{ id: 41, is_active: true, updated_at: '2026-12-01T00:00:00Z', context: { aliases: [{ canonical: 'Balo laptop', aliases: ['ba lô máy tính', 'balo notebook'] }] } }] },
 } });
+// Keyword structure: website 7 answers with the Topical Map (share, DNA, user tags); website 5 is an older backend without it.
+const kfStructure = (siteId) => {
+  const T = [[1, 'Balo laptop doanh nghiệp'], [2, 'Balo học sinh'], [3, 'Túi canvas']];
+  const kw = (i) => { const t = T[i % 3]; return { ref: `keyword:${i}`, phrase: `${t[1].toLowerCase()} ${i}`, state: 'applied', topic: { id: t[0], name: t[1] } }; };
+  const items = Array.from({ length: 60 }, (_, i) => kw(i));
+  return { available: true, mode: 'official', data_quality: { keywords_considered: 60 },
+    nodes: [{ node_id: 'n1', name: 'Chuyên môn ngành', keywords: 40, catalog_topics: [
+      { catalog_topic_id: 'c1', name: 'Chất liệu', keywords: 30, direct: { items: items.slice(0, 10) }, tags: [{ tag_id: 'tag1', label: 'balo chống sốc', keywords: 20, items: items.slice(10, 30) }] },
+      { catalog_topic_id: 'c2', name: 'Bảo quản', keywords: 0, direct: { items: [] }, tags: [] }], catalog_topic_unspecified: { items: items.slice(30, 40) } }],
+    buckets: { tags_without_catalog_topic: [], other: { items: items.slice(40, 50) }, unclassified: { items: items.slice(50) }, doubt_open: { items: [] } },
+    website_topics: T.map(([id, name]) => ({ id, name, keywords: 20 })),
+    ...(Number(siteId) === 7 ? { topical_map: { topic_count: 3, truncated: false, tag_facets: [{ id: 1, name: 'B2B', topic_count: 1 }, { id: 2, name: 'Educational', topic_count: 1 }], topics: [
+      { id: 1, name: T[0][1], mcp: 42.4, coverage: 'strong', article_count: 21, dna_count: 2, dna: ['chống sốc', '17 inch'], tags: [{ id: 1, name: 'B2B' }] },
+      { id: 2, name: T[1][1], mcp: 6.3, coverage: 'medium', article_count: 4, dna_count: 1, dna: ['tiểu học'], tags: [{ id: 2, name: 'Educational' }] },
+      { id: 3, name: T[2][1], mcp: 0, coverage: 'weak', article_count: 0, dna_count: 0, dna: [], tags: [] }] } } : {}) };
+};
 const metrics = (siteId) => ({ available: true, node_coverage: { available: true, nodes: [
   { node_id: 'n1', name: 'Chuyên môn ngành', status: 'ok', coverage: Number(siteId) === 7 ? 0.62 : 0.4, numerator: Number(siteId) === 7 ? 62 : 40, denominator: 100 },
   { node_id: 'n2', name: 'Quà tặng', status: 'unavailable', coverage: null, numerator: null, denominator: 0 },
@@ -132,6 +148,10 @@ const SCREENS = [
   ['5b-Duyet-theo-nhom', { module: 'foundation', screen: 'group', params: { siteId: 7, group: null } }],
   ['5c-Ap-dung', { module: 'foundation', screen: 'apply', params: { siteId: 7 } }],
   ['5d-Do-phu', { module: 'foundation', screen: 'coverage', params: { siteId: 7 } }],
+  ['5e-Topical-Map', { module: 'foundation', screen: 'topics', params: { siteId: 7 } }],
+  ['5f-Bang-tu-khoa', { module: 'foundation', screen: 'keywords', params: { siteId: 7 } }],
+  ['5g-Canonical-Tag', { module: 'foundation', screen: 'tags', params: { siteId: 7 } }],
+  ['5h-Lich-su', { module: 'foundation', screen: 'history', params: { siteId: 7 } }],
   ['6-Sau-website', { module: 'sites' }],
   ['6a-Chi-tiet-website', { module: 'sites', screen: 'site', params: { siteId: 7 } }],
 ];
@@ -150,6 +170,7 @@ const SCREENS = [
     'foundation/review': (i) => { calls.push(`review:${i.site_id}:${i.page}:${i.per_page}:${i.queue_only}`); return Number(i.site_id) === 7 && HOLD7 ? HOLD7.promise.then(() => reviewPage(i)) : reviewPage(i); },
     'foundation/direction': (i) => { calls.push(`direction:${i.site_id}:${i.op}`); return { active: null }; },
     'foundation/metrics': (i) => metrics(i.site_id),
+    'foundation/review-structure': (i) => kfStructure(i.site_id),
     'industry/workspace': () => industryWorkspace(),
   };
   const session = seedResearch(server.marketResearch);
@@ -313,6 +334,31 @@ const SCREENS = [
     const covm = await page.locator('[data-p2-stat^="covm-"]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-stat'), e.innerText.replace(/\s+/g, ' ')])));
     const lowestTxt = await page.locator('[data-p2-action="coverage-lowest"]').innerText();
     pass('P1-4_coverage_units', !('covm-catalog' in covm) && /62\/100 chủ đề catalog/.test(lowestTxt) && /200\/300 từ khóa/.test(covm['covm-applied'] || '') && /200\/300 từ khóa/.test(covm['covm-verified'] || '') && !/từ khóa của nhóm đã được áp dụng/.test(lowestTxt), { covm, lowestTxt });
+
+    // Keyword map · tabs, steps, Structure / Network / Treemap / table, Topic → its keywords → keyword table.
+    await go({ module: 'foundation', params: { siteId: 7 } });
+    await page.locator('[data-km-step="review"][data-km-step-state="on"]').waitFor({ timeout: 20000 });
+    const steps7 = await page.locator('[data-km-step]').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-km-step')}:${e.getAttribute('data-km-step-state')}`));
+    await page.locator('[data-km-tab="topics"]').click();
+    await page.locator('[data-km-canvas="structure"] [data-km-topic="1"]').waitFor({ timeout: 20000 });
+    const kmStructure = await page.locator('[data-km-canvas="structure"]').innerText();
+    await page.locator('[data-km-view="network"]').click();
+    await page.locator('[data-km-canvas="network"] [data-km-topic="1"]').click();
+    await page.locator('[data-km-dna]').first().waitFor({ timeout: 10000 });
+    const kmDna = await page.locator('[data-km-dna]').count();
+    await page.locator('[data-km-view="treemap"]').click();
+    await page.locator('[data-km-canvas="treemap"] [data-km-topic]').first().waitFor({ timeout: 10000 });
+    const kmCells = await page.locator('[data-km-canvas="treemap"] [data-km-topic]').count();
+    const kmPanel = await page.locator('[data-km-panel]').innerText();
+    await page.locator('[data-km-open-keywords]').click();
+    await page.locator('[data-km-rows]').waitFor({ timeout: 10000 });
+    const kmRows = await page.locator('[data-p2-table="keywords"] tbody tr').count();
+    await go({ module: 'foundation', screen: 'topics', params: { siteId: 5 } });
+    await page.locator('[data-km-canvas="structure"] [data-km-topic="1"]').waitFor({ timeout: 20000 });
+    const kmOld = await page.locator('[data-km-canvas="structure"]').innerText();
+    const kmBasis = await attr('[data-km-basis]', 'data-km-basis');
+    pass('KM_topical_map', /B2B/.test(kmStructure) && /Chưa gắn tag/.test(kmStructure) && /42%/.test(kmStructure) && kmDna === 2 && kmCells === 3 && /21 bài/.test(kmPanel.replace(/\s+/g, ' ')) && kmRows === 20
+      && kmBasis === 'keywords' && !/%/.test(kmOld.replace(/^[\s\S]*?Vừa khung/, '')) && steps7.join() === 'survey:done,classify:done,review:on,apply:todo,verify:done', { steps7, kmDna, kmCells, kmRows, kmBasis, kmPanel: kmPanel.slice(0, 120) });
 
     // P1-3 · the Owner queue is read to the end (several pages); every counter shows the same Owner number.
     const queueTotal = reviewItems(7).length;

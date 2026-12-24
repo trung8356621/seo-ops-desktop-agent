@@ -15,6 +15,7 @@ export function RadarChart({
   selectedId = null,
   legend = true,
   legendCards = true,
+  outward = false, // names run away from the dots instead of being centred on their point
   coverageLegend = 'Actual Skill Map — Coverage thực (sau Keyword Foundation)',
 }) {
   const [hover, setHover] = useState(null);
@@ -97,7 +98,7 @@ export function RadarChart({
         key={`l-${a.id}`}
         x={lx}
         y={ly}
-        textAnchor="middle"
+        textAnchor={!outward || Math.abs(Math.cos(angle)) < 0.2 ? 'middle' : Math.cos(angle) > 0 ? 'start' : 'end'}
         dominantBaseline="middle"
         className={`radar-label${active ? ' is-active' : ''}${dimmed ? ' is-dimmed' : ''}${a.inStrategy ? ' is-strategic' : ''}`}
         fill={a.colorStroke}

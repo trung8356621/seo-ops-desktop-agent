@@ -3,13 +3,15 @@ import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Bar, Badge, Card, KV, LoadState, Rows, SiteSelect, Stat, Table, Title, day, fmt } from './ui';
 import { autoAllowPlan, coverageSummary, kfCounts, kfFromStatus, ownerGroups, ownerPendingText, ownerQueueState, pct } from './model.mjs';
 import { applyFoundationUntilDone, withApplyLock } from '../../../foundation-apply';
-import { CanonicalTags, FoundationView, SkillMapStructure } from '../../FoundationView';
+import { FoundationView, SkillMapStructure } from '../../FoundationView';
 import { NodeRows, SkillMapCard } from './SkillMap';
+import { CatalogGrid, HistoryScreen, KeywordSteps, KeywordTabs, KeywordsTable, TagsScreen, TopicsScreen } from './KeywordScreens';
 import { providerProblem } from '../../../providerChoice.mjs';
 
 /**
  * 5 · Kho từ khóa (per website): survey, classification, review, apply, verify and coverage.
  * 5a · Cần bạn quyết định (grouped exceptions) · 5b · Duyệt theo nhóm · 5c · Áp dụng và xác minh · 5d · Độ phủ.
+ * Tabs: the read-only screens (Topical Map, keywords, Canonical Tag, history) are in KeywordScreens.jsx.
  * Only real exceptions reach the Owner: auto-approved proposals are never counted as waiting. Coverage that was
  * not surveyed is "Chưa khảo sát", never 0%.
  */
@@ -34,11 +36,8 @@ export function KeywordsModule({ ctx }) {
   const oq = ownerQueueState(queues);
   const q = oq.state === 'ready' ? kfCounts(st.data, queues.data.queues, queues.data) : null;
   const p = { ctx, row, st, queues, oq, k, q, crumbs, right, siteId: row.site_id, runRef };
-  if (nav.screen === 'queue') return <Queue {...p} />;
-  if (nav.screen === 'group') return <Group {...p} />;
-  if (nav.screen === 'apply') return <Apply {...p} />;
-  if (nav.screen === 'coverage') return <Coverage {...p} />;
-  return <KeywordsMain {...p} />;
+  const Screen = { queue: Queue, group: Group, apply: Apply, coverage: Coverage, topics: TopicsScreen, keywords: KeywordsTable, tags: TagsScreen, history: HistoryScreen }[nav.screen] || KeywordsMain;
+  return <><KeywordTabs screen={nav.screen} onGo={(id) => ctx.go('foundation', id, { siteId: row.site_id })} /><Screen key={`${nav.screen}:${row.site_id}`} {...p} /></>;
 }
 
 function Legacy({ ctx, siteId, label = 'Công cụ ít dùng (khảo sát lại, xem từng từ khóa, xuất audit, đo tốc độ)', open = false }) {
@@ -52,7 +51,6 @@ function Legacy({ ctx, siteId, label = 'Công cụ ít dùng (khảo sát lại,
 /** The tools used while running the site: open here, one at a time, read only when opened. The rest stays in Legacy. */
 const TOOLS = [
   ['tree', 'Cây kỹ năng và từ khóa'],
-  ['tags', 'Canonical Tags'],
 ];
 function Tools({ ctx, siteId, runRef }) {
   const [open, setOpen] = useState(null);
@@ -64,7 +62,6 @@ function Tools({ ctx, siteId, runRef }) {
         <button type="button" className="p2-btn ghost" onClick={() => ctx.go('master-strategy', 'main', { siteId })} data-p2-tool="strategy">Chiến lược chủ đề</button>
       </div>
       {open === 'tree' && runRef && <div className="p2-legacy"><SkillMapStructure key={`tree-${siteId}`} siteId={siteId} runRef={runRef} refreshKey={0} /></div>}
-      {open === 'tags' && <div className="p2-legacy"><CanonicalTags key={`tags-${siteId}`} siteId={siteId} dataLanguage={ctx.dataLanguage} provider={ctx.provider} /></div>}
     </Card>
   );
 }
@@ -90,6 +87,7 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef
   const unlocked = !!(s.strategy_init && (s.strategy_init.state === 'confirmed' || s.strategy_init.can_start_keyword_audit));
   const pending = ownerPendingOf(oq);
   const auto = q ? q.autoApproved + (q.caseStudyAuto || 0) : null;
+  const settled = !!q && k.applied > 0 && !q.autoApproved && !q.ownerApproved;
   const readyToApply = k.approved > 0;
   let panel;
   if (!unlocked && !k.applied) panel = <ActionPanel tone="warn" title="Cần chiến lược đã xác nhận" text="Kho từ khóa khảo sát và phân loại theo chiến lược chủ đề của website." primary={{ label: 'Mở chiến lược', onClick: () => go('master-strategy', 'main', { siteId }) }} testId="keywords-locked" />;
@@ -98,15 +96,19 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef
   else if (q && q.agentPending > 0) panel = <ActionPanel title={`Agent cần phân tích thêm ${fmt(q.agentPending)} từ khóa`} text="Chưa đủ căn cứ để tự cho phép. Không cần bạn duyệt từng mục." primary={{ label: 'Mở', onClick: () => go('foundation', 'queue', { siteId }), testId: 'keywords-agent' }} testId="keywords-agent" />;
   else if (readyToApply) panel = <ActionPanel title={`Sẵn sàng áp dụng ${fmt(k.approved)} từ khóa`} text={auto ? `Agent đã tự duyệt ${fmt(auto)} đề xuất hợp lệ.` : null} primary={{ label: 'Xem trước khi áp dụng', onClick: () => go('foundation', 'apply', { siteId }), testId: 'keywords-apply' }} testId="keywords-ready" />;
   else panel = <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text={auto ? `Agent đã tự duyệt ${fmt(auto)} đề xuất hợp lệ.` : k.verified ? 'Kho từ khóa đã áp dụng và xác minh.' : null} testId="keywords-clear" />;
+  const byState = (s.coverage && s.coverage.by_state) || {};
+  // Apply only touches the proposals that change something; the rest was surveyed and kept as it is.
+  const kept = Number(byState.evaluated) || 0;
   return (
     <>
-      <Title crumbs={crumbs} right={right} sub={[`Đã áp dụng ${fmt(k.applied)} từ khóa`, k.total != null ? `Khảo sát ${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : 'Chưa khảo sát', k.verified ? `Đã xác minh${k.verifiedAt ? ` ${day(k.verifiedAt)}` : ''}` : 'Chưa xác minh']} testId="keywords" />
+      <Title crumbs={crumbs} right={right} sub={[`Đã áp dụng ${fmt(k.applied)} thay đổi`, k.total != null ? `Khảo sát ${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : 'Chưa khảo sát', k.verified ? `Đã xác minh${k.verifiedAt ? ` ${day(k.verifiedAt)}` : ''}` : 'Chưa xác minh']} testId="keywords" />
+      <KeywordSteps k={k} q={q} ownerPending={pending} byState={byState} queueFailed={oq.state === 'error'} />
       {panel}
       <div className="p2-grid2">
         <Card title="Kết quả khảo sát" testId="keywords-survey" link={{ label: 'Xem chi tiết', onClick: () => go('foundation', 'coverage', { siteId }) }}>
           <div className="p2-stats">
             <Stat label="Đã khảo sát" value={k.surveyed} display={k.total != null ? `${fmt(k.surveyed ?? 0)}/${fmt(k.total)}` : 'Chưa khảo sát'} bar={k.total ? <Bar value={k.surveyed || 0} total={k.total} /> : null} testId="kw-surveyed" />
-            <Stat label="Đã áp dụng" value={k.applied} display={k.total ? `${fmt(k.applied)}/${fmt(k.total)}` : fmt(k.applied)} bar={k.total ? <Bar value={k.applied} total={k.total} tone="green" /> : null} onClick={() => go('foundation', 'apply', { siteId })} testId="kw-applied" />
+            <Stat label="Đã áp dụng" value={k.applied} display={k.applied || kept ? `${fmt(k.applied)} thay đổi · ${fmt(kept)} giữ nguyên` : 'Chưa áp dụng'} onClick={() => go('foundation', 'apply', { siteId })} testId="kw-applied" />
             <Stat label="Độ phủ thực tế" value={sum ? sum.actual.ratio : null} display={!sum ? (metrics.status === 'error' ? 'Chưa đọc được' : 'Đang tải…') : sum.actual.ratio == null ? sum.actual.pendingLabel : `${fmt(sum.actual.numerator)}/${fmt(sum.actual.denominator)} chủ đề · ${pct(sum.actual.ratio)}%`} bar={sum && sum.actual.ratio != null ? <Bar value={sum.actual.numerator} total={sum.actual.denominator} tone="green" /> : null} onClick={() => go('foundation', 'coverage', { siteId })} testId="kw-coverage" />
           </div>
         </Card>
@@ -119,16 +121,18 @@ function KeywordsMain({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef
               <Stat label="Cần bạn quyết định" value={q.ownerPending} display={<Badge tone={q.ownerPending ? 'warn' : ''}>{fmt(q.ownerPending)} mục</Badge>} onClick={q.ownerPending ? () => go('foundation', 'queue', { siteId }) : null} testId="kw-owner" />
               {q.agentPending > 0 && <Stat label="Agent cần phân tích thêm" value={q.agentPending} display={<Badge>{fmt(q.agentPending)} mục</Badge>} onClick={() => go('foundation', 'queue', { siteId })} testId="kw-agent" />}
               {q.parked > 0 && <Stat label="Tạm chưa sử dụng" value={q.parked} display={<Badge>{fmt(q.parked)} mục</Badge>} testId="kw-parked" />}
-              <Stat label="Agent tự duyệt" value={q.autoApproved} display={<Badge tone="ok">{fmt(q.autoApproved)} mục</Badge>} testId="kw-auto" />
+              {/* The queue counts only what still waits for Apply: once all of it is applied a "0 mục" would read as "nobody decided". */}
+              {settled ? <Stat label="Đã duyệt và áp dụng" value={k.applied} display={<Badge tone="ok">{fmt(k.applied)} mục</Badge>} onClick={() => go('foundation', 'history', { siteId })} testId="kw-settled" />
+                : <Stat label="Agent tự duyệt" value={q.autoApproved} display={<Badge tone="ok">{fmt(q.autoApproved)} mục</Badge>} testId="kw-auto" />}
               {(q.caseStudyAuto > 0 || q.caseStudyPending > 0) && <Stat label="Case Study tự duyệt" value={q.caseStudyAuto} display={<Badge tone="ok">{fmt(q.caseStudyAuto)} mục</Badge>} testId="kw-case" />}
-              <Stat label="Bạn đã duyệt" value={q.ownerApproved} display={`${fmt(q.ownerApproved)} mục`} testId="kw-owner-approved" />
+              {!settled && <Stat label="Bạn đã duyệt" value={q.ownerApproved} display={`${fmt(q.ownerApproved)} mục`} testId="kw-owner-approved" />}
               <Stat label="Đề xuất cách ly" value={q.quarantine} display={`${fmt(q.quarantine)} mục`} testId="kw-quarantine" />
             </div>
           )}
         </Card>
       </div>
       {sum && sum.available
-        ? <SkillMapCard sum={sum} strategy={strat.data} metrics={metrics.data} onDetail={() => go('foundation', 'coverage', { siteId })} />
+        ? <SkillMapCard sum={sum} strategy={strat.data} onDetail={() => go('foundation', 'coverage', { siteId })} />
         : <LoadState state={metrics.status === 'ready' ? null : metrics} what="bản đồ kỹ năng" onRetry={metrics.reload} testId="skill-map" />}
       <Tools ctx={ctx} siteId={siteId} runRef={runRef} />
       <Legacy ctx={ctx} siteId={siteId} />
@@ -203,7 +207,7 @@ function Queue({ ctx, queues: items, oq, crumbs, right, siteId, runRef }) {
       {ready && <AgentReview plan={plan} review={review} issue={providerProblem({ provider: ctx.provider, providers: ctx.providers })} blocked={!!act.busy} />}
       {ready && (groups.groups.length === 0
         ? <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text={plan && plan.agent ? 'Phần còn lại đang chờ Agent, không phải việc của bạn.' : 'Các đề xuất hợp lệ đã được agent tự duyệt.'} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="queue-empty" />
-        : <ActionPanel title={`${fmt(total)} từ khóa được gom thành ${groups.groups.length} nhóm`} tone={partial ? 'warn' : ''} text={partial ? `Mới đọc được ${fmt(groups.total)}/${fmt(total)} từ khóa; các nhóm chưa đủ.` : 'Các đề xuất hợp lệ khác đã được agent tự duyệt.'} secondary={{ label: 'Lịch sử', onClick: () => { const el = document.querySelector('[data-p2-advanced="keywords-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } } }} primary={{ label: 'Xem nhóm đầu tiên', ghost: !!(plan && plan.handled), onClick: () => go('foundation', 'group', { siteId, group: groups.groups[0].key }), testId: 'queue-first' }} testId="queue" />)}
+        : <ActionPanel title={`${fmt(total)} từ khóa được gom thành ${groups.groups.length} nhóm`} tone={partial ? 'warn' : ''} text={partial ? `Mới đọc được ${fmt(groups.total)}/${fmt(total)} từ khóa; các nhóm chưa đủ.` : 'Các đề xuất hợp lệ khác đã được agent tự duyệt.'} secondary={{ label: 'Lịch sử', onClick: () => go('foundation', 'history', { siteId }), testId: 'queue-history' }} primary={{ label: 'Xem nhóm đầu tiên', ghost: !!(plan && plan.handled), onClick: () => go('foundation', 'group', { siteId, group: groups.groups[0].key }), testId: 'queue-first' }} testId="queue" />)}
       {ready && groups.groups.length > 0 && (
         <div className="p2-grid2">
           <Card title={`Lý do cần bạn quyết định · ${fmt(groups.total)} từ khóa`} testId="queue-reasons">
@@ -315,7 +319,7 @@ function Apply({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef }) {
   );
 }
 
-function Coverage({ ctx, st, crumbs, right, siteId }) {
+function Coverage({ ctx, st, k, crumbs, right, siteId, runRef }) {
   const { go } = ctx;
   const { metrics, strat, sum } = useCoverage(siteId, st.data);
   const lowest = sum ? sum.nodes.find((r) => r.state === 'actual') || null : null;
@@ -324,7 +328,7 @@ function Coverage({ ctx, st, crumbs, right, siteId }) {
   const ql = sum ? sum.quality : {};
   return (
     <>
-      <Title crumbs={[...crumbs, { label: 'Độ phủ' }]} right={right} testId="keywords-coverage" />
+      <Title crumbs={[...crumbs, { label: 'Skill Map và độ phủ' }]} right={right} testId="keywords-coverage" />
       <LoadState state={metrics.status === 'ready' ? null : metrics} what="độ phủ" onRetry={metrics.reload} testId="coverage" />
       {sum && (!sum.available
         ? <ActionPanel title="Chưa có dữ liệu độ phủ" text="Cần kho từ khóa đã áp dụng và chiến lược có nhóm kỹ năng để tính độ phủ." secondary={back} testId="coverage-unavailable" />
@@ -333,7 +337,8 @@ function Coverage({ ctx, st, crumbs, right, siteId }) {
           : lowest.numerator < lowest.denominator
             ? <ActionPanel title={`${lowest.name} có độ phủ thấp nhất`} text={`${fmt(lowest.numerator)}/${fmt(lowest.denominator)} chủ đề catalog của nhóm đã có từ khóa áp dụng (${pct(lowest.ratio)}%).`} secondary={back} testId="coverage-lowest" />
             : <ActionPanel title="Mọi chủ đề trong chiến lược đã có từ khóa" text={sum.actual.note} secondary={back} testId="coverage-full" />)}
-      {sum && sum.available && <SkillMapCard sum={sum} strategy={strat.data} metrics={metrics.data} />}
+      {sum && sum.available && <SkillMapCard sum={sum} strategy={strat.data} />}
+      <CatalogGrid ctx={ctx} k={k} siteId={siteId} runRef={runRef} />
       {sum && sum.available && (
         <div className="p2-grid-wide">
           <Card title="Độ phủ thực tế theo nhóm kỹ năng" testId="coverage-rows"><NodeRows sum={sum} /></Card>
