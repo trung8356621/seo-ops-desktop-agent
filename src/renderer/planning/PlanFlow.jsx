@@ -253,7 +253,14 @@ function StepIdeas(ctx) {
                 checked={picked.has(it.key)} canPick={pickable.includes(it)}
                 onPick={() => setPicked((s) => { const next = new Set(s); if (next.has(it.key)) next.delete(it.key); else next.add(it.key); return next; })}
                 editing={editing === it.key} onEdit={setEditing}
-                onSave={(fields) => act.run('edit', async () => { await transport.itemEdit(it.planRef, it.ref, fields, siteId); await reload(); setEditing(null); }, 'Đã lưu Idea.')} />
+                loadTargets={() => transport.linkTargets(it.planRef, siteId, it.ref)}
+                onSave={(fields, links) => act.run('edit', async () => {
+                  await transport.itemEdit(it.planRef, it.ref, fields, siteId);
+                  const r = links ? await transport.setLinks(it.planRef, siteId, it.ref, links) : null;
+                  await reload();
+                  setEditing(null);
+                  return r;
+                }, (r) => 'Đã lưu Idea.' + (r && r.rejected && r.rejected.length ? ' Không gắn được ' + r.rejected.length + ' liên kết: ' + (LINK_REJECT[r.rejected[0].reason] || r.rejected[0].reason) + '.' : ''))} />
             ))}
             {shown.length === 0 && <tr><td colSpan={7} className="muted">Không có bài nào ở mục này.</td></tr>}
           </tbody>
@@ -263,12 +270,59 @@ function StepIdeas(ctx) {
   );
 }
 
-function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onEdit, onSave }) {
+const LINK_REJECT = { target_not_available: 'trang đích không còn xuất bản trên website này', self_link: 'bài không tự liên kết tới chính nó', duplicate_target_url: 'trang đích bị trùng', too_many_links: 'tối đa 5 liên kết mỗi bài' };
+const MAX_LINKS = 5;
+const linkId = (l) => Number(l.target_article_id || String(l.target_ref || '').replace('article:', '')) || 0;
+
+/** Internal links the Agent chose for this article. */
+function IdeaLinks({ links }) {
+  if (!links.length) return <div className="small muted" data-links="0">Chưa có liên kết nội bộ phù hợp</div>;
+  return (
+    <div className="small" data-links={links.length}>
+      <span className="muted">Liên kết nội bộ:</span>
+      <ul className="pf-links">{links.map((l) => <li key={l.target_url} title={l.target_url}>“{l.anchor || l.anchor_hint || l.target_url}” <span className="muted">→ {l.target_title || l.target_url}</span></li>)}</ul>
+    </div>
+  );
+}
+
+/** The Owner changes the anchor, drops a link or adds a suggested page. SEO-OPS checks the page and sets the address. */
+function LinksEditor({ links, setLinks, loadTargets }) {
+  const [found, setFound] = useState({ state: 'loading', targets: [] });
+  useEffect(() => {
+    let alive = true;
+    loadTargets().then((r) => alive && setFound({ state: r.status, targets: r.targets || [] }), (e) => alive && setFound({ state: 'error', targets: [], message: e.message }));
+    return () => { alive = false; };
+  }, []);
+  const free = found.targets.filter((t) => !links.some((l) => l.article_id === t.article_id));
+  const hint = found.state === 'loading' ? 'Đang tìm trang phù hợp…' : found.state === 'error' ? found.message : found.state === 'link_map_unavailable' ? 'Website chưa có dữ liệu liên kết nội bộ' : links.length >= MAX_LINKS ? 'Đã đủ ' + MAX_LINKS + ' liên kết' : free.length ? 'Thêm trang cần liên kết…' : 'Không còn trang phù hợp';
+  return (
+    <div className="stack" data-form="idea-links">
+      <div className="small muted">Liên kết nội bộ ({links.length})</div>
+      {links.map((l, i) => (
+        <div className="row pf-link" key={l.article_id} data-link={l.article_id}>
+          <input aria-label={'Chữ gắn liên kết ' + (i + 1)} value={l.anchor} onChange={(e) => setLinks(links.map((x) => (x === l ? { ...x, anchor: e.target.value } : x)))} data-field="anchor" />
+          <span className="small" title={l.url}>→ {l.title}</span>
+          <button className="link" data-act="link-remove" onClick={() => setLinks(links.filter((x) => x !== l))}>Bỏ</button>
+        </div>
+      ))}
+      <select aria-label="Thêm liên kết nội bộ" data-field="link-add" value="" disabled={!free.length || links.length >= MAX_LINKS} onChange={(e) => { const t = free.find((x) => String(x.article_id) === e.target.value); if (t) setLinks([...links, { article_id: t.article_id, anchor: t.anchor_hint || t.title, title: t.title, url: t.url }]); }}>
+        <option value="">{hint}</option>
+        {free.map((t) => <option key={t.article_id} value={t.article_id} title={(t.why || []).join('; ')}>{t.title} ({t.inbound_sources} bài đang liên kết tới)</option>)}
+      </select>
+    </div>
+  );
+}
+
+function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onEdit, onSave, loadTargets }) {
   const p = it.proposal || {};
   const hasIdea = it.stage !== 'missing' && !!p.title;
   const [draft, setDraft] = useState(null);
+  const [links, setLinks] = useState([]);
+  // A link typed by hand elsewhere has no article: it stays as it is unless the list is changed.
+  const own = (it.embed_links || []).filter((l) => linkId(l)).map((l) => ({ article_id: linkId(l), anchor: l.anchor || l.anchor_hint || '', title: l.target_title || l.target_url, url: l.target_url }));
+  const changed = JSON.stringify(links) !== JSON.stringify(own);
   const editable = !readOnly && ['review', 'approved'].includes(it.stage);
-  useEffect(() => { setDraft(editing ? { title: p.title || '', primary_keyword: p.primary_keyword || '', description: p.description || '' } : null); }, [editing]);
+  useEffect(() => { setDraft(editing ? { title: p.title || '', primary_keyword: p.primary_keyword || '', description: p.description || '' } : null); setLinks(own); }, [editing]);
   return (
     <tr data-item={it.ref} data-stage={it.stage}>
       <td>{!readOnly && <input type="checkbox" aria-label={'Chọn bài ' + n} checked={checked} disabled={!canPick} onChange={onPick} />}</td>
@@ -279,7 +333,8 @@ function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onE
             <label className="field">Tiêu đề<input value={draft.title} onChange={(e) => setDraft({ ...draft, title: e.target.value })} data-field="title" /></label>
             <label className="field">Từ khóa chính<input value={draft.primary_keyword} onChange={(e) => setDraft({ ...draft, primary_keyword: e.target.value })} data-field="primary_keyword" /></label>
             <label className="field">Hướng viết<textarea rows={3} value={draft.description} onChange={(e) => setDraft({ ...draft, description: e.target.value })} data-field="description" /></label>
-            <div className="row"><button className="primary" data-act="idea-save" disabled={busy || !draft.title.trim()} title={draft.title.trim() ? '' : 'Nhập tiêu đề'} onClick={() => onSave(draft)}>Lưu</button><button className="link" onClick={() => onEdit(null)}>Hủy</button></div>
+            <LinksEditor links={links} setLinks={setLinks} loadTargets={loadTargets} />
+            <div className="row"><button className="primary" data-act="idea-save" disabled={busy || !draft.title.trim()} title={draft.title.trim() ? '' : 'Nhập tiêu đề'} onClick={() => onSave(draft, changed ? links.map((l) => ({ article_id: l.article_id, anchor: l.anchor })) : null)}>Lưu</button><button className="link" onClick={() => onEdit(null)}>Hủy</button></div>
           </div>
         ) : (
           <>
@@ -287,6 +342,7 @@ function IdeaRow({ n, it, readOnly, busy, checked, canPick, onPick, editing, onE
             {hasIdea && p.description && <div className="small">{p.description}</div>}
             {hasIdea && p.writing_direction && p.writing_direction !== p.description && <div className="small muted">{p.writing_direction}</div>}
             {hasIdea && p.reason && <div className="small muted">Lý do: {p.reason}</div>}
+            {hasIdea && it.stage !== 'excluded' && it.stage !== 'quarantined' && <IdeaLinks links={it.embed_links || []} />}
             <div className="small muted">{it.kind === 'rewrite' ? 'Bài hiện có: ' : 'Từ khóa gốc: '}{originalTitle(it)}</div>
           </>
         )}

@@ -122,7 +122,8 @@ contextBridge.exposeInMainWorld('agent', {
     quarantine: (planRef, refs, reason) => call('cp:quarantine', planRef, refs, reason),
     cancel: (planRef) => call('cp:cancel', planRef),
     writers: (month) => call('cp:writers', month),
-    matchLinks: (req) => call('cp:matchLinks', req),
+    linkTargets: (planRef, siteId, itemRef) => call('cp:linkTargets', planRef, siteId, itemRef),
+    setLinks: (planRef, siteId, itemRef, links) => call('cp:setLinks', planRef, siteId, itemRef, links),
     publish: (planRef, month, writerIds) => call('cp:publish', planRef, month, writerIds),
   },
   planning: {

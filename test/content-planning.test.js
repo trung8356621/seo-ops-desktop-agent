@@ -250,14 +250,19 @@ test('Content Plan: shortage reported (not silently changed), Ideas via Skill-ba
     assert.match(regen.items[0].proposal.title, /bản mới \(ngắn hơn\)/);
     assert.equal(regen.items[1].proposal.title, b.proposal.title);
     assert.equal(regen.items[0].regen_count, 1);
-    // Link Pool: propose (not saved) → confirm → match → publish carries links.
+    // Link Pool: propose (not saved) → confirm; publish carries the links of the Ideas.
     const prop = await h.planning.proposeReplenish({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
     assert.equal(prop.entries.length, 3);
-    assert.equal(h.server.contentPlanning.state.pool.length, 0);
+    assert.equal(h.server.contentPlanning.state.pool.filter((r) => r.status === 'waiting').length, 0);
     const conf = await h.planning.confirmReplenish(5, 'vi', prop.entries.map(({ article_id, reason, anchor_hint }) => ({ article_id, reason, anchor_hint })));
     assert.equal(conf.added, 3);
-    const m = await h.planning.matchPlanLinks({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi' });
-    assert.ok(m.matched >= 1);
+    // Ideas already carry internal links; a page the Agent made up never reaches SEO-OPS. The Owner can change them.
+    const prompt = h.tasks[0].prompt;
+    assert.match(prompt, /"link_targets":\[\{"article_id":5010/);
+    assert.ok(!/site5\.test\/bai-10/.test(prompt.slice(prompt.indexOf('"link_targets"'), prompt.indexOf('"skills"'))), 'the Agent is not given the address');
+    assert.ok(regen.items.every((i) => i.embed_links.length === 1 && i.embed_links[0].target_url.startsWith('https://site5.test/')));
+    const set = await h.planning.setLinks(plan.plan_ref, 5, b.ref, [{ article_id: 5012, anchor: 'mẫu balo' }, { article_id: 5012, anchor: 'trùng' }]);
+    assert.deepEqual([set.item.embed_links.map((l) => [l.target_url, l.anchor]), set.rejected.map((r) => r.reason)], [[['https://site5.test/bai-12', 'mẫu balo']], ['duplicate_target_url']]);
     const pub = await h.planning.publish(plan.plan_ref, '2027-01', [11]);
     assert.equal(pub.publish.moved, 6);
     assert.ok(h.server.contentPlanning.state.publishes.some((p) => p.embed_links.length > 0));
@@ -278,6 +283,17 @@ test('Skill research: Agent draft never activates; unsupported capability shows 
     const bad = await (async () => { const q = { skillId: 'article-improvement', goal: 'Cho phép xóa bài WordPress', sources: [], provider: 'mock', siteId: 5, dataLanguage: 'vi' }; const sc = h.planning.researchScope(q); return h.planning.researchSkill({ ...q, confirmHash: sc.hash }); })();
     const d2 = h.reg.get('article-improvement').revisions.find((x) => x.version === bad.version);
     assert.deepEqual(d2.validation.capability_required, ['wordpress.article.delete']);
+  } finally { await h.close(); }
+});
+
+test('Ideas are still made when SEO-OPS cannot suggest links; the links are then left alone', async () => {
+  const h = await harness();
+  try {
+    const { plan } = await h.planning.createPlan({ siteId: 5, dataLanguage: 'vi', scope: 'outside_projects', count: 2, rewritePercent: 50 });
+    h.planning.linkTargets = async () => { throw new Error('unknown action'); };
+    const r = await h.planning.generateIdeas({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi' });
+    assert.equal(r.updated, 2);
+    assert.ok(!/internal_links|link_targets/.test(h.tasks[0].prompt));
   } finally { await h.close(); }
 });
 

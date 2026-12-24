@@ -105,16 +105,20 @@ class ContentPlanning {
     for (const { regen, items } of batches) {
       if (stopped()) break;
       const inBatch = new Set(items.map((i) => i.ref));
+      // Published pages that need internal links and fit these articles. Ideas are still made when this read fails.
+      const links = await this.linkTargets(plan.plan_ref, siteId, [...inBatch]).catch(() => null);
+      const pages = new Map(((links && links.status === 'ok' && links.targets) || []).map((t) => [Number(t.article_id), t]));
       const payload = {
         plan_ref: plan.plan_ref,
         site_ref: `site:${siteId}`,
         data_language: dataLanguage || plan.data_language,
         mode: regen ? 'regen_selected' : 'initial',
-        items: items.map((i) => ({ ref: i.ref, kind: i.kind, original: i.original, ...(regen ? { current_proposal: i.proposal, manager_instruction: instruction || i.instruction || null } : {}) })),
+        items: items.map((i) => ({ ref: i.ref, kind: i.kind, original: i.original, ...(pages.size ? { link_target_ids: links.items[i.ref] || [] } : {}), ...(regen ? { current_proposal: i.proposal, manager_instruction: instruction || i.instruction || null } : {}) })),
         history: Object.fromEntries(Object.entries(history || {}).filter(([ref]) => inBatch.has(ref)).slice(0, MAX_HISTORY)),
         other_titles: [...titles].filter(([ref]) => !inBatch.has(ref)).map(([, t]) => t).slice(-200),
+        ...(pages.size ? { link_targets: [...pages.values()].map((t) => ({ article_id: t.article_id, title: t.title, keyword: t.focus_keyword || null, topic: t.topic || undefined, anchor_hint: t.anchor_hint || undefined, why: t.why })) } : {}),
         skills: { rewrite: skillView(rewrite), new: skillView(create) },
-        output_template: '{"ideas":[{"ref":"","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip"}]}',
+        output_template: `{"ideas":[{"ref":"","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip"${pages.size ? ',"internal_links":[{"article_id":0,"anchor":""}]' : ''}}]}`,
       };
       const rules = [
         'Return one Idea per item ref in `items`; never add, drop or swap refs.',
@@ -123,6 +127,11 @@ class ContentPlanning {
         '`other_titles` are Ideas this website already has in the plan: do not repeat their title or angle.',
         'Write title, description, writing_direction and reason in the website language (`data_language`).',
         regen ? 'Regenerate only these items; respect `manager_instruction` when present.' : 'urgency is 1 (low) to 5 (urgent).',
+        ...(pages.size ? [
+          '`internal_links`: existing pages of this website the article should link to, 0 to 3 per Idea, chosen from `link_targets` (each item lists its closest ones in `link_target_ids`). Give the article_id only, never a URL.',
+          'Link only where a reader of that article would really want the linked page next; an empty list is fine. Use each page for one Idea only and never link a rewritten article to itself. Skip pages that are only news, recruitment or a customer logo.',
+          '`anchor` is 2 to 8 natural words in the website language that describe the linked page; not the Idea\'s own primary_keyword.',
+        ] : []),
       ];
       let ideas;
       try {
@@ -131,7 +140,8 @@ class ContentPlanning {
         if (stopped()) break;
         const parsed = parseTaskResult(run.text);
         const seen = new Set();
-        ideas = (Array.isArray(parsed.ideas) ? parsed.ideas : []).filter((x) => x && inBatch.has(x.ref) && !seen.has(x.ref) && seen.add(x.ref));
+        ideas = (Array.isArray(parsed.ideas) ? parsed.ideas : []).filter((x) => x && inBatch.has(x.ref) && !seen.has(x.ref) && seen.add(x.ref))
+          .map(({ internal_links: found, ...x }) => (pages.size ? { ...x, internal_links: (Array.isArray(found) ? found : []).filter((l) => l && pages.has(Number(l.article_id))).slice(0, 3).map((l) => ({ article_id: Number(l.article_id), anchor: String(l.anchor || '') })) } : x));
         if (!ideas.length) throw tagged('unsupported', 'Agent không trả Idea nào cho nhóm bài này.');
       } catch (err) {
         if (stopped()) break;
@@ -201,31 +211,13 @@ class ContentPlanning {
 
   // `siteId` (when given) limits a write to that website of a plan that covers several.
   edit(planRef, ref, fields, siteId = null) { return this.call('content-plans', 'edit', 'POST', { plan_ref: planRef, ref, fields, ...(siteId ? { site_id: siteId } : {}) }); }
+  /** Published pages the given items could link to, most useful first (address and need come from SEO-OPS). */
+  linkTargets(planRef, siteId, refs, perItem = 6) { return this.call('link-pool', 'targets', 'GET', { plan_ref: planRef, site_id: siteId, refs: refs.join(','), per_item: perItem }); }
+  setLinks(planRef, siteId, ref, links) { return this.call('link-pool', 'set-links', 'POST', { plan_ref: planRef, site_id: siteId, ref, links }); }
   exclude(planRef, refs, excluded = true, siteId = null) { return this.call('content-plans', excluded ? 'exclude' : 'include', 'POST', { plan_ref: planRef, refs, ...(siteId ? { site_id: siteId } : {}) }); }
   quarantine(planRef, refs, reason) { return this.call('content-plans', 'quarantine', 'POST', { plan_ref: planRef, refs, reason }); }
   cancel(planRef) { return this.call('content-plans', 'cancel', 'POST', { plan_ref: planRef }); }
   writers(month) { return this.call('content-plans', 'writers', 'GET', { month }); }
-
-  /** Agent semantic matching of waiting pool requirements to this plan's Ideas (no forced matches). */
-  async matchPlanLinks({ planRef, provider, siteId, dataLanguage }) {
-    const { plan } = await this.get(planRef);
-    const pool = await this.call('link-pool', 'list', 'GET', { site_id: siteId, status: 'waiting' });
-    const waiting = (pool.items || []).filter((r) => r.status === 'waiting');
-    const ideas = plan.items.filter((i) => i.state === 'idea');
-    if (!waiting.length || !ideas.length) return { matched: 0, rejected: [], skipped: !waiting.length ? 'pool_empty' : 'no_ideas' };
-    const skill = this.skills().forTask('internal-link-matching');
-    const payload = {
-      plan_ref: plan.plan_ref,
-      items: ideas.map((i) => ({ item_ref: i.ref, title: i.proposal && i.proposal.title, primary_keyword: i.proposal && i.proposal.primary_keyword, description: i.proposal && i.proposal.description, existing_links: (i.embed_links || []).map((l) => l.target_url) })),
-      requirements: waiting.slice(0, 500).map((r) => ({ requirement_id: r.id, target_ref: r.target_ref, target_url: r.target_url, title: r.target_title, anchor_hint: r.anchor_hint })),
-      skill: skillView(skill),
-      output_template: skill.content.output_template,
-    };
-    const out = await this.runTask({ siteId, dataLanguage, provider, kind: 'link_pool.match', title: `Link matching ${plan.plan_ref}`, prompt: taskPrompt('link_pool.match', payload, ['Match only when the upcoming article is genuinely related to the target; leaving items without links is fine.', 'At most 5 links per item; never link an item to itself.']) });
-    const parsed = parseTaskResult(out.text);
-    const res = await this.call('link-pool', 'match-plan', 'POST', { plan_ref: plan.plan_ref, matches: Array.isArray(parsed.matches) ? parsed.matches : [] });
-    return { ...res, conversationId: out.conversationId, skill: { skill: skill.skill, version: skill.version } };
-  }
 
   publish(planRef, month, writerIds) { return this.call('content-plans', 'publish', 'POST', { plan_ref: planRef, month, writer_ids: writerIds }); }
 

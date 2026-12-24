@@ -59,7 +59,7 @@ function taskReply(text, cwd = null) {
       const base = it.kind === 'rewrite' ? (it.original.title || it.ref) : (it.original.phrase || it.ref);
       const regen = p.mode === 'regen_selected';
       const title = regen ? `${base} — bản mới${it.manager_instruction ? ` (${it.manager_instruction})` : ''}` : (it.kind === 'rewrite' ? `Cải thiện: ${base}` : `Bài mới: ${base}`);
-      return { ref: it.ref, title, primary_keyword: it.original.focus_keyword || it.original.phrase || base, description: `Hướng viết cho ${base}`, reason: `Bằng chứng: SEO score ${it.original.seo_score ?? '—'}; skill ${p.skills.rewrite.id} v${p.skills.rewrite.version}`, urgency: (i % 5) + 1, recommendation: 'improve' };
+      return { ref: it.ref, title, primary_keyword: it.original.focus_keyword || it.original.phrase || base, description: `Hướng viết cho ${base}`, reason: `Bằng chứng: SEO score ${it.original.seo_score ?? '—'}; skill ${p.skills.rewrite.id} v${p.skills.rewrite.version}`, urgency: (i % 5) + 1, recommendation: 'improve', ...(p.link_targets && (it.link_target_ids || []).length ? { internal_links: [{ article_id: it.link_target_ids[i % it.link_target_ids.length], anchor: 'xem thêm trang liên quan' }, { article_id: 999999, anchor: 'trang bịa' }] } : {}) };
     }) });
   }
   if (kind === 'link_pool.match') {

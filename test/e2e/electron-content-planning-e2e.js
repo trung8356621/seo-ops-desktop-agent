@@ -114,6 +114,23 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.waitForFunction((sel) => /Tiêu đề do Manager sửa/.test((document.querySelector(sel) || {}).innerText || ''), row('keyword:501'), { timeout: 10000 });
     pass('V5_edit', item(501).proposal.title === 'Tiêu đề do Manager sửa');
 
+    // V5b Internal links: shown on the Idea; the Owner changes the anchor, drops one and adds a suggested page.
+    const linkText = await page.locator(`${row('keyword:501')} [data-links]`).innerText();
+    const before = item(501).embed_links[0].target_article_id;
+    await page.locator(`${row('keyword:501')} [data-act="idea-edit"]`).click();
+    await page.locator('[data-form="idea-links"] [data-link] [data-field="anchor"]').fill('mẫu balo nên xem');
+    await page.waitForFunction(() => document.querySelectorAll('[data-field="link-add"] option').length > 1, null, { timeout: 10000 });
+    await page.locator('[data-field="link-add"]').selectOption({ index: 1 });
+    await shot('v03-05b-links.png');
+    await page.locator('[data-act="idea-save"]').click();
+    await page.locator(`${row('keyword:501')} [data-links="2"]`).waitFor({ timeout: 10000 });
+    const kept = item(501).embed_links.map((l) => [l.target_article_id, l.anchor]);
+    await page.locator(`${row('keyword:501')} [data-act="idea-edit"]`).click();
+    await page.locator('[data-form="idea-links"] [data-act="link-remove"]').last().click();
+    await page.locator('[data-act="idea-save"]').click();
+    await page.locator(`${row('keyword:501')} [data-links="1"]`).waitFor({ timeout: 10000 });
+    pass('V5b_links', /xem thêm trang liên quan/.test(linkText) && kept.length === 2 && kept[0][0] === before && kept[0][1] === 'mẫu balo nên xem' && item(501).embed_links.length === 1, { linkText, kept });
+
     // V6 Exclude, put back, quarantine; Select All approves the rest; the hand-over waits until every Idea is decided.
     await pick('article:5003'); await page.locator('[data-act="ideas-exclude"]').click(); await stage('article:5003', 'excluded');
     await pick('article:5003'); await page.locator('[data-act="ideas-include"]').click(); await stage('article:5003', 'review');
@@ -140,18 +157,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.locator('[data-act="propose"]').click();
     await page.locator('[data-pool="proposal"]').waitFor({ timeout: 30000 });
     const proposed = await page.locator('[data-proposal-entry]').count();
-    const savedBefore = fake.pool.length;
+    const waiting = () => fake.pool.filter((r) => r.status === 'waiting').length; // links of Ideas are 'matched'
+    const savedBefore = waiting();
     await shot('v03-05-link-pool-proposal.png');
     await page.locator('[data-act="confirm-replenish"]').click();
     await page.waitForFunction(() => (document.querySelector('[data-metric="waiting"] .metric-value') || {}).innerText === '3', null, { timeout: 10000 });
-    pass('V7_pool_confirm', proposed === 3 && savedBefore === 0 && fake.pool.length === 3, { proposed, savedBefore, savedAfter: fake.pool.length });
+    pass('V7_pool_confirm', proposed === 3 && savedBefore === 0 && waiting() === 3, { proposed, savedBefore, savedAfter: waiting() });
 
     // V8 Links → hand-over to Content Project → completed, read only with every article and its history.
     await page.locator('[data-nav="content-projects"]').click();
     await page.locator('[data-plan="cplan:1"] [data-act="plan-open"]').click();
     await page.locator('[data-plan-status="ideas"]').waitFor({ timeout: 10000 });
-    await page.locator('[data-act="match-links"]').click();
-    await page.locator('[data-notice="planning"]', { hasText: 'liên kết' }).waitFor({ timeout: 30000 });
     await page.locator('[data-step="handoff"]').click();
     await page.locator('[data-field="handoff-staff"] input').first().waitFor({ timeout: 10000 });
     await page.locator('[data-field="handoff-staff"] input').first().check();

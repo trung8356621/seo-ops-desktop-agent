@@ -82,12 +82,31 @@ function createContentPlanningFake() {
     return { month, month_label: sp.month_label, auto_limit: auto, limit, is_custom: !!limitOverride && limitOverride !== auto.limit, reviewed_count: state.drafts.filter((d) => d.planning_reviewed).length, total_missing: sp.total_missing, smart_publish: sp, writers, included_writer_ids: included, domain_rows, domain_count: domain_rows.length, domain_warning: null, selected: sp.total_publish, writer_count: included.length, can_create: sp.can_publish && included.length > 0 && positive, preview_hash: `h:${month}:${limit}:${task_ids.join('.')}`, blocked_reason: sp.can_publish ? null : 'Không có bài đã duyệt để tạo dự án.' };
   }
 
+  // Address and title come from the page, never from the caller (InternalLinkPoolService::setItemLinks).
+  function setLinks(it, sid, links) {
+    const rejected = [];
+    const key = `${sid}:${itemRef(it)}`;
+    for (const r of state.pool.filter((x) => x.matched_item === key && x.status === 'matched')) { if (r.batch_ref === 'idea') state.pool.splice(state.pool.indexOf(r), 1); else Object.assign(r, { status: 'waiting', matched_item: null }); }
+    it.embed_links = [];
+    for (const l of links) {
+      const a = articles[sid].find((x) => x.id === Number(l.article_id));
+      const reason = !a ? 'target_not_available' : it.object_type === 'article' && a.id === it.object_id ? 'self_link' : it.embed_links.some((x) => x.target_article_id === a.id) ? 'duplicate_target_url' : null;
+      if (reason) { rejected.push({ article_id: l.article_id, reason }); continue; }
+      let req = state.pool.find((x) => x.site_id === sid && x.target_article_id === a.id);
+      if (!req) { req = { id: state.reqSeq++, site_id: sid, target_article_id: a.id, target_title: a.title, target_url: a.url, status: 'waiting', reason: null, anchor_hint: a.focus_keyword, matched_item: null, matched_task_id: null, batch_ref: 'idea' }; state.pool.push(req); }
+      const mine = req.status === 'waiting';
+      if (mine) Object.assign(req, { status: 'matched', matched_item: key });
+      it.embed_links.push({ requirement_id: mine ? req.id : null, target_ref: `article:${a.id}`, target_article_id: a.id, target_url: a.url, target_title: a.title, anchor: l.anchor || a.focus_keyword });
+    }
+    return rejected;
+  }
+
   function handle(workflow, action, method, input, siteIds) {
     const key = `${workflow}.${action}`;
     const sid = input.site_id !== undefined && input.site_id !== null && input.site_id !== '' ? Number(input.site_id) : null;
     if (sid !== null && !siteIds.includes(sid)) return err(403, 'external_agent_site_scope_denied', 'Requested site is outside this connection scope.');
-    const plan = key.startsWith('content-plans.') && !['stats', 'list', 'history', 'create', 'writers'].includes(action) || key === 'link-pool.match-plan' ? find(String(input.plan_ref || ''), siteIds) : null;
-    if ((key.startsWith('content-plans.') && !['stats', 'list', 'history', 'create', 'writers'].includes(action) || key === 'link-pool.match-plan') && !plan) return err(404, 'plan_not_found', 'Content Plan not found in your websites.');
+    const plan = key.startsWith('content-plans.') && !['stats', 'list', 'history', 'create', 'writers'].includes(action) || ['link-pool.targets', 'link-pool.set-links'].includes(key) ? find(String(input.plan_ref || ''), siteIds) : null;
+    if ((key.startsWith('content-plans.') && !['stats', 'list', 'history', 'create', 'writers'].includes(action) || ['link-pool.targets', 'link-pool.set-links'].includes(key)) && !plan) return err(404, 'plan_not_found', 'Content Plan not found in your websites.');
     const lang = input.data_language || 'all';
     switch (key) {
       case 'content-plans.stats': {
@@ -145,6 +164,7 @@ function createContentPlanningFake() {
           it.urgency = Math.max(1, Math.min(5, Number(idea.urgency) || 3));
           if (input.regen === true) { it.regen_count++; it.approved_at = null; }
           if (it.state === 'candidate') it.state = 'idea';
+          if (Array.isArray(idea.internal_links)) setLinks(it, it.site_id || plan.site_id, idea.internal_links);
           updated++;
         }
         plan.status = 'ideas';
@@ -234,20 +254,16 @@ function createContentPlanningFake() {
         }
         return ok({ batch_ref: batch, added, skipped, pool: { waiting: state.pool.filter((r) => r.site_id === sid && r.status === 'waiting').length } });
       }
-      case 'link-pool.match-plan': {
-        if (!['candidates', 'ideas'].includes(plan.status)) return err(409, 'plan_not_editable', 'Links are matched before Publish.');
-        let applied = 0;
-        const rejected = [];
-        for (const m of input.matches || []) {
-          const it = plan.items.find((i) => itemRef(i) === m.item_ref && i.state === 'idea');
-          const r = state.pool.find((x) => x.id === Number(m.requirement_id) && x.site_id === plan.site_id && x.status === 'waiting');
-          if (!it || !r || (it.object_type === 'article' && it.object_id === r.target_article_id)) { rejected.push({ ...m, reason: 'invalid' }); continue; }
-          r.status = 'matched';
-          r.matched_item = it.object_id;
-          it.embed_links.push({ requirement_id: r.id, target_ref: `article:${r.target_article_id}`, target_url: r.target_url, anchor: m.anchor || r.anchor_hint });
-          applied++;
-        }
-        return ok({ matched: applied, rejected, pool: {} });
+      case 'link-pool.targets': {
+        // The last three pages of the website need links; never the article itself.
+        const targets = articles[sid].slice(-3).map((a) => ({ article_id: a.id, title: a.title, url: a.url, focus_keyword: a.focus_keyword, topic: 'Chủ đề A', inbound_sources: a.inbound || 0, anchor_hint: a.focus_keyword, why: ['Chưa có bài nào liên kết tới'] }));
+        return ok({ status: 'ok', targets, items: Object.fromEntries(String(input.refs || '').split(',').filter(Boolean).map((r) => [r, targets.map((t) => t.article_id).filter((id) => r !== `article:${id}`)])) });
+      }
+      case 'link-pool.set-links': {
+        const it = plan.items.find((i) => itemRef(i) === input.ref);
+        if (!it || it.state !== 'idea') return err(409, 'item_not_editable', 'Chỉ sửa liên kết của Idea chưa bàn giao.');
+        const rejected = setLinks(it, sid || plan.site_id, input.links || []);
+        return ok({ item: presentItem({ ...it, plan_site: plan.site_id }), rejected });
       }
       case 'link-pool.match-tasks': return ok({ matched: 0, rejected: input.matches || [], pool: {} });
       case 'link-pool.verify': {

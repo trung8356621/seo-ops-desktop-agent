@@ -188,7 +188,7 @@ function PlanDetail({ planRef, transport, sites, provider, language, gate, run, 
       ) : <div className="muted small" data-field="plan-website">Website: {siteLabel(sites, siteId)}</div>}
       <PlanFlow key={siteId} transport={transport} plans={detail.plans} siteId={siteId} sites={sites} provider={provider} language={language} readOnly={readOnly} locked={gate.why}
         jobs={jobs} refreshJobs={refresh} reload={reload}
-        extraActions={legacy ? (x) => <LegacyActions {...x} {...{ transport, planRef, siteId, provider, language, items: plan.items }} /> : null}
+        extraActions={legacy ? (x) => <LegacyActions {...x} transport={transport} /> : null}
         handoff={() => (legacy
           ? <LegacyHandoff {...{ plan, info, transport, siteId, gate, run, busy, reload, onOpenProjects }} />
           : <StandaloneHandoff {...{ plan, transport, gate, run, busy, reload, onOpenProjects }} />)} />
@@ -197,14 +197,12 @@ function PlanDetail({ planRef, transport, sites, provider, language, gate, run, 
   );
 }
 
-/** Quarantine and internal links exist only for a plan of one website. */
-function LegacyActions({ selected, bulk, off, why, act, transport, planRef, siteId, provider, language, items }) {
+/** Quarantine exists only for a plan of one website. */
+function LegacyActions({ selected, bulk, off, transport }) {
   const list = selected.filter((i) => ['missing', 'review', 'approved'].includes(i.stage));
-  const hasIdeas = items.some((i) => i.state === 'idea');
   return (
     <>
       <button data-act="bulk-quarantine" disabled={off || !list.length} title={list.length ? 'Không đề xuất lại bài này cho đến khi khôi phục ở Cách ly' : 'Chọn bài cần cách ly'} onClick={() => bulk('quarantine', list, (p) => transport.planQuarantine(p.planRef, p.refs, null), 'Đã cách ly ' + list.length + ' bài.')}>Cách ly{list.length ? ' (' + list.length + ')' : ''}</button>
-      <button data-act="match-links" disabled={off || !!why || !hasIdeas} title={why || (hasIdeas ? 'Agent chọn liên kết nội bộ đang chờ cho các Idea' : 'Cần có Idea trước')} onClick={() => act.run('links', () => transport.planLinks({ planRef, provider, siteId, dataLanguage: language(siteId) }), (r) => (r.skipped === 'pool_empty' ? 'Kho liên kết không có mục đang chờ.' : 'Đã gắn ' + r.matched + ' liên kết nội bộ.'))}>Gắn liên kết nội bộ</button>
     </>
   );
 }

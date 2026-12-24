@@ -78,7 +78,8 @@ export const planningTransport = {
   planCancel: (planRef) => unwrap(api.contentPlans.cancel(planRef)),
   planPublish: (planRef, month, writerIds) => unwrap(api.contentPlans.publish(planRef, month, writerIds)),
   planWriters: (month) => unwrap(api.contentPlans.writers(month)),
-  planLinks: (req) => unwrap(api.contentPlans.matchLinks(req)),
+  linkTargets: (planRef, site, itemRef) => unwrap(api.contentPlans.linkTargets(planRef, site, itemRef)),
+  setLinks: (planRef, site, itemRef, links) => unwrap(api.contentPlans.setLinks(planRef, site, itemRef, links)),
   planQuarantine: (planRef, refs, reason) => unwrap(api.contentPlans.quarantine(planRef, refs, reason)),
   planDefaults: (site) => unwrap(api.contentPlans.defaults(site)),
 };
