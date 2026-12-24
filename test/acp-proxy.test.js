@@ -79,7 +79,7 @@ test('provider crash rejects the turn and marks the proxy unavailable', async ()
   const conn = proxy({ MOCK_CRASH_ON_PROMPT: '1' });
   const sid = await session(conn);
   await assert.rejects(conn.prompt(sid, 'crash'), (error) => error.kind === 'offline');
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  for (let i = 0; i < 60 && conn.running; i++) await new Promise((resolve) => setTimeout(resolve, 50)); // the exit event can lag on a busy machine
   assert.equal(conn.running, false);
 });
 

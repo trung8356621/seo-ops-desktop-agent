@@ -150,6 +150,15 @@ sdk('logout: global sign-out needs confirmation; disconnecting the app leaves th
   assert.equal((await service.state('sim-a')).authentication.status, 'unauthenticated');
 });
 
+sdk('a provider without its own sign-in (DeepSeek API / Harness) can be the default; unknown and local ones cannot', async () => {
+  const { service } = setup({ sessions: { providers: [{ id: 'deepseek-harness', kind: 'acp' }, { id: 'local-data', kind: 'local' }] } });
+  await service.setDefault('deepseek-harness');
+  assert.equal((await service.preferences()).defaultProvider, 'deepseek-harness');
+  await assert.rejects(service.setDefault('local-data'));
+  await assert.rejects(service.setDefault('nobody'));
+  assert.equal((await service.preferences()).defaultProvider, 'deepseek-harness', 'a refused choice changes nothing');
+});
+
 sdk('default provider preference and install guides stay on official hosts', async () => {
   const { service } = setup();
   await service.setDefault('sim-a');

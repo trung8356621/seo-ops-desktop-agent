@@ -9,6 +9,9 @@ const STATUS_TEXT = {
 };
 
 /** Settings: connection, provider and configuration. The key is never shown back to the renderer. */
+/** Providers without an AI Providers card (no sign-in of their own): the default is chosen on their runtime row. */
+const DEEPSEEK_IDS = ['deepseek-api', 'deepseek-harness'];
+
 export function SettingsView({ settings, session, providers, provider, onDefaultProvider, onSaved, onRefreshProviders, onReconnect, connecting }) {
   const [form, setForm] = useState(settings ? { ...settings, key: '' } : null);
   const [error, setError] = useState(null);
@@ -31,6 +34,11 @@ export function SettingsView({ settings, session, providers, provider, onDefault
   };
   const fe = (name) => (fieldErrors[name] ? <span className="field-error" role="alert">{fieldErrors[name]}</span> : null);
   const acceptRisk = async (id) => { setNotice(null); try { await unwrap(api.acceptProviderRisk(id)); } catch (e) { setNotice(e.message); } await onRefreshProviders(); };
+  const makeDefault = async (id) => {
+    setNotice(null);
+    try { await unwrap(api.providerAuth.setDefault(id)); } catch (e) { setNotice(e.message); }
+    await onDefaultProvider();
+  };
   const revokeRisk = async (id) => { await unwrap(api.revokeProviderRisk(id)).catch(() => {}); await onRefreshProviders(); };
 
   return (
@@ -69,6 +77,8 @@ export function SettingsView({ settings, session, providers, provider, onDefault
               {p.riskAccepted && p.warning && <div className="banner warn small">⚠ {p.warning} Shell và thao tác ghi vẫn bị từ chối.</div>}
               {!p.usable && p.optIn && <button onClick={() => acceptRisk(p.id)}>Bật cho thử nghiệm cá nhân…</button>}
               {p.riskAccepted && <button onClick={() => revokeRisk(p.id)}>Tắt</button>}
+              {p.isDefault && <span className="pill pill-plan-approved" title="App tự chọn provider này khi mở">Mặc định khi mở app</span>}
+              {p.usable && !p.isDefault && DEEPSEEK_IDS.includes(p.id) && <button data-act="set-default" onClick={() => makeDefault(p.id)}>Đặt làm mặc định khi mở app</button>}
               {p.authOptional && p.usable && (
                 <div className="muted small">Model miễn phí OpenCode dùng được không cần đăng nhập. Chỉ đăng nhập nếu Provider yêu cầu cho model khác.</div>
               )}

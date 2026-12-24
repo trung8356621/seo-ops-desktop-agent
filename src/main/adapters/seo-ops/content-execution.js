@@ -14,6 +14,10 @@
  * `eligible` (already generated, in progress, blocked, missing input) is skipped, never regenerated; request ids
  * are deterministic per item + content so a retry after a network failure replays the receipt instead of writing
  * twice; no paid fallback (provider gate of runTask); nothing is published.
+ *
+ * Finished steps are kept locally per item (same provider, same prompt → same output is reused), so an interruption
+ * (quota, network, app closed) or a trial run (`save: false`: writes nothing to SEO-OPS) never pays for a step twice.
+ * Every item records its time and tokens (`metrics`).
  */
 
 const crypto = require('node:crypto');
@@ -32,6 +36,39 @@ function rawOutput(text) {
   const t = String(text || '').trim();
   const m = t.match(/^```[a-zA-Z0-9_-]*\n([\s\S]*?)\n```$/);
   return m ? m[1].trim() : t;
+}
+
+/** SEO-OPS names the specialized output it refused, e.g. "SPECIALIZED_OUTPUT_INVALID: specialized.cta.output — cta_001:missing_shortcode". */
+function refusedStep(err) {
+  const m = /SPECIALIZED_OUTPUT_INVALID: specialized\.([a-z_]+)\.output/.exec(String((err && err.message) || ''));
+  return m ? m[1] : null;
+}
+
+function retryNote({ message, output }) {
+  return [
+    '', '', '## Your previous answer was refused', '',
+    `Reason: ${String(message).slice(0, 600)}`,
+    ...(/missing_shortcode/.test(message) ? ['The text of every CTA must contain the allowed_shortcode of its placement, written literally in square brackets, exactly once. Example: allowed_shortcode "website" → [website].'] : []),
+    'Previous answer:', String(output).slice(0, 6000), '',
+    'Correct only what the reason names and output the complete result again in the same format.',
+  ].join('\n');
+}
+
+/** Failures that say nothing about the article itself. */
+const TRANSIENT = ['offline', 'timeout', 'rate_limited', 'provider_error', 'auth_required', 'conflict', 'unavailable'];
+
+function emptyMetrics() { return { totalMs: 0, modelMs: 0, calls: 0, reusedSteps: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, steps: {} }; }
+
+function addMetrics(m, step, out) {
+  const x = out.metrics || {};
+  const u = x.promptUsage || {};
+  const n = (v) => (Number.isFinite(v) ? v : 0);
+  m.calls += 1;
+  m.modelMs += n(x.totalMs);
+  m.inputTokens += n(u.inputTokens);
+  m.cachedTokens += n(u.cachedReadTokens);
+  m.outputTokens += n(u.outputTokens) + n(u.thoughtTokens);
+  m.steps[step] = n(x.totalMs);
 }
 
 const STATES = ['awaiting', 'writing', 'ready_for_review', 'awaiting_sync', 'synced', 'failed', 'blocked', 'needs_input', 'not_eligible'];
@@ -60,15 +97,15 @@ class ContentExecution {
    * Starts a background job writing the given Content Project Tasks (Manager's explicit Execute). Returns at once.
    * @param {{ siteId: number, dataLanguage: string, provider: string, taskIds: number[], origin?: object }} req
    */
-  start({ siteId, dataLanguage, provider, taskIds, origin = null }) {
+  start({ siteId, dataLanguage, provider, taskIds, origin = null, save = true }) {
     if (this.job && this.job.state === 'running') throw tagged('conflict', 'Đang có một lượt viết nội dung chạy; chờ xong hoặc dừng trước khi bắt đầu lượt mới.');
     const ids = [...new Set((taskIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
     if (!ids.length) throw tagged('invalid', 'Chọn ít nhất một bài trong Content Project.');
     if (!provider) throw tagged('invalid', 'Chọn provider (Agent) để viết.');
     this.job = {
-      id: `cx_${crypto.randomBytes(4).toString('hex')}`, state: 'running', siteId, dataLanguage, provider, origin,
+      id: `cx_${crypto.randomBytes(4).toString('hex')}`, state: 'running', siteId, dataLanguage, provider, origin, save: save !== false,
       startedAt: this.now().toISOString(), finishedAt: null, cancelRequested: false,
-      items: ids.map((taskId) => ({ taskId, state: 'queued', step: null, title: null, result: null, error: null, conversations: [] })),
+      items: ids.map((taskId) => ({ taskId, state: 'queued', step: null, title: null, result: null, error: null, conversations: [], metrics: emptyMetrics() })),
     };
     this.persist();
     this.run().catch(() => {});
@@ -81,6 +118,7 @@ class ContentExecution {
     const job = this.job;
     for (const it of job.items) {
       if (job.cancelRequested) { it.state = 'cancelled'; continue; }
+      const started = Date.now();
       try {
         await this.writeItem(job, it);
       } catch (err) {
@@ -88,6 +126,7 @@ class ContentExecution {
         it.error = { kind: err.kind || 'error', code: err.code || null, message: err.message };
       }
       it.step = null;
+      it.metrics.totalMs = Date.now() - started;
       this.persist();
     }
     job.state = job.cancelRequested ? 'cancelled' : (job.items.some((i) => i.state === 'failed') ? 'completed_with_errors' : 'completed');
@@ -95,15 +134,38 @@ class ContentExecution {
     this.persist();
   }
 
-  async model(job, it, step, prompt) {
+  async model(job, it, step, prompt, refused = null) {
     if (job.cancelRequested) throw tagged('cancelled', 'Đã dừng.');
     if (!prompt) throw tagged('rejected', `SEO-OPS không trả prompt cho bước ${step}.`);
     it.step = step;
     this.persist();
-    const out = await this.runTask({ siteId: job.siteId, dataLanguage: job.dataLanguage, provider: job.provider, kind: `content.${step}`, title: `Viết bài · Task ${it.taskId} · ${step}`, prompt: STEP_PREFIX + prompt });
+    const sha = crypto.createHash('sha256').update(`${job.provider}\n${prompt}`).digest('hex');
+    const kept = this.draft(it.taskId).steps[step];
+    if (!refused && kept && kept.sha === sha) { it.metrics.reusedSteps += 1; return kept.output; }
+    const out = await this.runTask({ siteId: job.siteId, dataLanguage: job.dataLanguage, provider: job.provider, kind: `content.${step}`, title: `Viết bài · Task ${it.taskId} · ${step}`, prompt: STEP_PREFIX + prompt + (refused ? retryNote(refused) : ''), workspaceScope: 'content' });
     it.conversations.push(out.conversationId);
-    return rawOutput(out.text);
+    addMetrics(it.metrics, step, out);
+    const output = rawOutput(out.text);
+    if (!output) throw tagged('rejected', `Agent không trả nội dung cho bước ${step}.`);
+    this.keep(it.taskId, step, { sha, output });
+    return output;
   }
+
+  /** Finished steps of one item, kept until SEO-OPS has the article. */
+  draft(taskId) {
+    let d = null;
+    try { d = this.store && this.store.load(`draft-${taskId}`); } catch { /* unreadable: write again */ }
+    return d && d.steps ? d : { steps: {} };
+  }
+
+  keep(taskId, step, value) {
+    if (!this.store) return;
+    const d = this.draft(taskId);
+    d.steps[step] = value;
+    try { this.store.save(`draft-${taskId}`, d); } catch { /* best effort */ }
+  }
+
+  dropDraft(taskId) { if (this.store) { try { this.store.save(`draft-${taskId}`, { steps: {} }); } catch { /* best effort */ } } }
 
   stepInput(job, it, step, extra = {}) {
     return this.call('generation', 'step-input', 'POST', { site_id: job.siteId, task_id: it.taskId, step, ...extra });
@@ -137,6 +199,7 @@ class ContentExecution {
 
     const spec = item.specialized_features || {};
     let specialized = null;
+    const specPrompts = {};
     if (spec.any_required) {
       specialized = {};
       const req = (f) => !!(spec[f] && spec[f].required);
@@ -146,7 +209,7 @@ class ContentExecution {
         const p = (r.prompts || {}).featured_snippet || {};
         if (p.submit_as || p.compile_error || !p.compiled_prompt) specialized.featured_snippet = { status: 'failed', error: String(p.compile_error || 'prompt_unavailable').slice(0, 200) };
         else {
-          try { fs = await this.model(job, it, 'featured_snippet', p.compiled_prompt); specialized.featured_snippet = { status: 'completed', output: fs }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized.featured_snippet = { status: 'failed', error: String(err.message).slice(0, 200) }; }
+          try { specPrompts.featured_snippet = p.compiled_prompt; fs = await this.model(job, it, 'featured_snippet', p.compiled_prompt); specialized.featured_snippet = { status: 'completed', output: fs }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized.featured_snippet = { status: 'failed', error: String(err.message).slice(0, 200) }; }
         }
       }
       if (req('faq') || req('meta_description') || req('cta')) {
@@ -156,12 +219,12 @@ class ContentExecution {
           if (!req(f)) continue;
           const p = prompts[f] || {};
           if (p.submit_as || p.compile_error || !p.compiled_prompt) { specialized[f] = { status: 'failed', error: String(p.compile_error || 'prompt_unavailable').slice(0, 200) }; continue; }
-          try { specialized[f] = { status: 'completed', output: await this.model(job, it, f, p.compiled_prompt) }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized[f] = { status: 'failed', error: String(err.message).slice(0, 200) }; }
+          try { specPrompts[f] = p.compiled_prompt; specialized[f] = { status: 'completed', output: await this.model(job, it, f, p.compiled_prompt) }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized[f] = { status: 'failed', error: String(err.message).slice(0, 200) }; }
         }
         if (req('cta')) {
           const p = prompts.cta || {};
           if (p.plan_decision === 'generate' && p.compiled_prompt) {
-            try { specialized.cta = { status: 'completed', output: await this.model(job, it, 'cta', p.compiled_prompt), plan_sha256: p.cta_plan_sha256 }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized.cta = { status: 'failed', error: String(err.message).slice(0, 200) }; }
+            try { specPrompts.cta = p.compiled_prompt; specialized.cta = { status: 'completed', output: await this.model(job, it, 'cta', p.compiled_prompt), plan_sha256: p.cta_plan_sha256 }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized.cta = { status: 'failed', error: String(err.message).slice(0, 200) }; }
           } else if (p.plan_decision === 'no_placement' || p.plan_decision === 'already_applied') specialized.cta = { status: 'not_applicable' };
           else specialized.cta = { status: 'failed', error: String(p.plan_decision || 'cta_unavailable').slice(0, 200) };
         }
@@ -169,16 +232,42 @@ class ContentExecution {
     }
 
     if (job.cancelRequested) throw tagged('cancelled', 'Đã dừng trước khi lưu.');
+    it.words = body.split(/\s+/).filter(Boolean).length;
+    if (!job.save) {
+      it.state = 'drafted';
+      it.result = { status: 'not_saved', articleId: item.article_id || null, specialized: specialized ? Object.fromEntries(Object.entries(specialized).map(([k, v]) => [k, v.status])) : null };
+      return;
+    }
     it.step = 'submit';
     this.persist();
-    const digest = crypto.createHash('sha256').update(JSON.stringify([outline, vocabulary, body, specialized])).digest('hex').slice(0, 16);
-    const res = await this.call('generation', 'submit', 'POST', {
-      site_id: job.siteId, task_id: it.taskId, request_id: `nm-${it.taskId}-${digest}`,
+    const digest = () => crypto.createHash('sha256').update(JSON.stringify([outline, vocabulary, body, specialized])).digest('hex').slice(0, 16);
+    const submit = () => this.call('generation', 'submit', 'POST', {
+      site_id: job.siteId, task_id: it.taskId, request_id: `nm-${it.taskId}-${digest()}`,
       outline, vocabulary, article_body: body,
       ...(specialized ? { specialized, specialized_features_fingerprint: spec.fingerprint } : {}),
       ...(w.prompt_bundle_sha256 ? { prompt_bundle_sha256: w.prompt_bundle_sha256 } : {}),
       ...(item.document_version !== null && item.document_version !== undefined && item.article_id ? { expected_document_version: item.document_version } : {}),
     });
+    let res;
+    const redone = new Set();
+    while (!res) {
+      try { res = await submit(); } catch (err) {
+        const step = refusedStep(err);
+        const out = step && specialized && specialized[step] && specialized[step].status === 'completed' ? specialized[step].output : null;
+        if (out === null) {
+          // SEO-OPS read the article and refused it: the next attempt writes a new one. A network failure keeps the steps.
+          if (!TRANSIENT.includes(err.kind)) this.dropDraft(it.taskId);
+          throw err;
+        }
+        // Only one small part is wrong: the Agent corrects it once; refused again → the article is saved without it.
+        if (redone.has(step)) { specialized[step] = { status: 'failed', error: String(err.message).slice(0, 200) }; continue; }
+        redone.add(step);
+        specialized[step].output = await this.model(job, it, step, specPrompts[step], { message: err.message, output: out });
+        it.step = 'submit';
+        this.persist();
+      }
+    }
+    this.dropDraft(it.taskId);
     it.state = 'ready_for_review';
     it.result = { status: res.status, articleId: res.article_id || null, documentVersion: res.document_version || null, specialized: res.specialized || null };
   }

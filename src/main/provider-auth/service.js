@@ -297,7 +297,9 @@ class ProviderAuthService {
   }
 
   async setDefault(providerId) {
-    this.auth.require(providerId);
+    // A provider without a sign-in of its own (DeepSeek API / Harness) runs from the session registry only.
+    const runnable = ((this.sessions && this.sessions.providers) || []).some((p) => p.id === providerId && p.kind === 'acp');
+    if (!runnable) this.auth.require(providerId);
     return this.prefs.setDefaultProvider(providerId);
   }
 

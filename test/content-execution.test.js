@@ -54,6 +54,45 @@ test('WP9: vocabulary AI step skipped when SEO-OPS says the internal vocabulary 
   assert.equal(sub.specialized, undefined);
 });
 
+test('gen bài: isolated workspace, trial run saves nothing, the real run reuses its steps and records metrics', async () => {
+  const srv = fakeServer();
+  const kv = new Map();
+  const store = { load: (k) => kv.get(k) || null, save: (k, v) => kv.set(k, JSON.parse(JSON.stringify(v))) };
+  const reqs = [];
+  const run = async (r) => { reqs.push(r); return { ...(await runTask(r)), metrics: { totalMs: 1000, promptUsage: { inputTokens: 10, cachedReadTokens: 5, outputTokens: 20, thoughtTokens: 2 } } }; };
+  const cx = new ContentExecution({ call: srv.call, runTask: run, store });
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'deepseek-harness', taskIds: [21], save: false });
+  let st = await wait(cx);
+  assert.equal(st.items[0].state, 'drafted');
+  assert.equal(srv.calls.some((c) => c.action === 'submit'), false, 'a trial writes nothing to SEO-OPS');
+  assert.ok(reqs.every((r) => r.workspaceScope === 'content'), 'providers without tools need an isolated task');
+  assert.deepEqual([st.items[0].metrics.calls, st.items[0].metrics.inputTokens, st.items[0].metrics.cachedTokens, st.items[0].metrics.outputTokens], [3, 30, 15, 66]);
+
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'deepseek-harness', taskIds: [21] });
+  st = await wait(cx);
+  assert.equal(st.items[0].state, 'ready_for_review');
+  assert.equal(reqs.length, 3, 'no step is paid twice');
+  assert.equal(st.items[0].metrics.reusedSteps, 3);
+  assert.deepEqual(kv.get('draft-21'), { steps: {} }, 'cleared once SEO-OPS has the article');
+});
+
+test('gen bài: network failure on save keeps the steps, a refused article is written again', async () => {
+  for (const [kind, again] of [['offline', 0], ['validation', 3]]) {
+    const srv = fakeServer();
+    let fail = true;
+    const call = (wf, action, m, d) => (action === 'submit' && fail ? Promise.reject(Object.assign(new Error('x'), { kind })) : srv.call(wf, action, m, d));
+    const kv = new Map();
+    let n = 0;
+    const cx = new ContentExecution({ call, runTask: (r) => { n++; return runTask(r); }, store: { load: (k) => kv.get(k) || null, save: (k, v) => kv.set(k, JSON.parse(JSON.stringify(v))) } });
+    cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [22] });
+    assert.equal((await wait(cx)).items[0].state, 'failed');
+    fail = false;
+    cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [22] });
+    assert.equal((await wait(cx)).items[0].state, 'ready_for_review');
+    assert.equal(n, 3 + again, kind);
+  }
+});
+
 test('WP9: an already generated item is skipped, never regenerated; one job at a time', async () => {
   const srv = fakeServer({ eligibility: 'generated' });
   const cx = new ContentExecution({ call: srv.call, runTask });
@@ -63,4 +102,30 @@ test('WP9: an already generated item is skipped, never regenerated; one job at a
   assert.equal(st.items[0].state, 'skipped');
   assert.equal(srv.calls.filter((c) => c.action !== 'item').length, 0, 'no prompt compiled, nothing submitted');
   assert.equal(rawOutput('plain'), 'plain');
+});
+
+test('gen bài: a refused CTA is corrected once by the Agent; refused again, the article is saved without it', async () => {
+  for (const [bad, expected] of [[1, 'completed'], [2, 'failed']]) {
+    const srv = fakeServer({ spec: { any_required: true, fingerprint: 'fp', cta: { required: true } } });
+    const bodies = [];
+    let refusals = 0;
+    const call = async (wf, action, method, data) => {
+      if (action === 'step-input' && data.step === 'post_snippet') return { prompts: { cta: { plan_decision: 'generate', compiled_prompt: 'P-cta', cta_plan_sha256: 'x' } } };
+      if (action === 'submit') {
+        bodies.push(data);
+        if (refusals++ < bad) throw Object.assign(new Error('SPECIALIZED_OUTPUT_INVALID: specialized.cta.output — cta_001:missing_shortcode'), { kind: 'rejected' });
+      }
+      return srv.call(wf, action, method, data);
+    };
+    const asked = [];
+    const cx = new ContentExecution({ call, runTask: async (r) => { asked.push(r); return { conversationId: 'c', text: `${r.kind}#${asked.length}` }; } });
+    cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'x', taskIds: [21] });
+    const st = await wait(cx);
+    assert.equal(st.items[0].state, 'ready_for_review');
+    assert.deepEqual(asked.map((r) => r.kind), ['content.outline', 'content.vocabulary', 'content.paid_writing', 'content.cta', 'content.cta'], 'the article is not written again');
+    assert.match(asked[4].prompt, /missing_shortcode[\s\S]*\[website\][\s\S]*content\.cta#4/);
+    assert.equal(bodies.at(-1).specialized.cta.status, expected);
+    assert.equal(new Set(bodies.map((b) => b.request_id)).size, bodies.length, 'every different submission has its own request id');
+    assert.equal(new Set(bodies.map((b) => b.article_body)).size, 1);
+  }
 });

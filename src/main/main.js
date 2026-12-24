@@ -259,7 +259,7 @@ app.whenReady().then(() => {
   // --- V0.5 WP9 Native content execution (Content Project items; no WordPress publish) -------------------
   const taskList = (v) => { if (!Array.isArray(v) || v.length > 50) throw new Error('invalid task ids'); return v.map(int); };
   handle('content:queue', (req) => manager.contentQueue({ siteId: int(req && req.siteId), month: req && req.month ? str(req.month, 7) : null, taskIds: req && req.taskIds ? req.taskIds.map(int).slice(0, 500) : null }));
-  handle('content:start', (req) => manager.contentStart({ siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 8), provider: str(req && req.provider, 80), taskIds: taskList(req && req.taskIds), origin: req && req.origin ? { planId: req.origin.planId ? str(req.origin.planId, 80) : null } : null }));
+  handle('content:start', (req) => manager.contentStart({ siteId: int(req && req.siteId), dataLanguage: str(req && req.dataLanguage, 8), provider: str(req && req.provider, 80), taskIds: taskList(req && req.taskIds), origin: req && req.origin ? { planId: req.origin.planId ? str(req.origin.planId, 80) : null } : null, save: !(req && req.save === false) }));
   handle('content:status', () => manager.contentStatus());
   handle('content:cancel', () => manager.contentCancel());
   // --- Content Planning / Quarantine / Link Pool / SEO Audit / Skills (V0.3) ------------------------------
