@@ -241,7 +241,7 @@ function LegacyHandoff({ plan, info, transport, siteId, gate, run, busy, reload,
   useEffect(() => { if (editable) transport.planDefaults(siteId).then((d) => { if (d && Array.isArray(d.writerIds)) setIds(d.writerIds); }).catch(() => {}); }, [siteId, editable]);
   useEffect(() => { if (editable) transport.planWriters(month).then((w) => setWriters(Array.isArray(w.writers) ? w.writers : (w.writers && w.writers.writers) || [])).catch(() => setWriters([])); }, [month, editable]);
   if (plan.status === 'cancelled') return <div className="muted">Kế hoạch bị hủy trước khi bàn giao.</div>;
-  if (plan.status === 'completed') return <div className="stack"><div className="banner ok">Đã chuyển {countStages(items).handed} bài sang Content Project.</div>{onOpenProjects && <div><button onClick={() => onOpenProjects()}>Mở phần viết bài</button></div>}</div>;
+  if (plan.status === 'completed') return <div className="stack"><div className="banner ok">Đã chuyển {countStages(items).handed} bài sang Content Project.</div>{onOpenProjects && <div><button onClick={() => (publish ? onOpenProjects(publish.execution_project_ids, publish.month) : onOpenProjects())}>Mở phần viết bài</button></div>}</div>;
   if (plan.status === 'publishing') {
     return (
       <div className="stack" data-panel="publishing">

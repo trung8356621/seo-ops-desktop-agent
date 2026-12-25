@@ -16,6 +16,10 @@
  * are deterministic per item + content so a retry after a network failure replays the receipt instead of writing
  * twice; no paid fallback (provider gate of runTask); nothing is published.
  *
+ * One job writes the items of any number of websites, one after another. It can be stopped and continued: `resume`
+ * writes what is not finished yet, and an item SEO-OPS already has an article for is never written twice. When the
+ * provider itself cannot go on (quota, budget, sign-in) the job pauses instead of failing every remaining item.
+ *
  * Finished steps are kept locally per item (same provider, same prompt → same output is reused), so an interruption
  * (quota, network, app closed) or a trial run (`save: false`: writes nothing to SEO-OPS) never pays for a step twice.
  * Every item records its time and tokens (`metrics`).
@@ -41,6 +45,19 @@ function websiteNote(w) {
     ...(w.direction ? [`Role: ${w.direction}`] : []),
     ...((w.strategy || []).length ? ['Approved strategy:', ...w.strategy.map((s) => `- ${s}`)] : []),
     'Read the title and keyword in the sense that fits what this website makes and sells, and write for its readers. A material or component name means its use in those products, never another industry. Do not turn the article into an advertisement and do not state facts about the company that the input does not give.',
+    '', '',
+  ].join('\n');
+}
+
+/** Where the article stands in the approved plan: keeps it inside its Topic instead of covering the whole subject. */
+function planNote(p) {
+  if (!p || !(p.topic || p.skill || (p.tags || []).length)) return '';
+  return [
+    '## Where this article stands in the content plan',
+    ...(p.topic ? [`Topic: ${p.topic}`] : []),
+    ...((p.tags || []).length ? [`Tags: ${p.tags.join(', ')}`] : []),
+    ...(p.skill ? [`Field of expertise: ${p.skill}`] : []),
+    'Use this to choose the angle and depth. The title and the focus keyword decide what the article is about; never print these labels.',
     '', '',
   ].join('\n');
 }
@@ -97,6 +114,32 @@ function productNote(type, rewrite) {
     '',
     '',
   ].join('\n');
+}
+
+/** Internal links the plan chose for this article: the step that writes the text has to place them. */
+function linksNote(links) {
+  if (!links.length) return '';
+  return ['## Internal links planned for this article', 'Place each one once, in a sentence where it helps the reader, written exactly as [natural text](address):', ...links.map((l) => `- [${l.anchor || 'natural text'}](${l.url})`), '', ''].join('\n');
+}
+
+/** A planned link whose text is in the article without its address: the address is added to the first such text. */
+function linkAnchors(md, links) {
+  let out = String(md);
+  for (const l of links) {
+    if (!l.anchor || out.includes(l.url)) continue;
+    const words = l.anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp(`(?<![\\p{L}\\p{N}])${words}(?![\\p{L}\\p{N}])`, 'iu');
+    let done = false;
+    out = out.split('\n').map((line) => {
+      if (done || /^\s*#/.test(line)) return line;
+      return line.split(/(!?\[[^\]]*\](?:\([^)]*\))?)/).map((part, i) => {
+        if (done || i % 2 || !re.test(part)) return part;
+        done = true;
+        return part.replace(re, (m) => `[${m}](${l.url})`);
+      }).join('');
+    }).join('\n');
+  }
+  return out;
 }
 
 /** A rewritten article that talks to its reader about "the original article". */
@@ -171,6 +214,16 @@ function retryNote({ message, output }) {
 /** Failures that say nothing about the article itself. */
 const TRANSIENT = ['offline', 'timeout', 'rate_limited', 'provider_error', 'auth_required', 'conflict', 'unavailable'];
 
+/** The provider or the sign-in cannot go on: true for every item that follows, so the job waits. */
+const providerWide = (err) => /quota|budget|auth_required|rate_limited/.test(String((err && err.kind) || ''));
+
+/** Connection problems in this many items in a row stop the job too. */
+const MAX_TRANSIENT_IN_A_ROW = 2;
+
+const MAX_ITEMS = 500;
+
+const UNFINISHED = ['queued', 'writing', 'cancelled', 'failed'];
+
 function emptyMetrics() { return { totalMs: 0, modelMs: 0, calls: 0, reusedSteps: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, steps: {} }; }
 
 function addMetrics(m, step, out) {
@@ -200,7 +253,7 @@ class ContentExecution {
   }
 
   queue({ siteId, month = null, taskIds = null }) {
-    return this.call('generation', 'queue', 'GET', { site_id: siteId, ...(month ? { month } : {}), ...(taskIds && taskIds.length ? { task_ids: taskIds } : {}) });
+    return this.call('generation', 'queue', 'GET', { site_id: siteId, limit: MAX_ITEMS, ...(month ? { month } : {}), ...(taskIds && taskIds.length ? { task_ids: taskIds } : {}) });
   }
 
   status() {
@@ -213,7 +266,7 @@ class ContentExecution {
         if (it.state !== 'writing' && it.state !== 'queued') continue;
         it.state = 'cancelled';
         it.step = null;
-        it.error = { kind: 'interrupted', code: null, message: 'Ứng dụng đã đóng khi đang viết. Chọn bài và viết lại: các bước đã xong được dùng lại.' };
+        it.error = { kind: 'interrupted', code: null, message: 'Ứng dụng đã đóng khi đang viết. Bấm Tiếp tục: các bước đã xong được dùng lại.' };
       }
     }
     return last;
@@ -223,19 +276,48 @@ class ContentExecution {
 
   /**
    * Starts a background job writing the given Content Project Tasks (Manager's explicit Execute). Returns at once.
-   * @param {{ siteId: number, dataLanguage: string, provider: string, taskIds: number[], origin?: object }} req
+   * @param {{ siteId?: number, dataLanguage?: string, taskIds?: number[], sites?: { siteId: number, dataLanguage: string, taskIds: number[] }[], provider: string, origin?: object }} req
    */
-  start({ siteId, dataLanguage, provider, taskIds, origin = null, save = true, regenerate = false, note = null }) {
-    if (this.job && this.job.state === 'running') throw tagged('conflict', 'Đang có một lượt viết nội dung chạy; chờ xong hoặc dừng trước khi bắt đầu lượt mới.');
-    const ids = [...new Set((taskIds || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 50);
+  start({ siteId = null, dataLanguage = null, provider, taskIds, sites = null, origin = null, save = true, regenerate = false, note = null }) {
+    this.assertIdle();
+    const items = new Map();
+    for (const s of sites && sites.length ? sites : [{ siteId, dataLanguage, taskIds }]) {
+      for (const id of (s.taskIds || []).map(Number)) if (Number.isInteger(id) && id > 0 && !items.has(id)) items.set(id, { siteId: s.siteId, dataLanguage: s.dataLanguage });
+    }
+    const ids = [...items.keys()];
+    if (ids.length > MAX_ITEMS) throw tagged('invalid', `Mỗi lượt tối đa ${MAX_ITEMS} bài.`);
     if (!ids.length) throw tagged('invalid', 'Chọn ít nhất một bài trong Content Project.');
     if (!provider) throw tagged('invalid', 'Chọn provider (Agent) để viết.');
     if (regenerate && ids.length !== 1) throw tagged('invalid', 'Mỗi lần chỉ viết lại một bài đã viết.');
     this.job = {
-      id: `cx_${crypto.randomBytes(4).toString('hex')}`, state: 'running', siteId, dataLanguage, provider, origin, save: save !== false,
+      id: `cx_${crypto.randomBytes(4).toString('hex')}`, state: 'running', pause: null, provider, origin, save: save !== false,
       regenerate: regenerate === true, note: String(note || '').trim().slice(0, 1000) || null,
       startedAt: this.now().toISOString(), finishedAt: null, cancelRequested: false,
-      items: ids.map((taskId) => ({ taskId, state: 'queued', step: null, title: null, result: null, error: null, conversations: [], metrics: emptyMetrics() })),
+      items: ids.map((taskId) => ({ taskId, ...items.get(taskId), state: 'queued', step: null, title: null, result: null, error: null, conversations: [], metrics: emptyMetrics() })),
+    };
+    this.persist();
+    this.run().catch(() => {});
+    return this.status();
+  }
+
+  assertIdle() {
+    if (this.job && this.job.state === 'running') throw tagged('conflict', 'Đang có một lượt viết nội dung chạy; chờ xong hoặc dừng trước khi bắt đầu lượt mới.');
+  }
+
+  /**
+   * Continues the last job with what it has not finished: stopped, waiting, interrupted and failed items. Articles
+   * already saved stay as they are; finished steps are used again (with the same provider).
+   */
+  resume({ provider = null } = {}) {
+    this.assertIdle();
+    const last = this.status();
+    if (!last || !(last.items || []).some((i) => UNFINISHED.includes(i.state))) throw tagged('invalid', 'Không còn bài nào để viết tiếp.');
+    this.job = {
+      ...last, provider: provider || last.provider, state: 'running', pause: null, finishedAt: null, cancelRequested: false,
+      items: last.items.map((i) => ({
+        ...i, siteId: i.siteId || last.siteId, dataLanguage: i.dataLanguage || last.dataLanguage,
+        ...(UNFINISHED.includes(i.state) ? { state: 'queued', step: null, error: null } : {}),
+      })),
     };
     this.persist();
     this.run().catch(() => {});
@@ -246,20 +328,25 @@ class ContentExecution {
 
   async run() {
     const job = this.job;
+    let inARow = 0;
     for (const it of job.items) {
-      if (job.cancelRequested) { it.state = 'cancelled'; continue; }
+      if (it.state !== 'queued') continue;
+      if (job.cancelRequested || job.pause) { it.state = 'cancelled'; continue; }
       const started = Date.now();
       try {
         await this.writeItem(job, it);
+        inARow = 0;
       } catch (err) {
-        it.state = err.kind === 'skipped' ? 'skipped' : (err.kind === 'cancelled' ? 'cancelled' : 'failed');
+        it.state = err.kind === 'skipped' ? 'skipped' : (err.kind === 'cancelled' || providerWide(err) ? 'cancelled' : 'failed');
+        inARow = TRANSIENT.includes(err.kind) ? inARow + 1 : 0;
+        if (providerWide(err) || inARow >= MAX_TRANSIENT_IN_A_ROW) job.pause = { kind: err.kind, message: err.message };
         it.error = { kind: err.kind || 'error', code: err.code || null, message: err.message };
       }
       it.step = null;
-      it.metrics.totalMs = Date.now() - started;
+      it.metrics.totalMs += Date.now() - started;
       this.persist();
     }
-    job.state = job.cancelRequested ? 'cancelled' : (job.items.some((i) => i.state === 'failed') ? 'completed_with_errors' : 'completed');
+    job.state = job.pause ? 'paused' : job.cancelRequested ? 'cancelled' : (job.items.some((i) => i.state === 'failed') ? 'completed_with_errors' : 'completed');
     job.finishedAt = this.now().toISOString();
     this.persist();
   }
@@ -267,13 +354,13 @@ class ContentExecution {
   async model(job, it, step, prompt, refused = null) {
     if (job.cancelRequested) throw tagged('cancelled', 'Đã dừng.');
     if (!prompt) throw tagged('rejected', `SEO-OPS không trả prompt cho bước ${step}.`);
-    prompt = websiteNote(job.website) + (SOURCE_STEPS.has(step) ? sourceNote(this.source, job.note) + productNote(it.contentType, !!this.source) : '') + prompt;
+    prompt = websiteNote(this.website) + (SOURCE_STEPS.has(step) ? planNote(it.plan) + sourceNote(this.source, job.note) + productNote(it.contentType, !!this.source) : '') + (step === 'paid_writing' ? linksNote(this.planned) : '') + prompt;
     it.step = step;
     this.persist();
     const sha = crypto.createHash('sha256').update(`${job.provider}\n${prompt}`).digest('hex');
     const kept = this.draft(it.taskId).steps[step];
     if (!refused && kept && kept.sha === sha) { it.metrics.reusedSteps += 1; return kept.output; }
-    const ask = () => this.runTask({ siteId: job.siteId, dataLanguage: job.dataLanguage, provider: job.provider, kind: `content.${step}`, title: `Viết bài · Task ${it.taskId} · ${step}`, prompt: STEP_PREFIX + prompt + (refused ? retryNote(refused) : ''), workspaceScope: 'content' });
+    const ask = () => this.runTask({ siteId: it.siteId, dataLanguage: it.dataLanguage, provider: job.provider, kind: `content.${step}`, title: `Viết bài · Task ${it.taskId} · ${step}`, prompt: STEP_PREFIX + prompt + (refused ? retryNote(refused) : ''), workspaceScope: 'content' });
     // Starting a runtime on a busy machine can time out before anything is sent: one more try, then the item fails.
     const out = await ask().catch((err) => { if (!['timeout', 'offline'].includes(err.kind) || job.cancelRequested) throw err; return ask(); });
     it.conversations.push(out.conversationId);
@@ -301,18 +388,27 @@ class ContentExecution {
   dropDraft(taskId) { if (this.store) { try { this.store.save(`draft-${taskId}`, { steps: {} }); } catch { /* best effort */ } } }
 
   stepInput(job, it, step, extra = {}) {
-    return this.call('generation', 'step-input', 'POST', { site_id: job.siteId, task_id: it.taskId, step, ...(job.regenerate ? { regenerate_existing: true } : {}), ...extra });
+    return this.call('generation', 'step-input', 'POST', { site_id: it.siteId, task_id: it.taskId, step, ...(job.regenerate ? { regenerate_existing: true } : {}), ...extra });
   }
 
   async writeItem(job, it) {
-    const item = await this.call('generation', 'item', 'GET', { site_id: job.siteId, task_id: it.taskId, ...(job.regenerate ? { regenerate_existing: 1 } : {}) });
+    const item = await this.call('generation', 'item', 'GET', { site_id: it.siteId, task_id: it.taskId, ...(job.regenerate ? { regenerate_existing: 1 } : {}) });
     it.title = item.title || item.keyword || null;
     it.articleId = item.article_id || null;
-    job.website = item.website || null;
+    this.website = item.website || null;
     it.contentType = item.content_type || null;
+    it.plan = { topic: item.topic || null, tags: item.tags || [], skill: item.skill || null };
     this.source = item.rewrite_source || null; // not part of the job: status() is copied to the window every few seconds
+    this.planned = (item.planned_links || []).filter((l) => l && l.url);
     it.source = this.source ? { chars: (this.source.content || '').length, truncated: !!this.source.content_truncated } : null;
     const el = item.eligibility || {};
+    if (el.state === 'generated' && it.submitted && !job.regenerate) {
+      // The article was saved, only the answer of SEO-OPS was lost.
+      this.dropDraft(it.taskId);
+      it.state = 'ready_for_review';
+      it.result = { status: 'already_saved', articleId: item.article_id || null, documentVersion: item.document_version || null, specialized: null };
+      return;
+    }
     if (el.state !== 'eligible') throw tagged('skipped', el.state === 'generated' ? 'Bài đã được viết — không viết lại (tránh tạo trùng).' : `Chưa thể viết: ${el.reason || el.state}.`, { code: el.state });
     it.state = 'writing';
 
@@ -332,15 +428,17 @@ class ContentExecution {
 
     const w = await this.stepInput(job, it, 'paid_writing', { outline, vocabulary, ...(snapshot ? { internal_vocabulary_snapshot: snapshot } : {}) });
     if (w.compile_error) throw tagged('rejected', `Không dựng được prompt Paid Writing: ${w.compile_error}`);
-    let body = await this.model(job, it, 'paid_writing', w.compiled_prompt);
+    let body = linkAnchors(await this.model(job, it, 'paid_writing', w.compiled_prompt), this.planned);
+    const unplaced = this.planned.filter((l) => !body.includes(l.url));
     const mention = this.source && MENTIONS_SOURCE.exec(body);
     const links = this.source ? droppedLinks(this.source, body).slice(0, 5) : [];
     const faults = [
       mention && `The article tells its reader about the old article, for example: "${mention[0].trim().slice(0, 200)}". Rewrite every such sentence so it stands on its own.`,
       blankRows(body).length && 'A table has empty cells. Fill every cell with a short, specific answer that the article or the input supports. Leave out a row you cannot fill; if few rows remain, use a list instead of the table. Keep the rest of the article as it is.',
       links.length && `The article keeps no internal link of the page. Put back each of these where its page helps the reader at that point, as [natural text](address), and leave out one that does not fit: ${links.join(' ')}`,
+      unplaced.length && `Internal links of the plan are missing. Place each once where it helps the reader, exactly as written here: ${unplaced.map((l) => `[${l.anchor || 'natural text'}](${l.url})`).join(' ')}. Keep the rest of the article as it is.`,
     ].filter(Boolean);
-    if (faults.length) body = await this.model(job, it, 'paid_writing', w.compiled_prompt, { message: faults.join(' '), output: body });
+    if (faults.length) body = linkAnchors(await this.model(job, it, 'paid_writing', w.compiled_prompt, { message: faults.join(' '), output: body }), this.planned);
     body = withoutRepeatedImages(withoutBlankRows(body));
 
     const spec = item.specialized_features || {};
@@ -355,7 +453,7 @@ class ContentExecution {
         const p = (r.prompts || {}).featured_snippet || {};
         if (p.submit_as || p.compile_error || !p.compiled_prompt) specialized.featured_snippet = { status: 'failed', error: String(p.compile_error || 'prompt_unavailable').slice(0, 200) };
         else {
-          try { specPrompts.featured_snippet = p.compiled_prompt; fs = await this.model(job, it, 'featured_snippet', p.compiled_prompt); specialized.featured_snippet = { status: 'completed', output: fs }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized.featured_snippet = { status: 'failed', error: String(err.message).slice(0, 200) }; }
+          try { specPrompts.featured_snippet = p.compiled_prompt; fs = await this.model(job, it, 'featured_snippet', p.compiled_prompt); specialized.featured_snippet = { status: 'completed', output: fs }; } catch (err) { if (err.kind === 'cancelled' || providerWide(err)) throw err; specialized.featured_snippet = { status: 'failed', error: String(err.message).slice(0, 200) }; }
         }
       }
       if (req('faq') || req('meta_description') || req('cta')) {
@@ -365,12 +463,12 @@ class ContentExecution {
           if (!req(f)) continue;
           const p = prompts[f] || {};
           if (p.submit_as || p.compile_error || !p.compiled_prompt) { specialized[f] = { status: 'failed', error: String(p.compile_error || 'prompt_unavailable').slice(0, 200) }; continue; }
-          try { specPrompts[f] = p.compiled_prompt; specialized[f] = { status: 'completed', output: await this.model(job, it, f, p.compiled_prompt) }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized[f] = { status: 'failed', error: String(err.message).slice(0, 200) }; }
+          try { specPrompts[f] = p.compiled_prompt; specialized[f] = { status: 'completed', output: await this.model(job, it, f, p.compiled_prompt) }; } catch (err) { if (err.kind === 'cancelled' || providerWide(err)) throw err; specialized[f] = { status: 'failed', error: String(err.message).slice(0, 200) }; }
         }
         if (req('cta')) {
           const p = prompts.cta || {};
           if (p.plan_decision === 'generate' && p.compiled_prompt) {
-            try { specPrompts.cta = p.compiled_prompt; specialized.cta = { status: 'completed', output: await this.model(job, it, 'cta', p.compiled_prompt), plan_sha256: p.cta_plan_sha256 }; } catch (err) { if (err.kind === 'cancelled') throw err; specialized.cta = { status: 'failed', error: String(err.message).slice(0, 200) }; }
+            try { specPrompts.cta = p.compiled_prompt; specialized.cta = { status: 'completed', output: await this.model(job, it, 'cta', p.compiled_prompt), plan_sha256: p.cta_plan_sha256 }; } catch (err) { if (err.kind === 'cancelled' || providerWide(err)) throw err; specialized.cta = { status: 'failed', error: String(err.message).slice(0, 200) }; }
           } else if (p.plan_decision === 'no_placement' || p.plan_decision === 'already_applied') specialized.cta = { status: 'not_applicable' };
           else specialized.cta = { status: 'failed', error: String(p.plan_decision || 'cta_unavailable').slice(0, 200) };
         }
@@ -385,10 +483,11 @@ class ContentExecution {
       return;
     }
     it.step = 'submit';
+    it.submitted = true;
     this.persist();
     const digest = () => crypto.createHash('sha256').update(JSON.stringify([outline, vocabulary, body, specialized])).digest('hex').slice(0, 16);
     const submit = () => this.call('generation', 'submit', 'POST', {
-      site_id: job.siteId, task_id: it.taskId, request_id: `nm-${it.taskId}-${digest()}`,
+      site_id: it.siteId, task_id: it.taskId, request_id: `nm-${it.taskId}-${digest()}`,
       outline, vocabulary, article_body: body,
       ...(job.regenerate ? { regenerate_existing: true } : {}),
       ...(specialized ? { specialized, specialized_features_fingerprint: spec.fingerprint } : {}),

@@ -269,3 +269,123 @@ test('Rewrite: internal links that were all dropped are asked back once; an imag
   assert.equal(r.body, `# Bài\n\nMột.\n\n${img}\n\nHai.\n\nBa.`, 'no link is forced in');
   assert.equal((await run(['Xem [gia công](https://w.test/gia-cong/).'])).seen.length, 1);
 });
+
+function memoryStore() {
+  const kv = new Map();
+  return { load: (k) => kv.get(k) || null, save: (k, v) => kv.set(k, JSON.parse(JSON.stringify(v))), kv };
+}
+
+/** A server that keeps what was saved, like SEO-OPS: a written item is `generated`. */
+function realServer({ loseAnswerOf = null } = {}) {
+  const saved = new Map();
+  const submits = [];
+  let lose = loseAnswerOf;
+  const call = async (wf, action, method, d) => {
+    if (action === 'item') return { task_id: d.task_id, title: `Bài ${d.task_id}`, article_id: saved.get(d.task_id) || null, eligibility: { state: saved.has(d.task_id) ? 'generated' : 'eligible' }, specialized_features: { any_required: false }, topic: `Topic ${d.site_id}`, tags: ['Vải'], skill: 'Vật liệu' };
+    if (action === 'step-input') return d.step === 'vocabulary' ? { vocabulary: { ai_step_required: false, final_markdown: 'v' } } : { compiled_prompt: `P-${d.step}-${d.task_id}` };
+    submits.push({ site: d.site_id, task: d.task_id });
+    saved.set(d.task_id, 900 + d.task_id);
+    if (lose === d.task_id) { lose = null; throw Object.assign(new Error('mất mạng'), { kind: 'offline' }); }
+    return { status: 'saved', article_id: 900 + d.task_id };
+  };
+  return { call, saved, submits };
+}
+
+test('Writing: planned internal links reach the text; one whose text has no address gets it, a missing one is asked for once', async () => {
+  const srv = fakeServer({ aiVocab: false });
+  const planned = [{ url: 'https://a.vn/do/', anchor: 'Balo màu đỏ' }, { url: 'https://a.vn/vang/', anchor: 'balo màu vàng' }];
+  const call = async (wf, action, m, d) => ({ ...(await srv.call(wf, action, m, d)), ...(action === 'item' ? { planned_links: planned } : {}) });
+  const prompts = [];
+  const cx = new ContentExecution({ call, runTask: async (r) => {
+    if (r.kind !== 'content.paid_writing') return runTask(r);
+    prompts.push(r.prompt);
+    return { conversationId: 'c', text: `# Bài\n\n## Balo màu đỏ\n\nXem [ảnh balo màu đỏ](https://a.vn/anh) và balo màu đỏ khác.${prompts.length > 1 ? ' Hoặc [balo màu vàng](https://a.vn/vang/).' : ''}` };
+  } });
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [15] });
+  await wait(cx);
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /\[Balo màu đỏ\]\(https:\/\/a\.vn\/do\/\)/);
+  assert.match(prompts[1], /Internal links of the plan are missing[^\n]*a\.vn\/vang/);
+  assert.equal(srv.calls.find((c) => c.action === 'submit').data.article_body, '# Bài\n\n## Balo màu đỏ\n\nXem [ảnh balo màu đỏ](https://a.vn/anh) và [balo màu đỏ](https://a.vn/do/) khác. Hoặc [balo màu vàng](https://a.vn/vang/).');
+});
+
+test('Bulk: one job writes the articles of several websites, each in its own website and language, with its place in the plan', async () => {
+  const srv = realServer();
+  const asked = [];
+  const cx = new ContentExecution({ call: srv.call, runTask: async (r) => { asked.push(r); return runTask(r); } });
+  cx.start({ provider: 'p', sites: [{ siteId: 1, dataLanguage: 'vi', taskIds: [1, 2] }, { siteId: 2, dataLanguage: 'en', taskIds: [3, 1] }] });
+  const st = await wait(cx);
+  assert.equal(st.state, 'completed');
+  assert.deepEqual(srv.submits, [{ site: 1, task: 1 }, { site: 1, task: 2 }, { site: 2, task: 3 }]);
+  assert.deepEqual([...new Set(asked.map((r) => `${r.siteId}:${r.dataLanguage}`))], ['1:vi', '2:en']);
+  assert.match(asked[0].prompt, /Topic: Topic 1\nTags: Vải\nField of expertise: Vật liệu/);
+  assert.throws(() => cx.start({ provider: 'p', sites: [{ siteId: 1, dataLanguage: 'vi', taskIds: Array.from({ length: 501 }, (_, i) => i + 1) }] }), /500/);
+});
+
+test('Bulk: stopped in the middle, the job continues with what is left; nothing is written or paid twice', async () => {
+  const srv = realServer();
+  const store = memoryStore();
+  const asked = [];
+  let cx;
+  const run = async (r) => { asked.push(r.title); if (asked.length === 3) cx.cancel(); return runTask(r); };
+  cx = new ContentExecution({ call: srv.call, runTask: run, store });
+  cx.start({ provider: 'p', sites: [{ siteId: 1, dataLanguage: 'vi', taskIds: [1, 2, 3] }] });
+  let st = await wait(cx);
+  assert.deepEqual([st.state, st.items.map((i) => i.state)], ['cancelled', ['ready_for_review', 'cancelled', 'cancelled']]);
+  // The application was closed in between.
+  cx = new ContentExecution({ call: srv.call, runTask: run, store });
+  cx.resume();
+  st = await wait(cx);
+  assert.deepEqual([st.state, st.items.map((i) => i.state)], ['completed', ['ready_for_review', 'ready_for_review', 'ready_for_review']]);
+  assert.deepEqual(srv.submits.map((s) => s.task), [1, 2, 3]);
+  assert.equal(new Set(asked).size, asked.length, 'every step was asked once');
+  assert.throws(() => cx.resume(), /Không còn bài/);
+});
+
+test('Bulk: a provider without quota pauses the job instead of failing the rest; also inside a specialized step', async () => {
+  const srv = realServer();
+  const call = async (wf, action, method, d) => {
+    if (action === 'step-input' && d.step === 'post_snippet') return { prompts: { faq: { compiled_prompt: 'P-faq' } } };
+    const r = await srv.call(wf, action, method, d);
+    return action === 'item' ? { ...r, specialized_features: { any_required: true, faq: { required: true } } } : r;
+  };
+  let empty = true;
+  const cx = new ContentExecution({ call, store: memoryStore(), runTask: async (r) => { if (empty && r.kind === 'content.faq') throw Object.assign(new Error('Đã hết ngân sách.'), { kind: 'budget_exhausted' }); return runTask(r); } });
+  cx.start({ provider: 'p', sites: [{ siteId: 1, dataLanguage: 'vi', taskIds: [1, 2] }] });
+  let st = await wait(cx);
+  assert.deepEqual([st.state, st.pause.kind, st.items.map((i) => i.state), srv.submits.length], ['paused', 'budget_exhausted', ['cancelled', 'cancelled'], 0]);
+  empty = false;
+  cx.resume();
+  st = await wait(cx);
+  assert.deepEqual([st.state, st.pause, st.items.map((i) => i.state)], ['completed', null, ['ready_for_review', 'ready_for_review']]);
+  assert.equal(st.items[0].metrics.reusedSteps, 2);
+});
+
+test('Bulk: connection lost pauses after two articles; an article saved without an answer counts as saved, never twice', async () => {
+  const srv = realServer({ loseAnswerOf: 1 });
+  let down = false;
+  const call = async (...a) => { if (down) throw Object.assign(new Error('mất mạng'), { kind: 'offline' }); try { return await srv.call(...a); } catch (e) { down = true; throw e; } };
+  const cx = new ContentExecution({ call, runTask, store: memoryStore() });
+  cx.start({ provider: 'p', sites: [{ siteId: 1, dataLanguage: 'vi', taskIds: [1, 2, 3, 4] }] });
+  let st = await wait(cx);
+  assert.deepEqual([st.state, st.items.map((i) => i.state)], ['paused', ['failed', 'failed', 'cancelled', 'cancelled']]);
+  down = false;
+  cx.resume();
+  st = await wait(cx);
+  assert.equal(st.state, 'completed');
+  assert.deepEqual([st.items[0].state, st.items[0].result.status, st.items[0].result.articleId], ['ready_for_review', 'already_saved', 901]);
+  assert.deepEqual(srv.submits.map((s) => s.task), [1, 2, 3, 4]);
+});
+
+test('Writing screen: progress, time left and what can continue', async () => {
+  const { jobSummary, bySite, duration } = await import('../src/renderer/views/writing-job.mjs');
+  const it = (state, totalMs = 0) => ({ taskId: 1, state, metrics: { totalMs } });
+  const run = jobSummary({ state: 'running', items: [it('ready_for_review', 60000), it('ready_for_review', 120000), it('skipped'), it('writing'), it('queued')] });
+  assert.deepEqual([run.saved, run.left, run.percent, run.minutesLeft, run.canResume], [2, 2, 60, 3, false]);
+  const stopped = jobSummary({ state: 'cancelled', items: [it('ready_for_review', 60000), it('failed'), it('cancelled')] });
+  assert.deepEqual([stopped.left, stopped.minutesLeft, stopped.canResume], [2, null, true]);
+  assert.equal(jobSummary({ state: 'completed', items: [it('ready_for_review')] }).canResume, false);
+  assert.equal(jobSummary(null).canResume, false);
+  assert.deepEqual(bySite([{ task_id: 1, site_id: 5 }, { task_id: 2, site_id: 6 }, { task_id: 3, site_id: 5 }], new Set([1, 2, 3]), (id) => `l${id}`), [{ siteId: 5, dataLanguage: 'l5', taskIds: [1, 3] }, { siteId: 6, dataLanguage: 'l6', taskIds: [2] }]);
+  assert.deepEqual([duration(45), duration(120), duration(605)], ['45 phút', '2 giờ', '10 giờ 5 phút']);
+});

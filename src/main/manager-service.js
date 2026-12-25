@@ -149,6 +149,7 @@ class ManagerService {
   contentStart(req) { return this.contentExec().start(req); }
   contentStatus() { return this.contentExec().status(); }
   contentCancel() { return this.contentExec().cancel(); }
+  contentResume(req) { return this.contentExec().resume(req); }
 
   /** Drops cached per-profile services (after local profile adoption). */
   resetCache() { this.cache.clear(); }

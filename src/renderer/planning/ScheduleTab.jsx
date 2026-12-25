@@ -86,7 +86,7 @@ export function ScheduleTab({ transport, monthDefault, onOpenProjects, onOpenMas
           <div className="muted small">Mỗi Content Project tối đa {data.pack_limit} bài. Hệ thống chia theo năng lực còn lại, không trùng mục, không tạo project rỗng, không tạo Shared Draft.</div>
           <div className="row">
             {canTopUp && onOpenMaster && <button data-act="schedule-open-master" onClick={onOpenMaster}>Giao bài ở Kế hoạch tổng quan</button>}
-            {data.writers.some((w) => w.projects.length > 0) && onOpenProjects && <button onClick={() => onOpenProjects(data.writers.flatMap((w) => w.projects.map((p) => p.id)))}>Mở phần viết bài</button>}
+            {data.writers.some((w) => w.projects.length > 0) && onOpenProjects && <button onClick={() => onOpenProjects(data.writers.flatMap((w) => w.projects.map((p) => p.id)), month)}>Mở phần viết bài</button>}
           </div>
         </section>
       )}

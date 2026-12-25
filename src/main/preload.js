@@ -105,6 +105,7 @@ contextBridge.exposeInMainWorld('agent', {
     start: (req) => call('content:start', req),
     status: () => call('content:status'),
     cancel: () => call('content:cancel'),
+    resume: (req) => call('content:resume', req),
   },
   contentPlans: {
     defaults: (siteId) => call('cp:defaults:get', siteId),

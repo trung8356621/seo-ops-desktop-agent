@@ -73,7 +73,8 @@ export default function App() {
   const [siteId, setSiteId] = useState(null); // null = all websites in scope
   const [dataLanguage, setDataLanguage] = useState('');
   const [planTab, setPlanTab] = useState('plans'); // part of Kế hoạch lẻ to open; the menu always opens the plans
-  useEffect(() => { if (view !== 'content-projects') setPlanTab('plans'); }, [view]);
+  const [writeTarget, setWriteTarget] = useState(null); // the articles just handed over in Planning
+  useEffect(() => { if (view !== 'content-projects') { setPlanTab('plans'); setWriteTarget(null); } }, [view]);
   const sitePrefRef = useRef({ siteId: null, dataLanguage: '' }); // preserved across Industry global
   const [templates, setTemplates] = useState([]);
   const [report, setReport] = useState('article-report');
@@ -421,8 +422,8 @@ export default function App() {
           )}
           {view === 'templates' && session.connected && <TemplatesView scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} initialId={editTemplate} onOpenPlan={goPlan} />}
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
-          {view === 'planning' && session.connected && <PlanningView siteId={null} resources={resources} dataLanguage={null} provider={provider} providers={providers} setProvider={setProvider} onOpenProjects={() => { setPlanTab('write'); setView('content-projects'); }} onGoPrepare={onGoPrepare} />}
-          {view === 'content-projects' && session.connected && resources.length > 0 && <ContentPlansView initialTab={planTab} siteId={siteId} resources={resources} provider={provider} onGo={goLifecycle} onGoPrepare={onGoPrepare} />}
+          {view === 'planning' && session.connected && <PlanningView siteId={null} resources={resources} dataLanguage={null} provider={provider} providers={providers} setProvider={setProvider} onOpenProjects={(projectIds, month) => { setPlanTab('write'); setWriteTarget({ projectIds, month }); setView('content-projects'); }} onGoPrepare={onGoPrepare} />}
+          {view === 'content-projects' && session.connected && resources.length > 0 && <ContentPlansView initialTab={planTab} initialTarget={writeTarget} siteId={siteId} resources={resources} provider={provider} onGo={goLifecycle} onGoPrepare={onGoPrepare} />}
           {view === 'prepare' && session.connected && <PrepareView
             tab={prepareTab} onTabChange={setPrepareTab} step={prepareStep} onStepChange={setPrepareStep}
             siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers}
