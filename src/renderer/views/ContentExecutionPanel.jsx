@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
-import { bySite, canWrite, duration, canReview, imageState, jobSummary, wantsImages } from './writing-job.mjs';
+import { bySite, canWrite, duration, canReview, imageState, jobSummary, wantsImages, wantsPictures } from './writing-job.mjs';
 import { ArticleReviewPanel } from './ArticleReviewPanel';
 import { ProductImagePanel, useProductImages } from './ProductImagePanel';
 
@@ -99,7 +99,8 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
   const toggle = (id) => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
   const start = (save) => act(() => api.content.start({ sites: bySite(all, sel, language), provider, save, images: save && withImages }));
   const missing = rows.filter(wantsImages).slice(0, 100);
-  const makeImages = () => { const { rows: list, existing } = ask; setAsk(null); images.act(() => api.content.images.add({ items: list.map((i) => ({ siteId: i.site_id, taskId: i.task_id, title: i.title || i.keyword, existing })) })); };
+  const bare = rows.filter(wantsPictures).slice(0, 100);
+  const makeImages = () => { const { rows: list, existing, article } = ask; setAsk(null); images.act(() => api.content.images.add({ items: list.map((i) => ({ siteId: i.site_id, taskId: i.task_id, title: i.title || i.keyword, existing, ...(article ? { kind: 'article', provider, dataLanguage: language(i.site_id) } : {}) })) })); };
   const name = (i) => i.title || (titles.get(i.taskId) || {}).title || (titles.get(i.taskId) || {}).keyword || `Việc #${i.taskId}`;
 
   return (
@@ -149,12 +150,13 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
         <button disabled={!sel.size || running || !provider} onClick={() => start(false)} title="Viết đủ các bước nhưng không lưu vào SEO-OPS. Bấm Viết sau đó sẽ dùng lại phần đã viết.">Viết thử, chưa lưu</button>
         <label className="small" style={{ display: 'inline-flex', flexDirection: 'row', alignItems: 'center', gap: 6 }} title="Bài viết và sản phẩm mới viết xong được đưa vào hàng đợi ảnh. Hết quota ảnh không làm dừng việc viết."><input type="checkbox" data-field="write-images" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} /> Tạo ảnh sau khi viết</label>
         {missing.length > 0 && <button data-act="image-missing" onClick={() => setAsk({ rows: missing, existing: false })}>Tạo ảnh cho {missing.length} sản phẩm còn thiếu</button>}
+        {bare.length > 0 && <button data-act="picture-missing" disabled={!provider} onClick={() => setAsk({ rows: bare, existing: false, article: true })}>Tạo ảnh cho {bare.length} bài viết còn thiếu</button>}
         {!provider && <span className="muted small">Chọn provider ở thanh trên.</span>}
         {s.canResume && sel.size > 0 && <span className="muted small">Lượt trước còn {s.left} bài chưa xong; bắt đầu lượt mới sẽ thay lượt đó.</span>}
       </div>
       {ask && (
         <div className="banner warn small" data-cp="image-ask">
-          <b>{ask.existing ? `Tạo ảnh mới cho “${name(ask.rows[0])}”` : `Tạo ảnh cho ${ask.rows.length} sản phẩm`}</b> · mỗi sản phẩm 1 ảnh đại diện và 1 bộ 9 góc, dùng gói Antigravity của bạn{images.usage ? ` (hạn mức chung còn ${images.usage.remaining}%; ảnh có hạn mức riêng mà Antigravity không cho xem trước)` : ''}.{ask.existing ? ' Ảnh đang có được giữ lại; ảnh mới thêm vào sau.' : ''}
+          <b>{ask.existing ? `Tạo ảnh mới cho “${name(ask.rows[0])}”` : `Tạo ảnh cho ${ask.rows.length} ${ask.article ? 'bài viết' : 'sản phẩm'}`}</b> · {ask.article ? 'mỗi bài tối đa 1 ảnh đại diện và 3 ảnh trong bài' : 'mỗi sản phẩm 1 ảnh đại diện và 1 bộ 9 góc'}, dùng gói Antigravity của bạn{images.usage ? ` (hạn mức chung còn ${images.usage.remaining}%; ảnh có hạn mức riêng mà Antigravity không cho xem trước)` : ''}.{ask.existing ? ' Ảnh đang có được giữ lại; ảnh mới thêm vào sau.' : ''}
           <div className="row">
             <button className="primary" data-act="image-confirm" onClick={makeImages}>Tạo ảnh</button>
             <button onClick={() => setAsk(null)}>Hủy</button>

@@ -49,6 +49,8 @@ function taskReply(text, cwd = null) {
   if (cwd && /Read \.\/review-keywords\.json/.test(String(text))) return semanticReviewFence(cwd);
   const filePayload = /industry\.group_directions/.test(String(text)) ? loadGroupDirectionsPayload(text, cwd) : null;
   if (filePayload) return groupDirectionsFence(filePayload);
+  if (/^You are the editor of one finished/m.test(String(text))) return articleReview(String(text));
+  if (/art director of one Vietnamese web article/.test(String(text))) return JSON.stringify({ concept: { scene: 'xưởng may', person: 'thợ may', object: 'túi canvas', tone: 'ấm', title_style: 'chữ đậm' }, thumbnail: { description: 'Một người thợ trải ba tấm vải khác nhau lên bàn cắt cạnh cửa sổ, nắng sớm chiếu nghiêng.', title: '', alt: 'Thợ may bên bàn cắt' }, sections: [...String(text).matchAll(/^### (\S+) \| (.+)$/gm)].slice(0, 2).map((s) => ({ id: s[1], description: `Cận cảnh minh họa cho phần ${s[2]}, ánh sáng dịu, hậu cảnh xưởng may mờ nhẹ phía sau.`, title: s[2], labels: [], alt: s[2] })) });
   const m = String(text).match(/<manager_task kind="([a-z_.]+)"[^>]*>\n([\s\S]*?)\n<\/manager_task>/);
   if (!m) return null;
   const kind = m[1];
@@ -86,6 +88,13 @@ function taskReply(text, cwd = null) {
     return groupDirectionsFence(p);
   }
   return null;
+}
+
+/** Mode 1 adds the keyword to the introduction, mode 2 proposes one section. */
+function articleReview(text) {
+  const kw = (/^Focus keyword: (.+)$/m.exec(text) || [])[1];
+  if (/asks for proposals/.test(text)) return '[[SECTION 1 | Trả lời ngay ở câu đầu]]<h2>Chọn vải</h2><p>Chọn canvas khi cần in rõ, chọn vải bố khi cần đựng nặng.</p>[[KEEP 1]][[/SECTION]]';
+  return `[[SECTION 0]]<p>Muốn đặt ${kw}, bạn cần biết ba điều.</p>[[/SECTION]]`;
 }
 
 module.exports = { taskReply };

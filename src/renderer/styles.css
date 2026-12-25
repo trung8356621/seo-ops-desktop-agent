@@ -17,6 +17,7 @@ button.danger-ghost { color: var(--err); }
 button.link { border: 0; background: none; color: var(--brand); padding: 0 4px; }
 button.chip { border-radius: 999px; background: var(--brand-soft); border-color: transparent; color: #2c3fae; text-align: left; }
 select, input, textarea { font: inherit; width: 100%; padding: 6px 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); }
+input[type=checkbox], input[type=radio] { width: auto; }
 input.inline { width: 260px; padding: 3px 8px; }
 textarea { min-height: 70px; resize: vertical; }
 textarea.code { min-height: 380px; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; }
