@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { errText, siteLabel, monthLabel, dayLabel, num } from './shared';
+import { cleanText } from './master-dashboard.mjs';
 
 const DECISION_LABEL = {
   recommended: 'Giữ theo đề xuất, tạm giữ website khác',
@@ -24,6 +25,9 @@ const SOURCE_LABEL = {
   agent: 'Agent đánh giá theo Website Direction, Master Strategy, Keyword Foundation và kho bài',
   owner: 'Owner quyết định',
 };
+/** Name of the source behind an internal reference; the reference itself stays behind "Mã nguồn". */
+const BASIS_LABEL = { wd: 'Website Direction', ms: 'Master Strategy', kf: 'Keyword Foundation', mr: 'Market Research', gsc: 'Google Search Console', inv: 'Kho bài' };
+const basisLabel = (ref) => BASIS_LABEL[String(ref || '').split(':')[0]] || 'Căn cứ';
 const REJECT_LABEL = (r) => {
   const s = String(r || '');
   if (s.startsWith('context_not_read')) return 'Agent chưa đọc ngữ cảnh website';
@@ -93,6 +97,9 @@ export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, 
     const r = byKey[k];
     return r ? siteLabel(sites, r.site_id) + ' · ' + (r.keyword || r.title) + (r.kind === 'rewrite' ? ' (bài cũ)' : '') : k;
   };
+
+  const clean = (text) => cleanText(text, (id) => { const s = siteLabel(sites, id); return s === 'Website ' + id ? null : s; });
+  const exceptionLabel = (key) => clean((((plan.exceptions || []).find((e) => e.key === key)) || {}).message) || 'Một chủ đề trùng';
 
   const save = async () => {
     setSaving(true);
@@ -180,7 +187,7 @@ export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, 
         {assessment && (
           <div className="small" data-field="assessment">
             Agent: {assessment.accepted || 0} chủ đề có căn cứ · {assessment.insufficient || 0} thiếu căn cứ · {(assessment.rejected || []).length} kết quả không dùng
-            {(assessment.rejected || []).map((r) => <div key={r.key + r.reason} className="muted">{r.key}: {REJECT_LABEL(r.reason)}</div>)}
+            {(assessment.rejected || []).map((r) => <div key={r.key + r.reason} className="muted">{exceptionLabel(r.key)}: {REJECT_LABEL(r.reason)}</div>)}
           </div>
         )}
         {decisions.map((e) => (
@@ -188,7 +195,7 @@ export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, 
             <b>{e.message}</b>
             <ul className="small">{e.items.map((k) => <li key={k}>{itemLabel(k)}{k === e.recommended_keep ? ' — đề xuất giữ' : ''}</li>)}</ul>
             <span className="small">Đề xuất: {e.recommendation}</span>
-            {e.agent_assessment && e.agent_assessment.decision === 'insufficient' && <span className="small" data-field="agent-insufficient">Agent: thiếu căn cứ — {e.agent_assessment.reason}</span>}
+            {e.agent_assessment && e.agent_assessment.decision === 'insufficient' && <span className="small" data-field="agent-insufficient">Agent: thiếu căn cứ — {clean(e.agent_assessment.reason)}</span>}
             <div className="row">
               <span className="small">Quyết định: {e.decision ? <b>{decisionLabel(e.decision, sites)}</b> : 'chưa có'}</span>
               {!locked && (
@@ -217,7 +224,7 @@ export function WorkPlanPanel({ transport, sessionRef, sites, locked, onLoaded, 
                 <span><b>{e.message}</b> → {decisionLabel(e.decision, sites)} <span className="muted">({SOURCE_LABEL[e.decision_source] || e.decision_source})</span></span>
                 <span className="muted">{e.recommendation}</span>
                 {e.agent_assessment && Array.isArray(e.agent_assessment.basis) && (
-                  <ul data-field="agent-basis">{e.agent_assessment.basis.map((b) => <li key={b.ref}><code>{b.ref}</code> {b.note}</li>)}</ul>
+                  <ul data-field="agent-basis">{e.agent_assessment.basis.map((b) => <li key={b.ref}><b>{basisLabel(b.ref)}</b> {clean(b.note)}</li>)}<li><details data-field="basis-refs"><summary>Mã nguồn</summary>{e.agent_assessment.basis.map((b) => <code key={b.ref}>{b.ref} </code>)}</details></li></ul>
                 )}
                 {!locked && (
                   <select value={choices[e.key] || ''} onChange={(ev) => setChoices({ ...choices, [e.key]: ev.target.value || undefined })} data-field="decision">

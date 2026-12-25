@@ -120,12 +120,6 @@ function useLinkNeeds(transport, siteId, refs) {
 
 const typeLabel = (it) => TYPE_LABEL[it.content_type] || '—';
 
-/** Content mix in one fact box of the overview. */
-export function MixFact({ mix }) {
-  if (!mix) return null;
-  return <div data-field="content-mix"><span className="muted small">{mix.map((r) => r.label).join(' / ')}</span><b>{mix.map((r) => num(r.total)).join(' / ')}</b></div>;
-}
-
 /** Work type × content type. The counts are what the articles are; nothing here is a target. */
 function ContentMix({ items }) {
   const mix = contentMix(items);

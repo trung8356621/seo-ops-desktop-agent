@@ -67,6 +67,25 @@ test('website performance: KPIs use the date-only dataset, query coverage is sep
   assert.equal(queryBadge(site(3)), null);
 });
 
+test('one missing day keeps Website Performance for totals and months; a real gap falls back per website', async () => {
+  const { summarizeSeoIntelligence } = await load();
+  const perf = (clicks, days) => ({ complete: false, days_expected: 365, days_complete: days, clicks, impressions: clicks * 10, monthly: { '2026-10': { clicks, impressions: clicks * 10 } } });
+  // The server reports query rows as soon as one day is missing.
+  const data_quality = { metric_source: 'collected_query_rows', query_rows_verified_complete: true };
+  const monthly = [{ month: '2026-10', clicks: 20, impressions: 200 }];
+  const near = summarizeSeoIntelligence({ all_sites: [site(1, { performance: perf(500, 364) }), site(2, { performance: perf(100, 364) })], data_quality, monthly }, label);
+  assert.equal(near.clicks, 600);
+  assert.equal(near.metricSource, 'website_performance');
+  assert.match(near.metricNote, /Còn thiếu 1 ngày/);
+  assert.deepEqual(near.monthly, [{ month: '2026-10', clicks: 600, impressions: 6000 }]);
+  assert.equal(near.qualityWarning, null);
+  const gap = summarizeSeoIntelligence({ all_sites: [site(1, { performance: perf(500, 364) }), site(2, { performance: perf(100, 200) })], data_quality, monthly }, label);
+  assert.equal(gap.clicks, 510);
+  assert.equal(gap.metricSource, 'mixed');
+  assert.deepEqual(gap.monthly, monthly);
+  assert.match(gap.qualityWarning, /1\/2 website/);
+});
+
 test('partial + row limit: warning names sites from backend metadata, not a hard-coded domain', async () => {
   const { summarizeSeoIntelligence, siteBadge } = await load();
   const partial = site(3, { coverage: { status: 'partial', present_days: 200, synced_empty_days: 0, missing_days: 165, expected_days: 365 } });

@@ -935,3 +935,29 @@ button.chip.on { background: var(--brand); color: #fff; }
 .pf-link { flex-wrap: nowrap; }
 .pf-link input { flex: 1 1 45%; min-width: 0; }
 .pf-link span { flex: 1 1 45%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Kế hoạch tổng quan · dashboard */
+.md-actions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.md-actions li { display: grid; grid-template-columns: 104px 1fr auto; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line2); }
+.md-actions li > .pill { justify-self: start; }
+.md-actions b, .md-actions .muted { display: block; }
+.md-spark { width: 110px; height: 28px; display: block; }
+.md-spark polyline { fill: none; stroke: var(--brand); stroke-width: 2; stroke-linejoin: round; } .md-spark circle { fill: var(--brand); }
+.md-up { color: var(--ok); } .md-down { color: var(--err); font-weight: 600; }
+.md-change { display: flex; flex-direction: column; gap: 10px; }
+.md-change-row { display: grid; grid-template-columns: 160px 1fr 52px; gap: 8px; align-items: center; font-size: 12px; }
+.md-change-track { position: relative; height: 14px; background: linear-gradient(var(--muted), var(--muted)) 50% 0 / 1px 100% no-repeat; }
+.md-change-track i { position: absolute; top: 0; height: 100%; } .md-change-track .down { right: 50%; background: var(--err); border-radius: 4px 0 0 4px; } .md-change-track .up { left: 50%; background: var(--ok); border-radius: 0 4px 4px 0; }
+.md-insight { padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; }
+.md-insight ul, .md-horizon ul, .md-site ul { margin: 6px 0; padding-left: 18px; } .md-insight li, .md-horizon li, .md-site li { margin-bottom: 4px; }
+.md-horizons { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.md-horizon { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; }
+.md-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 20px; }
+.md-split .hbar { grid-template-columns: 160px 1fr 36px; } .md-split .hbar-fill.stacked + .stacked { box-shadow: inset 2px 0 0 var(--panel); }
+.pl-facts b.danger-text { color: var(--err); }
+.md-total td { font-weight: 600; border-top: 1px solid var(--line); }
+.md-site { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 4px 0; white-space: normal; }
+.md-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.md-flow > div { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; } .md-flow > .on { border-color: var(--brand); background: var(--brand-soft); }
+.md-flow b { font-size: 16px; font-variant-numeric: tabular-nums; }
+@media (max-width: 1100px) { .md-site, .md-flow { grid-template-columns: 1fr 1fr; } }

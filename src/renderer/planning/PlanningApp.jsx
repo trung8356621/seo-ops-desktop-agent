@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Chart } from '../output/Chart';
 import { fmt } from '../output/format';
-import { summarizeSeoIntelligence, siteBadge, blankEligible, fmtDay, shortNum, queryBadge, siteTotals } from './seo-intelligence.mjs';
-import { errText, fmtTime, ageSeconds, siteLabel, monthLabel, num, Bar } from './shared';
+import { summarizeSeoIntelligence, siteBadge, blankEligible, fmtDay, queryBadge, siteTotals } from './seo-intelligence.mjs';
+import { errText, fmtTime, ageSeconds, siteLabel, monthLabel, num, Bar, MonthlyChart } from './shared';
 import { MasterPlanTab } from './MasterPlanTab';
 import { ScheduleTab } from './ScheduleTab';
 import { HistoryTab } from './HistoryTab';
@@ -31,44 +31,6 @@ function gscFriendlyError(e) {
 }
 
 const POLL_MAX_FAILURES = 8;
-
-/** Owner-wide monthly bars from the backend read model. No sample data: empty and error states instead. */
-function MonthlyChart({ rows, metric, failed }) {
-  if (failed) return <div className="chart-empty" data-state="error">Không đọc được số liệu theo tháng. Bảng website bên dưới vẫn dùng được.</div>;
-  const data = Array.isArray(rows) ? rows : [];
-  if (data.length === 0 || data.every((r) => !Number(r[metric] || 0))) {
-    return <div className="chart-empty" data-state="empty">Chưa có số liệu theo tháng. Đồng bộ 12 tháng để lấy dữ liệu.</div>;
-  }
-  const max = Math.max(1, ...data.map((r) => Number(r[metric] || 0)));
-  const W = 640; const H = 190; const padL = 46; const top = 10;
-  const bw = (W - padL - 6) / data.length;
-  const color = metric === 'clicks' ? '#4f6bed' : '#18a999';
-  return (
-    <div className="chart">
-      <svg viewBox={`0 0 ${W} ${H + 24}`} role="img" aria-label={'Hiệu suất theo tháng: ' + metric}>
-        {[0, 0.5, 1].map((t) => {
-          const y = H - t * (H - top);
-          return <g key={t}><line x1={padL} x2={W - 4} y1={y} y2={y} className="grid" /><text x={padL - 6} y={y + 3} className="axis" textAnchor="end">{shortNum(max * t)}</text></g>;
-        })}
-        {data.map((r, i) => {
-          const v = Number(r[metric] || 0);
-          const h = (v / max) * (H - top);
-          const x = padL + i * bw + bw * 0.16;
-          const [yy, mm] = String(r.month).split('-');
-          return (
-            <g key={r.month}>
-              <rect x={x} y={H - h} width={bw * 0.68} height={Math.max(h, v > 0 ? 1 : 0)} rx="3" fill={color}>
-                <title>{`Tháng ${mm}/${yy}: ${fmt(Number(r.clicks || 0))} clicks · ${fmt(Number(r.impressions || 0))} impressions`}</title>
-              </rect>
-              <text x={x + bw * 0.34} y={H + 15} className="axis" textAnchor="middle">{mm + '/' + String(yy).slice(2)}</text>
-            </g>
-          );
-        })}
-      </svg>
-    </div>
-  );
-}
-
 
 const PHASE_LABEL = {
   none: 'Chưa có kế hoạch tổng quan',
@@ -542,7 +504,7 @@ export function PlanningApp({ transport, siteId, monthDefault, provider, provide
                   <button className={chartMetric === 'impressions' ? 'on' : ''} data-act="chart-impressions" onClick={() => setChartMetric('impressions')}>Impressions</button>
                 </div>
               </div>
-              <MonthlyChart rows={gscBundle.monthly} metric={chartMetric} failed={gscBundle.monthly_error === true} />
+              <MonthlyChart rows={intel.monthly} metric={chartMetric} failed={intel.monthlyFailed} />
               {intel.monthly.length > 0 && !intel.monthlyFailed && <div className="muted small">Toàn cụm. Tháng đầu và tháng cuối chỉ tính các ngày trong khoảng {fmtDay(gscWindow.start)} – {fmtDay(gscWindow.end)}. Di chuột lên cột để xem số liệu.</div>}
             </div>
             <div className="card" data-chart="gsc-sites">
@@ -666,7 +628,7 @@ export function PlanningApp({ transport, siteId, monthDefault, provider, provide
 
 
       {tab === 'master' && (
-        <MasterPlanTab key={masterKey + ':' + (openRef || '')} transport={transport} language={language} sites={sites} provider={provider} providers={providers} setProvider={setProvider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onChanged={load} sessionRef={openRef} onOpenSession={(ref) => { setOpenRef(ref || null); setMasterKey((k) => k + 1); }} onGoPrepare={onGoPrepare} />
+        <MasterPlanTab key={masterKey + ':' + (openRef || '')} transport={transport} language={language} sites={sites} gsc={overview ? overview.gsc || {} : error ? {} : null} provider={provider} providers={providers} setProvider={setProvider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onChanged={load} sessionRef={openRef} onOpenSession={(ref) => { setOpenRef(ref || null); setMasterKey((k) => k + 1); }} onGoPrepare={onGoPrepare} />
       )}
 
       {tab === 'schedule' && <ScheduleTab transport={transport} monthDefault={month} onOpenProjects={onOpenProjects} onOpenMaster={() => { setOpenRef(null); setTab('master'); setMasterKey((k) => k + 1); }} />}

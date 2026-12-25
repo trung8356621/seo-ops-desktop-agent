@@ -198,8 +198,11 @@ test('Planning automation UI contract', () => {
   assert.match(master, /Thử lại từ bước lỗi/);
   assert.match(master, /agentTried/);
   // State C: sections, allocation columns, approve and confirmed reanalysis.
-  for (const col of ['Website', 'Hiệu suất hiện tại', 'Tỷ trọng đề xuất', 'Tổng bài', 'Viết mới', 'Viết lại', 'Lý do']) assert.ok(master.includes('<th>' + col + '</th>'), col);
-  for (const sec of ['summary', 'assessment', 'strategy', 'allocation', 'child-plans', 'approve']) assert.match(master, new RegExp('data-section="' + sec + '"'));
+  const dash = read('MasterDashboard.jsx');
+  for (const col of ['Tỷ trọng', 'Tổng bài', 'Viết mới', 'Viết lại', 'Bài viết', 'Sản phẩm']) assert.ok(dash.includes('<th className="num">' + col + '</th>'), col);
+  for (const sec of ['summary', 'assessment', 'insights', 'strategy', 'allocation', 'child-plans']) assert.match(dash, new RegExp('data-section="' + sec + '"'));
+  assert.match(master, /<PlanDashboard/);
+  assert.match(master, /data-section="approve"/);
   assert.match(master, /Duyệt kế hoạch tổng thể \(chưa giao việc\)/);
   assert.match(master, /data-act="reanalyze-confirm"/);
   assert.match(master, /cần đúng 100%/);
@@ -312,7 +315,7 @@ test('Draft staff plan: approval never assigns staff; month assignment waits for
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.js'), 'utf8');
   const view = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'views', 'PlanningView.jsx'), 'utf8');
   // Review: the only approve button approves the plan without assignment.
-  const review = master.slice(master.indexOf('function ReviewView'), master.indexOf('function ChildPlan'));
+  const review = master.slice(master.indexOf('function ReviewView'), master.indexOf('function DeployingView'));
   assert.match(review, /transport\.sessionApprovePlan\(ref\)/);
   assert.doesNotMatch(review, /sessionDeploy/, 'approval must not deploy');
   assert.match(review, /Duyệt kế hoạch tổng thể \(chưa giao việc\)/);

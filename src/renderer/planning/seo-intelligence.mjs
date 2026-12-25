@@ -61,10 +61,18 @@ export function queryBadge(site) {
   return { cls: hit[0], label, title };
 }
 
+/**
+ * Website Performance is usable from 95 % of the days read. One day still missing must not switch a website to the
+ * query rows: they leave out anonymous queries and are far lower.
+ */
+export function performanceUsable(p) {
+  return !!p && (p.complete === true || (Number(p.days_expected) > 0 && Number(p.days_complete) / Number(p.days_expected) >= 0.95));
+}
+
 /** Website Performance totals when that site's dataset covers the window; otherwise collected query rows. */
 function siteTotals(site) {
   const p = site.performance;
-  if (p && p.complete) return { clicks: Number(p.clicks || 0), impressions: Number(p.impressions || 0), available: true, source: 'website_performance' };
+  if (performanceUsable(p)) return { clicks: Number(p.clicks || 0), impressions: Number(p.impressions || 0), available: true, source: 'website_performance' };
   if (site.metrics && site.metrics.available) return { clicks: Number(site.metrics.clicks || 0), impressions: Number(site.metrics.impressions || 0), available: true, source: 'collected_query_rows' };
   return { clicks: 0, impressions: 0, available: false, source: null };
 }
@@ -90,8 +98,14 @@ export function summarizeSeoIntelligence(gsc, labelOf) {
   const eligible = sites.filter((s) => !s.blank);
   const withMetrics = eligible.filter((s) => siteTotals(s).available);
   const clicksOf = (s) => siteTotals(s).clicks;
-  const metricSource = (dataQuality && dataQuality.metric_source) || 'collected_query_rows';
-  const perfSites = eligible.filter((s) => s.performance && s.performance.complete).length;
+  const perf = withMetrics.filter((s) => siteTotals(s).source === 'website_performance').map((s) => s.performance);
+  const perfSites = perf.length;
+  // The label follows the numbers on screen, website by website.
+  const metricSource = perfSites === 0 ? 'collected_query_rows' : perfSites === withMetrics.length ? 'website_performance' : 'mixed';
+  const gapDays = Math.max(0, ...perf.map((p) => Number(p.days_expected || 0) - Number(p.days_complete ?? p.days_expected ?? 0)));
+  const perfMonths = metricSource === 'website_performance' && perf.every((p) => p.monthly) ? [...new Set(perf.flatMap((p) => Object.keys(p.monthly)))].sort() : [];
+  const sumMonth = (m, k) => perf.reduce((a, p) => a + Number((p.monthly[m] || {})[k] || 0), 0);
+  const perfMonthly = perfMonths.map((month) => ({ month, clicks: sumMonth(month, 'clicks'), impressions: sumMonth(month, 'impressions') }));
   const hasCollection = eligible.some((s) => s.query_coverage);
   const paginatedSites = eligible.filter((s) => s.query_coverage && s.query_coverage.status === 'paginated').length;
   const failedQuerySites = eligible.filter((s) => s.query_coverage && s.query_coverage.status === 'failed_days');
@@ -125,7 +139,7 @@ export function summarizeSeoIntelligence(gsc, labelOf) {
     hasCollection,
     paginatedSites,
     metricNote: metricSource === 'website_performance'
-      ? 'Website Performance GSC, gồm truy vấn ẩn danh'
+      ? 'Website Performance GSC, gồm truy vấn ẩn danh' + (gapDays > 0 ? '. Còn thiếu ' + gapDays + ' ngày' : '')
       : (metricSource === 'mixed' ? 'Kết hợp Website Performance và dòng truy vấn' : 'Tổng từ dòng truy vấn đã thu thập'),
     impressionsNote: metricSource === 'website_performance'
       ? 'Tổng hiệu suất theo ngày, 12 tháng'
@@ -141,8 +155,8 @@ export function summarizeSeoIntelligence(gsc, labelOf) {
     coverage: expected > 0 ? (covered / expected) * 100 : null,
     siteBars: eligible.map((s) => ({ x: label(s.site_id), y: clicksOf(s) })).sort((a, b) => b.y - a.y),
     rows: [...sites].sort((a, b) => (Number(!!a.blank) - Number(!!b.blank)) || (clicksOf(b) - clicksOf(a))),
-    monthly: Array.isArray(bundle.monthly) ? bundle.monthly : [],
-    monthlyFailed: bundle.monthly_error === true,
+    monthly: perfMonthly.length ? perfMonthly : Array.isArray(bundle.monthly) ? bundle.monthly : [],
+    monthlyFailed: !perfMonthly.length && bundle.monthly_error === true,
     qualityWarning,
   };
 }

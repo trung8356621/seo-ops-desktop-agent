@@ -2,10 +2,10 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { WorkPlanPanel } from './WorkPlanPanel';
 import { WebsitePlans } from './WebsitePlans';
 import { usePlans } from './PlanFlow';
-import { childRefs, contentMix, itemsOf, undecidedInMonth } from './plan-flow.mjs';
-import { MixFact } from './PlanFlow';
-import { Bar, ExportButton, StatusLine, StepPill, dayLabel, fmtTime, monthLabel, num, siteLabel, useAction } from './shared';
+import { childRefs, itemsOf, undecidedInMonth } from './plan-flow.mjs';
+import { PlanDashboard } from './MasterDashboard';
 import { StandaloneCompare } from './StandaloneCompare';
+import { Bar, ExportButton, StatusLine, StepPill, dayLabel, fmtTime, monthLabel, num, siteLabel, useAction } from './shared';
 
 const ADVANCE_MS = 3500;
 
@@ -14,7 +14,7 @@ const ADVANCE_MS = 3500;
  * A none → create card · B analyzing → stepper · C review → result + approve · D deploying → progress.
  * The backend owns every state; this tab only polls short requests and runs the Agent step in Desktop.
  */
-export function MasterPlanTab({ transport, sites, provider, providers, setProvider, dataLanguage, onOpenProjects, onChanged, sessionRef: openRef = null, onOpenSession, onGoPrepare, language }) {
+export function MasterPlanTab({ transport, sites, provider, providers, setProvider, dataLanguage, onOpenProjects, onChanged, sessionRef: openRef = null, onOpenSession, onGoPrepare, language, gsc = null }) {
   const [board, setBoard] = useState(null);
   const [loadError, setLoadError] = useState(null);
   const { busy, error, notice, run, setError, setNotice } = useAction();
@@ -47,7 +47,7 @@ export function MasterPlanTab({ transport, sites, provider, providers, setProvid
   const eligibility = (board.session && board.session.eligibility) || null;
   const ineligible = !!(eligibility && eligibility.eligible === false);
   const locked = prepareBlocked || ineligible;
-  const common = { transport, board, setBoard, sites, busy, run, setError, setNotice, reload: load, onChanged, locked, prepareBlocked, ineligible, language };
+  const common = { transport, board, setBoard, sites, busy, run, setError, setNotice, reload: load, onChanged, locked, prepareBlocked, ineligible, language, gsc };
   return (
     <div className="stack" data-panel="master" data-phase={phase}>
       <StatusLine error={error} notice={notice} busy={busy} />
@@ -319,24 +319,14 @@ function AnalyzingView({ transport, board, setBoard, busy, run, setError, provid
   );
 }
 
-function List({ title, items }) {
-  if (!items || items.length === 0) return null;
-  return <div><b>{title}</b><ul>{items.map((x, i) => <li key={i}>{x}</li>)}</ul></div>;
-}
-
 /** State C — Agent result, allocation, child plans. The Owner approves; nothing is assigned before that. */
-function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, locked, prepareBlocked, ineligible, provider, language }) {
+function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, locked, prepareBlocked, ineligible, provider, language, gsc }) {
   const ref = board.session.session_ref;
   const rows = board.allocation_rows || [];
   const [editing, setEditing] = useState(false);
   const [weights, setWeights] = useState(() => Object.fromEntries(rows.map((r) => [r.site_id, r.weight ?? 0])));
   const [confirmRe, setConfirmRe] = useState(false);
   const sum = useMemo(() => Object.values(weights).reduce((a, b) => a + Number(b || 0), 0), [weights]);
-  const a = board.assessment || {};
-  const st = board.strategy || {};
-  const summary = board.summary || {};
-  const names = (ids) => (ids || []).map((id) => siteLabel(sites, id));
-  const dq = summary.data_quality || {};
   const [workPlan, setWorkPlan] = useState(null);
   const [ideasRev, setIdeasRev] = useState(0);
   const detail = usePlans(transport, childRefs(board));
@@ -346,75 +336,11 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
 
   return (
     <div className="stack" data-state="review">
-      <section className="card stack" data-section="summary">
-        <div className="row between">
-          <h3>{board.session.title}</h3>
-          <span className="row">
-            <span className={'pill ' + (ineligible ? 'pill-danger' : 'pill-partial')}>{ineligible ? 'Chưa đủ điều kiện triển khai' : 'Chờ Owner duyệt'} · phiên bản {board.session.revision}</span>
-            <ExportButton transport={transport} sessionRef={ref} />
-          </span>
-        </div>
-        <div className="pl-facts">
-          <div><span className="muted small">Thời gian thực hiện</span><b>{monthLabel(board.session.period_start)} – {monthLabel(board.session.period_end)}</b></div>
-          <div><span className="muted small">Website</span><b>{summary.scope_sites}</b></div>
-          <div><span className="muted small">Tổng bài</span><b>{num(summary.target)}</b></div>
-          <div><span className="muted small">Viết mới / Viết lại</span><b>{num(summary.new)} / {num(summary.rewrite)}</b></div>
-          {detail.plans && <MixFact mix={contentMix(itemsOf(detail.plans))} />}
-          <div><span className="muted small">Năng lực khả dụng</span><b>{num(summary.capacity_available)}</b></div>
-          <div><span className="muted small">Dữ liệu GSC</span><b>{summary.data_readiness ? summary.data_readiness.ready_sites + '/' + summary.data_readiness.eligible_sites + ' website đủ' : '—'}</b>{dq.metric_source && dq.metric_source !== 'website_performance' && <span className="muted small">Clicks tạm tính từ truy vấn</span>}</div>
-        </div>
-        {board.agent_summary && <p data-field="agent-summary">{board.agent_summary}</p>}
-      </section>
-
-      <section className="card stack" data-section="assessment">
-        <h3>Đánh giá hiện trạng</h3>
-        <div className="si-grid">
-          <List title="Điểm mạnh" items={a.strengths} />
-          <List title="Điểm yếu" items={a.weaknesses} />
-          <List title="Website đang tăng" items={names(a.growing_site_ids)} />
-          <List title="Website đang giảm" items={names(a.declining_site_ids)} />
-          <List title="Cơ hội" items={a.opportunities} />
-          <List title="Rủi ro và giới hạn dữ liệu" items={(a.risks || []).concat((summary.data_readiness && summary.data_readiness.limits) || [])} />
-        </div>
-      </section>
-
-      <section className="card stack" data-section="strategy">
-        <h3>Chiến lược</h3>
-        {st.cluster && <div><b>Toàn cụm:</b> {st.cluster}</div>}
-        <div className="si-grid">
-          {st.short_term && <div><b>Ngắn hạn:</b> {st.short_term}</div>}
-          {st.medium_term && <div><b>Trung hạn:</b> {st.medium_term}</div>}
-          {st.long_term && <div><b>Dài hạn:</b> {st.long_term}</div>}
-        </div>
-        {st.reasoning && <div className="muted small">Lý do: {st.reasoning}</div>}
-      </section>
-
-      <section className="card stack" data-section="allocation">
-        <div className="row between">
-          <h3>Phân bổ website</h3>
-          {!editing && !locked && <button data-act="adjust" disabled={!!busy} onClick={() => setEditing(true)}>Điều chỉnh</button>}
-        </div>
-        <div className="table-wrap">
-          <table className="dt">
-            <thead><tr><th>Website</th><th>Hiệu suất hiện tại</th><th>Tỷ trọng đề xuất</th><th>Tổng bài</th><th>Viết mới</th><th>Viết lại</th><th>Lý do</th></tr></thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.site_id}>
-                  <td>{siteLabel(sites, r.site_id)}</td>
-                  <td className="num" title={r.metric_source === 'website_performance' ? 'Website Performance 12 tháng' : 'Tạm tính từ dòng truy vấn'}>{r.blank ? 'Website mới' : (r.clicks == null ? '—' : num(r.clicks) + ' clicks')}</td>
-                  <td className="num">{editing
-                    ? <input type="number" min="0" max="100" step="1" value={weights[r.site_id] ?? 0} onChange={(e) => setWeights({ ...weights, [r.site_id]: Number(e.target.value) })} data-field="weight" style={{ width: 70 }} />
-                    : (r.weight == null ? '—' : r.weight + '%')}</td>
-                  <td className="num">{num(r.total)}</td>
-                  <td className="num">{num(r.new)}</td>
-                  <td className="num">{num(r.rewrite)}</td>
-                  <td className="small">{[r.direction, r.reason].filter(Boolean).join(' · ') || '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {editing && (
+      <PlanDashboard board={board} sites={sites} gsc={gsc} plans={detail.plans} workPlan={workPlan} ineligible={ineligible}
+        exportButton={<ExportButton transport={transport} sessionRef={ref} />}
+        weights={editing ? weights : null} setWeight={(id, v) => setWeights({ ...weights, [id]: v })}
+        adjustButton={!editing && !locked && <button data-act="adjust" disabled={!!busy} onClick={() => setEditing(true)}>Điều chỉnh</button>}
+        editBar={editing && (
           <div className="row">
             <span className={Math.abs(sum - 100) > 0.05 ? 'danger-text' : 'muted small'} data-field="weight-sum">Tổng tỷ trọng: {Math.round(sum * 100) / 100}%{Math.abs(sum - 100) > 0.05 ? ' — cần đúng 100%' : ''}</span>
             <button className="primary" disabled={!!busy || Math.abs(sum - 100) > 0.05} data-act="adjust-save" onClick={() => run('adjust', async () => {
@@ -426,31 +352,14 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
             <button className="link" onClick={() => setEditing(false)}>Hủy</button>
             {dropIdeas && <span className="danger-text small" data-field="drop-ideas">{dropIdeas.trim()}</span>}
           </div>
-        )}
-        <div className="muted small">Tỷ trọng là phần sản lượng bài viết, không phải tỷ trọng traffic. Năng lực được kiểm tra lại khi lưu.</div>
-      </section>
-
-      <section className="card stack" data-section="child-plans">
-        <h3>Kế hoạch con</h3>
-        {['new', 'rewrite'].map((g) => {
-          const list = (board.child_plans && board.child_plans[g]) || [];
-          if (list.length === 0) return null;
-          return (
-            <details key={g} open data-group={g}>
-              <summary>{g === 'new' ? 'Viết mới' : 'Viết lại'} · {list.length} kế hoạch · {list.reduce((s, p) => s + p.target, 0)} bài</summary>
-              {list.map((p) => <ChildPlan key={p.plan_ref} plan={p} sites={sites} />)}
-            </details>
-          );
-        })}
-        {((board.child_plans && board.child_plans.new) || []).length + ((board.child_plans && board.child_plans.rewrite) || []).length === 0 && <div className="muted">Chưa có kế hoạch con.</div>}
-      </section>
-
-      {!ineligible && <WorkPlanPanel transport={transport} sessionRef={ref} sites={sites} locked={locked} provider={provider} onLoaded={setWorkPlan} refreshKey={ideasRev} />}
+        )} />
 
       <WebsitePlans transport={transport} plans={detail.plans} error={detail.error} reload={detail.reload} sites={sites} workPlan={workPlan} provider={provider} language={language}
         readOnly={ineligible ? 'Phiên này chỉ để xem: được tạo khi Prepare chưa hoàn tất.' : ''} locked={prepareBlocked ? 'Prepare hiện chưa hoàn tất nên chưa tạo hay duyệt Ideas được.' : ''}
         onIdeasChanged={() => setIdeasRev((n) => n + 1)}
         assignNote="Bài được giao theo tháng cho cả cụm website: duyệt Kế hoạch tổng thể trước, sau đó bấm Giao bài tháng. Chỉ giao được khi mọi bài trong tháng đã có Idea được duyệt." />
+
+      {!ineligible && <WorkPlanPanel transport={transport} sessionRef={ref} sites={sites} locked={locked} provider={provider} onLoaded={setWorkPlan} refreshKey={ideasRev} />}
 
       <section className="card stack" data-section="approve">
         {locked ? (
@@ -481,23 +390,6 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
         )}
         <div className="muted small">Duyệt chỉ chốt kế hoạch tổng thể. Giao bài cho nhân viên là bước riêng theo từng tháng, đi theo bảng phân công nháp. Không tự viết, không tự đăng, không tự archive.</div>
       </section>
-    </div>
-  );
-}
-
-function ChildPlan({ plan, sites }) {
-  return (
-    <div className="pl-child stack" data-plan={plan.group}>
-      <div className="row between">
-        <b>{plan.title}</b>
-        <span className="muted small">{plan.target} bài · {plan.items} mục · {monthLabel(plan.period[0])} – {monthLabel(plan.period[1])}</span>
-      </div>
-      {plan.goal && <div>Mục tiêu: {plan.goal}</div>}
-      {plan.topics && plan.topics.length > 0 && <div className="muted small">Nhóm chủ đề: {plan.topics.join(', ')}</div>}
-      <div className="muted small">Website: {Object.entries(plan.site_counts || {}).map(([id, n]) => siteLabel(sites, id) + ' (' + n + ')').join(', ')}</div>
-      {plan.products != null && <div className="small" data-field="plan-mix">Cơ cấu Agent đề xuất: {num(plan.target - plan.products)} bài viết · {num(plan.products)} sản phẩm (Case Study){plan.mix_reason ? '. ' + plan.mix_reason : ''}</div>}
-      {plan.reason && <div className="muted small">Lý do: {plan.reason}</div>}
-      {plan.shortage > 0 && <div className="banner warn small">Thiếu {plan.shortage} mục vì chưa đủ keyword hoặc bài phù hợp. Bổ sung ở Prepare hoặc Kho Idea.</div>}
     </div>
   );
 }
@@ -577,7 +469,7 @@ function DeployingView({ transport, board, setBoard, sites, busy, run, onOpenPro
             <tbody>{p.projects.map((pr) => <tr key={pr.id}><td>{pr.name}</td><td>{pr.writer || '—'}</td><td>{monthLabel(pr.month)}</td><td className="num">{pr.tasks}</td><td>{pr.archived ? 'Đã archive' : pr.status}</td></tr>)}</tbody>
           </table>
         )}
-        {(p.projects || []).length > 0 && onOpenProjects && <div><button onClick={() => onOpenProjects(p.projects.map((x) => x.id))}>Mở phần viết bài</button></div>}
+        {(p.projects || []).length > 0 && onOpenProjects && <div><button onClick={() => onOpenProjects(p.projects.map((x) => x.id), currentMonth)}>Mở phần viết bài</button></div>}
       </section>
 
       <section className="card stack" data-section="by-site">

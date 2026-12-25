@@ -1,5 +1,6 @@
 import React from 'react';
 import { fmt } from '../output/format';
+import { shortNum } from './seo-intelligence.mjs';
 
 export function errText(e) {
   return (e && e.message) || 'Lỗi không xác định';
@@ -118,5 +119,42 @@ export function ExportButton({ transport, sessionRef, label = 'Xuất báo cáo'
       {state.msg && <span className="muted small" data-field="export-result">{state.msg}</span>}
       {state.error && <span className="danger-text small" data-field="export-error">{state.error}</span>}
     </span>
+  );
+}
+
+/** Owner-wide monthly bars from the backend read model. No sample data: empty and error states instead. */
+export function MonthlyChart({ rows, metric, failed }) {
+  if (failed) return <div className="chart-empty" data-state="error">Không đọc được số liệu theo tháng. Bảng website bên dưới vẫn dùng được.</div>;
+  const data = Array.isArray(rows) ? rows : [];
+  if (data.length === 0 || data.every((r) => !Number(r[metric] || 0))) {
+    return <div className="chart-empty" data-state="empty">Chưa có số liệu theo tháng. Đồng bộ 12 tháng để lấy dữ liệu.</div>;
+  }
+  const max = Math.max(1, ...data.map((r) => Number(r[metric] || 0)));
+  const W = 640; const H = 190; const padL = 46; const top = 10;
+  const bw = (W - padL - 6) / data.length;
+  const color = metric === 'clicks' ? '#4f6bed' : '#18a999';
+  return (
+    <div className="chart">
+      <svg viewBox={`0 0 ${W} ${H + 24}`} role="img" aria-label={'Hiệu suất theo tháng: ' + metric}>
+        {[0, 0.5, 1].map((t) => {
+          const y = H - t * (H - top);
+          return <g key={t}><line x1={padL} x2={W - 4} y1={y} y2={y} className="grid" /><text x={padL - 6} y={y + 3} className="axis" textAnchor="end">{shortNum(max * t)}</text></g>;
+        })}
+        {data.map((r, i) => {
+          const v = Number(r[metric] || 0);
+          const h = (v / max) * (H - top);
+          const x = padL + i * bw + bw * 0.16;
+          const [yy, mm] = String(r.month).split('-');
+          return (
+            <g key={r.month}>
+              <rect x={x} y={H - h} width={bw * 0.68} height={Math.max(h, v > 0 ? 1 : 0)} rx="3" fill={color}>
+                <title>{`Tháng ${mm}/${yy}: ${fmt(Number(r.clicks || 0))} clicks${r.impressions == null ? '' : ` · ${fmt(Number(r.impressions))} impressions`}`}</title>
+              </rect>
+              <text x={x + bw * 0.34} y={H + 15} className="axis" textAnchor="middle">{mm + '/' + String(yy).slice(2)}</text>
+            </g>
+          );
+        })}
+      </svg>
+    </div>
   );
 }
