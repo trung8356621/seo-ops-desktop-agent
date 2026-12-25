@@ -134,6 +134,8 @@ test('gate: only the image tool and the image-generator subagent pass, anything 
   assert.equal(ask({ name: 'generate_image', args: {} }), 'allow');
   assert.equal(ask({ name: 'invoke_subagent', args: { TypeName: 'image-generator' } }), 'allow');
   assert.equal(ask({ name: 'invoke_subagent', args: { Subagents: [{ TypeName: 'image-generator' }] } }), 'allow');
+  const look = spawnSync(process.execPath, [path.join(dir, 'gate.js'), 'pre', 'none'], { input: JSON.stringify({ toolCall: { name: 'generate_image' } }), encoding: 'utf8' });
+  assert.equal(JSON.parse(look.stdout).decision, 'deny', 'a turn that looks at a picture has no tool at all');
   for (const bad of [{ name: 'invoke_subagent', args: { Subagents: [{ TypeName: 'image-generator' }, { TypeName: 'self' }] } }, { name: 'invoke_subagent', args: { TypeName: 'browser' } }, { name: 'run_command' }, { name: 'read_file' }, { name: 'call_mcp_tool' }, 'not json', '{}']) assert.equal(ask(bad), 'deny', JSON.stringify(bad));
 });
 
@@ -167,6 +169,14 @@ test('runner: reference goes in, the new file comes out, the private folder is g
   assert.equal(seen.settings.useG1Credits, false, 'no paid credit after the plan');
   assert.equal(seen.stopped, true);
   assert.equal(JSON.stringify(fs.readdirSync(baseDir, { recursive: true })).includes('gate.js'), false);
+});
+
+test('runner: a finished picture is looked at without any tool', async (t) => {
+  const { g, seen } = runner(t, ({ c, root }) => { seen.hooks = fs.readFileSync(path.join(root, 'gemini', 'config', 'hooks.json'), 'utf8'); c.emit('session-event', 's', { type: 'message.delta', text: '{"ok":true}' }); return {}; });
+  assert.equal(await g.inspect({ image: { mime: 'image/png', base64: 'QQ==' }, prompt: 'Look' }), '{"ok":true}');
+  assert.deepEqual([seen.prompt[0].data, seen.prompt[1].text], ['QQ==', 'Look']);
+  assert.match(seen.hooks, /pre none/);
+  await assert.rejects(runner(t, ({ root }) => { logLine(root, { phase: 'post', id: '1', name: 'run_command' }); return {}; }).g.inspect({ image: { mime: 'image/png', base64: 'QQ==' }, prompt: 'L' }), { kind: 'policy_violation' });
 });
 
 test('runner: unknown version, tool outside the gate, quota, stop and no image are told apart', async (t) => {

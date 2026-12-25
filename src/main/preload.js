@@ -112,6 +112,16 @@ contextBridge.exposeInMainWorld('agent', {
       stop: () => call('images:stop'),
       resume: () => call('images:resume'),
       usage: () => call('images:usage'),
+      article: (req) => call('articleImages:read', req),
+      preview: (req) => call('articleImages:preview', req),
+      decide: (req) => call('articleImages:decide', req),
+      manual: (req) => call('articleImages:manual', req),
+    },
+    audit: {
+      read: (req) => call('audit:read', req),
+      start: (req) => call('audit:start', req),
+      status: (req) => call('audit:status', req),
+      accept: (req) => call('audit:accept', req),
     },
   },
   contentPlans: {

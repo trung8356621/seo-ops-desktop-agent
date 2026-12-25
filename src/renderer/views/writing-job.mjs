@@ -44,10 +44,16 @@ export function imageState(row) {
 /** New products whose article is still open and has no complete image set. Rewrites and products with own photos are left out. */
 export const wantsImages = (row) => row.type === 'create' && row.state === 'ready_for_review' && row.review_status !== 'approved' && ['none', 'featured_only', 'sheet_rejected'].includes(imageState(row));
 
+/** Articles the Agent wrote that can still be checked, corrected and illustrated here. */
+export const canReview = (row) => !!row.article_id && row.content_type !== 'product' && row.state === 'ready_for_review' && row.review_status !== 'approved';
+
+/** Articles without a plan for their images yet. */
+export const wantsPictures = (row) => canReview(row) && row.content_type === 'article' && !!row.article_images && ['none', 'planned'].includes(row.article_images.state);
+
 export function imageJobSummary(job) {
   const items = (job && job.items) || [];
   const count = (s) => items.filter((i) => i.state === s).length;
   const running = !!job && job.state === 'running';
-  const left = items.length - count('done');
-  return { total: items.length, done: count('done'), failed: count('failed'), left, running, canResume: !!job && !running && left > 0, current: items.find((i) => i.state === 'working') || null };
+  const left = items.length - count('done') - count('manual');
+  return { total: items.length, done: count('done'), manual: count('manual'), failed: count('failed'), left, running, canResume: !!job && !running && left > 0, current: items.find((i) => i.state === 'working') || null };
 }

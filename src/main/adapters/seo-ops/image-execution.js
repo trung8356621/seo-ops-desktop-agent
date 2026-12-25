@@ -1,8 +1,12 @@
 'use strict';
 
 /**
- * Product images made by a Native Agent: one featured image and one contact sheet of 9 angles per product. SEO-OPS
- * gives the prompt and the reference (`image-input`), checks and cuts the sheet and keeps the images (`image-submit`).
+ * Images made by a Native Agent, one queue for two kinds of pages.
+ * - Product: one featured image and one contact sheet of 9 angles. SEO-OPS gives the prompt and the reference
+ *   (`image-input`), checks and cuts the sheet and keeps the images (`image-submit`).
+ * - Article (`kind: 'article'`): a thumbnail and up to three pictures in its sections. The Agent plans them once, looks
+ *   at each finished picture, makes a faulty one again one time, and SEO-OPS puts it into its section. With
+ *   `source: 'manual'` only the plan is made here: the Manager makes the pictures elsewhere and hands them in.
  *
  * A job of its own, next to the writing job: an article is finished without its images, and images that cannot be made
  * now (quota, sign-in) pause this job only. One image at a time. Every image is a checkpoint: SEO-OPS holds the ones
@@ -11,6 +15,8 @@
  */
 
 const crypto = require('node:crypto');
+const { providerQuotaNotice } = require('../../provider-quota');
+const { planPrompt, parsePlan, withRemark, checkPrompt, parseCheck } = require('./article-image-plan');
 
 const KINDS = ['featured', 'sheet'];
 const MAX_ITEMS = 100;
@@ -21,12 +27,15 @@ const NOTE = {
   sheet: '\n\nThe attached image is the approved featured image of this product. All 9 panels show exactly that product.',
 };
 
+/** `manual`: planned, waiting for pictures of the Manager; nothing for the queue to do. */
+const open = (i) => i.state !== 'done' && i.state !== 'manual';
+
 function tagged(kind, message) { return Object.assign(new Error(message), { kind }); }
 
 class ImageExecution {
   /** @param {{ call: Function, generator: { provider: string, generate: Function, usage: Function }, store?: {load, save}, now?: () => Date }} deps */
-  constructor({ call, generator, store = null, now = () => new Date() }) {
-    Object.assign(this, { call, generator, store, now });
+  constructor({ call, generator, store = null, now = () => new Date(), runTask = null }) {
+    Object.assign(this, { call, generator, store, now, runTask });
     this.job = null;
     this.abort = null;
   }
@@ -51,19 +60,20 @@ class ImageExecution {
    */
   add({ items, start = true }) {
     const now = this.status();
-    const job = now && now.items.some((i) => i.state !== 'done') ? now : { id: `ix_${crypto.randomBytes(4).toString('hex')}`, state: 'completed', provider: this.generator.provider, startedAt: null, finishedAt: null, pause: null, stopRequested: false, usage: null, items: [] };
+    const job = now && now.items.some((i) => open(i) || i.state === 'manual') ? now : { id: `ix_${crypto.randomBytes(4).toString('hex')}`, state: 'completed', provider: this.generator.provider, startedAt: null, finishedAt: null, pause: null, stopRequested: false, usage: null, items: [] };
     const wasIdle = job.state === 'completed' || job.state === 'completed_with_errors';
     for (const x of items || []) {
       const old = job.items.find((i) => i.taskId === x.taskId);
       if (old && old.state === 'working') throw tagged('conflict', 'Ảnh của sản phẩm này đang được tạo.');
-      const redo = KINDS.filter((k) => (x.redo || []).includes(k));
-      const next = { taskId: x.taskId, siteId: x.siteId, title: x.title || (old && old.title) || null, existing: x.existing === true || !!(old && old.existing), redo, state: 'queued', step: null, error: null, images: (old && old.images) || {} };
+      const article = x.kind === 'article';
+      const redo = article ? (x.redo || []) : KINDS.filter((k) => (x.redo || []).includes(k));
+      const next = { taskId: x.taskId, siteId: x.siteId, title: x.title || (old && old.title) || null, existing: x.existing === true || !!(old && old.existing), redo, state: 'queued', step: null, error: null, images: (old && old.images) || {}, ...(article ? { kind: 'article', source: x.source === 'manual' ? 'manual' : 'antigravity', provider: x.provider || (old && old.provider) || null, dataLanguage: x.dataLanguage || (old && old.dataLanguage) || null, replan: x.replan === true } : {}) };
       // An image the Manager wants again must not be answered with the one kept here.
       for (const k of redo) this.keep(x.taskId, k, null);
       if (old) Object.assign(old, next); else job.items.push(next);
     }
-    if (job.items.filter((i) => i.state !== 'done').length > MAX_ITEMS) throw tagged('invalid', `Mỗi lượt tối đa ${MAX_ITEMS} sản phẩm.`);
-    if (!job.items.length) throw tagged('invalid', 'Chọn ít nhất một sản phẩm.');
+    if (job.items.filter(open).length > MAX_ITEMS) throw tagged('invalid', `Mỗi lượt tối đa ${MAX_ITEMS} trang.`);
+    if (!job.items.length) throw tagged('invalid', 'Chọn ít nhất một trang để tạo ảnh.');
     this.job = job;
     if (job.state !== 'running' && (start || wasIdle)) this.go();
     else this.persist();
@@ -74,8 +84,8 @@ class ImageExecution {
   resume() {
     const job = this.status();
     if (job && job.state === 'running') return job;
-    if (!job || !job.items.some((i) => i.state !== 'done')) throw tagged('invalid', 'Không còn ảnh nào để tạo tiếp.');
-    for (const it of job.items) if (it.state !== 'done') Object.assign(it, { state: 'queued', step: null, error: null });
+    if (!job || !job.items.some(open)) throw tagged('invalid', 'Không còn ảnh nào để tạo tiếp.');
+    for (const it of job.items) if (open(it)) Object.assign(it, { state: 'queued', step: null, error: null });
     this.job = job;
     this.go();
     return this.status();
@@ -108,8 +118,11 @@ class ImageExecution {
     for (let it; !job.stopRequested && !job.pause && (it = job.items.find((i) => i.state === 'queued'));) {
       it.state = 'working';
       try {
-        for (const kind of KINDS) await this.image(job, it, kind);
-        it.state = 'done';
+        if (it.kind === 'article') it.state = await this.article(job, it);
+        else {
+          for (const kind of KINDS) await this.image(job, it, kind);
+          it.state = 'done';
+        }
       } catch (err) {
         const kind = err.kind || 'error';
         it.error = { kind, step: it.step, message: err.message };
@@ -127,7 +140,97 @@ class ImageExecution {
   }
 
   /** Both calls may be repeated: reading changes nothing, and the request_id of a stored image returns what is there. */
-  ask(...a) { return this.call('generation', ...a).catch((err) => { if (!['timeout', 'offline'].includes(err.kind) || this.job.stopRequested) throw err; return this.call('generation', ...a); }); }
+  ask(...a) { return this.call('generation', ...a).catch((err) => { if (!['timeout', 'offline'].includes(err.kind) || (this.job && this.job.stopRequested)) throw err; return this.call('generation', ...a); }); }
+
+  /** @returns {Promise<string>} the state of the item: done, or manual when the Manager makes the pictures */
+  async article(job, it) {
+    const ids = { site_id: it.siteId, task_id: it.taskId };
+    it.step = 'plan';
+    this.persist();
+    let r = await this.ask('article-images', 'GET', ids);
+    it.title = r.title || it.title;
+    it.articleId = r.article_id || null;
+    if (!r.editable) throw tagged('conflict', 'Bài đã duyệt hoặc chưa có nội dung nên không đổi ảnh được.');
+    const wanted = (x) => x.images.filter((i) => i.state === 'planned' || (i.state === 'placed' && i.comment));
+    if (it.replan || !r.images.some((i) => i.state !== 'dropped')) {
+      if (!r.max_sections && !r.thumbnail_open) return 'done'; // pictures of people everywhere: nothing to add
+      if (!it.provider || !this.runTask) throw tagged('auth_required', 'Chọn provider để Agent lập kế hoạch ảnh.');
+      const out = await this.runTask({ siteId: it.siteId, dataLanguage: it.dataLanguage, provider: it.provider, kind: 'content.image_plan', title: `Kế hoạch ảnh · Task ${it.taskId}`, prompt: planPrompt(r), workspaceScope: 'content' });
+      if (job.stopRequested) throw tagged('cancelled', 'Đã dừng.');
+      if (providerQuotaNotice(out.text)) throw tagged('provider_quota_exhausted', 'Provider lập kế hoạch ảnh đã hết hạn mức.');
+      r = { ...r, ...(await this.ask('article-images-plan', 'POST', { ...ids, ...parsePlan(out.text, r) })) };
+      it.replan = false;
+    }
+    this.seen(it, r);
+    if (it.source === 'manual') return wanted(r).length ? 'manual' : 'done';
+    for (const x of wanted(r)) this.seen(it, await this.picture(job, it, x));
+    return 'done';
+  }
+
+  /** What the screen shows of the images of an article. */
+  seen(it, r) {
+    it.images = Object.fromEntries((r.images || []).filter((i) => i.state !== 'dropped').map((i) => [i.slot, { state: i.state === 'placed' ? 'ready' : 'planned', heading: i.heading || null }]));
+    this.persist();
+  }
+
+  /** Makes, checks and stores one picture. A faulty one is made again once; the second one goes in with its faults named. */
+  async picture(job, it, x) {
+    it.step = x.slot;
+    this.persist();
+    const order = withRemark(x.prompt, x.comment);
+    const made = crypto.createHash('sha256').update(order).digest('hex');
+    let image = this.kept(it.taskId, x.slot);
+    if (!image || image.made !== made) image = null;
+    let remark = image && image.check && !image.check.ok ? image.check.note : null;
+    for (let turn = image ? image.turn : 0; !image || (image.turn === 1 && remark); ) {
+      if (job.stopRequested) throw tagged('cancelled', 'Đã dừng.');
+      turn += 1;
+      this.abort = new AbortController();
+      try {
+        const g = await this.generator.generate({ prompt: remark ? withRemark(order, remark) : order, signal: this.abort.signal });
+        image = { ...g, made, turn, check: null };
+        this.keep(it.taskId, x.slot, image);
+        image.check = await this.look(image, x.prompt, this.abort.signal);
+      } finally { this.abort = null; }
+      this.keep(it.taskId, x.slot, image);
+      remark = image.check && !image.check.ok ? image.check.note || 'ảnh không đúng yêu cầu' : null;
+    }
+    const res = await this.hand(it, x.slot, image, this.generator.provider);
+    this.keep(it.taskId, x.slot, null);
+    return res;
+  }
+
+  /** A second look by the Agent. It can fail or be out of quota: the picture then stays unchecked, which SEO-OPS shows. */
+  async look(image, prompt, signal = null) {
+    if (!this.generator.inspect) return null;
+    try { return parseCheck(await this.generator.inspect({ image: { mime: image.mime || 'image/jpeg', base64: image.base64 }, prompt: checkPrompt(prompt), signal })); } catch (err) {
+      if (err.kind === 'cancelled') throw err;
+      return null;
+    }
+  }
+
+  hand(it, slot, image, provider) {
+    return this.ask('article-image-submit', 'POST', {
+      site_id: it.siteId, task_id: it.taskId, slot, request_id: `pic-${it.taskId}-${slot}-${crypto.createHash('sha256').update(image.base64).digest('hex').slice(0, 24)}`,
+      image_base64: image.base64, provider, model: image.model || '', ...(image.check ? { check_ok: image.check.ok, check: image.check.note || '' } : {}),
+    });
+  }
+
+  /** A picture the Manager made elsewhere (Gemini web): looked at, stored and placed like the others, never made again. */
+  async manual({ siteId, taskId, slot, mime, base64 }) {
+    const r = await this.call('generation', 'article-images', 'GET', { site_id: siteId, task_id: taskId });
+    const x = r.images.find((i) => i.slot === slot && i.state !== 'dropped');
+    if (!x) throw tagged('invalid', 'Ảnh này không có trong kế hoạch.');
+    const image = { base64, mime, model: 'gemini-web', check: await this.look({ mime, base64 }, x.prompt) };
+    const res = await this.hand({ siteId, taskId }, slot, image, 'manual');
+    const it = this.job && this.job.items.find((i) => i.taskId === taskId);
+    if (it) {
+      this.seen(it, res);
+      if (it.state === 'manual' && !res.images.some((i) => i.state === 'planned')) it.state = 'done';
+      this.persist();
+    }
+    return res;
+  }
 
   async image(job, it, kind) {
     if (job.stopRequested) throw tagged('cancelled', 'Đã dừng.');

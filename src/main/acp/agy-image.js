@@ -42,6 +42,7 @@ const HOOK_SOURCE = `'use strict';
 const fs = require('fs');
 const path = require('path');
 const phase = process.argv[2];
+const none = process.argv[3] === 'none'; // a turn that only looks at a picture
 let input = '';
 const done = (out, entry) => {
   try { fs.appendFileSync(path.join(__dirname, 'tools.log'), JSON.stringify(entry) + '\\n'); } catch { if (phase === 'pre') out = { decision: 'deny', reason: 'gate' }; }
@@ -58,7 +59,7 @@ process.stdin.on('end', () => {
     id = call.id || null;
     const args = call.args || {};
     const agents = Array.isArray(args.Subagents) ? args.Subagents : [args]; // 1.6.4 sends one spec directly
-    ok = name === 'generate_image' || (name === 'invoke_subagent' && agents.length === 1 && agents[0].TypeName === 'image-generator');
+    ok = !none && (name === 'generate_image' || (name === 'invoke_subagent' && agents.length === 1 && agents[0].TypeName === 'image-generator'));
   } catch { ok = false; }
   if (phase === 'post') return done({}, { phase, id, name });
   return done(ok ? { decision: 'allow' } : { decision: 'deny', reason: 'Only the image generation tool is available. Do not try other tools.' }, { phase, id, name, ok });
@@ -128,7 +129,7 @@ class AgyImageGenerator {
     return { binary, version };
   }
 
-  job(binary) {
+  job(binary, tools = true) {
     common.sweepStaleJobs({ baseDir: this.baseDir, appId: APP_ID }); // runs that ended with the application
     const { root } = common.createJobDir({ baseDir: this.baseDir, appId: APP_ID, profile: 'image', provider: PROVIDER });
     const dir = (...p) => { const d = path.join(root, ...p); fs.mkdirSync(d, { recursive: true }); return d; };
@@ -142,7 +143,7 @@ class AgyImageGenerator {
       [path.join(config, 'mcp_config.json')]: JSON.stringify({ mcpServers: {} }),
       [path.join(config, 'config.json')]: JSON.stringify({ plugins: { swarm: { enabled: false } } }),
       [path.join(hook, 'gate.js')]: HOOK_SOURCE,
-      [path.join(config, 'hooks.json')]: JSON.stringify({ imageGate: Object.fromEntries([['PreToolUse', 'pre'], ['PostToolUse', 'post']].map(([event, phase]) => [event, [{ matcher: '*', hooks: [{ type: 'command', command: `"${this.nodePath}" "${path.join(hook, 'gate.js')}" ${phase}`, timeout: 15 }] }]])) }),
+      [path.join(config, 'hooks.json')]: JSON.stringify({ imageGate: Object.fromEntries([['PreToolUse', 'pre'], ['PostToolUse', 'post']].map(([event, phase]) => [event, [{ matcher: '*', hooks: [{ type: 'command', command: `"${this.nodePath}" "${path.join(hook, 'gate.js')}" ${phase}${tools ? '' : ' none'}`, timeout: 15 }] }]])) }),
     };
     for (const [f, text] of Object.entries(files)) fs.writeFileSync(f, text);
     const env = common.filterEnv(this.env); // no API key, so no paid route
@@ -164,18 +165,28 @@ class AgyImageGenerator {
    * @returns {Promise<{ base64: string, mime: string, model: string, ms: number, usage: object|null }>}
    */
   async generate({ prompt, reference = null, signal = null }) {
+    const text = [TASK, ...(reference ? [WITH_REFERENCE] : []), '', '<image_prompt>', prompt, '</image_prompt>'].join('\n');
+    return this.turn({ text, image: reference, signal, tools: true });
+  }
+
+  /** Looks at a finished picture and answers in text. No tool may run, so it makes no image and costs no image quota. */
+  async inspect({ image, prompt, signal = null, timeoutMs = 120000 }) {
+    return (await this.turn({ text: prompt, image, signal, tools: false, timeoutMs })).text;
+  }
+
+  async turn({ text: ask, image, signal, tools, timeoutMs = this.timeoutMs }) {
     const started = Date.now();
     const stopped = () => { if (signal && signal.aborted) throw tagged('cancelled', 'Đã dừng tạo ảnh.'); };
     stopped();
     const { binary, version } = await this.ready();
-    const job = this.job(binary);
+    const job = this.job(binary, tools);
     const seen = [];
     let text = '';
     let conn = null;
     let onAbort = null;
     try {
       conn = this.connect({
-        spawn: job.spawn, clientInfo: { name: 'seo-ops-desktop', version: '1' }, promptTimeoutMs: this.timeoutMs, policy: () => ({}),
+        spawn: job.spawn, clientInfo: { name: 'seo-ops-desktop', version: '1' }, promptTimeoutMs: timeoutMs, policy: () => ({}),
         // agy asks for nothing the gate allows; whatever it does ask for is refused.
         decidePermission: (p) => ({ decision: 'reject', tool: null, optionId: ((p.options || []).find((o) => o.kind === 'reject_once') || {}).optionId || null }),
       });
@@ -190,16 +201,20 @@ class AgyImageGenerator {
       const turn = conn.peer.request('session/prompt', {
         sessionId,
         prompt: [
-          ...(reference ? [{ type: 'image', mimeType: reference.mime, data: reference.base64 }] : []),
-          { type: 'text', text: [TASK, ...(reference ? [WITH_REFERENCE] : []), '', '<image_prompt>', prompt, '</image_prompt>'].join('\n') },
+          ...(image ? [{ type: 'image', mimeType: image.mime, data: image.base64 }] : []),
+          { type: 'text', text: ask },
         ],
-      }, { timeoutMs: this.timeoutMs });
+      }, { timeoutMs });
       const aborted = new Promise((_, reject) => {
         onAbort = () => reject(tagged('cancelled', 'Đã dừng tạo ảnh.'));
         if (signal) signal.addEventListener('abort', onAbort, { once: true });
       });
       const res = await Promise.race([turn, aborted]);
       this.assertGate(job, seen);
+      if (!tools) {
+        if (!text.trim() || providerQuotaNotice(text)) throw tagged('no_answer', 'Antigravity chưa trả kết quả kiểm tra ảnh.');
+        return { text };
+      }
       const files = imagesIn(job.gemini).sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs);
       if (!files.length) throw this.noImage(text);
       const file = files[0];

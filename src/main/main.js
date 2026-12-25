@@ -274,8 +274,21 @@ app.whenReady().then(() => {
   handle('content:resume', (req) => manager.contentResume({ provider: req && req.provider ? str(req.provider, 80) : null }));
   handle('images:add', (req) => {
     if (!req || !Array.isArray(req.items) || !req.items.length || req.items.length > 100) throw new Error('invalid products');
-    return manager.imagesAdd({ items: req.items.map((i) => ({ siteId: int(i && i.siteId), taskId: int(i && i.taskId), title: i.title ? str(i.title, 300) : null, existing: i.existing === true, redo: Array.isArray(i.redo) ? i.redo.slice(0, 2).map((k) => str(k, 16)) : [] })) });
+    return manager.imagesAdd({ items: req.items.map((i) => ({ siteId: int(i && i.siteId), taskId: int(i && i.taskId), title: i.title ? str(i.title, 300) : null, existing: i.existing === true, redo: Array.isArray(i.redo) ? i.redo.slice(0, 4).map((k) => str(k, 16)) : [], ...(i.kind === 'article' ? { kind: 'article', source: i.source === 'manual' ? 'manual' : 'antigravity', provider: i.provider ? str(i.provider, 80) : null, dataLanguage: i.dataLanguage ? str(i.dataLanguage, 8) : null, replan: i.replan === true } : {}) })) });
   });
+  const page = (req) => ({ siteId: int(req && req.siteId), taskId: int(req && req.taskId) });
+  handle('articleImages:read', (req) => manager.articleImages(page(req)));
+  handle('articleImages:preview', (req) => manager.articleImagePreview({ ...page(req), slot: str(req.slot, 16) }));
+  handle('articleImages:decide', (req) => manager.articleImageDecide({ ...page(req), slot: str(req.slot, 16), decision: str(req.decision, 8), comment: req.comment ? str(req.comment, 600) : null }));
+  handle('articleImages:manual', (req) => {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(req && req.mime)) throw new Error('Chỉ nhận ảnh JPG, PNG hoặc WebP.');
+    if (typeof req.base64 !== 'string' || req.base64.length > 11200000 || !/^[A-Za-z0-9+/]+=*$/.test(req.base64)) throw new Error('Ảnh tối đa 8 MB.');
+    return manager.articleImageManual({ ...page(req), slot: str(req.slot, 16), mime: req.mime, base64: req.base64 });
+  });
+  handle('audit:read', (req) => manager.auditRead(page(req)));
+  handle('audit:start', (req) => manager.auditStart({ ...page(req), kind: req.kind === 'suggest' ? 'suggest' : 'fix', dataLanguage: str(req.dataLanguage, 8), provider: str(req.provider, 80), note: req.note ? str(req.note, 1000) : null }));
+  handle('audit:status', (req) => manager.auditStatus(page(req)));
+  handle('audit:accept', (req) => { if (!Array.isArray(req && req.indexes) || req.indexes.length > 20) throw new Error('invalid sections'); return manager.auditAccept({ ...page(req), indexes: req.indexes.map((n) => { if (!Number.isInteger(n) || n < 0) throw new Error('invalid section'); return n; }) }); });
   handle('images:status', () => manager.imagesStatus());
   handle('images:stop', () => manager.imagesStop());
   handle('images:resume', () => manager.imagesResume());

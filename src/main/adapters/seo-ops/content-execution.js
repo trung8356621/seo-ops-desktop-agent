@@ -31,6 +31,7 @@
 
 const crypto = require('node:crypto');
 const { providerQuotaNotice } = require('../../provider-quota');
+const { takeFaq, extrasNote } = require('./article-audit');
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind, ...extra }); }
 
@@ -277,7 +278,8 @@ class ContentExecution {
   /**
    * @param {{ call: (workflow, action, method, data) => Promise<object>, runTask: (req) => Promise<{text: string, conversationId: string}>, store?: {load, save}, now?: () => Date }} deps
    */
-  constructor({ call, runTask, store = null, now = () => new Date(), images = null }) {
+  constructor({ call, runTask, store = null, now = () => new Date(), images = null, audit = null }) {
+    this.audit = audit; // the checks right after an article is saved (ArticleAudit); null = none
     this.images = images; // (item) => queue its images; writing never waits for them
     this.call = call;
     this.runTask = runTask;
@@ -484,7 +486,18 @@ class ContentExecution {
 
     const w = await this.stepInput(job, it, 'paid_writing', { outline, vocabulary, ...(snapshot ? { internal_vocabulary_snapshot: snapshot } : {}) });
     if (w.compile_error) throw tagged('rejected', `Không dựng được prompt Paid Writing: ${w.compile_error}`);
-    let body = linkAnchors(await this.model(job, it, 'paid_writing', w.compiled_prompt), this.planned);
+    // Table and FAQ come with the article itself, so they cost no call of their own. A step SEO-OPS already runs for
+    // them, or an FAQ the article has, leaves nothing to add.
+    const features = item.specialized_features || {};
+    const needs = (f) => !!(features[f] && (features[f].required || features[f].decision === 'materialize_existing'));
+    const writing = w.compiled_prompt && it.contentType !== 'product' && this.audit ? w.compiled_prompt + extrasNote({ faq: !needs('faq'), table: !needs('featured_snippet') }) : w.compiled_prompt;
+    let faqs = [];
+    const written = async (refused) => {
+      const t = takeFaq(await this.model(job, it, 'paid_writing', writing, refused));
+      if (t.faqs.length) faqs = t.faqs;
+      return linkAnchors(t.body, this.planned);
+    };
+    let body = await written(null);
     const unplaced = this.planned.filter((l) => !body.includes(l.url));
     const mention = this.source && MENTIONS_SOURCE.exec(body);
     const links = this.source ? droppedLinks(this.source, body).slice(0, 5) : [];
@@ -494,7 +507,7 @@ class ContentExecution {
       links.length && `The article keeps no internal link of the page. Put back each of these where its page helps the reader at that point, as [natural text](address), and leave out one that does not fit: ${links.join(' ')}`,
       unplaced.length && `Internal links of the plan are missing. Place each once where it helps the reader, exactly as written here: ${unplaced.map((l) => `[${l.anchor || 'natural text'}](${l.url})`).join(' ')}. Keep the rest of the article as it is.`,
     ].filter(Boolean);
-    if (faults.length) body = linkAnchors(await this.model(job, it, 'paid_writing', w.compiled_prompt, { message: faults.join(' '), output: body }), this.planned);
+    if (faults.length) body = await written({ message: faults.join(' '), output: body });
     body = withoutRepeatedImages(withoutBlankRows(body));
 
     const spec = item.specialized_features || {};
@@ -572,9 +585,21 @@ class ContentExecution {
     this.dropDraft(it.taskId);
     it.state = 'ready_for_review';
     it.result = { status: res.status, articleId: res.article_id || null, documentVersion: res.document_version || null, specialized: res.specialized || null };
-    // New products only: a rewritten page keeps its photos until the Manager asks for new ones.
-    if (job.images && this.images && it.contentType === 'product' && !this.source) {
-      try { this.images({ siteId: it.siteId, taskId: it.taskId, title: it.title }); it.imagesQueued = true; } catch (err) { it.imagesError = err.message; }
+    // The text is corrected before its images are planned. The article is saved: nothing here can fail it any more.
+    if (this.audit && it.contentType !== 'product') {
+      it.step = 'audit';
+      this.persist();
+      try {
+        it.audit = await this.audit.fix({ siteId: it.siteId, taskId: it.taskId, dataLanguage: it.dataLanguage, provider: job.provider, faqs, stopped: () => job.cancelRequested, onAnswer: (out) => { it.conversations.push(out.conversationId); addMetrics(it.metrics, 'audit', out); } });
+      } catch (err) {
+        it.audit = { state: 'failed', message: err.message };
+        if (providerWide(err)) job.pause = { kind: err.kind, message: err.message };
+      }
+    }
+    // Products: new ones only, a rewritten page keeps its photos until the Manager asks for new ones. Articles: open
+    // sections only, SEO-OPS leaves the pictures that are there.
+    if (job.images && this.images && (it.contentType === 'product' ? !this.source : it.contentType === 'article')) {
+      try { this.images({ siteId: it.siteId, taskId: it.taskId, title: it.title, ...(it.contentType === 'article' ? { kind: 'article', provider: job.provider, dataLanguage: it.dataLanguage } : {}) }); it.imagesQueued = true; } catch (err) { it.imagesError = err.message; }
     }
   }
 }

@@ -12,6 +12,7 @@ const OV2 = require('./core/output/output-v2');
 const WC = require('./core/plans/work-center');
 const { ContentExecution } = require('./adapters/seo-ops/content-execution');
 const { ImageExecution } = require('./adapters/seo-ops/image-execution');
+const { ArticleAudit } = require('./adapters/seo-ops/article-audit');
 const REF = require('./core/plans/references');
 
 /** Ledger key of a conversation (server-side retrieval ledger, D-85). */
@@ -160,6 +161,18 @@ class ManagerService {
   imagesStop() { return this.imageExec().stop(); }
   imagesResume() { return this.imageExec().resume(); }
   imagesUsage() { return this.imageExec().usage(); }
+  // Images of an article: what is planned and placed, the Manager's own pictures and decisions.
+  articleImages({ siteId, taskId }) { return this.planning.call('generation', 'article-images', 'GET', { site_id: siteId, task_id: taskId }); }
+  articleImagePreview({ siteId, taskId, slot }) { return this.planning.call('generation', 'article-image-preview', 'GET', { site_id: siteId, task_id: taskId, slot }); }
+  articleImageDecide({ siteId, taskId, slot, decision, comment }) { return this.planning.call('generation', 'article-image-decide', 'POST', { site_id: siteId, task_id: taskId, slot, decision, ...(comment ? { comment } : {}) }); }
+  articleImageManual(req) { return this.imageExec().manual(req); }
+
+  // ---- Checks of a written article: mode 1 corrects what SEO-OPS names, mode 2 proposes when the Manager asks ----
+  articleAudit() { this.contentExec(); return this.ctx().audit; }
+  auditRead(req) { return this.articleAudit().read(req).then((r) => ({ ...r, sections: r.sections.map(({ html, ...s }) => s) })); }
+  auditStart(req) { return this.articleAudit().start(req); }
+  auditStatus(req) { return this.articleAudit().status(req); }
+  auditAccept(req) { return this.articleAudit().accept(req); }
   /** The application closes: no image process stays behind. */
   shutdown() { for (const c of this.cache.values()) if (c.imageExec) c.imageExec.stop(); }
 
@@ -183,11 +196,12 @@ class ManagerService {
       // V0.4 Plan V2 records live in their own store; legacy plan.v1 records stay readable and untouched.
       const plansV2 = new PlanV2Service({ store: store('plans-v2'), adapter: this.adapter });
       // V0.5 WP9: native content execution (one job per profile; last job kept locally so it survives navigation).
-      const imageExec = this.planning && this.imageGenerator ? new ImageExecution({ call: (...a) => this.planning.call(...a), generator: this.imageGenerator, store: store('image-exec') }) : null;
-      const contentExec = this.planning ? new ContentExecution({ images: imageExec && ((item) => imageExec.add({ items: [item], start: false })), call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: store('content-exec') }) : null;
+      const imageExec = this.planning && this.imageGenerator ? new ImageExecution({ call: (...a) => this.planning.call(...a), generator: this.imageGenerator, runTask: (req) => this.runTask(req), store: store('image-exec') }) : null;
+      const audit = this.planning ? new ArticleAudit({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: store('article-audit') }) : null;
+      const contentExec = this.planning ? new ContentExecution({ audit, images: imageExec && ((item) => imageExec.add({ items: [item], start: false })), call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: store('content-exec') }) : null;
       const foundationStore = store('foundation');
       const industryStore = store('industry');
-      this.cache.set(key, { templates, plans, skills, plansV2, contentExec, imageExec, foundationStore, industryStore });
+      this.cache.set(key, { templates, plans, skills, plansV2, contentExec, imageExec, audit, foundationStore, industryStore });
     }
     return this.cache.get(key);
   }

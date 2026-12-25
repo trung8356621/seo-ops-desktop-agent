@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
-import { bySite, canWrite, duration, imageState, jobSummary, wantsImages } from './writing-job.mjs';
+import { bySite, canWrite, duration, canReview, imageState, jobSummary, wantsImages } from './writing-job.mjs';
+import { ArticleReviewPanel } from './ArticleReviewPanel';
 import { ProductImagePanel, useProductImages } from './ProductImagePanel';
 
 /**
@@ -16,11 +17,20 @@ const STATE = {
 };
 const JOB = { running: 'Đang viết', completed: 'Đã xong lượt viết', cancelled: 'Đã dừng', paused: 'Tạm dừng', interrupted: 'Bị gián đoạn khi app đóng', completed_with_errors: 'Xong, có bài lỗi' };
 const JOB_ITEM = { queued: 'Đang chờ', writing: 'Đang viết', ready_for_review: 'Đã viết · chờ nhân viên duyệt', drafted: 'Đã viết thử · chưa lưu', skipped: 'Bỏ qua', failed: 'Lỗi', cancelled: 'Chưa viết xong' };
-const STEP = { concept: 'Concept sản phẩm', outline: 'Dàn ý', vocabulary: 'Từ vựng', paid_writing: 'Viết bài', featured_snippet: 'Featured Snippet', faq: 'FAQ', meta_description: 'Meta', cta: 'CTA', submit: 'Lưu vào SEO-OPS' };
+const STEP = { concept: 'Concept sản phẩm', outline: 'Dàn ý', vocabulary: 'Từ vựng', paid_writing: 'Viết bài', featured_snippet: 'Featured Snippet', faq: 'FAQ', meta_description: 'Meta', cta: 'CTA', submit: 'Lưu vào SEO-OPS', audit: 'Tự kiểm tra và sửa lỗi' };
 const TYPE = { create: 'mới', rewrite: 'viết lại', improve: 'cải thiện' };
 const CONTENT = { article: 'Bài viết', product: 'Sản phẩm', category: 'Danh mục', unknown: 'Chưa rõ loại' };
 const IMAGES = { none: ['Chưa có ảnh', 'partial'], featured_only: ['Mới có ảnh đại diện', 'partial'], sheet_rejected: ['Bộ 9 góc lỗi', 'error'], ready: ['Đủ ảnh', 'ok'], own: ['Có ảnh sẵn', 'ok'] };
+const PICTURES = { planned: ['Ảnh đang chờ', 'partial'], review: ['Ảnh chờ duyệt', 'plan-approved'], done: ['Đã duyệt ảnh', 'ok'] };
 const MAX = 500;
+
+/** What the check after writing did, in one line. */
+function audited(a) {
+  if (!a) return '';
+  if (a.state === 'failed') return ' · chưa tự kiểm tra được';
+  if (a.state === 'locked') return '';
+  return a.applied.length ? ` · tự sửa: ${a.before} → ${a.after} điểm` : ` · ${a.after} điểm`;
+}
 
 /** Time and tokens one finished item took. */
 function timing(i) {
@@ -41,6 +51,7 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
   const [month, setMonth] = useState((target && target.month) || ''); // '' = the current month
   const [again, setAgain] = useState(null); // the written article the Manager asks to write again: { item, note }
   const [withImages, setWithImages] = useState(false);
+  const [review, setReview] = useState(null); // the article opened for checks and images: its row
   const [ask, setAsk] = useState(null); // products the Manager is about to make images for: { rows, existing }
   const timer = useRef(null);
   const seen = useRef(null);
@@ -119,7 +130,7 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
           {job.pause && <div>{job.pause.message} Xử lý xong thì bấm Tiếp tục.</div>}
           <details open={s.total <= 10}>
             <summary>Từng bài</summary>
-            <ul>{job.items.map((i) => <li key={i.taskId}>{name(i)} — {JOB_ITEM[i.state] || i.state}{i.step ? ` · ${STEP[i.step] || i.step}` : ''}{timing(i)}{i.source ? ' · đã đọc bài cũ' : ''}{i.error ? ` · ${i.error.message}` : ''}</li>)}</ul>
+            <ul>{job.items.map((i) => <li key={i.taskId}>{name(i)} — {JOB_ITEM[i.state] || i.state}{i.step ? ` · ${STEP[i.step] || i.step}` : ''}{timing(i)}{audited(i.audit)}{i.source ? ' · đã đọc bài cũ' : ''}{i.error ? ` · ${i.error.message}` : ''}</li>)}</ul>
           </details>
         </section>
       )}
@@ -136,7 +147,7 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
       <div className="row">
         <button className="primary" data-act="write-start" disabled={!sel.size || running || !provider} onClick={() => start(true)}>Viết {sel.size} bài bằng Agent</button>
         <button disabled={!sel.size || running || !provider} onClick={() => start(false)} title="Viết đủ các bước nhưng không lưu vào SEO-OPS. Bấm Viết sau đó sẽ dùng lại phần đã viết.">Viết thử, chưa lưu</button>
-        <label className="small" style={{ display: 'inline-flex', flexDirection: 'row', alignItems: 'center', gap: 6 }} title="Sản phẩm mới viết xong được đưa vào hàng đợi ảnh. Hết quota ảnh không làm dừng việc viết."><input type="checkbox" data-field="write-images" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} /> Tạo ảnh cho sản phẩm mới</label>
+        <label className="small" style={{ display: 'inline-flex', flexDirection: 'row', alignItems: 'center', gap: 6 }} title="Bài viết và sản phẩm mới viết xong được đưa vào hàng đợi ảnh. Hết quota ảnh không làm dừng việc viết."><input type="checkbox" data-field="write-images" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} /> Tạo ảnh sau khi viết</label>
         {missing.length > 0 && <button data-act="image-missing" onClick={() => setAsk({ rows: missing, existing: false })}>Tạo ảnh cho {missing.length} sản phẩm còn thiếu</button>}
         {!provider && <span className="muted small">Chọn provider ở thanh trên.</span>}
         {s.canResume && sel.size > 0 && <span className="muted small">Lượt trước còn {s.left} bài chưa xong; bắt đầu lượt mới sẽ thay lượt đó.</span>}
@@ -167,12 +178,13 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
                 <td>{CONTENT[i.content_type] || 'Bài viết'} · {TYPE[i.type] || i.type}</td>
                 <td className="small">{i.domain}</td>
                 <td className="small">{i.staff ? i.staff.name : '—'}</td>
-                <td><span className={`pill pill-${st[1]}`}>{st[0]}</span>{im && <> <span className={`pill pill-${IMAGES[im][1]}`} title={(i.images || {}).reason || ''}>{IMAGES[im][0]}</span></>}{im && im !== 'ready' && i.state === 'ready_for_review' && i.review_status !== 'approved' && <button className="link small" aria-label={`Tạo ảnh: ${i.title || i.keyword}`} onClick={() => setAsk({ rows: [{ ...i, taskId: i.task_id }], existing: !wantsImages(i) })}>Tạo ảnh</button>}{i.state === 'ready_for_review' && ['', 'draft', null].includes(i.review_status) && !running && <button className="link small" aria-label={`Viết lại: ${i.title || i.keyword}`} onClick={() => setAgain({ item: i, note: '' })}>Viết lại</button>}</td>
+                <td><span className={`pill pill-${st[1]}`}>{st[0]}</span>{im && <> <span className={`pill pill-${IMAGES[im][1]}`} title={(i.images || {}).reason || ''}>{IMAGES[im][0]}</span></>}{im && im !== 'ready' && i.state === 'ready_for_review' && i.review_status !== 'approved' && <button className="link small" aria-label={`Tạo ảnh: ${i.title || i.keyword}`} onClick={() => setAsk({ rows: [{ ...i, taskId: i.task_id }], existing: !wantsImages(i) })}>Tạo ảnh</button>}{i.article_images && PICTURES[i.article_images.state] && <> <span className={`pill pill-${PICTURES[i.article_images.state][1]}`}>{PICTURES[i.article_images.state][0]}</span></>}{canReview(i) && <button className="link small" data-act="article-review" aria-label={`Kiểm tra và ảnh: ${i.title || i.keyword}`} onClick={() => setReview(i)}>Kiểm tra và ảnh</button>}{i.state === 'ready_for_review' && ['', 'draft', null].includes(i.review_status) && !running && <button className="link small" aria-label={`Viết lại: ${i.title || i.keyword}`} onClick={() => setAgain({ item: i, note: '' })}>Viết lại</button>}</td>
               </tr>
             );
           })}{rows.length === 0 && <tr><td colSpan={6} className="muted small">{loading ? 'Đang đọc bài từ SEO-OPS…' : 'Không có bài trong trạng thái này.'}</td></tr>}</tbody>
         </table>
       </div>
+      {review && <ArticleReviewPanel key={review.task_id} row={review} provider={provider} dataLanguage={language(review.site_id)} images={images} onClose={() => { setReview(null); load([review.site_id]).catch(() => {}); }} />}
       {again && (
         <div className="banner warn small" data-cp="content-again">
           <b>Viết lại “{again.item.title || again.item.keyword}”</b> · bản hiện tại được giữ trong lịch sử phiên bản của bài.
