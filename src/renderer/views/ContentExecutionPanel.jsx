@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
-import { bySite, canWrite, duration, jobSummary } from './writing-job.mjs';
+import { bySite, canWrite, duration, imageState, jobSummary, wantsImages } from './writing-job.mjs';
+import { ProductImagePanel, useProductImages } from './ProductImagePanel';
 
 /**
  * V0.5 WP9 — Native Agent content execution. Lists the Content Project items of a month (all websites or one) with
@@ -15,9 +16,10 @@ const STATE = {
 };
 const JOB = { running: 'Đang viết', completed: 'Đã xong lượt viết', cancelled: 'Đã dừng', paused: 'Tạm dừng', interrupted: 'Bị gián đoạn khi app đóng', completed_with_errors: 'Xong, có bài lỗi' };
 const JOB_ITEM = { queued: 'Đang chờ', writing: 'Đang viết', ready_for_review: 'Đã viết · chờ nhân viên duyệt', drafted: 'Đã viết thử · chưa lưu', skipped: 'Bỏ qua', failed: 'Lỗi', cancelled: 'Chưa viết xong' };
-const STEP = { outline: 'Dàn ý', vocabulary: 'Từ vựng', paid_writing: 'Viết bài', featured_snippet: 'Featured Snippet', faq: 'FAQ', meta_description: 'Meta', cta: 'CTA', submit: 'Lưu vào SEO-OPS' };
+const STEP = { concept: 'Concept sản phẩm', outline: 'Dàn ý', vocabulary: 'Từ vựng', paid_writing: 'Viết bài', featured_snippet: 'Featured Snippet', faq: 'FAQ', meta_description: 'Meta', cta: 'CTA', submit: 'Lưu vào SEO-OPS' };
 const TYPE = { create: 'mới', rewrite: 'viết lại', improve: 'cải thiện' };
 const CONTENT = { article: 'Bài viết', product: 'Sản phẩm', category: 'Danh mục', unknown: 'Chưa rõ loại' };
+const IMAGES = { none: ['Chưa có ảnh', 'partial'], featured_only: ['Mới có ảnh đại diện', 'partial'], sheet_rejected: ['Bộ 9 góc lỗi', 'error'], ready: ['Đủ ảnh', 'ok'], own: ['Có ảnh sẵn', 'ok'] };
 const MAX = 500;
 
 /** Time and tokens one finished item took. */
@@ -38,6 +40,8 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
   const [filter, setFilter] = useState('awaiting');
   const [month, setMonth] = useState((target && target.month) || ''); // '' = the current month
   const [again, setAgain] = useState(null); // the written article the Manager asks to write again: { item, note }
+  const [withImages, setWithImages] = useState(false);
+  const [ask, setAsk] = useState(null); // products the Manager is about to make images for: { rows, existing }
   const timer = useRef(null);
   const seen = useRef(null);
   const period = useRef(month);
@@ -62,6 +66,10 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
   };
   useEffect(() => { period.current = month; setSel(new Set()); setQueues({}); load().catch((e) => setMsg(e.message)); poll(); return () => clearTimeout(timer.current); }, [month]);
 
+  const images = useProductImages((ids) => load(ids).catch(() => {}));
+  // The writing job adds finished products to the image queue.
+  useEffect(() => { if (job && job.images) images.poll(); }, [job]);
+
   const act = async (request) => {
     setMsg(null);
     try { setJob(await unwrap(request())); setSel(new Set()); setAgain(null); clearTimeout(timer.current); timer.current = setTimeout(poll, 1500); } catch (e) { setMsg(e.message); }
@@ -78,7 +86,9 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
   const s = jobSummary(job);
   const running = s.running;
   const toggle = (id) => { const n = new Set(sel); n.has(id) ? n.delete(id) : n.add(id); setSel(n); };
-  const start = (save) => act(() => api.content.start({ sites: bySite(all, sel, language), provider, save }));
+  const start = (save) => act(() => api.content.start({ sites: bySite(all, sel, language), provider, save, images: save && withImages }));
+  const missing = rows.filter(wantsImages).slice(0, 100);
+  const makeImages = () => { const { rows: list, existing } = ask; setAsk(null); images.act(() => api.content.images.add({ items: list.map((i) => ({ siteId: i.site_id, taskId: i.task_id, title: i.title || i.keyword, existing })) })); };
   const name = (i) => i.title || (titles.get(i.taskId) || {}).title || (titles.get(i.taskId) || {}).keyword || `Việc #${i.taskId}`;
 
   return (
@@ -114,6 +124,8 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
         </section>
       )}
 
+      <ProductImagePanel images={images} name={name} />
+
       {projects && <div className="row small" data-cp="write-target"><span>Đang xem các bài vừa bàn giao.</span><button className="link" onClick={() => { setProjects(null); setSel(new Set()); }}>Xem mọi bài trong tháng</button></div>}
       <div className="wc-tabs">
         {['awaiting', 'writing', 'ready_for_review', 'awaiting_sync', 'synced', 'failed', 'needs_input', 'all'].map((k) => {
@@ -124,9 +136,20 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
       <div className="row">
         <button className="primary" data-act="write-start" disabled={!sel.size || running || !provider} onClick={() => start(true)}>Viết {sel.size} bài bằng Agent</button>
         <button disabled={!sel.size || running || !provider} onClick={() => start(false)} title="Viết đủ các bước nhưng không lưu vào SEO-OPS. Bấm Viết sau đó sẽ dùng lại phần đã viết.">Viết thử, chưa lưu</button>
+        <label className="small" style={{ display: 'inline-flex', flexDirection: 'row', alignItems: 'center', gap: 6 }} title="Sản phẩm mới viết xong được đưa vào hàng đợi ảnh. Hết quota ảnh không làm dừng việc viết."><input type="checkbox" data-field="write-images" checked={withImages} onChange={(e) => setWithImages(e.target.checked)} /> Tạo ảnh cho sản phẩm mới</label>
+        {missing.length > 0 && <button data-act="image-missing" onClick={() => setAsk({ rows: missing, existing: false })}>Tạo ảnh cho {missing.length} sản phẩm còn thiếu</button>}
         {!provider && <span className="muted small">Chọn provider ở thanh trên.</span>}
         {s.canResume && sel.size > 0 && <span className="muted small">Lượt trước còn {s.left} bài chưa xong; bắt đầu lượt mới sẽ thay lượt đó.</span>}
       </div>
+      {ask && (
+        <div className="banner warn small" data-cp="image-ask">
+          <b>{ask.existing ? `Tạo ảnh mới cho “${name(ask.rows[0])}”` : `Tạo ảnh cho ${ask.rows.length} sản phẩm`}</b> · mỗi sản phẩm 1 ảnh đại diện và 1 bộ 9 góc, dùng gói Antigravity của bạn{images.usage ? ` (hạn mức chung còn ${images.usage.remaining}%; ảnh có hạn mức riêng mà Antigravity không cho xem trước)` : ''}.{ask.existing ? ' Ảnh đang có được giữ lại; ảnh mới thêm vào sau.' : ''}
+          <div className="row">
+            <button className="primary" data-act="image-confirm" onClick={makeImages}>Tạo ảnh</button>
+            <button onClick={() => setAsk(null)}>Hủy</button>
+          </div>
+        </div>
+      )}
       <div className="table-wrap">
         <table className="rt-table" style={{ width: '100%' }}>
           <thead><tr>
@@ -135,6 +158,7 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
           </tr></thead>
           <tbody>{rows.map((i) => {
             const st = STATE[i.state] || [i.state, 'partial'];
+            const im = imageState(i);
             const plan = [i.topic && `Topic: ${i.topic}`, (i.tags || []).length && `Tag: ${i.tags.join(', ')}`, i.skill && `Skill: ${i.skill}`, i.links && `${i.links} liên kết nội bộ`].filter(Boolean).join(' · ');
             return (
               <tr key={i.task_id} data-task={i.task_id}>
@@ -143,7 +167,7 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
                 <td>{CONTENT[i.content_type] || 'Bài viết'} · {TYPE[i.type] || i.type}</td>
                 <td className="small">{i.domain}</td>
                 <td className="small">{i.staff ? i.staff.name : '—'}</td>
-                <td><span className={`pill pill-${st[1]}`}>{st[0]}</span>{i.state === 'ready_for_review' && ['', 'draft', null].includes(i.review_status) && !running && <button className="link small" aria-label={`Viết lại: ${i.title || i.keyword}`} onClick={() => setAgain({ item: i, note: '' })}>Viết lại</button>}</td>
+                <td><span className={`pill pill-${st[1]}`}>{st[0]}</span>{im && <> <span className={`pill pill-${IMAGES[im][1]}`} title={(i.images || {}).reason || ''}>{IMAGES[im][0]}</span></>}{im && im !== 'ready' && i.state === 'ready_for_review' && i.review_status !== 'approved' && <button className="link small" aria-label={`Tạo ảnh: ${i.title || i.keyword}`} onClick={() => setAsk({ rows: [{ ...i, taskId: i.task_id }], existing: !wantsImages(i) })}>Tạo ảnh</button>}{i.state === 'ready_for_review' && ['', 'draft', null].includes(i.review_status) && !running && <button className="link small" aria-label={`Viết lại: ${i.title || i.keyword}`} onClick={() => setAgain({ item: i, note: '' })}>Viết lại</button>}</td>
               </tr>
             );
           })}{rows.length === 0 && <tr><td colSpan={6} className="muted small">{loading ? 'Đang đọc bài từ SEO-OPS…' : 'Không có bài trong trạng thái này.'}</td></tr>}</tbody>

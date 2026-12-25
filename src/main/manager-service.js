@@ -11,6 +11,7 @@ const { PlanV2Service } = require('./core/plans/plan-v2');
 const OV2 = require('./core/output/output-v2');
 const WC = require('./core/plans/work-center');
 const { ContentExecution } = require('./adapters/seo-ops/content-execution');
+const { ImageExecution } = require('./adapters/seo-ops/image-execution');
 const REF = require('./core/plans/references');
 
 /** Ledger key of a conversation (server-side retrieval ledger, D-85). */
@@ -151,6 +152,17 @@ class ManagerService {
   contentCancel() { return this.contentExec().cancel(); }
   contentResume(req) { return this.contentExec().resume(req); }
 
+  // ---- Product images made by the Native Agent (own queue; no WordPress publish, no paid API) ----
+  setImageGenerator(g) { this.imageGenerator = g; }
+  imageExec() { this.contentExec(); return this.ctx().imageExec; }
+  imagesAdd(req) { return this.imageExec().add(req); }
+  imagesStatus() { return this.imageExec().status(); }
+  imagesStop() { return this.imageExec().stop(); }
+  imagesResume() { return this.imageExec().resume(); }
+  imagesUsage() { return this.imageExec().usage(); }
+  /** The application closes: no image process stays behind. */
+  shutdown() { for (const c of this.cache.values()) if (c.imageExec) c.imageExec.stop(); }
+
   /** Drops cached per-profile services (after local profile adoption). */
   resetCache() { this.cache.clear(); }
 
@@ -171,10 +183,11 @@ class ManagerService {
       // V0.4 Plan V2 records live in their own store; legacy plan.v1 records stay readable and untouched.
       const plansV2 = new PlanV2Service({ store: store('plans-v2'), adapter: this.adapter });
       // V0.5 WP9: native content execution (one job per profile; last job kept locally so it survives navigation).
-      const contentExec = this.planning ? new ContentExecution({ call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: store('content-exec') }) : null;
+      const imageExec = this.planning && this.imageGenerator ? new ImageExecution({ call: (...a) => this.planning.call(...a), generator: this.imageGenerator, store: store('image-exec') }) : null;
+      const contentExec = this.planning ? new ContentExecution({ images: imageExec && ((item) => imageExec.add({ items: [item], start: false })), call: (...a) => this.planning.call(...a), runTask: (req) => this.runTask(req), store: store('content-exec') }) : null;
       const foundationStore = store('foundation');
       const industryStore = store('industry');
-      this.cache.set(key, { templates, plans, skills, plansV2, contentExec, foundationStore, industryStore });
+      this.cache.set(key, { templates, plans, skills, plansV2, contentExec, imageExec, foundationStore, industryStore });
     }
     return this.cache.get(key);
   }

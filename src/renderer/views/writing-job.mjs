@@ -34,3 +34,20 @@ export const canWrite = (i) => i.state === 'awaiting' || (i.state === 'failed' &
 export function duration(minutes) {
   return minutes < 60 ? `${minutes} phút` : `${Math.floor(minutes / 60)} giờ ${minutes % 60 ? `${minutes % 60} phút` : ''}`.trim();
 }
+
+/** Image state of a product row, apart from the state of its article. null = not a product, or not written yet. */
+export function imageState(row) {
+  if (row.content_type !== 'product' || !row.article_id || !row.images) return null;
+  return row.images.state;
+}
+
+/** New products whose article is still open and has no complete image set. Rewrites and products with own photos are left out. */
+export const wantsImages = (row) => row.type === 'create' && row.state === 'ready_for_review' && row.review_status !== 'approved' && ['none', 'featured_only', 'sheet_rejected'].includes(imageState(row));
+
+export function imageJobSummary(job) {
+  const items = (job && job.items) || [];
+  const count = (s) => items.filter((i) => i.state === s).length;
+  const running = !!job && job.state === 'running';
+  const left = items.length - count('done');
+  return { total: items.length, done: count('done'), failed: count('failed'), left, running, canResume: !!job && !running && left > 0, current: items.find((i) => i.state === 'working') || null };
+}

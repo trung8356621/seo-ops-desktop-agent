@@ -56,6 +56,8 @@ class SeoOpsMcpClient {
     // queued php-fpm worker after the agent has already spent provider quota; reads get the foundation margin+.
     if (/workflows\/market-research\/(start|refresh|claim|import|submit|approve|acknowledge-gaps|request-changes|export)\b/.test(path)) return Math.max(this.timeoutMs, 120000);
     if (/workflows\/market-research\//.test(path)) return Math.max(this.timeoutMs, 60000);
+    // Product images: up to 8 MB each way, and SEO-OPS cuts the sheet before it answers.
+    if (/workflows\/generation\/image-(input|submit)\b/.test(path)) return Math.max(this.timeoutMs, 120000);
     return this.timeoutMs;
   }
 

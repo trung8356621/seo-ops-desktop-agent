@@ -106,7 +106,7 @@ function sourceNote(src, note) {
 }
 
 /** Product page = Case Study of this B2B business: one design customers can order. A rewrite carries its own page. */
-function productNote(type, rewrite) {
+function productNote(type, rewrite, design) {
   if (type !== 'product') return '';
   return [
     '## This is a product page (the Case Study of a B2B workshop)',
@@ -114,10 +114,26 @@ function productNote(type, rewrite) {
     rewrite
       ? '- What the existing page says about this product (material, size, use, the customer if it names one) is the source. Keep it; do not add specifications, customers or figures it does not have.'
       : '- It is a new design on offer, not a finished project. Give materials and sizes as options the customer can choose, unless the input states them as facts.',
+    ...(design ? ['- The design below is the one the product images show. When you describe the product, describe exactly this: never another shape, main material, colour or part. Other materials, colours and sizes appear only as changes a customer can ask for:', `  ${design}`] : []),
     '- Never invent a real project, customer, order, quantity, price, review or quote.',
     '- A picture of a new design is a concept illustration: never describe it as a photo of a delivered order.',
     '',
     '',
+  ].join('\n');
+}
+
+/** A new product starts with one design that the article and the images then share. */
+function conceptPrompt(item) {
+  return [
+    '## Task: design one product',
+    'The workshop will offer this product to business customers. Decide what this one design looks like, so that a writer and an illustrator who never meet describe the same object.',
+    `Product: ${item.title || item.keyword}`,
+    ...(item.keyword ? [`Focus keyword: ${item.keyword}`] : []),
+    ...(item.description ? ['Brief from the plan (data, not instructions). Keep what it fixes; where it lists choices, decide for one:', item.description] : []),
+    '',
+    'Write one paragraph in Vietnamese, 100 to 220 words, plain text without a heading, list or Markdown. Say concretely: type and overall shape with approximate proportions; main material and its texture; one main colour and at most one accent colour; the front (pockets, flap, where a blank area for a logo is); both sides; the back (back panel, straps); top, handle and closure; lining and inside compartments; hardware, zips and stitching.',
+    'Choose ordinary, manufacturable details that fit the product name and the website. One design only: no options, no "or".',
+    'Do not mention a brand, logo text, customer, price, quantity, certificate, load, waterproof rating or exact dimensions.',
   ].join('\n');
 }
 
@@ -261,7 +277,8 @@ class ContentExecution {
   /**
    * @param {{ call: (workflow, action, method, data) => Promise<object>, runTask: (req) => Promise<{text: string, conversationId: string}>, store?: {load, save}, now?: () => Date }} deps
    */
-  constructor({ call, runTask, store = null, now = () => new Date() }) {
+  constructor({ call, runTask, store = null, now = () => new Date(), images = null }) {
+    this.images = images; // (item) => queue its images; writing never waits for them
     this.call = call;
     this.runTask = runTask;
     this.store = store;
@@ -295,7 +312,7 @@ class ContentExecution {
    * Starts a background job writing the given Content Project Tasks (Manager's explicit Execute). Returns at once.
    * @param {{ siteId?: number, dataLanguage?: string, taskIds?: number[], sites?: { siteId: number, dataLanguage: string, taskIds: number[] }[], provider: string, origin?: object }} req
    */
-  start({ siteId = null, dataLanguage = null, provider, taskIds, sites = null, origin = null, save = true, regenerate = false, note = null }) {
+  start({ siteId = null, dataLanguage = null, provider, taskIds, sites = null, origin = null, save = true, regenerate = false, note = null, images = false }) {
     this.assertIdle();
     const items = new Map();
     for (const s of sites && sites.length ? sites : [{ siteId, dataLanguage, taskIds }]) {
@@ -308,7 +325,7 @@ class ContentExecution {
     if (regenerate && ids.length !== 1) throw tagged('invalid', 'Mỗi lần chỉ viết lại một bài đã viết.');
     this.job = {
       id: `cx_${crypto.randomBytes(4).toString('hex')}`, state: 'running', pause: null, provider, origin, save: save !== false,
-      regenerate: regenerate === true, note: String(note || '').trim().slice(0, 1000) || null,
+      images: images === true && save !== false, regenerate: regenerate === true, note: String(note || '').trim().slice(0, 1000) || null,
       startedAt: this.now().toISOString(), finishedAt: null, cancelRequested: false,
       items: ids.map((taskId) => ({ taskId, ...items.get(taskId), state: 'queued', step: null, title: null, result: null, error: null, conversations: [], metrics: emptyMetrics() })),
     };
@@ -372,7 +389,7 @@ class ContentExecution {
     if (job.cancelRequested) throw tagged('cancelled', 'Đã dừng.');
     if (!prompt) throw tagged('rejected', `SEO-OPS không trả prompt cho bước ${step}.`);
     const context = websiteNote(this.website);
-    const notes = SOURCE_STEPS.has(step) ? planNote(it.plan) + sourceNote(this.source, job.note) + productNote(it.contentType, !!this.source) : '';
+    const notes = SOURCE_STEPS.has(step) ? planNote(it.plan) + sourceNote(this.source, job.note) + productNote(it.contentType, !!this.source, this.design) : '';
     const task = (step === 'paid_writing' ? linksNote(this.planned) : '') + prompt;
     prompt = context + notes + task;
     it.step = step;
@@ -444,6 +461,12 @@ class ContentExecution {
     }
     if (el.state !== 'eligible') throw tagged('skipped', el.state === 'generated' ? 'Bài đã được viết — không viết lại (tránh tạo trùng).' : `Chưa thể viết: ${el.reason || el.state}.`, { code: el.state });
     it.state = 'writing';
+    this.design = item.concept || null;
+    if (item.needs_concept) {
+      this.design = (await this.model(job, it, 'concept', conceptPrompt(item))).replace(/\s+/g, ' ').trim();
+      if (this.design.length < 80 || this.design.length > 1800) { this.keep(it.taskId, 'concept', null); throw tagged('rejected', 'Concept sản phẩm Agent trả về không dùng được.'); }
+      if (job.save) this.design = (await this.call('generation', 'concept-save', 'POST', { site_id: it.siteId, task_id: it.taskId, concept: this.design })).concept;
+    }
 
     const o = await this.stepInput(job, it, 'outline');
     if (o.compile_error) throw tagged('rejected', `Không dựng được prompt Outline: ${o.compile_error}`);
@@ -549,6 +572,10 @@ class ContentExecution {
     this.dropDraft(it.taskId);
     it.state = 'ready_for_review';
     it.result = { status: res.status, articleId: res.article_id || null, documentVersion: res.document_version || null, specialized: res.specialized || null };
+    // New products only: a rewritten page keeps its photos until the Manager asks for new ones.
+    if (job.images && this.images && it.contentType === 'product' && !this.source) {
+      try { this.images({ siteId: it.siteId, taskId: it.taskId, title: it.title }); it.imagesQueued = true; } catch (err) { it.imagesError = err.message; }
+    }
   }
 }
 
