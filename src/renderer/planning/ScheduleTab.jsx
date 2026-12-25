@@ -9,6 +9,8 @@ function shiftMonth(m, delta) {
 
 const WRITER_STATUS = { available: ['Còn năng lực', 'pill-ok'], full: ['Đã đủ', 'pill-partial'], excluded: ['Không tính', ''] };
 
+const PROJECT_TYPE = { monthly: 'tổng quan', standalone: 'lẻ' };
+
 /**
  * Lịch triển khai: the backend decides capacity and distribution. No writer checkboxes.
  * Future months are a projection only; assignment happens for the current month.
@@ -72,7 +74,7 @@ export function ScheduleTab({ transport, monthDefault, onOpenProjects, onOpenMas
                       <td className="num">{w.assigned == null ? '—' : num(w.assigned)}</td>
                       <td className="num">{num(w.planned)}</td>
                       <td className="num">{w.remaining == null ? '—' : num(w.remaining)}</td>
-                      <td className="small">{w.projects.length === 0 ? '—' : w.projects.map((p) => p.name + ' (' + p.tasks + ')').join(', ')}</td>
+                      <td className="small">{w.projects.length === 0 ? '—' : w.projects.map((p) => p.name + ' (' + p.tasks + (PROJECT_TYPE[p.project_type] ? ', ' + PROJECT_TYPE[p.project_type] : '') + ')').join(', ')}</td>
                       <td><span className={'pill ' + cls}>{label}</span></td>
                     </tr>
                   );

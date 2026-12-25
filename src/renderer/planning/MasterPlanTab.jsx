@@ -5,6 +5,7 @@ import { usePlans } from './PlanFlow';
 import { childRefs, contentMix, itemsOf, undecidedInMonth } from './plan-flow.mjs';
 import { MixFact } from './PlanFlow';
 import { Bar, ExportButton, StatusLine, StepPill, dayLabel, fmtTime, monthLabel, num, siteLabel, useAction } from './shared';
+import { StandaloneCompare } from './StandaloneCompare';
 
 const ADVANCE_MS = 3500;
 
@@ -63,6 +64,7 @@ export function MasterPlanTab({ transport, sites, provider, providers, setProvid
       {phase === 'analyzing' && <AnalyzingView key={sessionRef} {...common} provider={provider} providers={providers} setProvider={setProvider} dataLanguage={dataLanguage} />}
       {phase === 'review' && <ReviewView key={sessionRef + ':' + board.session.revision} {...common} provider={provider} />}
       {(phase === 'deploying' || phase === 'completed') && <DeployingView {...common} onOpenProjects={onOpenProjects} provider={provider} />}
+      {phase !== 'analyzing' && <StandaloneCompare data={board.standalone} sites={sites} />}
     </div>
   );
 }
