@@ -389,3 +389,64 @@ test('Writing screen: progress, time left and what can continue', async () => {
   assert.deepEqual(bySite([{ task_id: 1, site_id: 5 }, { task_id: 2, site_id: 6 }, { task_id: 3, site_id: 5 }], new Set([1, 2, 3]), (id) => `l${id}`), [{ siteId: 5, dataLanguage: 'l5', taskIds: [1, 3] }, { siteId: 6, dataLanguage: 'l6', taskIds: [2] }]);
   assert.deepEqual([duration(45), duration(120), duration(605)], ['45 phút', '2 giờ', '10 giờ 5 phút']);
 });
+
+const memory = () => { const kv = new Map(); return { kv, load: (k) => kv.get(k) || null, save: (k, v) => kv.set(k, JSON.parse(JSON.stringify(v))) }; };
+
+test('steps of one article share a thread without repeating the old article; websites and articles stay apart', async () => {
+  const sites = { 31: { site: 5, domain: 'a.test' }, 32: { site: 7, domain: 'b.test' } };
+  const srv = fakeServer();
+  const call = async (wf, action, m, d) => {
+    const r = await srv.call(wf, action, m, d);
+    return action === 'item' ? { ...r, website: { domain: sites[d.task_id].domain, direction: `vai trò ${sites[d.task_id].domain}` }, content_type: 'product', rewrite_source: { title: 'Cũ', content: `NỘI DUNG CŨ ${d.task_id}` } } : r;
+  };
+  const sent = [];
+  let live = null; let n = 0; let refusedOnce = false;
+  const run = async (r) => {
+    const continued = !!live && r.thread.id === live;
+    if (!continued) live = `t${++n}`;
+    const text = continued ? r.thread.followUp : r.thread.first;
+    sent.push({ kind: r.kind, id: live, text, context: r.thread.context });
+    let out = (await runTask(r)).text;
+    if (r.kind === 'content.paid_writing' && !refusedOnce) { refusedOnce = true; out = '# Bài\nNhư bài viết cũ đã nói.'; }
+    return { conversationId: 'c', text: out, metrics: { totalMs: 1, promptUsage: { inputTokens: 1, cachedWriteTokens: 4 }, thread: { id: live, continued } } };
+  };
+  const cx = new ContentExecution({ call, runTask: run });
+  cx.start({ sites: [{ siteId: 5, dataLanguage: 'vi', taskIds: [31] }, { siteId: 7, dataLanguage: 'vi', taskIds: [32] }], provider: 'anthropic-claude-code' });
+  const st = await wait(cx);
+  assert.equal(st.state, 'completed');
+  const a = sent.filter((s) => s.context.includes('a.test')); const b = sent.filter((s) => s.context.includes('b.test'));
+  assert.deepEqual(a.map((s) => s.kind), ['content.outline', 'content.vocabulary', 'content.paid_writing', 'content.paid_writing']);
+  assert.equal(a.filter((s) => s.text.includes('NỘI DUNG CŨ 31')).length, 1, 'the old article is sent once');
+  assert.match(a[2].text, /Already given in this conversation/);
+  assert.match(a[3].text, /^Your last answer was refused/);
+  assert.ok(!a[3].text.includes('P-paid_writing'), 'a correction repeats neither the prompt nor the answer');
+  assert.equal(new Set(a.map((s) => s.id)).size, 1);
+  assert.ok(!b.some((s) => s.id === a[0].id || /a\.test|NỘI DUNG CŨ 31/.test(s.text + s.context)), 'nothing of the first website reaches the second');
+  assert.ok(sent.every((s) => !s.text.includes('Role: ')), 'the website is in the fixed context only');
+  assert.deepEqual([st.items[0].metrics.continued, st.items[0].metrics.inputTokens], [3, 20]);
+});
+
+test('a quota notice is never kept as text of the article; the job pauses and continues without a duplicate', async () => {
+  const srv = fakeServer();
+  const store = memory();
+  let limited = true; const asked = [];
+  const run = async (r) => {
+    asked.push(r.kind);
+    if (limited && r.kind === 'content.paid_writing') return { conversationId: 'q', text: 'Claude usage limit reached. Resets in 0d 3h 5m.' };
+    return runTask(r);
+  };
+  const cx = new ContentExecution({ call: srv.call, runTask: run, store });
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'anthropic-claude-code', taskIds: [41, 42] });
+  let st = await wait(cx);
+  assert.equal(st.state, 'paused');
+  assert.equal(st.pause.kind, 'provider_quota_exhausted');
+  assert.deepEqual(st.items.map((i) => i.state), ['cancelled', 'cancelled']);
+  assert.ok(!JSON.stringify([...store.kv]).includes('usage limit reached'));
+  assert.ok(!srv.calls.some((c) => c.action === 'submit'));
+  limited = false; asked.length = 0;
+  cx.resume({});
+  st = await wait(cx);
+  assert.equal(st.state, 'completed');
+  assert.deepEqual(asked.slice(0, 1), ['content.paid_writing'], 'the finished steps are used again');
+  assert.deepEqual(srv.calls.filter((c) => c.action === 'submit').map((c) => c.data.task_id), [41, 42]);
+});

@@ -203,7 +203,7 @@ function buildProviders({ settings, deepseek = null, runtimeDir, currentUser = (
     id: 'anthropic-claude-code',
     kind: 'acp',
     label: 'Claude Code (gói cá nhân)',
-    billing: 'Gói Claude cá nhân, đăng nhập chính thức qua Claude Code. Không dùng API Key, tự dừng trước phần extra usage tính phí. Chỉ chạy tác vụ tách riêng (Từ khóa, Tag…), không có công cụ.',
+    billing: 'Gói Claude cá nhân, đăng nhập chính thức qua Claude Code. Không dùng API Key, tự dừng trước phần extra usage tính phí. Chỉ chạy tác vụ tách riêng (viết bài, Từ khóa, Tag…), không có công cụ.',
     preferredAuthMethodId: 'claude-ai',
     authLabel: 'Tài khoản Claude',
     preferInteractiveAuth: true,

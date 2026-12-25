@@ -129,3 +129,121 @@ test('the Settings sign-in uses the official CLI and accepts only a subscription
   await a.login({ timeoutMs: 1, onCancel() {}, emit() {}, browserUrl() {}, runHidden: (o) => { started = o; o.onLine('open https://claude.ai/oauth'); return { done: Promise.resolve({ outcome: 'exited', code: 0 }) }; } }, 'claude-browser');
   assert.deepEqual(started.args, ['auth', 'login', '--claudeai']);
 });
+
+/** A fake CLI that stays alive: each input line is one turn, answered with its number, the process id and the input. */
+function fakeThread({ limitAt = 0, signedOutAt = 0 } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-thread-'));
+  const script = path.join(dir, 'cli.js');
+  fs.writeFileSync(script, `
+if (process.argv[2] === 'auth') { console.log(${JSON.stringify(JSON.stringify(SIGNED_IN))}); process.exit(0); }
+const args = process.argv.slice(2);
+const system = args[args.indexOf('--system-prompt') + 1];
+let n = 0;
+const out = (e) => console.log(JSON.stringify(e));
+require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  n += 1;
+  out(${JSON.stringify(INIT)});
+  if (n === ${limitAt}) { out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600 } }); out({ type: 'result', is_error: true, api_error_status: 429, result: 'limit' }); return; }
+  if (n === ${signedOutAt}) { out({ type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in' }] } }); out({ type: 'result', is_error: true, result: 'Not logged in' }); return; }
+  out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.2, resetsAt: 1 } });
+  out({ type: 'result', is_error: false, result: JSON.stringify({ n, pid: process.pid, system, model: args[args.indexOf('--model') + 1], text: JSON.parse(line).message.content }), usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: n * 100 } });
+});`);
+  const conn = new ClaudeCliConnection({ binary: process.execPath, prefixArgs: [script], workDir: path.join(dir, 'work') });
+  const seen = [];
+  conn.on('session-event', (_id, e) => seen.push(e));
+  const ask = async (id, text) => { seen.length = 0; await conn.prompt(id, text); return JSON.parse(textOf(seen)); };
+  return { conn, seen, ask };
+}
+
+test('a thread keeps one process and its context; another thread shares neither', async () => {
+  const { conn, seen, ask } = fakeThread();
+  await conn.start();
+  const a = (await conn.newSession()).sessionId;
+  conn.openThread(a, { context: 'website A' });
+  assert.equal(conn.isLive(a), false, 'nothing to continue before the first turn');
+  const one = await ask(a, 'bước 1');
+  assert.equal(conn.isLive(a), true);
+  await conn.openSession({ sessionId: a });
+  const two = await ask(a, 'bước 2');
+  assert.deepEqual([one.n, two.n, two.text], [1, 2, 'bước 2']);
+  assert.equal(one.pid, two.pid);
+  assert.match(two.system, /website A$/);
+  assert.deepEqual(seen.find((e) => e.type === 'usage.turn').usage.limit, { status: 'allowed', type: 'five_hour', utilization: 0.2, resetsAt: 1 });
+
+  const b = (await conn.newSession()).sessionId;
+  conn.openThread(b, { context: 'website B' });
+  assert.equal(conn.isLive(a), false, 'the earlier thread is closed');
+  const other = await ask(b, 'bước 1');
+  assert.equal(other.n, 1);
+  assert.doesNotMatch(other.system, /website A/);
+
+  await conn.setConfigOption(b, 'model', 'haiku');
+  assert.equal(conn.isLive(b), false, 'another model starts a new process');
+  assert.equal((await ask(b, 'x')).model, 'haiku');
+  conn.stop();
+});
+
+test('a limit or a lost sign-in ends the thread', async () => {
+  const limited = fakeThread({ limitAt: 2 });
+  await limited.conn.start();
+  const id = (await limited.conn.newSession()).sessionId;
+  limited.conn.openThread(id, {});
+  await limited.ask(id, '1');
+  limited.seen.length = 0;
+  await limited.conn.prompt(id, '2');
+  assert.ok(providerQuotaNotice(textOf(limited.seen)));
+  assert.equal(limited.conn.isLive(id), false);
+
+  const out = fakeThread({ signedOutAt: 1 });
+  await out.conn.start();
+  const s = (await out.conn.newSession()).sessionId;
+  out.conn.openThread(s, {});
+  await assert.rejects(out.conn.prompt(s, '1'), (e) => e.kind === 'auth_required');
+  limited.conn.stop(); out.conn.stop();
+});
+
+test('cancel ends a running thread turn', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-hang-'));
+  fs.writeFileSync(path.join(dir, 'cli.js'), `process.stdin.resume(); console.log(${JSON.stringify(JSON.stringify(INIT))});`);
+  const conn = new ClaudeCliConnection({ binary: process.execPath, prefixArgs: [path.join(dir, 'cli.js')], workDir: dir });
+  conn.running = true;
+  const { sessionId } = await conn.newSession();
+  conn.openThread(sessionId, {});
+  conn.once('session-event', () => setImmediate(() => conn.cancel(sessionId)));
+  assert.equal(await conn.prompt(sessionId, 'x'), 'cancelled');
+  assert.equal(conn.isLive(sessionId), false);
+});
+
+test('SessionService: later steps go to the live thread, a lost thread gets the complete first text again', async () => {
+  const { SessionService } = require('../src/main/session-service');
+  const { LocalDb, SqliteConversationStore } = require('../src/main/store/local-db');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-svc-'));
+  const ldb = new LocalDb(path.join(dir, 'nm.sqlite'));
+  const { conn } = fakeThread();
+  const fetchImpl = async (url, init = {}) => {
+    if (url.endsWith('/context')) return { ok: true, json: async () => ({ version: 'v', content_sha256: 'c', files: [] }) };
+    const body = JSON.parse(init.body);
+    const result = {
+      initialize: { protocolVersion: '2025-03-26', serverInfo: { name: 'seo-ops' }, connection: { id: 17, name: 'mgr', scopes: ['seo:analysis:read'], read_only: true, account_owner_id: 2, site_id: null } },
+      'tools/list': { tools: [{ name: 'seo.site_list' }] },
+      'tools/call': { structuredContent: { sites: [{ site_id: 3, domain: 'a.test', status: 'active', primary_language: 'vi', languages: [{ code: 'vi' }] }], connection_site_id: null } },
+    }[body.method];
+    return { status: 200, json: async () => ({ jsonrpc: '2.0', id: body.id, result }) };
+  };
+  const svc = new SessionService({
+    settingsStore: { get: () => ({ baseUrl: 'https://seo.test', autoAllowSeoTools: true }), getKey: () => 'k', update() {} },
+    conversations: new SqliteConversationStore(ldb), localDb: ldb, workspaceRoot: path.join(dir, 'w'), emit() {}, fetchImpl,
+    providers: [{ id: 'anthropic-claude-code', kind: 'acp', label: 'Claude', billing: '', isolatedTasksOnly: true, taskInputs: 'embedded', detect: async () => ({ available: true }), availability: async () => ({ status: 'available' }), connect: () => conn }],
+  });
+  await svc.connectSeoOps();
+  const run = async (thread) => { const r = await svc.runTask({ siteId: 3, dataLanguage: 'vi', provider: 'anthropic-claude-code', kind: 'content.x', title: 't', prompt: 'FULL', workspaceScope: 'content', thread }); return { ...JSON.parse(r.text), metrics: r.metrics }; };
+  const one = await run({ id: null, context: 'CTX', first: 'FIRST', followUp: 'NEXT' });
+  assert.deepEqual([one.text, one.metrics.thread.continued], ['FIRST', false]);
+  assert.match(one.system, /CTX$/);
+  const two = await run({ id: one.metrics.thread.id, context: 'CTX', first: 'FIRST', followUp: 'NEXT' });
+  assert.deepEqual([two.text, two.n, two.metrics.thread], ['NEXT', 2, { id: one.metrics.thread.id, continued: true }]);
+  conn.closeThread(one.metrics.thread.id);
+  const three = await run({ id: one.metrics.thread.id, context: 'CTX', first: 'FIRST', followUp: 'NEXT' });
+  assert.deepEqual([three.text, three.n, three.metrics.thread.continued], ['FIRST', 1, false]);
+  conn.stop(); ldb.close && ldb.close();
+});

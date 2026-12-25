@@ -904,7 +904,7 @@ class SessionService {
    * own task conversation, started by an explicit Manager action. Same provider gate, workspace, cancellation and
    * history as chat; no intent routing, no Manager chat context, no paid fallback. Returns the provider's text.
    */
-  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null, workspaceScope = null, onStart = null, taskInputs = null }) {
+  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null, workspaceScope = null, onStart = null, taskInputs = null, thread = null }) {
     // Global Industry tasks intentionally pass siteId null/0 — must not use Growth Agent readiness or per-site assert.
     const globalTask = siteId == null || siteId === 0;
     const taskSiteId = globalTask ? 0 : siteId;
@@ -937,6 +937,9 @@ class SessionService {
       startedAt: Date.now(), firstTokenAt: null, text: '', tools: [], blocked: [], usage: null, sessionId: null, task: true, globalTask,
       mcpSiteId: this.mcpSiteId(taskSiteId),
       workspaceScope: workspaceScope || null,
+      // Several steps of one piece of work: { id, context, first, followUp }. A runtime that supports threads gets the
+      // context once, and `followUp` while the thread `id` still lives; any other runtime gets the complete `prompt`.
+      thread: workspaceScope && thread && typeof thread === 'object' ? thread : null,
       // Caller opt-in for one isolated task (Owner transport experiment): inputs as ACP embedded resources even when
       // the provider default is file reads. Only 'embedded' is accepted; the permission policy is unchanged and the
       // ACP client still refuses when the agent does not advertise promptCapabilities.embeddedContext.
@@ -989,7 +992,7 @@ class SessionService {
       conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles, model: turn.modelPin || null,
       metrics: { totalMs: Date.now() - turn.startedAt, firstTokenMs: turn.firstTokenAt ? turn.firstTokenAt - turn.startedAt : null,
         promptSentMs: turn.promptSentAt ? turn.promptSentAt - turn.startedAt : null, firstThoughtMs: turn.firstThoughtAt ? turn.firstThoughtAt - turn.startedAt : null,
-        promptUsage: turn.promptUsage || null, toolCalls: turn.tools.length, usage: turn.usage || null, ...(turn.embeddedInputs ? { embeddedInputs: turn.embeddedInputs } : {}) },
+        promptUsage: turn.promptUsage || null, toolCalls: turn.tools.length, usage: turn.usage || null, ...(turn.threadUsed ? { thread: turn.threadUsed } : {}), ...(turn.embeddedInputs ? { embeddedInputs: turn.embeddedInputs } : {}) },
     };
   }
 
@@ -1036,7 +1039,11 @@ class SessionService {
     const mcpServers = [this.seo.client.mcpServerEntry(mcpSite, turn.dataLanguage, ledgerKeyOf(conv.id))];
     turn.prepared = plan.context && plan.context.prepared ? plan.context.prepared : null;
     const hadSession = conv.providerSessionId || null;
+    const thread = turn.thread && conn.supportsThreads ? turn.thread : null;
+    const threadId = thread && thread.id && conn.isLive(thread.id) ? thread.id : null;
+    if (threadId) conv.providerSessionId = threadId;
     turn.sessionId = await this.ensureSession(conn, conv, { cwd, mcpServers });
+    if (thread && turn.sessionId !== threadId) conn.openThread(turn.sessionId, { context: thread.context });
     // Discover + optionally apply Owner prefs / execution pin before the prompt. Never mid-prompt.
     turn.modelPin = await this.applySessionModelConfig(conn, turn);
     // V0.5 WP10: the provider session is gone (new session for a conversation with history) → rebuild context.
@@ -1052,6 +1059,11 @@ class SessionService {
       this.emit({ type: 'message.delta', conversationId: conv.id, text: prefix });
     }
     let promptText = plan.text;
+    if (thread) {
+      const continued = turn.sessionId === threadId && conn.isLive(threadId);
+      promptText = continued ? thread.followUp : thread.first;
+      turn.threadUsed = { id: turn.sessionId, continued };
+    }
     if (this.manager && managerContext) {
       try { promptText = `${plan.text}
 

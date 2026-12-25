@@ -23,9 +23,14 @@
  * Finished steps are kept locally per item (same provider, same prompt → same output is reused), so an interruption
  * (quota, network, app closed) or a trial run (`save: false`: writes nothing to SEO-OPS) never pays for a step twice.
  * Every item records its time and tokens (`metrics`).
+ *
+ * The steps of one article share a thread when the runtime supports it: what the website is stays in the fixed context,
+ * and a later step does not repeat the old article or the refused answer. Each article has its own thread, so nothing of
+ * one article or website reaches another. Other runtimes get every step complete, as before.
  */
 
 const crypto = require('node:crypto');
+const { providerQuotaNotice } = require('../../provider-quota');
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind, ...extra }); }
 
@@ -211,6 +216,17 @@ function retryNote({ message, output }) {
   ].join('\n');
 }
 
+/** The correction in a thread whose last answer is the refused one: the prompt and the answer are already there. */
+function correctionNote({ message }) {
+  return [
+    'Your last answer was refused.', `Reason: ${String(message).slice(0, 1600)}`,
+    ...(/missing_shortcode/.test(message) ? ['The text of every CTA must contain the allowed_shortcode of its placement, written literally in square brackets, exactly once.'] : []),
+    'Correct only what the reason names and output the complete result again in the same format.',
+  ].join('\n');
+}
+
+const EARLIER = '## Already given in this conversation\nThe place of this article in the plan, the existing article (if there is one) and the instructions for this kind of page still apply to this step.\n\n';
+
 /** Failures that say nothing about the article itself. */
 const TRANSIENT = ['offline', 'timeout', 'rate_limited', 'provider_error', 'auth_required', 'conflict', 'unavailable'];
 
@@ -224,7 +240,7 @@ const MAX_ITEMS = 500;
 
 const UNFINISHED = ['queued', 'writing', 'cancelled', 'failed'];
 
-function emptyMetrics() { return { totalMs: 0, modelMs: 0, calls: 0, reusedSteps: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, steps: {} }; }
+function emptyMetrics() { return { totalMs: 0, modelMs: 0, calls: 0, continued: 0, reusedSteps: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0, steps: {} }; }
 
 function addMetrics(m, step, out) {
   const x = out.metrics || {};
@@ -232,7 +248,8 @@ function addMetrics(m, step, out) {
   const n = (v) => (Number.isFinite(v) ? v : 0);
   m.calls += 1;
   m.modelMs += n(x.totalMs);
-  m.inputTokens += n(u.inputTokens);
+  if (x.thread && x.thread.continued) m.continued = n(m.continued) + 1;
+  m.inputTokens += n(u.inputTokens) + n(u.cachedWriteTokens);
   m.cachedTokens += n(u.cachedReadTokens);
   m.outputTokens += n(u.outputTokens) + n(u.thoughtTokens);
   m.steps[step] = n(x.totalMs);
@@ -354,17 +371,32 @@ class ContentExecution {
   async model(job, it, step, prompt, refused = null) {
     if (job.cancelRequested) throw tagged('cancelled', 'Đã dừng.');
     if (!prompt) throw tagged('rejected', `SEO-OPS không trả prompt cho bước ${step}.`);
-    prompt = websiteNote(this.website) + (SOURCE_STEPS.has(step) ? planNote(it.plan) + sourceNote(this.source, job.note) + productNote(it.contentType, !!this.source) : '') + (step === 'paid_writing' ? linksNote(this.planned) : '') + prompt;
+    const context = websiteNote(this.website);
+    const notes = SOURCE_STEPS.has(step) ? planNote(it.plan) + sourceNote(this.source, job.note) + productNote(it.contentType, !!this.source) : '';
+    const task = (step === 'paid_writing' ? linksNote(this.planned) : '') + prompt;
+    prompt = context + notes + task;
     it.step = step;
     this.persist();
     const sha = crypto.createHash('sha256').update(`${job.provider}\n${prompt}`).digest('hex');
     const kept = this.draft(it.taskId).steps[step];
     if (!refused && kept && kept.sha === sha) { it.metrics.reusedSteps += 1; return kept.output; }
-    const ask = () => this.runTask({ siteId: it.siteId, dataLanguage: it.dataLanguage, provider: job.provider, kind: `content.${step}`, title: `Viết bài · Task ${it.taskId} · ${step}`, prompt: STEP_PREFIX + prompt + (refused ? retryNote(refused) : ''), workspaceScope: 'content' });
+    const retry = refused ? retryNote(refused) : '';
+    const thread = () => ({
+      id: this.thread.id, context: STEP_PREFIX + context, first: notes + task + retry,
+      followUp: refused && this.thread.step === step ? correctionNote(refused) : (notes && this.thread.notes ? EARLIER : notes) + task + retry,
+    });
+    const ask = () => this.runTask({ siteId: it.siteId, dataLanguage: it.dataLanguage, provider: job.provider, kind: `content.${step}`, title: `Viết bài · Task ${it.taskId} · ${step}`, prompt: STEP_PREFIX + prompt + retry, thread: thread(), workspaceScope: 'content' });
     // Starting a runtime on a busy machine can time out before anything is sent: one more try, then the item fails.
     const out = await ask().catch((err) => { if (!['timeout', 'offline'].includes(err.kind) || job.cancelRequested) throw err; return ask(); });
     it.conversations.push(out.conversationId);
     addMetrics(it.metrics, step, out);
+    const used = out.metrics && out.metrics.thread;
+    if (used) this.thread = { id: used.id, step, notes: !!notes || (used.continued && this.thread.notes) };
+    const limit = out.metrics && out.metrics.promptUsage && out.metrics.promptUsage.limit;
+    if (limit) job.limit = limit;
+    // Some providers end a turn normally with a notice instead of an answer: never keep it as a part of the article.
+    const quota = providerQuotaNotice(out.text);
+    if (quota) throw tagged('provider_quota_exhausted', `Provider đã hết hạn mức${quota.reset_at ? `, mở lại lúc ${new Date(quota.reset_at).toLocaleString('vi-VN')}` : ''}.`);
     const output = step === 'paid_writing' ? rawOutput(out.text).replace(INTRO_MARKER, '').trim() : rawOutput(out.text);
     if (!output) throw tagged('rejected', `Agent không trả nội dung cho bước ${step}.`);
     this.keep(it.taskId, step, { sha, output });
@@ -392,6 +424,7 @@ class ContentExecution {
   }
 
   async writeItem(job, it) {
+    this.thread = { id: null, step: null, notes: false }; // one thread per article
     const item = await this.call('generation', 'item', 'GET', { site_id: it.siteId, task_id: it.taskId, ...(job.regenerate ? { regenerate_existing: 1 } : {}) });
     it.title = item.title || item.keyword || null;
     it.articleId = item.article_id || null;

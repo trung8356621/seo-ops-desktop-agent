@@ -14,6 +14,7 @@ const { claudeEnvironment, resolveClaudeBinary } = require('../acp/claude-cli');
 const { AUTHENTICATION, SUPPORT, AUTH_SCOPE, LOGOUT_SCOPE, AVAILABILITY } = core;
 const PROVIDER_ID = 'anthropic-claude-code';
 const ALLOWED_HOSTS = ['claude.ai', 'claude.com', '.claude.com', 'console.anthropic.com'];
+const TESTED = ['2.1.355', '2.1.357'];
 const NO = Object.freeze({ available: false, auth: 'none', note: 'Chỉ chạy tác vụ tách riêng, không có công cụ.' });
 
 function claudeCodeAuthAdapter({ env = process.env, resolve = () => resolveClaudeBinary({ onPath, env }) } = {}) {
@@ -28,7 +29,7 @@ function claudeCodeAuthAdapter({ env = process.env, resolve = () => resolveClaud
     displayName: 'Claude Code',
     scope: AUTH_SCOPE.GLOBAL,
     allowedHosts: ALLOWED_HOSTS,
-    testedVersions: ['2.1.355'],
+    testedVersions: TESTED,
     minVersion: null,
     executionModes: { normal: { available: true, auth: 'personal', note: 'Tác vụ tách riêng, tắt mọi công cụ.' }, restricted: NO, skillPorting: NO, anonymous: NO },
     capabilities: {
@@ -40,7 +41,7 @@ function claudeCodeAuthAdapter({ env = process.env, resolve = () => resolveClaud
     notes: ['Uses the sign-in of the Claude Code CLI on this computer (subscription only).'],
     async detect() {
       const bin = resolve();
-      return installationView({ binary: bin, rawVersion: bin ? await readVersion(bin) : null, testedVersions: ['2.1.355'] });
+      return installationView({ binary: bin, rawVersion: bin ? await readVersion(bin) : null, testedVersions: TESTED });
     },
     methods(status) {
       const out = [];
