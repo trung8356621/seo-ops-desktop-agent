@@ -69,6 +69,12 @@ function quotaText(resetsAt, now = Date.now()) {
   return `Claude usage limit reached. Resets in ${Math.floor(min / 1440)}d ${Math.floor((min % 1440) / 60)}h ${min % 60}m.`;
 }
 
+/** Used share (0-1) of the window the CLI reports; it stands beside the event or under its window. */
+function usedShare(limit) {
+  const window = (limit.unifiedWindows || {})[limit.rateLimitType] || {};
+  return [limit.utilization, window.utilization].find(Number.isFinite) ?? null;
+}
+
 function isQuotaError(result) {
   return Number(result.api_error_status) === 429 || /rate_limit|billing/.test(String(result.api_error || ''))
     || /\b(?:usage|session|weekly|5-hour|rate) limit\b|hit your .{0,30}limit/i.test(String(result.result || ''));
@@ -279,7 +285,7 @@ class ClaudeCliConnection extends EventEmitter {
     const u = result.usage || {};
     send({ type: 'usage.turn', usage: {
       inputTokens: u.input_tokens || 0, outputTokens: u.output_tokens || 0, cachedReadTokens: u.cache_read_input_tokens || 0, cachedWriteTokens: u.cache_creation_input_tokens || 0,
-      ...(limit ? { limit: { status: limit.status || null, type: limit.rateLimitType || null, utilization: Number.isFinite(limit.utilization) ? limit.utilization : null, resetsAt: limit.resetsAt || null } } : {}),
+      ...(limit ? { limit: { status: limit.status || null, type: limit.rateLimitType || null, utilization: usedShare(limit), resetsAt: limit.resetsAt || null } } : {}),
     } });
     send({ type: 'run.completed', stopReason: 'end_turn' });
     resolve('end_turn');

@@ -145,7 +145,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('line', (l
   out(${JSON.stringify(INIT)});
   if (n === ${limitAt}) { out({ type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: Math.floor(Date.now() / 1000) + 3600 } }); out({ type: 'result', is_error: true, api_error_status: 429, result: 'limit' }); return; }
   if (n === ${signedOutAt}) { out({ type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in' }] } }); out({ type: 'result', is_error: true, result: 'Not logged in' }); return; }
-  out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', utilization: 0.2, resetsAt: 1 } });
+  out({ type: 'rate_limit_event', rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour', unifiedWindows: { five_hour: { utilization: 0.2 } }, resetsAt: 1 } });
   out({ type: 'result', is_error: false, result: JSON.stringify({ n, pid: process.pid, system, model: args[args.indexOf('--model') + 1], text: JSON.parse(line).message.content }), usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: n * 100 } });
 });`);
   const conn = new ClaudeCliConnection({ binary: process.execPath, prefixArgs: [script], workDir: path.join(dir, 'work') });
