@@ -21,7 +21,7 @@ const { planPrompt, parsePlan, withRemark, checkPrompt, parseCheck } = require('
 const KINDS = ['featured', 'sheet'];
 const MAX_ITEMS = 100;
 /** Every image would meet the same problem: the job waits for the user. */
-const WAITS = ['provider_quota_exhausted', 'auth_required', 'unavailable', 'policy_violation', 'offline'];
+const WAITS = ['server_busy', 'provider_quota_exhausted', 'auth_required', 'unavailable', 'policy_violation', 'offline'];
 const NOTE = {
   featured: '\n\nSquare 1:1 image. Exactly the product described, with every part of it in the frame.',
   sheet: '\n\nThe attached image is the approved featured image of this product. All 9 panels show exactly that product.',
@@ -34,8 +34,8 @@ function tagged(kind, message) { return Object.assign(new Error(message), { kind
 
 class ImageExecution {
   /** @param {{ call: Function, generator: { provider: string, generate: Function, usage: Function }, store?: {load, save}, now?: () => Date }} deps */
-  constructor({ call, generator, store = null, now = () => new Date(), runTask = null }) {
-    Object.assign(this, { call, generator, store, now, runTask });
+  constructor({ call, generator, store = null, now = () => new Date(), runTask = null, busyWaits = [30000, 60000, 120000] }) {
+    Object.assign(this, { call, generator, store, now, runTask, busyWaits });
     this.job = null;
     this.abort = null;
   }
@@ -139,6 +139,20 @@ class ImageExecution {
     this.persist();
   }
 
+  /** An overloaded image model made nothing: wait a little and ask again before the whole queue pauses. */
+  async make(req) {
+    for (let n = 0; ; n++) {
+      try { return await this.generator.generate(req); } catch (err) {
+        if (err.kind !== 'server_busy' || n >= this.busyWaits.length) throw err;
+        await new Promise((resolve, reject) => {
+          const stop = () => { clearTimeout(t); reject(tagged('cancelled', 'Đã dừng tạo ảnh.')); };
+          const t = setTimeout(() => { req.signal.removeEventListener('abort', stop); resolve(); }, this.busyWaits[n]);
+          if (req.signal.aborted) stop(); else req.signal.addEventListener('abort', stop, { once: true });
+        });
+      }
+    }
+  }
+
   /** Both calls may be repeated: reading changes nothing, and the request_id of a stored image returns what is there. */
   ask(...a) { return this.call('generation', ...a).catch((err) => { if (!['timeout', 'offline'].includes(err.kind) || (this.job && this.job.stopRequested)) throw err; return this.call('generation', ...a); }); }
 
@@ -187,7 +201,7 @@ class ImageExecution {
       turn += 1;
       this.abort = new AbortController();
       try {
-        const g = await this.generator.generate({ prompt: remark ? withRemark(order, remark) : order, signal: this.abort.signal });
+        const g = await this.make({ prompt: remark ? withRemark(order, remark) : order, signal: this.abort.signal });
         image = { ...g, made, turn, check: null };
         this.keep(it.taskId, x.slot, image);
         image.check = await this.look(image, x.prompt, this.abort.signal);
@@ -248,7 +262,7 @@ class ImageExecution {
     if (!image || image.made !== made) {
       this.abort = new AbortController();
       try {
-        image = { ...(await this.generator.generate({ prompt: input.prompt + NOTE[kind], reference: input.reference || null, signal: this.abort.signal })), made };
+        image = { ...(await this.make({ prompt: input.prompt + NOTE[kind], reference: input.reference || null, signal: this.abort.signal })), made };
       } finally { this.abort = null; }
       this.keep(it.taskId, kind, image);
     }

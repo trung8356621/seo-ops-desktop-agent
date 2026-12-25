@@ -2,10 +2,11 @@
 /*
  * PRODUCTION acceptance of the article checks, on named tasks only, on a throwaway copy of the sealed DEV profile.
  * `read` changes nothing; `fix` = mode 1; `suggest` = mode 2 proposals, none accepted; `plan` = image plan for pictures by hand;
+ * `images` = makes the planned pictures with Antigravity (uses its image quota) and places them;
  * `trial` = writes a pending article without saving it.
  * Never approves, accepts a picture, or syncs WordPress.
  *
- * Usage: node test/e2e/electron-article-audit-prod.js <outDir> <read|fix|suggest|plan|trial> <siteId:taskId,...>
+ * Usage: node test/e2e/electron-article-audit-prod.js <outDir> <read|fix|suggest|plan|trial|images> <siteId:taskId,...>
  */
 const fs = require('node:fs');
 const os = require('node:os');
@@ -41,8 +42,8 @@ const PROVIDER = process.env.PW_PROVIDER || 'anthropic-claude-code';
       const before = await call('content.audit.read', id);
       it.before = before.ok ? { score: before.data.score, version: before.data.document_version, editable: before.data.editable, blocked: before.data.blocked_reason, problems: before.data.problems.map((p) => `${p.key}:${p.fix}:-${p.points}`) } : before.error;
       if (mode === 'read' || !before.ok) continue;
-      if (mode === 'plan') {
-        it.start = await call('content.images.add', { items: [{ ...id, title: before.data.title, kind: 'article', source: 'manual', provider: PROVIDER, dataLanguage: 'vi' }] });
+      if (mode === 'plan' || mode === 'images') {
+        it.start = await call('content.images.add', { items: [{ ...id, title: before.data.title, kind: 'article', source: mode === 'images' ? 'antigravity' : 'manual', provider: PROVIDER, dataLanguage: 'vi' }] });
         for (;;) { await wait(3000); const j = await call('content.images.status'); if (!j.ok || !j.data || j.data.state !== 'running') { it.job = j.data || j.error; break; } }
         const p = await call('content.images.article', id);
         it.pictures = p.ok ? p.data : p.error;

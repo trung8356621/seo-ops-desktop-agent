@@ -211,3 +211,18 @@ test('article images by hand: only the plan is made; a picture that is handed in
   assert.deepEqual([w.x.status().items[0].state, w.made.length], ['done', 0]);
   await assert.rejects(w.x.manual({ siteId: 1, taskId: 7, slot: 's3', mime: 'image/png', base64: 'QQ==' }), /không có trong kế hoạch/);
 });
+
+test('article images: an overloaded image model is asked again; still busy pauses the queue, nothing fails', async () => {
+  const w = pictures({ plan: [err('server_busy'), undefined, undefined] });
+  w.x.busyWaits = [1, 1];
+  w.x.add({ items: [item] }); await w.x.running;
+  assert.deepEqual([w.x.status().state, w.made.length], ['completed', 2]);
+  const b = pictures({ plan: [1, 2, 3].map(() => err('server_busy', 'bận')) });
+  b.x.busyWaits = [1, 1];
+  b.x.add({ items: [item] }); await b.x.running;
+  assert.deepEqual([b.x.status().state, b.x.status().items[0].state, b.x.status().pause.kind], ['paused', 'queued', 'server_busy']);
+  const c = pictures({ plan: [err('server_busy')] });
+  c.x.busyWaits = [60000];
+  c.x.add({ items: [item] }); setTimeout(() => c.x.stop(), 20); await c.x.running;
+  assert.equal(c.x.status().state, 'stopped');
+});

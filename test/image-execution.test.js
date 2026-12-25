@@ -179,12 +179,26 @@ test('runner: a finished picture is looked at without any tool', async (t) => {
   await assert.rejects(runner(t, ({ root }) => { logLine(root, { phase: 'post', id: '1', name: 'run_command' }); return {}; }).g.inspect({ image: { mime: 'image/png', base64: 'QQ==' }, prompt: 'L' }), { kind: 'policy_violation' });
 });
 
+test('runner: a sign-in shared by the Antigravity applications is recognised by its empty mark; a mark with content is never copied', async (t) => {
+  for (const [content, there] of [['', true], ['secret', false], [null, false]]) {
+    let found = null;
+    const { g, baseDir } = runner(t, ({ root }) => { found = fs.existsSync(path.join(root, 'home', '.gemini', 'mark')); picture(root, ''); logLine(root, { phase: 'pre', id: '1', name: 'generate_image', ok: true }, { phase: 'post', id: '1', name: 'generate_image' }); return {}; });
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'mark-')); t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    g.sharedSignIn = path.join(outside, 'mark');
+    if (content !== null) fs.writeFileSync(g.sharedSignIn, content);
+    await g.generate({ prompt: 'P' });
+    assert.equal(found, there, `${content}`);
+    assert.ok(baseDir);
+  }
+});
+
 test('runner: unknown version, tool outside the gate, quota, stop and no image are told apart', async (t) => {
   await assert.rejects(runner(t, () => ({}), { version: '1.7.0' }).g.generate({ prompt: 'P' }), (e) => e.kind === 'unavailable' && /1\.7\.0/.test(e.message));
   await assert.rejects(runner(t, ({ root }) => { logLine(root, { phase: 'post', id: '1', name: 'run_command' }); picture(root, ''); return {}; }).g.generate({ prompt: 'P' }), { kind: 'policy_violation' });
   await assert.rejects(runner(t, ({ c, root }) => { c.emit('session-event', 's', { type: 'tool.started', name: 'run_command' }); picture(root, ''); return {}; }).g.generate({ prompt: 'P' }), { kind: 'policy_violation' });
   await assert.rejects(runner(t, ({ c }) => { c.emit('session-event', 's', { type: 'message.delta', text: 'Individual quota reached. Resets in 3h 5m.' }); return {}; }).g.generate({ prompt: 'P' }), (e) => e.kind === 'provider_quota_exhausted' && !!e.resetAt);
   await assert.rejects(runner(t, () => ({})).g.generate({ prompt: 'P' }), { kind: 'no_image' });
+  await assert.rejects(runner(t, ({ c }) => { c.emit('session-event', 's', { type: 'message.delta', text: 'transport error (Unavailable, HTTP 503): No capacity available for model gemini-nano-banana-3 on the server' }); return {}; }).g.generate({ prompt: 'P' }), { kind: 'server_busy' });
   const stop = new AbortController();
   const p = runner(t, () => new Promise(() => {})).g.generate({ prompt: 'P', signal: stop.signal });
   setTimeout(() => stop.abort(), 30);

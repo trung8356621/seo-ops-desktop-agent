@@ -17,6 +17,7 @@
 
 const { spawn, execFile } = require('node:child_process');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { AcpConnection } = require('./acp-client');
 const { resolveAgyBinary } = require('../runtime/process-manager');
@@ -110,8 +111,8 @@ function imagesIn(dir) {
 
 class AgyImageGenerator {
   /** @param {{ binary?: () => string|null, baseDir?: string, nodePath?: string, connect?: (o) => object, exec?: typeof run, timeoutMs?: number, env?: object }} deps */
-  constructor({ binary = () => resolveAgyBinary(), baseDir = null, nodePath = process.execPath, connect = (o) => new AcpConnection(o), exec = run, timeoutMs = 6 * 60 * 1000, env = process.env } = {}) {
-    Object.assign(this, { binary, baseDir, nodePath, connect, exec, timeoutMs, env });
+  constructor({ binary = () => resolveAgyBinary(), baseDir = null, nodePath = process.execPath, connect = (o) => new AcpConnection(o), exec = run, timeoutMs = 6 * 60 * 1000, env = process.env, sharedSignIn = path.join(os.homedir(), '.gemini', 'antigravity-unified-session') } = {}) {
+    Object.assign(this, { binary, baseDir, nodePath, connect, exec, timeoutMs, env, sharedSignIn });
     this.provider = PROVIDER;
   }
 
@@ -145,6 +146,9 @@ class AgyImageGenerator {
       [path.join(hook, 'gate.js')]: HOOK_SOURCE,
       [path.join(config, 'hooks.json')]: JSON.stringify({ imageGate: Object.fromEntries([['PreToolUse', 'pre'], ['PostToolUse', 'post']].map(([event, phase]) => [event, [{ matcher: '*', hooks: [{ type: 'command', command: `"${this.nodePath}" "${path.join(hook, 'gate.js')}" ${phase}${tools ? '' : ' none'}`, timeout: 15 }] }]])) }),
     };
+    // agy marks a sign-in shared by its applications with an empty file in the home folder; a private home without it
+    // counts as signed out. Only the mark is repeated: one with content could be a secret and is left alone.
+    try { if (fs.statSync(this.sharedSignIn).size === 0) files[path.join(dir('home', '.gemini'), path.basename(this.sharedSignIn))] = ''; } catch { /* no shared sign-in */ }
     for (const [f, text] of Object.entries(files)) fs.writeFileSync(f, text);
     const env = common.filterEnv(this.env); // no API key, so no paid route
     const tmp = dir('tmp');
@@ -239,6 +243,8 @@ class AgyImageGenerator {
   }
 
   noImage(text) {
+    // The model has no room for anyone right now; that says nothing about the plan of the Owner.
+    if (/no capacity available|\bHTTP 503\b/i.test(text)) return tagged('server_busy', 'Máy chủ tạo ảnh của Google đang quá tải (không phải hết hạn mức).', { detail: text.trim().slice(-600) });
     if (providerQuotaNotice(text) || /RESOURCE_EXHAUSTED|\bquota\b|\b429\b/i.test(text)) return this.noQuota(text);
     return tagged('no_image', `Antigravity không trả ảnh${text.trim() ? `: ${text.trim().slice(-300)}` : ''}.`);
   }
