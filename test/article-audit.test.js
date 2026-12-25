@@ -85,6 +85,13 @@ test('mode 1: invented figures and refused parts are asked for once more, then i
   assert.equal((await new ArticleAudit({ call: locked.call, runTask: agent([]).runTask }).fix(it)).state, 'locked');
 });
 
+test('mode 1: a phrase that does not fit into a sentence is not forced in for the points', async () => {
+  const s = site([P.intro, P.meta]);
+  const a = agent(['[[NONE INTRO]]\n[[NONE META]]', 'never']);
+  const r = await new ArticleAudit({ call: s.call, runTask: a.runTask }).fix(it);
+  assert.deepEqual([r.after, a.prompts.length, s.applied.length, r.notes.length], [60, 1, 0, 2]);
+});
+
 test('mode 2: proposals change nothing until the Manager picks them; only the picked ones are sent', async () => {
   const s = site([P.trust]);
   const a = agent([`[[SECTION 0 | Vào thẳng câu trả lời]]<p>Mở bài mới.</p>[[/SECTION]][[SECTION 1 | Gọn hơn]]<h2>So sánh vải</h2><p>Bố dày, nặng 900 g.</p>[[KEEP 1]][[/SECTION]][[TITLE]]Túi canvas in logo[[/TITLE]]`]);

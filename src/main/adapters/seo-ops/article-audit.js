@@ -101,7 +101,7 @@ function fixPrompt(r, tasks, refusals = []) {
   const sections = new Map();
   const ask = (i, text) => { if (r.sections[i]) sections.set(i, [...(sections.get(i) || []), text]); };
   const parts = [];
-  if (has('keyword_missing_in_intro')) ask(has('keyword_missing_in_intro').section, `The exact phrase “${kw}” is missing in the introduction. Work it once into one of the first two sentences so that it reads naturally. Change nothing else.`);
+  if (has('keyword_missing_in_intro')) ask(has('keyword_missing_in_intro').section, `The exact phrase “${kw}” is missing in the introduction. Work it once into one of the first two sentences so that it reads naturally. Change nothing else. If the phrase is a search query that no Vietnamese writer would put into a sentence word for word, do not force it: answer [[NONE INTRO]] instead of this section.`);
   if (has('featured_snippet_missing')) ask(has('featured_snippet_missing').section, 'This section compares things but has no table. If its text really sets at least two things side by side, add one compact <table> (with <thead> and <tbody>, 2 to 4 columns) directly after the paragraph it sums up. Fill the cells only with what the text of this section says. Leave every sentence as it is. If the text does not carry a table, answer [[NONE TABLE]] instead of this section.');
   const maps = new Map();
   for (const [i, notes] of sections) {
@@ -109,7 +109,7 @@ function fixPrompt(r, tasks, refusals = []) {
     maps.set(i, m.kept);
     parts.push(`## SECTION ${i}${r.sections[i].heading ? `: ${r.sections[i].heading}` : ' (introduction)'}`, ...notes.map((n) => `- ${n}`), '<<<', m.text, '>>>', `Answer with the complete section in HTML between [[SECTION ${i}]] and [[/SECTION]].`, '');
   }
-  if (has('keyword_missing_in_meta')) parts.push('## META DESCRIPTION', `Write the meta description again: 120 to 155 characters in Vietnamese, with the exact phrase “${kw}”, saying what the reader gets from this article. Now: ${r.meta_description || '(empty)'}`, 'Answer between [[META]] and [[/META]].', '');
+  if (has('keyword_missing_in_meta')) parts.push('## META DESCRIPTION', `Write the meta description again: 120 to 155 characters in Vietnamese, with the exact phrase “${kw}”, saying what the reader gets from this article. ${r.meta_description ? 'The new one must read at least as well as the present one; if the exact phrase would make it clumsy, answer [[NONE META]]. ' : ''}Now: ${r.meta_description || '(empty)'}`, 'Answer between [[META]] and [[/META]].', '');
   if (has('faq_missing')) parts.push('## FAQ', 'The article has no questions and answers. If readers of this topic have 3 to 5 real further questions that the text below can answer, write them. Answer only from the text below; a question it cannot answer is left out. If there are not at least two such questions, answer [[NONE FAQ]].', '<<<', ...r.sections.map((s) => `${s.heading ? `${s.heading}: ` : ''}${plain(s.html).slice(0, 700)}`), '>>>', 'Answer in this form:', '[[FAQ]]', 'Q: question?', 'A: one to three plain sentences', '[[/FAQ]]', '');
   if (has('image_alt_missing')) parts.push('## ALT TEXTS', 'These pictures have no alt text. You cannot see them: say in 5 to 15 Vietnamese words what the text around the picture lets you know it shows.', ...has('image_alt_missing').images.map((x, i) => `${i + 1}. file ${x.src.split('/').pop()} — after: ${x.near.slice(-250)}`), 'Answer each as [[ALT n]]text[[/ALT]].', '');
   return {
@@ -126,6 +126,9 @@ function fixPrompt(r, tasks, refusals = []) {
   };
 }
 
+/** What the Agent may leave as it is because the text would get worse. The points stay lost. */
+const DECLINED = { FAQ: 'faq_missing', TABLE: 'featured_snippet_missing', INTRO: 'keyword_missing_in_intro', META: 'keyword_missing_in_meta' };
+
 /** The parts of an answer: sections with their boxes put back, meta description, FAQ, alt texts, refusals of the Agent. */
 function readAnswer(text, maps) {
   const t = String(text || '');
@@ -141,13 +144,20 @@ function readAnswer(text, maps) {
   return {
     sections, meta: meta ? plain(meta[1]) : null, title: title ? plain(title[1]) : null, faqs: faq ? faqRows(faq[1]) : [],
     alts: [...t.matchAll(/\[\[ALT (\d+)\]\]([\s\S]*?)\[\[\/ALT\]\]/gi)].map((m) => ({ n: Number(m[1]), alt: plain(m[2]) })),
-    none: [...t.matchAll(/\[\[NONE (FAQ|TABLE)\]\]/gi)].map((m) => (m[1].toUpperCase() === 'FAQ' ? 'faq_missing' : 'featured_snippet_missing')),
+    none: [...t.matchAll(/\[\[NONE (FAQ|TABLE|INTRO|META)\]\]/gi)].map((m) => DECLINED[m[1].toUpperCase()]),
   };
 }
 
 const known = (r) => [r.title, r.keyword, r.meta_description, ...r.sections.map((s) => plain(s.html))].join(' ');
 
 const left = (r) => r.problems.map((p) => ({ key: p.key, message: p.message, points: p.points, fix: p.fix }));
+
+const LEFT = {
+  keyword_missing_in_intro: 'Mở bài: giữ nguyên, vì chèn đúng nguyên từ khóa vào sẽ làm câu gượng.',
+  keyword_missing_in_meta: 'Meta description: giữ nguyên, vì chèn đúng nguyên từ khóa vào sẽ kém hơn bản hiện tại.',
+  featured_snippet_missing: 'Bảng: không thêm, vì phần này không có gì cần so sánh.',
+  faq_missing: 'FAQ: không thêm, vì bài không đủ dữ liệu để trả lời câu hỏi mới.',
+};
 
 class ArticleAudit {
   /** @param {{ call: Function, runTask: Function, store?: {load, save}, now?: () => Date }} deps */
@@ -194,7 +204,7 @@ class ArticleAudit {
       report.rounds += 1;
       const p = fixPrompt(r, tasks, refusals);
       const a = readAnswer(await this.ask(it, 'audit_fix', p.text), p.maps);
-      a.none.forEach((k) => declined.add(k));
+      a.none.forEach((k) => { declined.add(k); if (LEFT[k]) report.notes.push(LEFT[k]); });
       refusals = [];
       const parts = this.checked(r, a, tasks, refusals);
       const score = r.score;

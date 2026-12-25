@@ -29,7 +29,8 @@ function longFetch(url, { method = 'GET', headers = {}, body = null, signal } = 
  * native-provider turn. Further data calls, if any, are made by the native agent itself.
  */
 class SeoOpsMcpClient {
-  constructor({ baseUrl, apiKey, fetchImpl = globalThis.fetch, timeoutMs = 20000 }) {
+  constructor({ baseUrl, apiKey, fetchImpl = globalThis.fetch, timeoutMs = 20000, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+    this.pause = pause;
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.apiKey = apiKey;
     this.fetch = fetchImpl;
@@ -165,7 +166,7 @@ class SeoOpsMcpClient {
    * Native Manager API (same Bearer key; backend enforces Manager-or-above and the effective site scope on
    * every request). Returns {status, body}; 404 means the backend does not offer this capability yet.
    */
-  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null } = {}) {
+  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null, waits = 2 } = {}) {
     const path = relPath.replace(/^\/+/, '');
     const url = new URL(`${this.baseUrl}/api/v1/external-agent/manager/${path}`);
     for (const [k, v] of Object.entries(query || {})) {
@@ -194,6 +195,12 @@ class SeoOpsMcpClient {
       throw new SeoOpsError('offline', `SEO-OPS HTTP ${res.status} (${method} manager/${path}).`, {
         method, path: `manager/${path}`, status: res.status, timeoutMs,
       });
+    }
+    // Writing, checks and images: too many calls in a minute is a matter of waiting. The refused call did nothing.
+    const wait = res.status === 429 && waits > 0 && /^workflows\/generation\//.test(path) && res.headers ? Number(res.headers.get('retry-after')) : 0;
+    if (wait > 0 && wait <= 65) {
+      await this.pause(wait * 1000 + 500);
+      return this.manager(method, relPath, { query, body, timeoutMs: timeoutOverride, waits: waits - 1 });
     }
     const json = await res.json().catch(() => null);
     if (res.status === 401) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');

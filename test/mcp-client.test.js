@@ -93,3 +93,16 @@ test('a request allowed more than 5 minutes does not use fetch (its header limit
     } finally { globalThis.setTimeout = realSet; }
   } finally { globalThis.fetch = realFetch; server.closeAllConnections(); server.close(); }
 });
+
+test('too many calls in a minute: writing, checks and images wait as told and go on; other calls are told at once', async () => {
+  const waits = []; const answers = [429, 429, 200];
+  const client = new SeoOpsMcpClient({
+    baseUrl: 'https://seo-ops.example', apiKey: 'k', pause: async (ms) => { waits.push(ms); },
+    fetchImpl: async () => { const status = answers.shift() || 429; return { status, headers: new Headers({ 'Retry-After': '7' }), json: async () => ({ ok: status === 200 }) }; },
+  });
+  assert.deepEqual(await client.manager('GET', 'workflows/generation/audit-read'), { status: 200, body: { ok: true } });
+  assert.deepEqual(waits, [7500, 7500]);
+  assert.equal((await client.manager('GET', 'workflows/market-research/overview')).status, 429);
+  assert.equal(waits.length, 2);
+  assert.equal((await client.manager('GET', 'workflows/generation/queue')).status, 429, 'gives up after two waits');
+});
