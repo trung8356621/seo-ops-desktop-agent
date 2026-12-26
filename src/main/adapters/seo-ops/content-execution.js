@@ -31,7 +31,7 @@
 
 const crypto = require('node:crypto');
 const { providerQuotaNotice } = require('../../provider-quota');
-const { takeFaq, extrasNote } = require('./article-audit');
+const { originOf, takeFaq, extrasNote } = require('./article-audit');
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind, ...extra }); }
 
@@ -398,7 +398,7 @@ class ContentExecution {
     this.persist();
     const sha = crypto.createHash('sha256').update(`${job.provider}\n${prompt}`).digest('hex');
     const kept = this.draft(it.taskId).steps[step];
-    if (!refused && kept && kept.sha === sha) { it.metrics.reusedSteps += 1; return kept.output; }
+    if (!refused && kept && kept.sha === sha) { it.metrics.reusedSteps += 1; this.origins.push({ step, ...(kept.origin || {}) }); return kept.output; }
     const retry = refused ? retryNote(refused) : '';
     const thread = () => ({
       id: this.thread.id, context: STEP_PREFIX + context, first: notes + task + retry,
@@ -418,7 +418,9 @@ class ContentExecution {
     if (quota) throw tagged('provider_quota_exhausted', `Provider đã hết hạn mức${quota.reset_at ? `, mở lại lúc ${new Date(quota.reset_at).toLocaleString('vi-VN')}` : ''}.`);
     const output = step === 'paid_writing' ? rawOutput(out.text).replace(INTRO_MARKER, '').trim() : rawOutput(out.text);
     if (!output) throw tagged('rejected', `Agent không trả nội dung cho bước ${step}.`);
-    this.keep(it.taskId, step, { sha, output });
+    const origin = originOf(out, job.provider);
+    this.origins.push({ step, ...origin });
+    this.keep(it.taskId, step, { sha, output, origin });
     return output;
   }
 
@@ -444,6 +446,7 @@ class ContentExecution {
 
   async writeItem(job, it) {
     this.thread = { id: null, step: null, notes: false }; // one thread per article
+    this.origins = []; // who wrote each part, in the order of the turns; the last one of a step wrote what is kept
     const item = await this.call('generation', 'item', 'GET', { site_id: it.siteId, task_id: it.taskId, ...(job.regenerate ? { regenerate_existing: 1 } : {}) });
     it.title = item.title || item.keyword || null;
     it.articleId = item.article_id || null;
@@ -551,6 +554,7 @@ class ContentExecution {
       it.result = { status: 'not_saved', articleId: item.article_id || null, specialized: specialized ? Object.fromEntries(Object.entries(specialized).map(([k, v]) => [k, v.status])) : null };
       return;
     }
+    const { step: _, ...writer } = this.origins.filter((o) => o.step === 'paid_writing').pop() || {};
     it.step = 'submit';
     it.submitted = true;
     this.persist();
@@ -558,6 +562,7 @@ class ContentExecution {
     const submit = () => this.call('generation', 'submit', 'POST', {
       site_id: it.siteId, task_id: it.taskId, request_id: `nm-${it.taskId}-${digest()}`,
       outline, vocabulary, article_body: body,
+      provider: job.provider, ...writer, steps: this.origins.slice(-20).map(({ provider: __, ...o }) => o),
       ...(job.regenerate ? { regenerate_existing: true } : {}),
       ...(specialized ? { specialized, specialized_features_fingerprint: spec.fingerprint } : {}),
       ...(w.prompt_bundle_sha256 ? { prompt_bundle_sha256: w.prompt_bundle_sha256 } : {}),
@@ -590,7 +595,7 @@ class ContentExecution {
       it.step = 'audit';
       this.persist();
       try {
-        it.audit = await this.audit.fix({ siteId: it.siteId, taskId: it.taskId, dataLanguage: it.dataLanguage, provider: job.provider, faqs, stopped: () => job.cancelRequested, onAnswer: (out) => { it.conversations.push(out.conversationId); addMetrics(it.metrics, 'audit', out); } });
+        it.audit = await this.audit.fix({ siteId: it.siteId, taskId: it.taskId, dataLanguage: it.dataLanguage, provider: job.provider, faqs, faqsOrigin: writer, stopped: () => job.cancelRequested, onAnswer: (out) => { it.conversations.push(out.conversationId); addMetrics(it.metrics, 'audit', out); } });
       } catch (err) {
         it.audit = { state: 'failed', message: err.message };
         if (providerWide(err)) job.pause = { kind: err.kind, message: err.message };

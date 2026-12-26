@@ -168,15 +168,17 @@ class ArticleAudit {
 
   read({ siteId, taskId }) { return this.call('generation', 'audit-read', 'GET', { site_id: siteId, task_id: taskId }); }
 
-  save(it, r, mode, parts) {
+  /** `origin` (which provider, model and prompt wrote it) goes along for the record; the request id stays that of the content. */
+  save(it, r, mode, parts, origin = null) {
     const body = { mode, document_version: r.document_version, ...parts };
     const id = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 20);
-    return this.call('generation', 'audit-apply', 'POST', { site_id: it.siteId, task_id: it.taskId, request_id: `audit-${it.taskId}-${id}`, ...body });
+    return this.call('generation', 'audit-apply', 'POST', { site_id: it.siteId, task_id: it.taskId, request_id: `audit-${it.taskId}-${id}`, ...body, ...(origin || {}) });
   }
 
   async ask(it, kind, prompt) {
     const out = await this.runTask({ siteId: it.siteId, dataLanguage: it.dataLanguage, provider: it.provider, kind: `content.${kind}`, title: `Kiểm tra bài · Task ${it.taskId}`, prompt, workspaceScope: 'content' });
     if (it.onAnswer) it.onAnswer(out);
+    it.origin = originOf(out, it.provider);
     if (providerQuotaNotice(out.text)) throw tagged('provider_quota_exhausted', 'Provider đã hết hạn mức.');
     return out.text;
   }
@@ -186,14 +188,15 @@ class ArticleAudit {
    * @param {{ siteId, taskId, dataLanguage, provider, faqs?: object[], stopped?: () => boolean, onAnswer?: Function }} it
    * @returns {Promise<{ before, after, rounds, applied, left, notes, state }>}
    */
-  async fix(it) {
+  async fix(input) {
+    const it = { ...input };
     let r = await this.read(it);
     const report = { state: 'done', before: r.score, after: r.score, rounds: 0, applied: [], left: left(r), notes: [] };
     if (!r.editable) return { ...report, state: 'locked', notes: [r.blocked_reason] };
     const take = (next) => { report.applied.push(...(next.applied || [])); r = next; report.after = r.score; report.left = left(r); };
     const faqs = it.faqs || [];
     if (faqs.length >= 2 && r.faq_count === 0 && r.problems.some((p) => p.key === 'faq_missing')) {
-      try { take(await this.save(it, r, 'faq', { faqs })); } catch (err) { report.notes.push(`FAQ của bài chưa lưu được: ${err.message}`); }
+      try { take(await this.save(it, r, 'faq', { faqs }, it.faqsOrigin)); } catch (err) { report.notes.push(`FAQ của bài chưa lưu được: ${err.message}`); }
     }
     const declined = new Set();
     let refusals = [];
@@ -209,7 +212,7 @@ class ArticleAudit {
       const parts = this.checked(r, a, tasks, refusals);
       const score = r.score;
       if (Object.keys(parts).length) {
-        try { take(await this.save(it, r, 'fix', parts)); } catch (err) {
+        try { take(await this.save(it, r, 'fix', parts, it.origin)); } catch (err) {
           if (!/SECTION_INVALID|AUDIT_NO_GAIN|FAQ|Meta/i.test(err.message)) throw err;
           refusals.push(err.message);
         }
@@ -243,7 +246,8 @@ class ArticleAudit {
   }
 
   /** Mode 2: proposals only. */
-  async suggest(it) {
+  async suggest(input) {
+    const it = { ...input };
     const r = await this.read(it);
     if (!r.editable) throw tagged('conflict', `Bài không sửa được: ${r.blocked_reason}.`);
     const maps = new Map();
@@ -270,7 +274,7 @@ class ArticleAudit {
     ].join('\n')), maps);
     const base = known(r);
     return {
-      documentVersion: r.document_version, score: r.score, title: a.title && a.title !== r.title ? a.title : null,
+      origin: it.origin, documentVersion: r.document_version, score: r.score, title: a.title && a.title !== r.title ? a.title : null,
       items: a.sections.filter((s) => s.html.trim() !== r.sections[s.index].html.trim()).slice(0, 4).map((s) => {
         const old = r.sections[s.index];
         const figures = newFigures(s.html, base);
@@ -285,7 +289,7 @@ class ArticleAudit {
     const s = job && job.kind === 'suggest' && job.result;
     const picked = s ? s.items.filter((i) => indexes.includes(i.index)) : [];
     if (!picked.length) throw tagged('invalid', 'Chọn ít nhất một gợi ý.');
-    const r = await this.save({ siteId, taskId }, { document_version: s.documentVersion }, 'suggestion', { sections: picked.map((i) => ({ index: i.index, hash: i.hash, html: i.html })) });
+    const r = await this.save({ siteId, taskId }, { document_version: s.documentVersion }, 'suggestion', { sections: picked.map((i) => ({ index: i.index, hash: i.hash, html: i.html })) }, s.origin);
     // The other proposals were made for the old text; sections are numbered as before, so they stay usable.
     this.set(taskId, { ...job, result: { ...s, documentVersion: r.document_version, score: r.score, items: s.items.filter((i) => !indexes.includes(i.index)) } });
     return { score: r.score, before: r.score_before, applied: r.applied || [] };
@@ -311,10 +315,16 @@ class ArticleAudit {
   }
 }
 
+/** Who wrote an answer, as SEO-OPS records it with the content. What the provider did not say is left out, never guessed. */
+function originOf(out, provider) {
+  const model = out && out.model && (out.model.model || out.model.modelName);
+  return { provider, ...(model ? { model } : {}), ...(out && out.promptSha256 ? { prompt_sha256: out.promptSha256 } : {}) };
+}
+
 /** A section as plain lines, for the comparison on the screen. */
 function readable(html) {
   return String(html).replace(KEEP, (m) => (/^<(figure|img)/i.test(m) ? '\n[ảnh]\n' : /^<div/i.test(m) ? '\n[khối CTA]\n' : '\n')).replace(/<\/(td|th)>/gi, ' | ').replace(/<li\b[^>]*>/gi, '\n• ').replace(/<\/(p|h[1-6]|tr|ul|ol|table)>|<br\s*\/?>/gi, '\n')
     .split('\n').map(plain).filter(Boolean).join('\n');
 }
 
-module.exports = { ArticleAudit, takeFaq, extrasNote, faqRows, mask, unmask, newFigures, readAnswer, fixPrompt, fixTasks, MAX_ROUNDS };
+module.exports = { ArticleAudit, originOf, takeFaq, extrasNote, faqRows, mask, unmask, newFigures, readAnswer, fixPrompt, fixTasks, MAX_ROUNDS };

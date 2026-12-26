@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const { MODULES } = require('./core/plans/work-center');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { createSeoOpsAdapter } = require('./adapters/seo-ops');
 const { extractTypedOutput } = require('./core/output/extract');
 const { validateResponse } = require('./core/output/typed-output');
@@ -989,7 +990,7 @@ class SessionService {
     this.emit({ type: 'task.finished', conversationId: conv.id, kind: conv.task.kind, outcome, global: globalTask, model: turn.modelPin || null });
     if (outcome !== 'completed') throw tagged(error ? error.kind : 'cancelled', error ? error.message : 'Agent task đã bị hủy.', { conversationId: conv.id });
     return {
-      conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles, model: turn.modelPin || null,
+      conversationId: conv.id, text: turn.text, workspaceFiles: writtenFiles, model: turn.modelPin || null, provider: turn.provider, promptSha256: turn.promptSha256 || null,
       metrics: { totalMs: Date.now() - turn.startedAt, firstTokenMs: turn.firstTokenAt ? turn.firstTokenAt - turn.startedAt : null,
         promptSentMs: turn.promptSentAt ? turn.promptSentAt - turn.startedAt : null, firstThoughtMs: turn.firstThoughtAt ? turn.firstThoughtAt - turn.startedAt : null,
         promptUsage: turn.promptUsage || null, toolCalls: turn.tools.length, usage: turn.usage || null, ...(turn.threadUsed ? { thread: turn.threadUsed } : {}), ...(turn.embeddedInputs ? { embeddedInputs: turn.embeddedInputs } : {}) },
@@ -1078,6 +1079,8 @@ ${turn.references.text}`;
 
 ${promptText}`;
     turn.promptBytes = Buffer.byteLength(promptText, 'utf8');
+    // What this turn really sends, with the fixed context of its thread (sent once, valid for every turn of it).
+    turn.promptSha256 = crypto.createHash('sha256').update(thread ? `${thread.context || ''}\n${promptText}` : promptText).digest('hex');
     this.setPhase(turn, 'provider');
     turn.providerPrompts = (turn.providerPrompts || 0) + 1;
     // Isolated task workspaces only: providers that can read files only through a shell get the referenced inputs

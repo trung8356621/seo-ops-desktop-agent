@@ -226,3 +226,17 @@ test('article images: an overloaded image model is asked again; still busy pause
   c.x.add({ items: [item] }); setTimeout(() => c.x.stop(), 20); await c.x.running;
   assert.equal(c.x.status().state, 'stopped');
 });
+
+test('origin: a correction carries what wrote it; the request id stays that of the content', async () => {
+  const run = async (extra) => {
+    const s = site([P.intro]);
+    const a = agent(['[[SECTION 0]]<p>Túi canvas mở bài.</p>[[/SECTION]]']);
+    await new ArticleAudit({ call: s.call, runTask: async (r) => ({ ...(await a.runTask(r)), ...extra }) }).fix({ ...it });
+    return s.applied[0];
+  };
+  const known = await run({ model: { model: 'm1' }, promptSha256: 'c'.repeat(64) });
+  assert.deepEqual([known.provider, known.model, known.prompt_sha256], ['p', 'm1', 'c'.repeat(64)]);
+  const unknown = await run({});
+  assert.equal(unknown.model, undefined);
+  assert.equal(unknown.request_id, known.request_id);
+});

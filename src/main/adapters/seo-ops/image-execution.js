@@ -32,6 +32,8 @@ const open = (i) => i.state !== 'done' && i.state !== 'manual';
 
 function tagged(kind, message) { return Object.assign(new Error(message), { kind }); }
 
+const sha256 = (text) => crypto.createHash('sha256').update(text).digest('hex');
+
 class ImageExecution {
   /** @param {{ call: Function, generator: { provider: string, generate: Function, usage: Function }, store?: {load, save}, now?: () => Date }} deps */
   constructor({ call, generator, store = null, now = () => new Date(), runTask = null, busyWaits = [30000, 60000, 120000] }) {
@@ -201,8 +203,9 @@ class ImageExecution {
       turn += 1;
       this.abort = new AbortController();
       try {
-        const g = await this.make({ prompt: remark ? withRemark(order, remark) : order, signal: this.abort.signal });
-        image = { ...g, made, turn, check: null };
+        const prompt = remark ? withRemark(order, remark) : order;
+        const g = await this.make({ prompt, signal: this.abort.signal });
+        image = { ...g, made, turn, promptSha256: sha256(prompt), check: null };
         this.keep(it.taskId, x.slot, image);
         image.check = await this.look(image, x.prompt, this.abort.signal);
       } finally { this.abort = null; }
@@ -226,7 +229,7 @@ class ImageExecution {
   hand(it, slot, image, provider) {
     return this.ask('article-image-submit', 'POST', {
       site_id: it.siteId, task_id: it.taskId, slot, request_id: `pic-${it.taskId}-${slot}-${crypto.createHash('sha256').update(image.base64).digest('hex').slice(0, 24)}`,
-      image_base64: image.base64, provider, model: image.model || '', ...(image.check ? { check_ok: image.check.ok, check: image.check.note || '' } : {}),
+      image_base64: image.base64, provider, model: image.model || '', ...(image.promptSha256 ? { prompt_sha256: image.promptSha256 } : {}), ...(image.check ? { check_ok: image.check.ok, check: image.check.note || '' } : {}),
     });
   }
 
@@ -262,13 +265,13 @@ class ImageExecution {
     if (!image || image.made !== made) {
       this.abort = new AbortController();
       try {
-        image = { ...(await this.make({ prompt: input.prompt + NOTE[kind], reference: input.reference || null, signal: this.abort.signal })), made };
+        image = { ...(await this.make({ prompt: input.prompt + NOTE[kind], reference: input.reference || null, signal: this.abort.signal })), made, promptSha256: sha256(input.prompt + NOTE[kind]) };
       } finally { this.abort = null; }
       this.keep(it.taskId, kind, image);
     }
     const res = await this.ask('image-submit', 'POST', {
       ...common, request_id: `img-${it.taskId}-${kind}-${crypto.createHash('sha256').update(image.base64).digest('hex').slice(0, 24)}`,
-      image_base64: image.base64, provider: this.generator.provider, model: image.model, ...(it.existing ? { for_existing_images: true } : {}),
+      image_base64: image.base64, provider: this.generator.provider, model: image.model, ...(image.promptSha256 ? { prompt_sha256: image.promptSha256 } : {}), ...(it.existing ? { for_existing_images: true } : {}),
     });
     this.keep(it.taskId, kind, null);
     const seen = res.images || {};

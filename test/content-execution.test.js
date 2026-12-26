@@ -450,3 +450,29 @@ test('a quota notice is never kept as text of the article; the job pauses and co
   assert.deepEqual(asked.slice(0, 1), ['content.paid_writing'], 'the finished steps are used again');
   assert.deepEqual(srv.calls.filter((c) => c.action === 'submit').map((c) => c.data.task_id), [41, 42]);
 });
+
+test('origin: the article goes with the provider, the model and the prompt that wrote it, also when a kept step is reused', async () => {
+  const kv = new Map();
+  const store = { load: (k) => kv.get(k) || null, save: (k, v) => kv.set(k, JSON.parse(JSON.stringify(v))) };
+  const srv = fakeServer();
+  let fail = true;
+  const call = (wf, action, m, d) => (action === 'submit' && fail ? Promise.reject(Object.assign(new Error('x'), { kind: 'offline' })) : srv.call(wf, action, m, d));
+  let n = 0;
+  const run = async (r) => { n += 1; return { ...(await runTask(r)), model: { model: `m-${r.kind}`, modelName: 'M' }, promptSha256: String(n).repeat(64) }; };
+  const go = async (runner) => { const cx = new ContentExecution({ call, runTask: runner, store }); cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [11] }); return wait(cx); };
+  await go(run);
+  fail = false;
+  await go(run);
+  assert.equal(n, 3, 'the second run writes nothing again');
+  const sub = srv.calls.find((c) => c.action === 'submit').data;
+  assert.deepEqual([sub.provider, sub.model, sub.prompt_sha256], ['agy', 'm-content.paid_writing', '3'.repeat(64)]);
+  assert.deepEqual(sub.steps.map((s) => [s.step, s.model]), [['outline', 'm-content.outline'], ['vocabulary', 'm-content.vocabulary'], ['paid_writing', 'm-content.paid_writing']]);
+
+  const bare = fakeServer();
+  const cx = new ContentExecution({ call: bare.call, runTask });
+  cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [11] });
+  await wait(cx);
+  const quiet = bare.calls.find((c) => c.action === 'submit').data;
+  assert.equal('model' in quiet || 'prompt_sha256' in quiet, false, 'an unknown model is left out, not guessed');
+  assert.equal(quiet.request_id, sub.request_id, 'the origin is no part of the request id');
+});
