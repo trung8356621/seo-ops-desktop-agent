@@ -317,7 +317,7 @@ class ArticleAudit {
 
 /** Who wrote an answer, as SEO-OPS records it with the content. What the provider did not say is left out, never guessed. */
 function originOf(out, provider) {
-  const model = out && out.model && (out.model.model || out.model.modelName);
+  const model = out && out.model && (out.model.modelUsed || out.model.model || out.model.modelName);
   return { provider, ...(model ? { model } : {}), ...(out && out.promptSha256 ? { prompt_sha256: out.promptSha256 } : {}) };
 }
 

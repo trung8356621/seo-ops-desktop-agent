@@ -1091,6 +1091,8 @@ ${promptText}`;
     const stop = embedded && embedded.resources.length
       ? await conn.prompt(turn.sessionId, promptText, { resources: embedded.resources, note: EMBEDDED_NOTE })
       : await conn.prompt(turn.sessionId, promptText);
+    const modelUsed = typeof conn.modelInUse === 'function' ? conn.modelInUse(turn.sessionId) : null;
+    if (modelUsed) turn.modelPin = { ...(turn.modelPin || {}), modelUsed };
     if (stop === 'cancelled' || turn.cancelRequested) return 'cancelled';
     // A quota notice ends the turn normally: remember it for this Provider/Model (the caller still gets the text).
     const quota = PQ.providerQuotaNotice(String(turn.text || '').slice(prefix ? prefix.length : 0));

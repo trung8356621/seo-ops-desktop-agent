@@ -183,6 +183,9 @@ class ClaudeCliConnection extends EventEmitter {
     if (child) child.kill();
   }
 
+  /** The model the CLI reports it runs; the setting is only an alias of it (`sonnet`). */
+  modelInUse(id) { const s = this.sessions.get(id); return (s && s.modelInUse) || null; }
+
   async sessionConfigOptions(id) { return this.configOptions(this.session(id)); }
 
   async setConfigOption(id, configId, value) {
@@ -243,6 +246,7 @@ class ClaudeCliConnection extends EventEmitter {
       this.trace({ dir: 'claude', event: 'init', version: e.claude_code_version || null, model: e.model || null, problems });
       if (problems.length) { abort(tagged('security_blocked', `Claude Code không ở chế độ khóa công cụ: ${problems.join('; ')}`)); return; }
       t.verified = true;
+      s.modelInUse = typeof e.model === 'string' && e.model ? e.model : null;
       t.send({ type: 'run.started' });
     } else if (e.type === 'rate_limit_event') {
       t.limit = e.rate_limit_info || null;

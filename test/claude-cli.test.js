@@ -7,7 +7,7 @@ const path = require('node:path');
 const { ClaudeCliConnection, claudeEnvironment, turnArgs, initProblems, resolveClaudeBinary } = require('../src/main/acp/claude-cli');
 const { providerQuotaNotice } = require('@trung8356621/native-agent-core/src/providers/quota');
 
-const INIT = { type: 'system', subtype: 'init', tools: [], mcp_servers: [], skills: [], apiKeySource: 'none', permissionMode: 'dontAsk', claude_code_version: '2.1.355' };
+const INIT = { type: 'system', subtype: 'init', tools: [], mcp_servers: [], skills: [], apiKeySource: 'none', permissionMode: 'dontAsk', claude_code_version: '2.1.355', model: 'claude-test-5' };
 const OK = { type: 'result', subtype: 'success', is_error: false, result: 'Kết quả', usage: { input_tokens: 5, output_tokens: 3 } };
 const SIGNED_IN = { loggedIn: true, authMethod: 'claude.ai' };
 
@@ -216,6 +216,7 @@ test('cancel ends a running thread turn', async () => {
 
 test('SessionService: later steps go to the live thread, a lost thread gets the complete first text again', async () => {
   const { SessionService } = require('../src/main/session-service');
+  const { originOf } = require('../src/main/adapters/seo-ops/article-audit');
   const { LocalDb, SqliteConversationStore } = require('../src/main/store/local-db');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-svc-'));
   const ldb = new LocalDb(path.join(dir, 'nm.sqlite'));
@@ -236,10 +237,12 @@ test('SessionService: later steps go to the live thread, a lost thread gets the 
     providers: [{ id: 'anthropic-claude-code', kind: 'acp', label: 'Claude', billing: '', isolatedTasksOnly: true, taskInputs: 'embedded', detect: async () => ({ available: true }), availability: async () => ({ status: 'available' }), connect: () => conn }],
   });
   await svc.connectSeoOps();
-  const run = async (thread) => { const r = await svc.runTask({ siteId: 3, dataLanguage: 'vi', provider: 'anthropic-claude-code', kind: 'content.x', title: 't', prompt: 'FULL', workspaceScope: 'content', thread }); return { ...JSON.parse(r.text), metrics: r.metrics }; };
+  const run = async (thread) => { const r = await svc.runTask({ siteId: 3, dataLanguage: 'vi', provider: 'anthropic-claude-code', kind: 'content.x', title: 't', prompt: 'FULL', workspaceScope: 'content', thread }); return { ...JSON.parse(r.text), metrics: r.metrics, origin: originOf(r, 'anthropic-claude-code') }; };
   const one = await run({ id: null, context: 'CTX', first: 'FIRST', followUp: 'NEXT' });
   assert.deepEqual([one.text, one.metrics.thread.continued], ['FIRST', false]);
   assert.match(one.system, /CTX$/);
+  assert.equal(one.origin.model, 'claude-test-5', 'the model that ran, not the alias of the setting');
+  assert.match(one.origin.prompt_sha256, /^[a-f0-9]{64}$/);
   const two = await run({ id: one.metrics.thread.id, context: 'CTX', first: 'FIRST', followUp: 'NEXT' });
   assert.deepEqual([two.text, two.n, two.metrics.thread], ['NEXT', 2, { id: one.metrics.thread.id, continued: true }]);
   conn.closeThread(one.metrics.thread.id);
