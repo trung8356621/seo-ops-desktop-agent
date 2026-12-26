@@ -450,6 +450,18 @@ app.whenReady().then(() => {
   });
   // Agent assessment of duplicates without evidence (planning_context tool through Native Agent Core). Assigns nothing.
   handle('planning:sessionWorkPlanAssess', (req) => PV2().assessDuplicates({ provider: req && req.provider ? str(req.provider, 64) : '', sessionRef: req && req.sessionRef ? sref(req.sessionRef) : '', month: req && req.month ? month(req.month) : null }));
+  // Part of a month: chosen employees and/or websites. The hash is the one of the preview the Owner confirmed.
+  const handoffSelection = (sel) => {
+    const ids = (v) => { const list = Array.isArray(v) ? v : []; if (list.length > 200) throw new Error('invalid selection'); return list.map(int); };
+    const out = { month: month(sel && sel.month), staff_ids: ids(sel && sel.staff_ids), site_ids: ids(sel && sel.site_ids) };
+    if (!out.staff_ids.length && !out.site_ids.length) throw new Error('invalid selection');
+    return out;
+  };
+  handle('planning:sessionHandoffPreview', (sessionRef, sel) => PV2().call('session-handoff-preview', 'POST', { session_ref: ref(sessionRef), ...handoffSelection(sel) }));
+  handle('planning:sessionHandoff', (sessionRef, sel, hash) => {
+    if (!/^[a-f0-9]{64}$/.test(String(hash))) throw new Error('invalid hash');
+    return PV2().call('session-handoff', 'POST', { session_ref: ref(sessionRef), ...handoffSelection(sel), batch_hash: hash });
+  });
   handle('planning:schedule', (m) => PV2().call('schedule', 'GET', { month: month(m) }));
   handle('planning:scheduleDeploy', (sessionRef, m) => PV2().call('schedule-deploy', 'POST', { session_ref: sref(sessionRef), month: month(m) }));
   handle('planning:standaloneDeploy', (planRef) => PV2().call('standalone-deploy', 'POST', { plan_ref: ref(planRef) }));

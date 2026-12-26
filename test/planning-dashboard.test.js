@@ -83,3 +83,35 @@ test('website detail: the reason for an old share is hidden only when the plan w
   assert.equal(adjustments({ history }).changes.length, 0);
   assert.equal(adjustments(board().session).changes.length, 1);
 });
+
+test('part of a month: per employee, only articles without a refusal are ready; the website filter narrows both counts', async () => {
+  const { handoffRows, reasonCounts } = await import('../src/renderer/planning/plan-flow.mjs');
+  const plan = { writers: [{ id: 7, name: 'An' }, { id: 8, name: 'Bình' }], items: [
+    { site_id: 1, ref: 'keyword:1', status: 'planned', staff_id: 7, refusal: null },
+    { site_id: 2, ref: 'keyword:2', status: 'planned', staff_id: 7, refusal: 'not_approved' },
+    { site_id: 1, ref: 'keyword:3', status: 'planned', staff_id: 8, refusal: null },
+    { site_id: 1, ref: 'keyword:4', status: 'planned', staff_id: 8, refusal: null },
+    { site_id: 1, ref: 'keyword:5', status: 'held', staff_id: 8, refusal: null },
+    { site_id: 1, ref: 'keyword:6', status: 'unplaced', staff_id: null, refusal: null },
+  ] };
+  assert.deepEqual(handoffRows(plan).map((r) => [r.name, r.ready, r.planned, r.sites]), [['Bình', 2, 2, [1]], ['An', 1, 2, [1, 2]]]);
+  assert.deepEqual(handoffRows(plan, 2).map((r) => [r.name, r.ready, r.planned]), [['An', 0, 1]]);
+  const dup = { ...plan, exceptions: [{ key: 'dup:1', severity: 'blocking', items: ['1:keyword:3'], decision: null }], items: plan.items.map((i) => (i.ref === 'keyword:3' ? { ...i, exception_keys: ['dup:1'] } : i)) };
+  assert.equal(handoffRows(dup).find((r) => r.id === 8).ready, 1, 'waits for the Owner');
+  dup.exceptions[0].decision = 'keep_site:1';
+  assert.equal(handoffRows(dup).find((r) => r.id === 8).ready, 2);
+  assert.deepEqual(handoffRows(null), []);
+  assert.deepEqual(reasonCounts([{ message: 'a' }, { message: 'b' }, { message: 'b' }]), [{ message: 'b', count: 2 }, { message: 'a', count: 1 }]);
+});
+
+test('part of a month: the confirmed hash travels to the server, never a list the screen made up', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const read = (p) => fs.readFileSync(path.join(__dirname, '..', 'src', p), 'utf8');
+  const main = read('main/main.js');
+  assert.match(main, /'session-handoff-preview', 'POST'/);
+  assert.match(main, /'session-handoff', 'POST', \{ session_ref: ref\(sessionRef\), \.\.\.handoffSelection\(sel\), batch_hash: hash \}/);
+  assert.match(read('main/preload.js'), /sessionHandoff: \(sessionRef, selection, hash\)/);
+  assert.match(read('renderer/planning/HandoffPanel.jsx'), /transport\.sessionHandoff\(sessionRef, selection, preview\.hash\)/);
+  assert.match(read('renderer/planning/MasterPlanTab.jsx'), /board\.phase === 'deploying' && !locked && <HandoffPanel/);
+});

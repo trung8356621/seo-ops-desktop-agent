@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { WorkPlanPanel } from './WorkPlanPanel';
+import { HandoffPanel } from './HandoffPanel';
 import { WebsitePlans } from './WebsitePlans';
 import { usePlans } from './PlanFlow';
 import { childRefs, itemsOf, undecidedInMonth } from './plan-flow.mjs';
@@ -445,10 +446,13 @@ function DeployingView({ transport, board, setBoard, sites, busy, run, onOpenPro
 
       {board.phase === 'deploying' && !locked && <WorkPlanPanel transport={transport} sessionRef={ref} sites={sites} locked={locked} onLoaded={setWorkPlan} provider={provider} refreshKey={ideasRev} />}
 
+      {board.phase === 'deploying' && !locked && <HandoffPanel transport={transport} sessionRef={ref} workPlan={workPlan} parts={(board.handoffs || {})[(workPlan && workPlan.month) || currentMonth]} sites={sites} busy={busy} run={run}
+        onHanded={async () => { setIdeasRev((n) => n + 1); detail.reload(); setBoard(await transport.sessionBoard(ref)); }} />}
+
       <WebsitePlans transport={transport} plans={detail.plans} error={detail.error} reload={detail.reload} sites={sites} workPlan={workPlan || null} provider={provider} language={language}
         readOnly={board.phase === 'completed' ? 'Kế hoạch đã kết thúc kỳ, chỉ xem.' : ineligible ? 'Phiên này chỉ để xem.' : ''} locked={locked && !ineligible ? 'Prepare hiện chưa hoàn tất nên chưa tạo hay duyệt Ideas được.' : ''}
         onIdeasChanged={() => setIdeasRev((n) => n + 1)}
-        assignNote="Bài được giao theo tháng cho cả cụm website bằng nút Giao bài tháng ở đầu trang, khi mọi bài trong tháng đã có Idea được duyệt." />
+        assignNote="Bài đã duyệt Idea giao được từng phần theo nhân viên ở mục Giao từng phần. Nút Giao bài tháng ở đầu trang giao tất cả khi mọi bài trong tháng đã có Idea được duyệt." />
 
       <section className="card stack" data-section="by-plan">
         <h3>Tiến độ kế hoạch con</h3>

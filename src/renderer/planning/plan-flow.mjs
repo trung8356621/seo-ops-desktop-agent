@@ -143,5 +143,30 @@ export function undecidedInMonth(workPlan, plans) {
   return ((workPlan && workPlan.items) || []).filter((r) => r.status === 'planned' && !['approved', 'handed'].includes(stage.get(r.site_id + ':' + r.ref)));
 }
 
+/** Part of a month: per employee, how many articles are still planned and how many can be handed over now. */
+export function handoffRows(workPlan, siteId = 0) {
+  const names = new Map(((workPlan && workPlan.writers) || []).map((w) => [Number(w.id), w.name]));
+  // An undecided duplicate topic waits for the Owner, exactly as the backend counts it.
+  const open = new Set(((workPlan && workPlan.exceptions) || []).filter((e) => e.severity === 'blocking' && (e.items || []).length && !e.decision).map((e) => e.key));
+  const rows = new Map();
+  for (const it of (workPlan && workPlan.items) || []) {
+    const id = Number(it.staff_id || it.writer_id || 0);
+    if (it.status !== 'planned' || !id || (siteId && Number(it.site_id) !== siteId)) continue;
+    const row = rows.get(id) || { id, name: names.get(id) || 'Nhân viên ' + id, sites: [], planned: 0, ready: 0 };
+    row.planned += 1;
+    if (!it.refusal && !(it.exception_keys || []).some((k) => open.has(k))) row.ready += 1;
+    if (!row.sites.includes(Number(it.site_id))) row.sites.push(Number(it.site_id));
+    rows.set(id, row);
+  }
+  return [...rows.values()].sort((a, b) => b.ready - a.ready || a.name.localeCompare(b.name, 'vi'));
+}
+
+/** Articles that cannot be handed over yet, counted per reason. */
+export function reasonCounts(notReady) {
+  const map = new Map();
+  for (const r of notReady || []) map.set(r.message, (map.get(r.message) || 0) + 1);
+  return [...map].map(([message, count]) => ({ message, count })).sort((a, b) => b.count - a.count);
+}
+
 /** Refs of the child plans on a session board. */
 export const childRefs = (board) => ['new', 'rewrite'].flatMap((g) => ((board && board.child_plans && board.child_plans[g]) || []).map((p) => p.plan_ref));
