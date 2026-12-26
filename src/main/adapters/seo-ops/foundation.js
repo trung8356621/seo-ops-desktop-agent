@@ -1599,14 +1599,21 @@ class Foundation {
     const pinHistory = switched
       ? [...(prev.pinHistory || []), { at: new Date().toISOString(), from: { provider: pinProvider, ...prev.modelPin }, to: modelPin, from_batch: (prev.lastBatch || null) }].slice(-20)
       : (sameRun ? (prev.pinHistory || []) : []);
-    // A4: survey prompt version is pinned per run. A run_ref the backend just created gets the current default
-    // (currently v6); an existing run keeps its pin, else the version it recorded, else the pre-A4 default (v4.1).
+    // A4: survey prompt version is pinned per run. The backend records it, so a run continues with the same prompt on
+    // any machine. A run older than that record keeps what THIS machine recorded, else (surveyed here before A4) v4.1.
+    // Surveyed on another machine with no record anywhere: the version is unknown and is never guessed.
     const newRun = !gate.run_ref || gate.run_ref !== st.run_ref;
-    const promptPin = newRun
-      ? resolveSurveyPromptVersion()
-      : ((sameRun && prev.promptPin)
-        || (prev.contextPackRunRef === st.run_ref && prev.surveyPromptVersion)
-        || SURVEY_PROMPT_LEGACY_DEFAULT);
+    const serverPin = st.survey_prompt || null;
+    if (serverPin && !CONTEXT_PACK_BY_PROMPT[serverPin]) {
+      throw tagged('rejected', `Lượt khảo sát ${st.run_ref} dùng prompt ${serverPin}, phiên bản Desktop này chưa có. Cập nhật Desktop rồi tiếp tục.`);
+    }
+    const localPin = (sameRun && prev.promptPin) || (prev.contextPackRunRef === st.run_ref && prev.surveyPromptVersion) || null;
+    const untouched = !!st.coverage && Number(st.coverage.evaluated) === 0;
+    const promptPin = serverPin || (newRun ? newRunPrompt : localPin)
+      || (prev.runRef === st.run_ref ? SURVEY_PROMPT_LEGACY_DEFAULT : (untouched ? newRunPrompt : null));
+    if (!promptPin) {
+      throw tagged('rejected', `Lượt khảo sát ${st.run_ref} đã chạy trên máy khác và không có thông tin phiên bản prompt. Tiếp tục trên máy đã chạy lượt này, hoặc bắt đầu lượt mới.`);
+    }
     const coverageAtStart = st.coverage || (sameRun && prev.coverage) || prev.coverage || null;
     this.saveCheckpoint(siteId, {
       status: 'running',
@@ -1635,6 +1642,7 @@ class Foundation {
       modelPin,
       pinHistory,
       promptPin,
+      serverPromptPin: serverPin,
       // Preserve server/ledger coverage across prepare failures (never paint 0/0 from a wipe).
       ...(coverageAtStart ? { coverage: coverageAtStart } : {}),
       // Restart clears pinned survey context; resume keeps snapshot for the same run_ref.
@@ -1812,6 +1820,9 @@ class Foundation {
     // A4: the run's pin wins; env SEOOPS_KF_SURVEY_PROMPT stays an explicit override (rollback), still guarded below.
     const pinned = cpNow.runRef === runRef ? (cpNow.promptPin || startedWith || SURVEY_PROMPT_LEGACY_DEFAULT) : null;
     const promptVersion = process.env.SEOOPS_KF_SURVEY_PROMPT || !pinned ? resolveSurveyPromptVersion() : pinned;
+    if (cpNow.runRef === runRef && cpNow.serverPromptPin && cpNow.serverPromptPin !== promptVersion) {
+      throw tagged('rejected', `Lượt khảo sát ${runRef} dùng prompt ${cpNow.serverPromptPin}; server không nhận kết quả của ${promptVersion}. Bỏ SEOOPS_KF_SURVEY_PROMPT hoặc bắt đầu lượt mới.`);
+    }
     // v5 and v5.1 (K19) are different business contracts too: a v5-family run keeps its exact version.
     if (startedWith && startedWith !== promptVersion
         && (SURVEY_PROMPT_V5_FAMILY.includes(startedWith) || SURVEY_PROMPT_V5_FAMILY.includes(promptVersion))) {
@@ -2139,6 +2150,12 @@ class Foundation {
     }
   }
 
+  /** The prompt that produced a saved batch (recorded per Keyword), else the pin of the run. */
+  promptOfBatch(siteId, row) {
+    const used = [...new Set(Object.values(row.survey_prompt_by_ref || {}))];
+    return used.length === 1 ? used[0] : ((this.checkpoint(siteId) || {}).promptPin || null);
+  }
+
   async runSyncWorker({ siteId, runRef, provider, skillCatalogRevision, strategyVersion, ctl }) {
     const resultStore = this.results();
     let failures = 0;
@@ -2155,6 +2172,7 @@ class Foundation {
             meta: {
               provider,
               skill: 'foundation.survey.v2',
+              survey_prompt: this.promptOfBatch(siteId, row),
               catalog_revision: skillCatalogRevision ?? row.catalog_revision,
               strategy_version: strategyVersion ?? row.strategy_version,
               classification_policy: row.classification_policy || CLASSIFICATION_POLICY,
@@ -3107,7 +3125,7 @@ class Foundation {
       run_ref: cp.runRef,
       items,
       meta: {
-        provider: report.provider, skill: 'foundation.survey.v2', catalog_revision: row.catalog_revision, strategy_version: row.strategy_version,
+        provider: report.provider, skill: 'foundation.survey.v2', survey_prompt: report.candidate_prompt || cp.promptPin || null, catalog_revision: row.catalog_revision, strategy_version: row.strategy_version,
         classification_policy: row.classification_policy || CLASSIFICATION_POLICY, batch_no: row.batch_no,
       },
     });

@@ -939,13 +939,13 @@ test('KF kit Effort experiment (Owner opt-in): same Provider uses its saved Effo
 });
 
 test('prompt pin: a new run gets v6; an existing run keeps its recorded version; an older run without one keeps v4.1', async () => {
-  const start = async ({ prev, gateRun, startRun, restart = false }) => {
+  const start = async ({ prev, gateRun, startRun, restart = false, server = {} }) => {
     const store = memStore();
     if (prev) store.save('site-2', prev);
     const f = new Foundation({
       call: async (_wf, ep) => (ep === 'status'
         ? { run_ref: gateRun, strategy_init: { can_start_keyword_audit: true } }
-        : ep === 'tags-status' ? { ready: true } : { run_ref: startRun, coverage: null }),
+        : ep === 'tags-status' ? { ready: true } : { run_ref: startRun, coverage: null, ...server }),
       store: () => store, workspaceDir: () => tmp('kf-a4-'),
     });
     f.loop = async () => {}; // the pin is decided at start; no survey work in this test
@@ -957,7 +957,12 @@ test('prompt pin: a new run gets v6; an existing run keeps its recorded version;
   assert.equal(await start({ prev: frozen, gateRun: 'fnd_old', startRun: 'fnd_old' }), 'kf-survey.v4.1', 'frozen V4.1 run resumes as v4.1');
   assert.equal(await start({ prev: { runRef: 'fnd_old5', contextPackRunRef: 'fnd_old5', surveyPromptVersion: 'kf-survey.v5' }, gateRun: 'fnd_old5', startRun: 'fnd_old5' }), 'kf-survey.v5');
   assert.equal(await start({ prev: { runRef: 'fnd_legacy', lastBatch: 4 }, gateRun: 'fnd_legacy', startRun: 'fnd_legacy' }), 'kf-survey.v4.1', 'no recorded version → pre-A4 default');
-  assert.equal(await start({ prev: null, gateRun: 'fnd_srv', startRun: 'fnd_srv' }), 'kf-survey.v4.1', 'existing backend run with an empty Desktop profile is not treated as new');
+  // Another machine (empty profile): the backend's record decides; without one the version is unknown, never guessed.
+  assert.equal(await start({ prev: null, gateRun: 'fnd_srv', startRun: 'fnd_srv', server: { survey_prompt: 'kf-survey.v5.2' } }), 'kf-survey.v5.2', 'machine B continues with the prompt of machine A');
+  assert.equal(await start({ prev: { runRef: 'fnd_srv', promptPin: 'kf-survey.v4.1' }, gateRun: 'fnd_srv', startRun: 'fnd_srv', server: { survey_prompt: 'kf-survey.v6' } }), 'kf-survey.v6', 'the backend record wins over a local pin');
+  await assert.rejects(start({ prev: null, gateRun: 'fnd_srv', startRun: 'fnd_srv', server: { coverage: { evaluated: 5 } } }), (e) => e.kind === 'rejected' && /máy khác/.test(e.message));
+  await assert.rejects(start({ prev: null, gateRun: 'fnd_srv', startRun: 'fnd_srv', server: { survey_prompt: 'kf-survey.v99' } }), (e) => e.kind === 'rejected' && /Cập nhật Desktop/.test(e.message));
+  assert.equal(await start({ prev: null, gateRun: 'fnd_srv', startRun: 'fnd_srv', server: { survey_prompt: null, coverage: { evaluated: 0 } } }), 'kf-survey.v6', 'nothing surveyed yet: nothing to mix');
   assert.equal(await start({ prev: { ...frozen, promptPin: 'kf-survey.v4.1' }, gateRun: 'fnd_old', startRun: 'fnd_new', restart: true }), 'kf-survey.v6', 'new run_ref → v6 (default)');
   assert.equal(await start({ prev: null, gateRun: null, startRun: 'fnd_first' }), 'kf-survey.v6', 'first run of a site → v6');
 });
