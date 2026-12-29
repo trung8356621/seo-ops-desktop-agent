@@ -19,6 +19,7 @@
 import sharedExpansion from '../../../../shared/strategy-expansion.js';
 import sharedEvidence from '../../../../shared/evidence-review.js';
 import sharedQuality from '../../../../shared/claim-quality.js';
+import sharedDecisions from '../../../../shared/review-decisions.js';
 import sharedProviders from '../../../../shared/research-providers.js';
 import { providerProblem } from '../../../providerChoice.mjs';
 
@@ -983,7 +984,7 @@ const { evidenceReview, reviewFindingsOf } = sharedEvidence;
  */
 export function researchReview(session, auditState, now = Date.now()) {
   if (!session || !session.result || !auditState) return null;
-  return evidenceReview({ findings: reviewFindingsOf(session), state: auditState, now });
+  return evidenceReview({ findings: reviewFindingsOf(session), state: sharedDecisions.withDecisions(session, auditState), now });
 }
 
 /**
@@ -993,10 +994,16 @@ export function researchReview(session, auditState, now = Date.now()) {
 export function reportQuality(session, auditState, review = null) {
   if (!session || !session.result || !auditState) return null;
   const rv = review || researchReview(session, auditState);
-  const q = sharedQuality.qualityReview({ result: session.result, state: auditState, proposals: rv ? rv.rows.filter((r) => r.state === 'proposed').map((r) => r.finding) : [] });
+  const q = sharedQuality.qualityReview({ result: session.result, state: sharedDecisions.withDecisions(session, auditState), proposals: rv ? rv.rows.filter((r) => r.state === 'proposed').map((r) => r.finding) : [] });
   const map = missingByCapability(session) || new Map();
   return { ...q, summary: sharedQuality.summaryNeeds(session.result, q.rows), missingBy: [...map].map(([key, set]) => ({ key, label: CAPABILITY_LABEL[key] || key, count: set.size })).filter((r) => r.count > 0).sort((a, b) => b.count - a.count) };
 }
+
+/** Decisions made on this computer that SEO-OPS does not have yet (0 on an older server). */
+export const decisionsToUpload = (session, auditState) => sharedDecisions.uploadable(session, auditState).length;
+
+/** Figures of each finding that its cited sources do not carry: finding => numbers (server check, a warning only). */
+export const numberWarnings = (session) => new Map(((session && session.number_warnings) || []).map((w) => [w.finding, w.numbers || []]));
 
 /** The draft as shown: a summary that still has to be rewritten (also after a withdrawal only Desktop knows) is hidden. */
 export function withCurrentSummaries(session, auditState) {

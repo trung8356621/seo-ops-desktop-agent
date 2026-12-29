@@ -12,7 +12,8 @@ const C = require('../src/main/market-research/contract');
 
 const API = 'market-research.api.v1';
 
-function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false, sites = null } = {}) {
+function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false, sites = null, decisions = false } = {}) {
+  // decisions: the server also keeps skip / reopen / keep decisions with the finding version (review-decision).
   // singleVersion: mirrors the deployed MarketResearchService (9a69ffd5) — draft revisions, apply-audit, finding history,
   // one approval of a specific draft (draft_hash, no per-gap acknowledgement) and the analysis compact that keeps
   // missing_evidence and withdrawn findings out of the analytical input. Off = the older acknowledge-then-approve server.
@@ -178,6 +179,13 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
     return { ...analysis, contract: C.CONTRACTS.compact, snapshot_ref: snap.ref, version: snap.version, industry_context_key: KEY, site_ids: SITES.map((x) => x.site_id), research_date: snap.content.research_date, approved_at: snap.approved_at, content_hash: snap.hash, superseded: !!snap.superseded_at, summary: snap.content.summary, claim_counts: snap.content.claim_counts, acknowledged_gaps: snap.acknowledged_gaps, sections, sources: snap.content.sources.slice(0, 100).map((x) => ({ ref: x.ref, source_type: x.source_type, url: x.url, title: x.title, retrieved_at: x.retrieved_at })), usage_rules: { verified_fact: 'Dùng như dữ kiện, giữ nguồn.', inference: 'Dùng như nhận định.', assumption: 'Chỉ dùng khi ghi rõ là giả định.', missing_evidence: 'Không suy diễn số liệu cho mục này.' }, consumer_rules: CONSUMER_RULES };
   }
 
+  const kindOf = (d) => (d === 'keep' ? 'keep' : 'skip');
+  function reviewDecisions(s) {
+    const last = new Map();
+    for (const d of s.review_log || []) if (((s.revs || {})[d.finding] || {}).revision === d.revision) last.set(`${kindOf(d.decision)}:${d.finding}`, d);
+    return [...last.values()];
+  }
+
   function present(s) {
     const c = content(s);
     const g = c ? gaps(c) : [];
@@ -195,8 +203,9 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
       snapshot: snap ? presentSnapshot(snap) : null,
       decisions: s.decisions,
       exports: s.exports,
+      ...(decisions && c ? { review_decisions: reviewDecisions(s), number_warnings: s.number_warnings || [] } : {}),
       ...(singleVersion && c ? { draft: { draft_revision: s.draft_revision || 0, draft_hash: draftHash(s), derived_from_snapshot_ref: null, revised_findings: Object.values(s.revs || {}).filter((r) => r.revision > 1).length, withdrawn_findings: (c.withdrawn || []).length }, unresolved_gaps: unresolvedSummary(g) } : {}),
-      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review', approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status) },
+      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), ...(decisions ? { can_record_decisions: !!c && ['review', 'rejected'].includes(s.status) } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review', approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status) },
     };
   }
 
@@ -357,6 +366,20 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
           s.draft_revision = (s.draft_revision || 0) + 1;
         }
         return ok({ applied: { verdict: body.verdict, finding_id: rv.id, revision: rv.revision, status: rv.status }, ...present(s) });
+      }
+      case 'POST review-decision': {
+        if (need()) return need();
+        if (!decisions) return err(404, 'unknown_action', 'Unknown market-research action.');
+        if (!['review', 'rejected'].includes(s.status)) return err(409, 'market_research_not_reviewable', `Phiên ở trạng thái ${s.status}.`);
+        content(s);
+        const results = (body.items || []).map((i) => {
+          const rv = (s.revs || {})[i.finding];
+          if (!rv || rv.revision !== Number(i.expected_revision)) return { finding: i.finding, ok: false, code: 'market_research_finding_stale', message: 'Phát hiện đã đổi nội dung sau khi bạn xem.' };
+          const old = reviewDecisions(s).find((d) => d.finding === i.finding && kindOf(d.decision) === kindOf(body.decision));
+          if (!(old && body.source === 'import')) (s.review_log = s.review_log || []).push({ finding: i.finding, decision: body.decision, revision: rv.revision, at: i.decided_at || now(), reason: i.reason || null, reasons: i.reasons || [], evidence_refs: i.evidence_refs || [], audit_ref: i.audit_ref || null, verdict: i.verdict || null, imported: body.source === 'import' });
+          return { finding: i.finding, ok: true };
+        });
+        return ok({ decision: body.decision, results, review_decisions: reviewDecisions(s) });
       }
       case 'POST sync-summary': {
         if (need()) return need();

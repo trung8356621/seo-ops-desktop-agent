@@ -213,12 +213,14 @@ function qualityReview({ result, state = {}, proposals = [] } = {}) {
     const reasons = current ? (a.exceptions || []) : [];
     const ruleOnly = !!(a && a.provider === 'rule');
     const settledByOwner = byOwner.has(key) && !flags.length;
-    const read = ((applied || current) && !ruleOnly) || settledByOwner;
+    // Kept as is by a person, on any computer: holds for this version whichever self-review asked about it.
+    const keptShared = !!(kept[key] && kept[key].server && Number(kept[key].revision) === rev);
+    const read = ((applied || current) && !ruleOnly) || settledByOwner || keptShared;
     let bucket;
     if (f.claim_type === 'missing_evidence' && !waiting.has(key)) bucket = 'missing';
     else if (waiting.has(key)) bucket = 'exception';
     else if (applied && !ruleOnly) bucket = a.decision_source === 'auto' ? 'auto' : 'decided';
-    else if (current && kept[key] && kept[key].audit_id === a.id) bucket = 'decided';
+    else if (keptShared || (current && kept[key] && kept[key].audit_id === a.id)) bucket = 'decided';
     else if (current) bucket = reasons.length ? 'exception' : 'auto';
     else bucket = settledByOwner ? 'decided' : 'agent_todo';
     rows.push({ finding: key, section: f.section, claim_type: f.claim_type, revision: rev, statement: f.statement, bucket, flags, read, queued: !read && bucket !== 'exception',

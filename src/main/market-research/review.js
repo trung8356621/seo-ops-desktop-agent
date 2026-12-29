@@ -37,6 +37,7 @@ const { RESEARCH_PROVIDERS } = require('./service');
 const ER = require('../../shared/evidence-review');
 const Q = require('../../shared/claim-quality');
 const N = require('../../shared/claim-numbers');
+const RD = require('../../shared/review-decisions');
 const QC = require('./quality');
 
 const AUDIT_CONTRACT = 'seo-ops.market-research-audit.v1';
@@ -1476,7 +1477,8 @@ class MarketResearchReview {
   /**
    * Owner skips findings for the current cycle (this session): no change to the finding (no revision, same claim
    * type, never deleted, still excluded downstream when red). Kept with the audit, evidence refs and reason; a skip
-   * holds until evidence it did not cover arrives.
+   * holds until evidence it did not cover arrives. Stored on SEO-OPS when the server keeps decisions (then it also
+   * ends when the finding changes), otherwise in the local audit state.
    */
   async skipFindings(ref, findings = [], { reason = null } = {}) {
     const sessionRef = sessionRefArg(ref);
@@ -1495,22 +1497,77 @@ class MarketResearchReview {
       if (!r || !r.can_skip) { refused.push({ finding: k, message: r ? 'Phát hiện đã được bỏ qua hoặc đã cập nhật.' : 'Phát hiện không thuộc danh sách cần xử lý.' }); continue; }
       const rec = { finding: k, at, reason: why, session_attempt: session && session.session ? session.session.attempt : null, state_before: r.state,
         evidence_refs: r.refs, audit_id: r.audit ? r.audit.id : null, verdict: r.audit ? r.audit.verdict : null, claim_type: r.claim_type, revision: r.revision };
-      state.skips[k] = rec;
-      state.skip_log.push({ action: 'skip', ...rec });
-      done.push(k);
+      done.push(rec);
     }
-    this.saveAudit(sessionRef, state);
-    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'skipped', findings: done });
-    return { skipped: done.length, findings: done, refused };
+    if (done.length && RD.canRecord(session)) {
+      const sent = await this.recordDecisions(sessionRef, 'skip', done.map((r) => ({ ...r, revision: r.revision != null ? r.revision : 1 })));
+      for (const x of sent.failed) refused.push({ finding: x.finding, message: x.message });
+      const ok = new Set(sent.ok);
+      done.splice(0, done.length, ...done.filter((r) => ok.has(r.finding)).map((r) => ({ ...r, synced: true })));
+    }
+    // Written after the server answered: the file may have changed meanwhile.
+    const fresh = this.auditState(sessionRef);
+    for (const rec of done) { fresh.skips[rec.finding] = rec; fresh.skip_log.push({ action: 'skip', ...rec }); }
+    this.saveAudit(sessionRef, fresh);
+    const keysDone = done.map((r) => r.finding);
+    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'skipped', findings: keysDone });
+    return { skipped: keysDone.length, findings: keysDone, refused };
+  }
+
+  /**
+   * Sends decisions to SEO-OPS (each finding answers for itself). A failed call throws: nothing is then kept locally,
+   * so one computer never shows a decision the others do not have.
+   */
+  async recordDecisions(sessionRef, decision, recs, { source = 'live' } = {}) {
+    const ok = [];
+    const failed = [];
+    for (let i = 0; i < recs.length; i += 200) {
+      const res = await this.research.reviewDecision(sessionRef, { decision, source, items: recs.slice(i, i + 200).map((r) => ({ finding: r.finding, expected_revision: r.revision,
+        ...(r.reason ? { reason: r.reason } : {}), ...(r.reasons && r.reasons.length ? { reasons: r.reasons } : {}), ...(r.evidence_refs ? { evidence_refs: r.evidence_refs } : {}),
+        ...(r.audit_id ? { audit_ref: r.audit_id } : {}), ...(r.verdict ? { verdict: r.verdict } : {}), ...(source === 'import' && r.at ? { decided_at: r.at } : {}) })) });
+      for (const x of (res && res.results) || []) { if (x.ok) ok.push(x.finding); else failed.push({ finding: x.finding, code: x.code || null, message: x.message || 'Máy chủ không ghi được quyết định.' }); }
+    }
+    return { ok, failed };
+  }
+
+  /**
+   * The one upload of decisions made on this computer before SEO-OPS kept them, after the user confirmed it. One the
+   * server already has is left as it is there; one whose finding changed meanwhile no longer applies.
+   */
+  async uploadDecisions(ref) {
+    const sessionRef = sessionRefArg(ref);
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Đưa lên sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(sessionRef);
+    const list = RD.uploadable(session, this.auditState(sessionRef));
+    if (!list.length) throw tagged('invalid', 'Không có quyết định nào cần đưa lên.');
+    const out = { uploaded: 0, failed: [] };
+    for (const decision of ['skip', 'keep']) {
+      const mine = list.filter((x) => x.decision === decision);
+      if (!mine.length) continue;
+      const sent = await this.recordDecisions(sessionRef, decision, mine.map((x) => ({ ...x.rec, finding: x.finding, revision: x.revision })), { source: 'import' });
+      const s = this.auditState(sessionRef);
+      const map = decision === 'skip' ? s.skips : s.quality_kept;
+      for (const k of sent.ok) if (map[k]) map[k].synced = true;
+      this.saveAudit(sessionRef, s);
+      out.uploaded += sent.ok.length;
+      out.failed.push(...sent.failed);
+    }
+    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'uploaded' });
+    return out;
   }
 
   /** "Mở lại": the Owner reopens a skipped finding (the decision stays in the log). */
   async reopenFinding(ref, finding) {
     const sessionRef = sessionRefArg(ref);
     const k = String(finding || '');
-    const state = this.auditState(sessionRef);
-    const rec = state.skips[k];
+    const session = await this.research.session(sessionRef);
+    const rec = RD.withDecisions(session, this.auditState(sessionRef)).skips[k];
     if (!rec) throw tagged('invalid', 'Phát hiện này chưa được bỏ qua.');
+    if (rec.server) {
+      const { failed } = await this.recordDecisions(sessionRef, 'reopen', [{ finding: k, revision: rec.revision }]);
+      if (failed.length) throw tagged('conflict', failed[0].message);
+    }
+    const state = this.auditState(sessionRef);
     delete state.skips[k];
     state.skip_log.push({ action: 'reopen', finding: k, at: this.iso(), skipped_at: rec.at });
     this.saveAudit(sessionRef, state);
@@ -1522,7 +1579,7 @@ class MarketResearchReview {
   reviewFindings(session) { return ER.reviewFindingsOf(session); }
 
   /** Where each finding with stored evidence stands (pending / proposed / needs_evidence / stale / updated) and whether a new search is justified. */
-  evidenceReviewOf(session, state) { return ER.evidenceReview({ findings: this.reviewFindings(session), state, now: this.now() }); }
+  evidenceReviewOf(session, state) { return ER.evidenceReview({ findings: this.reviewFindings(session), state: RD.withDecisions(session, state), now: this.now() }); }
 
   async evidenceReview(ref) {
     const sessionRef = sessionRefArg(ref);
@@ -1613,7 +1670,7 @@ class MarketResearchReview {
   /** Who handles each finding: settled automatically, waiting for the Agent, a real exception, or missing evidence. */
   qualityReviewOf(session, state) {
     const proposals = this.evidenceReviewOf(session, state).rows.filter((r) => r.state === 'proposed').map((r) => r.finding);
-    return Q.qualityReview({ result: session.result, state, proposals });
+    return Q.qualityReview({ result: session.result, state: RD.withDecisions(session, state), proposals });
   }
 
   /** Number problems of the whole report (shared/claim-numbers), with the texts in `proposed` in place of the stored ones. */
@@ -1940,8 +1997,14 @@ class MarketResearchReview {
       const r = open.get(id);
       if (!r) { results.push({ audit_id: id, ok: false, message: 'Ngoại lệ không còn hiệu lực.' }); continue; }
       if (action === 'keep') {
+        const rec = { audit_id: id, revision: r.revision, at: this.iso(), reasons: r.reasons };
+        if (RD.canRecord(session)) {
+          const { failed } = await this.recordDecisions(sessionRef, 'keep', [{ ...rec, finding: r.finding }]);
+          if (failed.length) { results.push({ audit_id: id, finding: r.finding, ok: false, message: failed[0].message }); continue; }
+          rec.synced = true;
+        }
         const s = this.auditState(sessionRef);
-        s.quality_kept[r.finding] = { audit_id: id, revision: r.revision, at: this.iso(), reasons: r.reasons };
+        s.quality_kept[r.finding] = rec;
         this.saveAudit(sessionRef, s);
         results.push({ audit_id: id, finding: r.finding, ok: true });
         continue;

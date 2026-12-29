@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { ActionPanel, Advanced, Badge, Bar, Card, KV, LoadState, Rows, Stat, Table, Title, day } from './ui';
-import { agentRunBlock, unreadSplit, CAPABILITY_LABEL, CLAIMS, CLAIM_BY, QA_PHASES, QUALITY_BUCKET, REVIEW_STATE, VERDICT_LABEL, approvalScope, claimStats, filterFindings, findingsOf, missingByCapability, nextSearchView, qualityFlags, qualityReasons, quickAuditView, reportQuality, researchReview, reviewByFinding, sessionState, sourceRows } from './model.mjs';
+import { agentRunBlock, unreadSplit, CAPABILITY_LABEL, CLAIMS, CLAIM_BY, QA_PHASES, QUALITY_BUCKET, REVIEW_STATE, VERDICT_LABEL, approvalScope, claimStats, decisionsToUpload, filterFindings, findingsOf, missingByCapability, nextSearchView, numberWarnings, qualityFlags, qualityReasons, quickAuditView, reportQuality, researchReview, reviewByFinding, sessionState, sourceRows } from './model.mjs';
 import { researchRef, useSession } from './PrepareShell';
 import { MarketResearchView } from '../../MarketResearchView';
 import { useTools, toolActions, QuickAudit } from '../../market-research/ToolReadiness';
@@ -228,6 +228,7 @@ function ResearchMain({ ctx, sess, open }) {
   const list = filterFindings(findings, { claim });
   const shown = list.slice(0, 8);
   const ev = useEvidenceReview(st.ref, session);
+  const unsourced = numberWarnings(session);
   const reopen = () => act.run('reopen', async () => {
     await unwrap(api.marketResearch.reopen(st.ref, null));
     store.invalidate(...RESEARCH_READS);
@@ -247,6 +248,8 @@ function ResearchMain({ ctx, sess, open }) {
         {panel}
         <ReauditPanel ev={ev} st={st} open={open} />
         <QualityPanel ctx={ctx} st={st} ev={ev} open={open} />
+        <UploadDecisionsPanel session={session} ev={ev} st={st} />
+        {unsourced.size > 0 && <ActionPanel title={`${unsourced.size} phát hiện có số chưa thấy trong nguồn`} text="Số do Agent tự tính cũng nằm trong nhóm này. Chỉ là cảnh báo, không chặn duyệt báo cáo." secondary={{ label: 'Xem', onClick: () => open('list', { numbers: true }), testId: 'number-warnings' }} testId="research-number-warnings" />}
       </section>
       {act.error && <div className="p2-inline-err" data-p2-error="research-act">{act.error}</div>}
       {act.notice && <div className="p2-note" data-p2-notice="research-act">{act.notice}</div>}
@@ -271,10 +274,11 @@ function FindingList({ ctx, sess, open }) {
   const bucket = QUALITY_BUCKET[nav.params.bucket] ? nav.params.bucket : null;
   const ev = useEvidenceReview(sessionState(session).ref, session);
   const inBucket = bucket && ev.quality ? new Set(ev.quality.rows.filter((r) => r.bucket === bucket).map((r) => r.finding)) : null;
-  const list = filterFindings(findings, { claim, capability }, session).filter((f) => !bucket || (inBucket && inBucket.has(f.uid)));
+  const unsourced = nav.params.numbers ? numberWarnings(session) : null;
+  const list = filterFindings(findings, { claim, capability }, session).filter((f) => (!bucket || (inBucket && inBucket.has(f.uid))) && (!unsourced || unsourced.has(f.uid)));
   return (
     <>
-      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: capability ? `Thiếu ${CAPABILITY_LABEL[capability] || capability}` : bucket ? QUALITY_BUCKET[bucket].label : 'Phát hiện' }]} sub={[`${list.length} phát hiện`, capability ? 'Phát hiện thiếu bằng chứng cần công cụ này' : null]} testId="research-list" />
+      <Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: capability ? `Thiếu ${CAPABILITY_LABEL[capability] || capability}` : bucket ? QUALITY_BUCKET[bucket].label : unsourced ? 'Số chưa thấy trong nguồn' : 'Phát hiện' }]} sub={[`${list.length} phát hiện`, capability ? 'Phát hiện thiếu bằng chứng cần công cụ này' : null]} testId="research-list" />
       <Card testId="research-list">
         {!capability && <ClaimTabs stats={stats} active={claim} onPick={(k) => setClaim(claim === k ? null : k)} />}
         <Rows items={findingRows(list, (f) => open('finding', { uid: f.uid }), ev.byFinding)} testId={`list-${claim || capability || 'all'}`} empty="Không có phát hiện." />
@@ -298,6 +302,7 @@ function FindingDetail({ ctx, sess, open }) {
   if (!f) return <><Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Chi tiết phát hiện' }]} /><Card><div className="p2-empty">Phát hiện không còn trong phiên bản đang xem.</div></Card></>;
   const sources = new Map(((session.result && session.result.sources) || []).map((s) => [s.ref, s]));
   const claim = CLAIM_BY[f.claim];
+  const unsourced = numberWarnings(session).get(f.uid) || [];
   const review = { ...audit, blocked: tools.blocked, sufficiency: tools.sufficiency, toolActions: toolActions({ tools, onGo: (t) => ctx.go(t), setQa: () => open('audit') }), canApply: !!(session.actions && session.actions.can_apply_audit), onApplied: () => { store.invalidate('mr:'); } };
   const loadHist = async () => { if (hist || f.id == null) return; try { const r = await unwrap(api.marketResearch.findingHistory(st.ref, f.id)); setHist(r.revisions || []); } catch (e) { setHist({ error: e.message }); } };
   const blocked = tools.blocked[f.uid];
@@ -326,6 +331,7 @@ function FindingDetail({ ctx, sess, open }) {
             red ? { label: 'Điểm chưa xác định', value: f.missing && f.missing.what, plain: true } : null,
             red ? { label: 'Điều kiện cần bổ sung', value: f.missing && f.missing.how_to_obtain, plain: true } : null,
             f.confidence ? { label: 'Độ tin cậy', value: f.confidence, plain: true } : null,
+            unsourced.length ? { label: 'Số chưa thấy trong nguồn', value: <Badge tone="warn">{unsourced.join(', ')}</Badge>, testId: 'number-warning' } : null,
           ]} />
         </Card>
         <Card title="Bằng chứng và lịch sử" testId="finding-evidence">
@@ -553,6 +559,26 @@ function QaOutcome({ view: v, statements, byFinding = new Map(), onFinding, onRe
   );
 }
 
+/** Once per report: decisions made on this computer before SEO-OPS kept them. Uploaded only when the user says so. */
+function UploadDecisionsPanel({ session, ev, st }) {
+  const act = useAction();
+  const store = useStore();
+  const n = decisionsToUpload(session, ev.state);
+  if (!n && !act.error) return null;
+  const run = () => act.run('upload', async () => {
+    const r = await unwrap(api.marketResearch.uploadDecisions(st.ref));
+    store.invalidate(...RESEARCH_READS);
+    if (r.failed.length) throw new Error(`${r.uploaded} quyết định đã đưa lên, ${r.failed.length} quyết định không ghi được: ${r.failed[0].message}`);
+    return r;
+  });
+  return (
+    <>
+      {n > 0 && <ActionPanel title={`${n} quyết định chỉ có trên máy này`} text="Các mục bạn đã bỏ qua hoặc giữ nguyên trước đây. Đưa lên SEO-OPS để các máy khác cũng thấy. Phát hiện không thay đổi." primary={{ label: act.busy ? 'Đang đưa lên…' : 'Đưa lên SEO-OPS', onClick: run, ghost: true, disabled: !!act.busy, testId: 'decisions-upload' }} testId="research-decisions-upload" />}
+      {act.error && <div className="p2-inline-err" data-p2-error="decisions-upload">{act.error}</div>}
+    </>
+  );
+}
+
 /** Main screen: the next step of the Quick Audit → re-audit lifecycle, only when there is one. */
 function ReauditPanel({ ev, st, open }) {
   const rv = ev.review;
@@ -590,8 +616,8 @@ function useReviewOps(st, ctx, ev) {
   return {
     act, sel, busy: act.busy,
     reaudit: (findings = null) => (sel ? act.run('reaudit', async () => { await unwrap(api.marketResearch.evidenceReaudit(st.ref, { providerId: sel.id, ...(findings ? { findings } : {}) })); store.invalidate(key); }) : act.setError('Chưa chọn Agent Provider ở thanh trên cùng.')),
-    skip: (findings) => act.run('skip', async () => { const r = await unwrap(api.marketResearch.skipFindings(st.ref, findings)); store.invalidate(key); return r; }, `Đã bỏ qua ${findings.length} phát hiện trong chu kỳ này. Phát hiện được giữ nguyên.`),
-    reopen: (finding) => act.run('reopen', async () => { await unwrap(api.marketResearch.reopenFinding(st.ref, finding)); store.invalidate(key); }, 'Đã mở lại phát hiện.'),
+    skip: (findings) => act.run('skip', async () => { const r = await unwrap(api.marketResearch.skipFindings(st.ref, findings)); store.invalidate(...RESEARCH_READS); if (r.refused.length) throw new Error(`Đã bỏ qua ${r.skipped} phát hiện, ${r.refused.length} phát hiện không ghi được: ${r.refused[0].message}`); return r; }, `Đã bỏ qua ${findings.length} phát hiện trong chu kỳ này. Phát hiện được giữ nguyên.`),
+    reopen: (finding) => act.run('reopen', async () => { await unwrap(api.marketResearch.reopenFinding(st.ref, finding)); store.invalidate(...RESEARCH_READS); }, 'Đã mở lại phát hiện.'),
     applied: () => store.invalidate(...RESEARCH_READS),
     reload: ev.reload,
   };

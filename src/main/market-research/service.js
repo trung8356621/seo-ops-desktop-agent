@@ -317,6 +317,9 @@ class MarketResearchService {
   /** Accepted re-audit → updates the current draft finding (backend authority; stale or weak evidence is refused). */
   async applyAudit(ref, body) { return this.call('apply-audit', 'POST', { ...body, session_ref: refArg(ref) }); }
 
+  /** Skip / reopen / keep decisions of people, stored on SEO-OPS with the finding version. */
+  async reviewDecision(ref, body) { return this.call('review-decision', 'POST', { ...body, session_ref: refArg(ref) }); }
+
   /** Summaries rewritten from the current findings of a draft (refused when the draft changed meanwhile). */
   async syncSummary(ref, body) { return this.call('sync-summary', 'POST', { ...body, session_ref: refArg(ref) }); }
 

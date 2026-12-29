@@ -29,8 +29,8 @@ const tmp = (p) => fs.mkdtempSync(path.join(os.tmpdir(), p));
 const clone = (v) => JSON.parse(JSON.stringify(v));
 const OPPORTUNITY = /rPET|tái chế|phôi|nhiếp ảnh|máy ảnh|EDC|marketplace|sàn thương mại/i;
 
-async function setup({ report = FIXTURE, sites = SIX_SITES } = {}) {
-  const fake = createMarketResearchFake({ gsc: true, singleVersion: true, sites });
+async function setup({ report = FIXTURE, sites = SIX_SITES, decisions = false } = {}) {
+  const fake = createMarketResearchFake({ gsc: true, singleVersion: true, sites, decisions });
   const calls = [];
   const call = async (action, method, data) => {
     if (method === 'POST') calls.push({ action, data });
@@ -50,7 +50,7 @@ async function setup({ report = FIXTURE, sites = SIX_SITES } = {}) {
   const review = new R.MarketResearchReview({ research, seoData, rootDir: root, emit: () => {} });
   const read = async () => { const session = await research.session(s.ref); return { session, q: review.qualityReviewOf(session, review.auditState(s.ref)) }; };
   const wait = async () => { const e = review.running.get(s.ref); if (e) await e.promise; };
-  return { fake, review, ref: s.ref, s, calls, read, wait };
+  return { fake, review, research, seoData, ref: s.ref, s, calls, read, wait };
 }
 const withEnv = async (env, fn) => { Object.assign(process.env, env); try { return await fn(); } finally { for (const k of Object.keys(env)) delete process.env[k]; } };
 const findingsOf = (session) => new Map(Object.entries(session.result.sections).flatMap(([sec, v]) => v.findings.map((f) => [`${sec}/${f.key}`, f])));
@@ -604,4 +604,82 @@ test('the saved canary text is sent back for exactly the reviewed errors', () =>
   const cost = 'Chi phí một lần cho rập và mẫu duyệt khoảng 1,5–3 triệu đồng/mẫu, MOQ 100–300 cái.';
   assert.equal(read('WEB-6 cũng nêu tương đương 30.000–60.000đ/cái ở 50 cái và 5.000–10.000đ/cái ở 300 cái.', [cost, 'WEB-6 nêu 30.000–60.000đ/cái ở 50 cái và 5.000–10.000đ/cái ở 300 cái.']), 1);
   assert.equal(read('Nghị định 08/2022/NĐ-CP (từ 01/01/2026 hạn chế túi nilon khó phân hủy sinh học theo phạm vi nguồn) có thể là cơ hội SEO.', ['Nghị định 08/2022/NĐ-CP, từ 01/01/2026 không sản xuất túi nhỏ hơn 50 cm, trừ trường hợp xuất khẩu.']), 1);
+});
+
+test('decisions are kept on SEO-OPS: another computer sees them, a changed finding ends them, a refused call keeps nothing', async () => {
+  const { review, research, seoData, ref, s, calls, read, fake } = await setup({ decisions: true });
+  const other = new R.MarketResearchReview({ research, seoData, rootDir: tmp('mrq-other-'), emit: () => {} });
+  const red = (await review.evidenceReview(ref)).rows.find((r) => r.red && r.can_skip).finding;
+  assert.equal((await review.skipFindings(ref, [red], { reason: 'Mẫu nhỏ' })).skipped, 1);
+  const sent = calls.at(-1);
+  assert.deepEqual([sent.action, sent.data.decision, sent.data.items[0].finding, sent.data.items[0].expected_revision], ['review-decision', 'skip', red, 1]);
+  const there = async () => (await other.evidenceReview(ref)).rows.find((r) => r.finding === red);
+  assert.deepEqual([(await there()).state, (await there()).skip.reason], ['skipped', 'Mẫu nhỏ']);
+  assert.deepEqual(other.auditState(ref).skips, {}, 'nothing was copied to the other computer');
+
+  // The other computer reopens it; this one follows although its own file still has the skip.
+  await other.reopenFinding(ref, red);
+  assert.ok(review.auditState(ref).skips[red]);
+  assert.notEqual((await review.evidenceReview(ref)).rows.find((r) => r.finding === red).state, 'skipped');
+
+  // Keep as is: decided for the other computer too, which has no self-review of its own.
+  const { q } = await read();
+  const row = q.rows.find((r) => r.bucket === 'agent_todo');
+  const st = review.auditState(ref);
+  st.audits.unshift({ id: 'aud_keep1', kind: 'quality', finding: row.finding, base: { revision: 1 }, verdict: 'withdrawn', exceptions: ['withdraw'], at: new Date().toISOString() });
+  review.saveAudit(ref, st);
+  assert.equal((await review.resolveQuality(ref, ['aud_keep1'], 'keep')).done, 1);
+  const seen = async (r) => r.qualityReviewOf(await research.session(ref), r.auditState(ref)).rows.find((x) => x.finding === row.finding);
+  assert.deepEqual([(await seen(review)).bucket, (await seen(other)).bucket, (await seen(other)).read], ['decided', 'decided', true]);
+
+  // The finding changes: the decision was about the old text.
+  s.revs[row.finding].revision = 2;
+  assert.deepEqual([(await seen(review)).bucket, (await seen(other)).bucket], ['agent_todo', 'agent_todo']);
+
+  // Server unreachable: an error, and no decision that only this computer would show.
+  const before = JSON.stringify(review.auditState(ref).skips);
+  const handle = fake.handle;
+  fake.handle = (a, ...rest) => (a === 'review-decision' ? { status: 503, body: { error: { code: 'down', message: 'Máy chủ bận' } } } : handle(a, ...rest));
+  await assert.rejects(review.skipFindings(ref, [red]), /Máy chủ bận/);
+  fake.handle = handle;
+  assert.equal(JSON.stringify(review.auditState(ref).skips), before);
+});
+
+test('decisions made before SEO-OPS kept them: shown, uploaded once when the user says so, never over a newer one', async () => {
+  const ui = await import(pathToFileURL(path.join(__dirname, '../src/renderer/views/prepare/v2/model.mjs')).href);
+  const { review, research, ref, s, calls } = await setup({ decisions: true });
+  const reds = (await review.evidenceReview(ref)).rows.filter((r) => r.red && r.can_skip).map((r) => r.finding);
+  assert.ok(reds.length >= 3);
+  const old = (finding, revision) => ({ finding, at: '2026-12-20T03:00:00.000Z', reason: null, evidence_refs: [], audit_id: null, verdict: null, revision });
+  const st = review.auditState(ref);
+  st.skips = { [reds[0]]: old(reds[0], 1), [reds[1]]: old(reds[1], 1), [reds[2]]: old(reds[2], 9), 'gone/finding': old('gone/finding', 1) };
+  review.saveAudit(ref, st);
+  s.review_log = [{ finding: reds[1], decision: 'reopen', revision: 1, at: '2026-12-28T00:00:00Z', evidence_refs: [] }];
+  const states = async () => { const rows = (await review.evidenceReview(ref)).rows; return reds.slice(0, 3).map((k) => rows.find((r) => r.finding === k).state === 'skipped'); };
+  assert.deepEqual(await states(), [true, false, false], 'still in force here; reopened on the server; made on another version');
+  const count = async () => ui.decisionsToUpload(await research.session(ref), review.auditState(ref));
+  assert.equal(await count(), 1);
+  assert.equal(calls.length, 0, 'nothing is sent by itself');
+  assert.deepEqual(await review.uploadDecisions(ref), { uploaded: 1, failed: [] });
+  assert.deepEqual([calls.length, calls[0].data.source, calls[0].data.items.map((i) => i.finding), calls[0].data.items[0].decided_at], [1, 'import', [reds[0]], '2026-12-20T03:00:00.000Z']);
+  assert.deepEqual([await count(), await states()], [0, [true, false, false]]);
+  await assert.rejects(review.uploadDecisions(ref), (e) => e.kind === 'invalid');
+  assert.equal(calls.length, 1);
+
+  // A closed report takes no decisions: nothing is offered.
+  s.status = 'approved';
+  assert.equal(await count(), 0);
+});
+
+test('an older server keeps no decisions: skip and keep stay in the local file, nothing is sent or offered', async () => {
+  const ui = await import(pathToFileURL(path.join(__dirname, '../src/renderer/views/prepare/v2/model.mjs')).href);
+  const { review, research, ref, calls } = await setup();
+  const red = (await review.evidenceReview(ref)).rows.find((r) => r.red && r.can_skip).finding;
+  await review.skipFindings(ref, [red]);
+  assert.equal((await review.evidenceReview(ref)).rows.find((r) => r.finding === red).state, 'skipped');
+  const session = await research.session(ref);
+  assert.deepEqual([calls.length, ui.decisionsToUpload(session, review.auditState(ref)), ui.numberWarnings(session).size], [0, 0, 0]);
+  await review.reopenFinding(ref, red);
+  assert.deepEqual([calls.length, review.auditState(ref).skips], [0, {}]);
+  assert.deepEqual([...ui.numberWarnings({ number_warnings: [{ finding: 'a/b', numbers: ['37%'] }] })], [['a/b', ['37%']]]);
 });
