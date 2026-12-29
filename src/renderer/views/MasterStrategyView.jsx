@@ -263,7 +263,7 @@ function deriveLifecycle({ loading, fndStatus, runner, active, draft }) {
   return 'empty';
 }
 
-export function MasterStrategyView({ siteId, dataLanguage, provider, providers = [], siteLabel, onGo, onLifecycleChanged }) {
+export function MasterStrategyView({ siteId, dataLanguage, provider, providers = [], siteLabel, onGo, onLifecycleChanged, onChanged = null, onBusyChange = null }) {
   const [data, setData] = useState(null);
   const [siteContext, setSiteContext] = useState(null);
   const [fndStatus, setFndStatus] = useState(null);
@@ -327,7 +327,10 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
           setOrientError(hyd.recoverError);
           setMsg(hyd.recoverError);
         }
-        if (hyd.recovered) return load({ soft: true, keepMsg: true });
+        if (hyd.recovered) {
+          if (onChanged) onChanged();
+          return load({ soft: true, keepMsg: true });
+        }
         return null;
       })
       .catch((e) => {
@@ -361,8 +364,10 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
 
   const act = async (fn, ok) => {
     setBusy(true); setMsg(null);
+    if (onBusyChange) onBusyChange(true);
     try {
       const r = await fn();
+      if (onChanged) onChanged(); // the screen around this one has its own copy of the draft
       await load({ soft: true, keepMsg: true });
       if (ok) setMsg(typeof ok === 'function' ? ok(r) : ok);
       setOrientError(null);
@@ -373,6 +378,7 @@ export function MasterStrategyView({ siteId, dataLanguage, provider, providers =
       return null;
     } finally {
       setBusy(false);
+      if (onBusyChange) onBusyChange(false);
     }
   };
 

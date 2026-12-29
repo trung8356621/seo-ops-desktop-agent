@@ -38,10 +38,11 @@ export function StrategyModule({ ctx }) {
 
 const topicsOf = (rev) => ((rev && rev.body && rev.body.directions) || []);
 
-function Legacy({ ctx, siteId, open = false }) {
+function Legacy({ ctx, siteId, open = false, onBusyChange = null }) {
+  const store = useStore();
   return (
     <Advanced label="Công cụ đầy đủ (bản nháp, tỷ lệ bài mới, xuất dữ liệu, lịch sử)" testId="strategy-legacy" open={open}>
-      {() => <MasterStrategyView siteId={siteId} dataLanguage={ctx.dataLanguage} provider={ctx.provider} providers={ctx.providers} siteLabel={ctx.siteLabel} onGo={(t) => ctx.go(t)} onLifecycleChanged={ctx.onLifecycleChanged} />}
+      {() => <MasterStrategyView siteId={siteId} dataLanguage={ctx.dataLanguage} provider={ctx.provider} providers={ctx.providers} siteLabel={ctx.siteLabel} onGo={(t) => ctx.go(t)} onLifecycleChanged={ctx.onLifecycleChanged} onChanged={() => store.invalidateSite(siteId)} onBusyChange={onBusyChange} />}
     </Advanced>
   );
 }
@@ -140,6 +141,9 @@ function Initial({ ctx, st, strat, crumbs, right, siteId }) {
   const { go, cluster } = ctx;
   const act = useAction();
   const store = useStore();
+  // Approving sends the draft shown here: only when it is the saved one (a save or re-read under way is not).
+  const [toolsBusy, setToolsBusy] = React.useState(false);
+  const stale = toolsBusy || st.status !== 'ready';
   const si = st.data.strategy_init || {};
   const cond = initialConditions(st.data, cluster);
   const draft = si.draft || {};
@@ -165,9 +169,10 @@ function Initial({ ctx, st, strat, crumbs, right, siteId }) {
         : !cond.canStart
           ? <ActionPanel tone="warn" title="Chưa đủ điều kiện tạo chiến lược mới" text={`${ok}/${cond.conds.length} điều kiện đã đạt.`} primary={cond.conds.find((c) => c.id === 'research' && c.ok === false) ? { label: 'Mở nghiên cứu', onClick: () => go('market-research') } : { label: 'Mở định hướng', onClick: () => go('website-strategy') }} testId="initial-blocked" />
           : dirs.length
-            ? <ActionPanel title={`Agent đề xuất ${dirs.length} chủ đề ban đầu`} text={(si.idea_warnings || []).length ? `${si.idea_warnings.length} chủ đề thiếu ý tưởng hoặc có ý độn. Xem bên dưới trước khi duyệt.` : 'Xem từng chủ đề bên dưới trước khi duyệt.'} secondary={{ label: 'Chỉnh sửa trước khi duyệt', onClick: openTools }} primary={{ label: act.busy ? 'Đang duyệt…' : `Duyệt ${dirs.length} chủ đề`, onClick: approve, disabled: !!act.busy, testId: 'initial-confirm' }} testId="initial-ready" />
+            ? <ActionPanel title={`Agent đề xuất ${dirs.length} chủ đề ban đầu`} text={(si.idea_warnings || []).length ? `${si.idea_warnings.length} chủ đề thiếu ý tưởng hoặc có ý độn. Xem bên dưới trước khi duyệt.` : 'Xem từng chủ đề bên dưới trước khi duyệt.'} secondary={{ label: 'Chỉnh sửa trước khi duyệt', onClick: openTools }} primary={{ label: act.busy ? 'Đang duyệt…' : stale && st.status !== 'error' ? 'Đang cập nhật bản nháp…' : `Duyệt ${dirs.length} chủ đề`, onClick: approve, disabled: !!act.busy || stale, testId: 'initial-confirm' }} testId="initial-ready" />
             : <ActionPanel title={flow.failed ? 'Lượt đề xuất chưa xong' : 'Sẵn sàng tạo chủ đề ban đầu'} tone={flow.failed ? 'warn' : ''} text={<>{flow.failed ? flow.error : 'Agent đề xuất 5 chủ đề từ định hướng và kiến thức ngành. Bạn xem rồi mới duyệt.'}{issue && <span className="p2-note" data-p2-blocked={issue.code}> <b>Nút đang khóa:</b> {issue.text}</span>}</>} secondary={{ label: 'Nhập thủ công', onClick: openTools }} primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : flow.failed ? 'Thử lại' : 'Để Agent đề xuất', onClick: propose, disabled: !!act.busy || !!issue, title: issue ? issue.text : undefined, testId: 'initial-propose' }} testId="initial-empty" />}
       {act.error && <div className="p2-inline-err">{act.error}</div>}
+      {!confirmed && st.status === 'error' && <div className="p2-inline-err" data-p2-draft-stale="1">Chưa tải được bản nháp mới nhất nên chưa duyệt được. <button type="button" className="p2-link" onClick={() => st.reload()} data-p2-draft-reload="1">Tải lại</button></div>}
       {!confirmed && <Card title="Điều kiện" testId="initial-conditions">
         <KV items={cond.conds.map((c) => ({ label: c.label, value: <Badge tone={c.ok ? 'ok' : c.ok === false ? 'err' : ''}>{c.ok ? 'Đạt' : c.ok === false ? 'Chưa đạt' : 'Chưa rõ'}</Badge>, testId: `cond-${c.id}` }))} />
       </Card>}
@@ -182,7 +187,7 @@ function Initial({ ctx, st, strat, crumbs, right, siteId }) {
           ]} />
         </Card>
       )}
-      <Legacy ctx={ctx} siteId={siteId} />
+      <Legacy ctx={ctx} siteId={siteId} onBusyChange={setToolsBusy} />
     </>
   );
 }
