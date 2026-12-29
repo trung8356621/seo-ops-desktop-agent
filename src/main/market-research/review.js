@@ -1478,14 +1478,16 @@ class MarketResearchReview {
    * Owner skips findings for the current cycle (this session): no change to the finding (no revision, same claim
    * type, never deleted, still excluded downstream when red). Kept with the audit, evidence refs and reason; a skip
    * holds until evidence it did not cover arrives. Stored on SEO-OPS when the server keeps decisions (then it also
-   * ends when the finding changes), otherwise in the local audit state.
+   * ends when the finding changes), otherwise in the local audit state. `seen` = the version of each finding on the
+   * user's screen: a finding that changed since is refused, because the decision would be about a text nobody read.
    */
-  async skipFindings(ref, findings = [], { reason = null } = {}) {
+  async skipFindings(ref, findings = [], { reason = null, seen = null } = {}) {
     const sessionRef = sessionRefArg(ref);
     const keys = [...new Set((Array.isArray(findings) ? findings : [findings]).map(String))].slice(0, 200);
     if (!keys.length) throw tagged('invalid', 'Chọn ít nhất một phát hiện.');
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Bỏ qua sau khi lượt chạy kết thúc.');
     const session = await this.research.session(sessionRef);
+    this.assertDecidable(session);
     const state = this.auditState(sessionRef);
     const rows = new Map(this.evidenceReviewOf(session, state).rows.map((r) => [r.finding, r]));
     const at = this.iso();
@@ -1495,6 +1497,7 @@ class MarketResearchReview {
     for (const k of keys) {
       const r = rows.get(k);
       if (!r || !r.can_skip) { refused.push({ finding: k, message: r ? 'Phát hiện đã được bỏ qua hoặc đã cập nhật.' : 'Phát hiện không thuộc danh sách cần xử lý.' }); continue; }
+      if (seen && seen[k] != null && Number(seen[k]) !== (r.revision != null ? r.revision : 1)) { refused.push({ finding: k, message: 'Phát hiện đã đổi nội dung sau khi bạn xem. Đọc nội dung mới rồi quyết định lại.' }); continue; }
       const rec = { finding: k, at, reason: why, session_attempt: session && session.session ? session.session.attempt : null, state_before: r.state,
         evidence_refs: r.refs, audit_id: r.audit ? r.audit.id : null, verdict: r.audit ? r.audit.verdict : null, claim_type: r.claim_type, revision: r.revision };
       done.push(rec);
@@ -1513,6 +1516,9 @@ class MarketResearchReview {
     this.emit({ type: 'marketResearch.audit', sessionRef, status: 'skipped', findings: keysDone });
     return { skipped: keysDone.length, findings: keysDone, refused };
   }
+
+  /** A server that keeps decisions but takes none for this report: say so instead of keeping one only here. */
+  assertDecidable(session) { const why = RD.refusal(session); if (why) throw tagged('conflict', why); }
 
   /**
    * Sends decisions to SEO-OPS (each finding answers for itself). A failed call throws: nothing is then kept locally,
@@ -1990,6 +1996,7 @@ class MarketResearchReview {
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Quyết định sau khi lượt chạy kết thúc.');
     const session = await this.research.session(sessionRef);
     this.assertDraft(session, 'quyết định ngoại lệ');
+    if (action === 'keep') this.assertDecidable(session);
     const state = this.auditState(sessionRef);
     const open = new Map(this.qualityReviewOf(session, state).rows.filter((r) => r.bucket === 'exception' && r.source === 'quality').map((r) => [r.audit.id, r]));
     const results = [];

@@ -21,6 +21,18 @@ const shared = (session) => !!session && Array.isArray(session.review_decisions)
 /** New decisions go to the server when it can take them for this session; otherwise they stay on this computer. */
 const canRecord = (session) => shared(session) && !!(session.actions && session.actions.can_record_decisions);
 
+/**
+ * Why a server that keeps decisions takes none for this report now (null: it does, or it is an older server that
+ * keeps none). Such a decision is refused: kept here only, no other computer would ever see it.
+ */
+function refusal(session) {
+  if (!shared(session) || canRecord(session)) return null;
+  const status = session.session && session.session.status;
+  if (status === 'approved') return 'Báo cáo đã duyệt là bản cố định, không ghi thêm quyết định.';
+  if (status === 'review' || status === 'rejected') return 'SEO-OPS không nhận quyết định: tài khoản này chưa có quyền trên đủ website của báo cáo.';
+  return 'Chỉ ghi quyết định khi báo cáo đang chờ duyệt hoặc đã bị từ chối.';
+}
+
 /** Local decisions the server does not have and that still fit the finding on screen. */
 function localOnly(session, state) {
   if (!shared(session)) return [];
@@ -56,4 +68,4 @@ function withDecisions(session, state) {
 /** Decisions waiting for the one upload the user confirms. */
 const uploadable = (session, state) => (canRecord(session) ? localOnly(session, state) : []);
 
-module.exports = { canRecord, withDecisions, uploadable };
+module.exports = { canRecord, refusal, withDecisions, uploadable };

@@ -1084,7 +1084,8 @@ app.whenReady().then(() => {
   handle('mr:evidenceReaudit', (ref, o) => mrReview.evidenceReaudit(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null, findings: o && Array.isArray(o.findings) ? o.findings.slice(0, 40).map((f) => str(f, 200)) : null }));
   handle('mr:qualityRevise', (ref, o) => mrReview.qualityRevise(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
   handle('mr:qualityResolve', (ref, ids, action) => mrReview.resolveQuality(mrRef(ref), (Array.isArray(ids) ? ids : []).slice(0, 100).map((id) => str(id, 20)), str(action, 10)));
-  handle('mr:skipFindings', (ref, findings, o) => mrReview.skipFindings(mrRef(ref), (Array.isArray(findings) ? findings : []).slice(0, 200).map((f) => str(f, 200)), { reason: o && typeof o.reason === 'string' ? o.reason.slice(0, 500) : null }));
+  handle('mr:skipFindings', (ref, findings, o) => mrReview.skipFindings(mrRef(ref), (Array.isArray(findings) ? findings : []).slice(0, 200).map((f) => str(f, 200)), { reason: o && typeof o.reason === 'string' ? o.reason.slice(0, 500) : null,
+    seen: o && o.seen && typeof o.seen === 'object' ? Object.fromEntries(Object.entries(o.seen).slice(0, 200).map(([k, v]) => [str(k, 200), Number(v)])) : null }));
   handle('mr:uploadDecisions', (ref) => mrReview.uploadDecisions(mrRef(ref)));
   handle('mr:reopenFinding', (ref, finding) => mrReview.reopenFinding(mrRef(ref), str(finding, 200)));
   handle('mr:auditApplyMany', (ref, ids) => mrReview.applyAudits(mrRef(ref), (Array.isArray(ids) ? ids : []).slice(0, 40).map((id) => str(id, 20))));

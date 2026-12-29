@@ -671,6 +671,32 @@ test('decisions made before SEO-OPS kept them: shown, uploaded once when the use
   assert.equal(await count(), 0);
 });
 
+test('a decision is refused when the finding changed after it was shown, and when the server takes none for the report', async () => {
+  const { review, research, ref, s, calls, fake } = await setup({ decisions: true });
+  const [red, other] = (await review.evidenceReview(ref)).rows.filter((r) => r.red && r.can_skip).map((r) => r.finding);
+  s.revs[red].revision = 2;
+  const res = await review.skipFindings(ref, [red, other], { seen: { [red]: 1, [other]: 1 } });
+  assert.deepEqual([res.findings, res.refused.map((r) => r.finding)], [[other], [red]]);
+  assert.match(res.refused[0].message, /đổi nội dung sau khi bạn xem/);
+  assert.deepEqual(calls.at(-1).data.items.map((i) => i.finding), [other], 'the changed one is not sent');
+  assert.equal(review.auditState(ref).skips[red], undefined);
+  assert.equal((await review.skipFindings(ref, [red], { seen: { [red]: 2 } })).skipped, 1, 'decided on the new text');
+  await review.reopenFinding(ref, red);
+
+  // Approved on another computer, or an account without every website of the report: nothing is kept only here.
+  const sent = calls.length;
+  const before = JSON.stringify(review.auditState(ref));
+  s.status = 'approved';
+  await assert.rejects(review.skipFindings(ref, [red], { seen: { [red]: 2 } }), (e) => e.kind === 'conflict' && /đã duyệt/.test(e.message));
+  s.status = 'review';
+  const handle = fake.handle;
+  fake.handle = (...a) => { const r = handle(...a); if (r.body && r.body.actions) r.body.actions.can_record_decisions = false; return r; };
+  await assert.rejects(review.skipFindings(ref, [red]), /đủ website/);
+  await assert.rejects(review.resolveQuality(ref, ['aud_x'], 'keep'), /đủ website/);
+  assert.equal((await research.session(ref)).actions.can_record_decisions, false);
+  assert.deepEqual([calls.length, JSON.stringify(review.auditState(ref))], [sent, before]);
+});
+
 test('an older server keeps no decisions: skip and keep stay in the local file, nothing is sent or offered', async () => {
   const ui = await import(pathToFileURL(path.join(__dirname, '../src/renderer/views/prepare/v2/model.mjs')).href);
   const { review, research, ref, calls } = await setup();

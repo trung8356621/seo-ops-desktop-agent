@@ -298,7 +298,7 @@ function FindingDetail({ ctx, sess, open }) {
   const store = useStore();
   const [hist, setHist] = useState(null);
   const ev = useEvidenceReview(st.ref, session);
-  const ops = useReviewOps(st, ctx, ev);
+  const ops = useReviewOps(st, ctx, ev, session);
   if (!f) return <><Title crumbs={[{ label: 'Nghiên cứu thị trường', onClick: () => open('main') }, { label: 'Chi tiết phát hiện' }]} /><Card><div className="p2-empty">Phát hiện không còn trong phiên bản đang xem.</div></Card></>;
   const sources = new Map(((session.result && session.result.sources) || []).map((s) => [s.ref, s]));
   const claim = CLAIM_BY[f.claim];
@@ -608,7 +608,7 @@ function FindingActions({ row, ops, testId }) {
 }
 
 /** Lifecycle mutations shared by the re-audit screen and the finding detail (one IPC per action, then one re-read). */
-function useReviewOps(st, ctx, ev) {
+function useReviewOps(st, ctx, ev, session) {
   const act = useAction();
   const store = useStore();
   const sel = ctx.provider ? (ctx.providers.find((p) => p.id === ctx.provider) || { id: ctx.provider, label: ctx.provider }) : null;
@@ -616,7 +616,7 @@ function useReviewOps(st, ctx, ev) {
   return {
     act, sel, busy: act.busy,
     reaudit: (findings = null) => (sel ? act.run('reaudit', async () => { await unwrap(api.marketResearch.evidenceReaudit(st.ref, { providerId: sel.id, ...(findings ? { findings } : {}) })); store.invalidate(key); }) : act.setError('Chưa chọn Agent Provider ở thanh trên cùng.')),
-    skip: (findings) => act.run('skip', async () => { const r = await unwrap(api.marketResearch.skipFindings(st.ref, findings)); store.invalidate(...RESEARCH_READS); if (r.refused.length) throw new Error(`Đã bỏ qua ${r.skipped} phát hiện, ${r.refused.length} phát hiện không ghi được: ${r.refused[0].message}`); return r; }, `Đã bỏ qua ${findings.length} phát hiện trong chu kỳ này. Phát hiện được giữ nguyên.`),
+    skip: (uids) => act.run('skip', async () => { const seen = Object.fromEntries(findingsOf(session).filter((f) => uids.includes(f.uid)).map((f) => [f.uid, f.revision])); let r; try { r = await unwrap(api.marketResearch.skipFindings(st.ref, uids, { seen })); } finally { store.invalidate(...RESEARCH_READS); } if (r.refused.length) throw new Error(`Đã bỏ qua ${r.skipped} phát hiện, ${r.refused.length} phát hiện không ghi được: ${r.refused[0].message}`); return r; }, `Đã bỏ qua ${uids.length} phát hiện trong chu kỳ này. Phát hiện được giữ nguyên.`),
     reopen: (finding) => act.run('reopen', async () => { await unwrap(api.marketResearch.reopenFinding(st.ref, finding)); store.invalidate(...RESEARCH_READS); }, 'Đã mở lại phát hiện.'),
     applied: () => store.invalidate(...RESEARCH_READS),
     reload: ev.reload,
@@ -628,7 +628,7 @@ function ReauditScreen({ ctx, sess, open }) {
   const session = sess.data;
   const st = sessionState(session);
   const ev = useEvidenceReview(st.ref, session);
-  const ops = useReviewOps(st, ctx, ev);
+  const ops = useReviewOps(st, ctx, ev, session);
   const { act } = ops;
   const findings = useMemo(() => new Map(findingsOf(session).map((f) => [f.uid, f])), [session]);
   const [picked, setPicked] = useState(null);
@@ -718,7 +718,7 @@ function ReauditScreen({ ctx, sess, open }) {
           {primary && <button type="button" className="p2-btn" disabled={primary.disabled} title={primary.title || null} onClick={primary.onClick} data-p2-primary={primary.testId}>{primary.label} →</button>}
         </div>
       </div>
-      {noChange && !running && unchanged.length > 0 && <div className="p2-note" data-p2-note="reaudit-skip-optional">Agent không đề xuất thay đổi nào. Bỏ qua là tùy chọn, chỉ lưu trên máy này và không làm giảm số phát hiện thiếu bằng chứng.</div>}
+      {noChange && !running && unchanged.length > 0 && <div className="p2-note" data-p2-note="reaudit-skip-optional">Agent không đề xuất thay đổi nào. Bỏ qua là tùy chọn và không làm giảm số phát hiện thiếu bằng chứng.</div>}
       {notApplicable && proposed.length > 0 && <div className="p2-inline-err" data-p2-error="reaudit-apply">{notApplicable}{st.status === 'rejected' && <> <button type="button" className="p2-link" onClick={() => open('main')} data-p2-go="reaudit-reopen">Mở lại báo cáo ›</button></>}</div>}
       {act.error && <div className="p2-inline-err" data-p2-error="reaudit">{act.error}</div>}
       {act.notice && <div className="p2-note" data-p2-notice="reaudit-act">{act.notice}</div>}
