@@ -98,6 +98,7 @@ export function ExpansionView({ x: { ctx: { go }, siteId, act, issue, gate, pa, 
                 { label: 'Truy vấn đại diện', value: (d.keywords_hint || []).length ? d.keywords_hint.slice(0, 12).join(', ') : null, plain: true, empty: '—' },
                 { label: 'Phạm vi nội dung', value: d.content_scope || d.limits || null, plain: true, empty: '—' },
                 { label: 'Ý tưởng nội dung', value: (d.content_ideas || []).length ? d.content_ideas.join(' · ') : null, plain: true, empty: '—' },
+                ...(pa.idea_warnings || []).filter((w) => w.direction === d.name).map((w) => ({ label: 'Cảnh báo ý tưởng', value: w.message, plain: true, testId: 'expand-idea-warning' })),
               ]} />
               {fresh.length > 1 && <label className="p2-note" style={{ display: 'block', marginTop: 8 }}><input type="checkbox" checked={!out.includes(d.name)} onChange={(e) => setOut(e.target.checked ? out.filter((x) => x !== d.name) : [...out, d.name])} data-p2-act="expand-choose" /> Thêm chủ đề này vào chiến lược</label>}
             </Card>

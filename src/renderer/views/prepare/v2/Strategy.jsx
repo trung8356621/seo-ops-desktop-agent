@@ -165,7 +165,7 @@ function Initial({ ctx, st, strat, crumbs, right, siteId }) {
         : !cond.canStart
           ? <ActionPanel tone="warn" title="Chưa đủ điều kiện tạo chiến lược mới" text={`${ok}/${cond.conds.length} điều kiện đã đạt.`} primary={cond.conds.find((c) => c.id === 'research' && c.ok === false) ? { label: 'Mở nghiên cứu', onClick: () => go('market-research') } : { label: 'Mở định hướng', onClick: () => go('website-strategy') }} testId="initial-blocked" />
           : dirs.length
-            ? <ActionPanel title={`Agent đề xuất ${dirs.length} chủ đề ban đầu`} text="Xem từng chủ đề bên dưới trước khi duyệt." secondary={{ label: 'Chỉnh sửa trước khi duyệt', onClick: openTools }} primary={{ label: act.busy ? 'Đang duyệt…' : `Duyệt ${dirs.length} chủ đề`, onClick: approve, disabled: !!act.busy, testId: 'initial-confirm' }} testId="initial-ready" />
+            ? <ActionPanel title={`Agent đề xuất ${dirs.length} chủ đề ban đầu`} text={(si.idea_warnings || []).length ? `${si.idea_warnings.length} chủ đề thiếu ý tưởng hoặc có ý độn. Xem bên dưới trước khi duyệt.` : 'Xem từng chủ đề bên dưới trước khi duyệt.'} secondary={{ label: 'Chỉnh sửa trước khi duyệt', onClick: openTools }} primary={{ label: act.busy ? 'Đang duyệt…' : `Duyệt ${dirs.length} chủ đề`, onClick: approve, disabled: !!act.busy, testId: 'initial-confirm' }} testId="initial-ready" />
             : <ActionPanel title={flow.failed ? 'Lượt đề xuất chưa xong' : 'Sẵn sàng tạo chủ đề ban đầu'} tone={flow.failed ? 'warn' : ''} text={<>{flow.failed ? flow.error : 'Agent đề xuất 5 chủ đề từ định hướng và kiến thức ngành. Bạn xem rồi mới duyệt.'}{issue && <span className="p2-note" data-p2-blocked={issue.code}> <b>Nút đang khóa:</b> {issue.text}</span>}</>} secondary={{ label: 'Nhập thủ công', onClick: openTools }} primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : flow.failed ? 'Thử lại' : 'Để Agent đề xuất', onClick: propose, disabled: !!act.busy || !!issue, title: issue ? issue.text : undefined, testId: 'initial-propose' }} testId="initial-empty" />}
       {act.error && <div className="p2-inline-err">{act.error}</div>}
       {!confirmed && <Card title="Điều kiện" testId="initial-conditions">
@@ -173,6 +173,7 @@ function Initial({ ctx, st, strat, crumbs, right, siteId }) {
       </Card>}
       {dirs.length > 0 && (
         <Card title="Chủ đề đề xuất" testId="initial-topics">
+          {!confirmed && (si.idea_warnings || []).map((w) => <div key={w.direction} className="p2-inline-err" data-p2-idea-warning={w.direction}><b>{w.direction}:</b> {w.message}</div>)}
           <Table testId="initial-topics" rowKey={(r) => r.name} rows={dirs} columns={[
             { key: 'name', label: 'Chủ đề', strong: true },
             { key: 'goal', label: 'Vai trò', render: (r) => r.goal || r.objective || '' },

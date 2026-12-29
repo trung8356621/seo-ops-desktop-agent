@@ -40,13 +40,22 @@ function FieldLabel({ children }) {
   return <span className="ms-field-label">{children}</span>;
 }
 
+/** What the server says about the Content Ideas of a topic (too few, or only there to fill a number). */
+function IdeaWarnings({ warnings, name = null, withName = false }) {
+  const list = (warnings || []).filter((w) => name == null || w.direction === name);
+  return list.map((w, i) => <div key={`${w.direction}-${i}`} className="banner warn small" data-idea-warning={w.direction}>{withName ? <b>{w.direction}: </b> : null}{w.message}{(w.filler || []).length > 0 ? ` (${w.filler.join(' · ')})` : ''}</div>);
+}
+
 function DirectionCard({
-  d, index, confirmed, busy, orientLive, provider, editing, ideasOpen,
+  d, index, ideaWarnings, confirmed, busy, orientLive, provider, editing, ideasOpen,
   nodeName, onToggleSelect, onPatch, onIdea, onToggleEdit, onToggleIdeas, onRegen,
 }) {
-  const ideas = (d.content_ideas || ['', '', '', '', '']).slice(0, 5);
+  const written = (d.content_ideas || []).slice(0, 5);
+  const count = written.filter((x) => x && String(x).trim()).length;
   const nodes = d.skill_node_ids || [];
   const canEdit = editing && !confirmed;
+  // Empty rows only while editing, for the person to fill in.
+  const ideas = canEdit ? Array.from({ length: 5 }, (_, k) => written[k] || '') : written;
 
   return (
     <div className={`card stack small ms-dir-card${d.selected === false ? ' is-deselected' : ''}`} data-orientation={index}>
@@ -69,7 +78,7 @@ function DirectionCard({
             Generate lại chủ đề
           </button>
           <button onClick={onToggleIdeas} data-act={`toggle-ideas-${index}`}>
-            {ideasOpen ? 'Thu gọn Ideas' : 'Xem 5 Ideas'}
+            {ideasOpen ? 'Thu gọn Ideas' : `Xem ${count}/5 Ideas`}
           </button>
         </div>
       </div>
@@ -128,7 +137,8 @@ function DirectionCard({
 
       {ideasOpen && (
         <div className="stack small" data-orient="ideas">
-          <FieldLabel>5 Content Ideas mẫu</FieldLabel>
+          <FieldLabel>Content Ideas mẫu · {count}/5</FieldLabel>
+          <IdeaWarnings warnings={ideaWarnings} name={d.name} />
           {ideas.map((idea, k) => (
             <div key={k} className="stack" style={{ gap: 2 }}>
               <FieldLabel>Idea {k + 1}</FieldLabel>
@@ -169,6 +179,7 @@ function ProposedAdditions({ proposal, topics, busy, canPropose, onPropose, onAd
         <div className="stack">
           {fresh.length === 0 && <div className="muted" data-ms-proposed-empty="1">Đề xuất gần nhất không có chủ đề mới.</div>}
           {fresh.map((d, i) => <div key={`${d.name}-${i}`} className="row wrap" data-ms-proposed-new={d.name}><span className="pill pill-partial">Mới</span><b>{d.name}</b>{d.goal ? <span className="muted">· {d.goal}</span> : null}</div>)}
+          <IdeaWarnings warnings={proposal.idea_warnings} withName />
           {existing.length > 0 && <div className="muted" data-ms-proposed-existing={existing.length}>Đã có trong Master Strategy (bỏ qua): {existing.map((e) => e.name).join(', ')}</div>}
           {fresh.map((d, i) => (d.depends_on_gaps || []).length > 0 && <div key={`g-${i}`} className="banner warn small" data-ms-proposed-gaps={d.name}>{d.name} dựa trên khoảng trống bằng chứng: {d.depends_on_gaps.join(', ')}</div>)}
           {rejectedRefs.length > 0 && <div className="muted" data-ms-gap-refs-rejected={rejectedRefs.length}>Bỏ tham chiếu không hợp lệ: {rejectedRefs.map((r) => `${r.topic} → ${r.ref} (${r.reason === 'no_approved_research' ? 'chưa có nghiên cứu được duyệt' : 'không phải khoảng trống của snapshot hiện hành'})`).join('; ')}</div>}
@@ -256,7 +267,7 @@ export function OrientationStep({
   const setDir = (i, patch) => setDirs((list) => list.map((d, j) => (j === i ? { ...d, ...patch } : d)));
   const setIdea = (i, k, v) => setDirs((list) => list.map((d, j) => {
     if (j !== i) return d;
-    const ideas = [...(d.content_ideas || ['', '', '', '', ''])];
+    const ideas = Array.from({ length: 5 }, (_, n) => (d.content_ideas || [])[n] || '');
     ideas[k] = v;
     return { ...d, content_ideas: ideas };
   }));
@@ -476,6 +487,7 @@ export function OrientationStep({
           <DirectionCard
             key={i}
             d={d}
+            ideaWarnings={status.strategy_init && status.strategy_init.idea_warnings}
             index={i}
             confirmed={confirmed}
             busy={busy}

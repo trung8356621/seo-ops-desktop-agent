@@ -292,6 +292,27 @@ test('V0.6 two-stage: proposeOrientations requires 5×5 and saves draft', async 
   assert.equal(be.state.orientationConfirmed, false, 'never auto-confirm');
 });
 
+test('Orientation: missing Content Ideas stay missing, nothing is made up (new answer, extra topic, recovery)', async () => {
+  const given = [['Cách chọn balo sỉ', ' '], [], ['Một', 'Hai', 'Ba', 'Bốn', 'Năm', 'Sáu'], ['Bảng giá sỉ']];
+  const dirs = given.map((content_ideas, i) => ({ name: `Hướng ${i + 1}`, goal: 'g', content_ideas }));
+  const want = [['Cách chọn balo sỉ'], [], ['Một', 'Hai', 'Ba', 'Bốn', 'Năm'], ['Bảng giá sỉ']];
+  const text = JSON.stringify({ directions: dirs });
+  for (const [providerKind, provider] of [['api', 'mock'], ['acp', 'google-antigravity']]) {
+    const be = fakeBackend({ orientationConfirmed: false });
+    const store = memStore();
+    let prompt = '';
+    const f = new Foundation({ call: be.call, runTask: async (r) => { prompt = r.prompt; return { conversationId: 'c-few', text }; }, store: () => store, getConversation: () => ({ id: 'c-few', provider, task: { kind: 'foundation.orientations' }, messages: [{ role: 'assistant', text }] }) });
+    const r = await f.proposeOrientations({ siteId: 5, dataLanguage: 'vi', provider, providerKind });
+    assert.deepEqual(r.directions.map((d) => d.content_ideas), want);
+    assert.deepEqual(be.state.orientationDraft.directions.map((d) => d.content_ideas), want, 'the server gets what the Agent wrote');
+    assert.match(prompt, /never repeat an idea or add a generic one to reach 5/);
+    const one = await f.proposeOrientations({ siteId: 5, dataLanguage: 'vi', provider, providerKind, extra: true });
+    assert.deepEqual(one.directions.map((d) => d.content_ideas), want.slice(0, 1));
+    const rec = await f.recoverOrientationFromConversation({ siteId: 5, dataLanguage: 'vi', provider, conversationId: 'c-few', want: 5 });
+    assert.deepEqual(rec.directions.map((d) => d.content_ideas), want);
+  }
+});
+
 test('Orientation: raw JSON + empty diagnose + file-backed ACP prompt', async () => {
   assert.deepEqual(parseOrientationResult('{"directions":[{"name":"A"}]}').directions[0].name, 'A');
   assert.equal(diagnoseOrientationOutput('').code, 'empty_assistant_text');

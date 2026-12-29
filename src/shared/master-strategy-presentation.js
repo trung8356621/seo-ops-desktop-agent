@@ -186,7 +186,7 @@ function masterStrategyToMarkdown(payload) {
     lines.push(`- Phạm vi nội dung: ${d.content_scope || '—'}`);
     lines.push(`- Lý do đề xuất: ${d.reason || '—'}`);
     lines.push(`- Skill Nodes: ${(d.skill_node_ids || []).join(', ') || '—'}`);
-    lines.push('- 5 Content Ideas mẫu:');
+    lines.push(`- Content Ideas mẫu (${(d.content_ideas || []).slice(0, 5).filter((x) => x && String(x).trim()).length}/5):`);
     (d.content_ideas || []).slice(0, 5).forEach((idea, k) => {
       lines.push(`  ${k + 1}. ${idea || '—'}`);
     });

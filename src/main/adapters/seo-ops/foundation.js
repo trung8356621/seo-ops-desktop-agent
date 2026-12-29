@@ -3379,10 +3379,6 @@ class Foundation {
     if (additions) directions = directions.map((d, i) => checkAddition(raw[i], d, payload.skill_map || null)).filter(Boolean);
     else if (want === 5 && directions.length < 3) throw tagged('unsupported', 'Agent chưa đề xuất đủ Direction cho Step 1.');
     if (want === 1 && !directions.length) throw tagged('unsupported', 'Agent chưa đề xuất Direction mới.');
-    for (const d of additions ? [] : directions) {
-      while (d.content_ideas.length < 5) d.content_ideas.push(`Ý tưởng bổ sung cho hướng ${d.name}`.slice(0, 240));
-      d.content_ideas = d.content_ideas.slice(0, 5);
-    }
     const scopeIds = filterNodes(parsed.skill_node_ids);
     const unionIds = [...new Set([...scopeIds, ...directions.flatMap((d) => d.skill_node_ids)])];
     const scopeReasons = (Array.isArray(parsed.skill_node_reasons) ? parsed.skill_node_reasons : [])
@@ -3506,7 +3502,7 @@ class Foundation {
         additions ? 'Propose additions to the topics of THIS website from skill_map (not a generic template).' : want === 5
           ? 'Propose exactly 5 distinct growth Directions tailored to THIS website (not a generic template).'
           : 'Propose exactly 1 new Direction that does not duplicate existing_directions names.',
-        'Each Direction MUST include exactly 5 concrete Content Ideas as string[] (not objects). Ideas must be specific and distinct.',
+        'Each Direction has 5 concrete Content Ideas as string[] (not objects), specific and distinct. When fewer are justified, return only those: never repeat an idea or add a generic one to reach 5.',
         'Each Direction MUST reference one or more skill_node_ids from the active Industry Skill Catalog. Directions ≠ Radar axes; one Direction may span multiple nodes.',
         'Also return top-level skill_node_ids + skill_node_reasons for the website strategic scope (union of selected nodes). Reasons must explain fit for THIS website.',
         'Only use node ids present in skill_catalog.nodes. Do not invent nodes or coverage percentages.',
