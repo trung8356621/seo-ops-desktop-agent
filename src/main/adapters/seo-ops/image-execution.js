@@ -57,8 +57,9 @@ class ImageExecution {
   /**
    * Adds products to the queue and starts it. A job that waits (stopped, no quota) keeps waiting when the writing job
    * adds a product (`start: false`).
-   * @param {{ items: { siteId: number, taskId: number, title?: string, existing?: boolean, redo?: string[] }[], start?: boolean }} req
-   *   existing = the Manager wants new images although the product has some; redo = images to make again.
+   * @param {{ items: { siteId: number, taskId: number, title?: string, existing?: boolean, redo?: string[], description?: string }[], start?: boolean }} req
+   *   existing = the Manager wants new images although the product has some; redo = images to make again;
+   *   description = the design in the Manager's words, for a product SEO-OPS has no description of (not saved there).
    */
   add({ items, start = true }) {
     const now = this.status();
@@ -69,7 +70,7 @@ class ImageExecution {
       if (old && old.state === 'working') throw tagged('conflict', 'Ảnh của sản phẩm này đang được tạo.');
       const article = x.kind === 'article';
       const redo = article ? (x.redo || []) : KINDS.filter((k) => (x.redo || []).includes(k));
-      const next = { taskId: x.taskId, siteId: x.siteId, title: x.title || (old && old.title) || null, existing: x.existing === true || !!(old && old.existing), redo, state: 'queued', step: null, error: null, images: (old && old.images) || {}, ...(article ? { kind: 'article', source: x.source === 'manual' ? 'manual' : 'antigravity', provider: x.provider || (old && old.provider) || null, dataLanguage: x.dataLanguage || (old && old.dataLanguage) || null, replan: x.replan === true } : {}) };
+      const next = { taskId: x.taskId, siteId: x.siteId, title: x.title || (old && old.title) || null, existing: x.existing === true || !!(old && old.existing), description: x.description || (old && old.description) || null, redo, state: 'queued', step: null, error: null, images: (old && old.images) || {}, ...(article ? { kind: 'article', source: x.source === 'manual' ? 'manual' : 'antigravity', provider: x.provider || (old && old.provider) || null, dataLanguage: x.dataLanguage || (old && old.dataLanguage) || null, replan: x.replan === true } : {}) };
       // An image the Manager wants again must not be answered with the one kept here.
       for (const k of redo) this.keep(x.taskId, k, null);
       if (old) Object.assign(old, next); else job.items.push(next);
@@ -255,7 +256,7 @@ class ImageExecution {
     this.persist();
     const redo = it.redo.includes(kind);
     const common = { site_id: it.siteId, task_id: it.taskId, kind };
-    const input = await this.ask('image-input', 'GET', { ...common, ...(redo ? { redo: 1 } : {}), ...(it.existing ? { for_existing_images: 1 } : {}) });
+    const input = await this.ask('image-input', 'GET', { ...common, ...(redo ? { redo: 1 } : {}), ...(it.existing ? { for_existing_images: 1 } : {}), ...(it.description ? { description: it.description } : {}) });
     it.title = input.title || it.title;
     it.articleId = input.article_id || null;
     if (input.done) { it.images[kind] = { ...it.images[kind], state: 'ready' }; return; }

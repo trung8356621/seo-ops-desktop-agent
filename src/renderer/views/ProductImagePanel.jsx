@@ -39,11 +39,23 @@ export function useProductImages(onChange) {
   return { job, usage, error, act, poll };
 }
 
+/** SEO-OPS has no description of the design of this product: the Manager writes it for this job. Nothing is saved to the article. */
+function DescribeProduct({ item, act }) {
+  const [text, setText] = useState('');
+  const send = () => act(() => api.content.images.add({ items: [{ siteId: item.siteId, taskId: item.taskId, existing: item.existing, redo: item.redo, description: text.trim() }] }));
+  return (
+    <div className="stack" data-cp="image-describe">
+      <textarea rows={3} maxLength={500} value={text} aria-label="Mô tả thiết kế sản phẩm" placeholder="Kiểu dáng, chất liệu, màu, chi tiết của sản phẩm" onChange={(e) => setText(e.target.value)} />
+      <button className="primary" data-act="image-describe" disabled={!text.trim()} title="Mô tả chỉ dùng cho lượt tạo ảnh này, không lưu vào bài." onClick={send}>Tạo ảnh theo mô tả</button>
+    </div>
+  );
+}
+
 export function ProductImagePanel({ images, name }) {
   const { job, usage, error, act } = images;
   const s = imageJobSummary(job);
   if (!job && !error) return null;
-  const retry = (i, kind) => act(() => api.content.images.add({ items: [{ siteId: i.siteId, taskId: i.taskId, existing: i.existing, redo: [kind] }] }));
+  const retry = (i, kind) => act(() => api.content.images.add({ items: [{ siteId: i.siteId, taskId: i.taskId, existing: i.existing, redo: [kind], description: i.description }] }));
   return (
     <section className={`banner ${job && ['paused', 'interrupted'].includes(job.state) ? 'warn' : 'info'} small stack`} data-cp="image-job" data-state={job ? job.state : ''}>
       {error && <div className="err">{error}</div>}
@@ -64,6 +76,7 @@ export function ProductImagePanel({ images, name }) {
               {name(i)} — {ITEM[i.state] || i.state}
               {Object.entries(i.images || {}).map(([k, v]) => ` · ${label(k)}: ${ONE[v.state] || v.state}`).join('')}
               {i.error ? ` · ${i.error.message}` : ''}
+              {i.state === 'failed' && i.error && i.error.message.includes('IMAGE_DESCRIPTION_REQUIRED') && <DescribeProduct item={i} act={act} />}
               {i.state !== 'working' && i.kind !== 'article' && Object.keys(KIND).filter((k) => (i.images || {})[k]).map((k) => <button key={k} className="link small" title={k === 'featured' ? 'Tạo ảnh đại diện khác, rồi tạo lại bộ 9 góc theo ảnh đó.' : 'Tạo lại bộ 9 góc từ ảnh đại diện hiện tại.'} onClick={() => retry(i, k)}>Tạo lại {KIND[k].toLowerCase()}</button>)}
             </li>
           ))}</ul>

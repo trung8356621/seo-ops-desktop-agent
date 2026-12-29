@@ -274,7 +274,7 @@ app.whenReady().then(() => {
   handle('content:resume', (req) => manager.contentResume({ provider: req && req.provider ? str(req.provider, 80) : null }));
   handle('images:add', (req) => {
     if (!req || !Array.isArray(req.items) || !req.items.length || req.items.length > 100) throw new Error('invalid products');
-    return manager.imagesAdd({ items: req.items.map((i) => ({ siteId: int(i && i.siteId), taskId: int(i && i.taskId), title: i.title ? str(i.title, 300) : null, existing: i.existing === true, redo: Array.isArray(i.redo) ? i.redo.slice(0, 4).map((k) => str(k, 16)) : [], ...(i.kind === 'article' ? { kind: 'article', source: i.source === 'manual' ? 'manual' : 'antigravity', provider: i.provider ? str(i.provider, 80) : null, dataLanguage: i.dataLanguage ? str(i.dataLanguage, 8) : null, replan: i.replan === true } : {}) })) });
+    return manager.imagesAdd({ items: req.items.map((i) => ({ siteId: int(i && i.siteId), taskId: int(i && i.taskId), title: i.title ? str(i.title, 300) : null, existing: i.existing === true, redo: Array.isArray(i.redo) ? i.redo.slice(0, 4).map((k) => str(k, 16)) : [], description: i.description ? str(i.description, 500) : null, ...(i.kind === 'article' ? { kind: 'article', source: i.source === 'manual' ? 'manual' : 'antigravity', provider: i.provider ? str(i.provider, 80) : null, dataLanguage: i.dataLanguage ? str(i.dataLanguage, 8) : null, replan: i.replan === true } : {}) })) });
   });
   const page = (req) => ({ siteId: int(req && req.siteId), taskId: int(req && req.taskId) });
   handle('articleImages:read', (req) => manager.articleImages(page(req)));

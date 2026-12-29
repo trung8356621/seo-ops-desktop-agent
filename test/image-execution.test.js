@@ -102,6 +102,22 @@ test('a refused sheet stops only its product; one image can be made again', asyn
   assert.equal(g.made.length, 7, 'a new featured image also gets a new sheet');
 });
 
+test('a product without a description waits for the words of the Manager; they go with every image of it and stay for a retry', async () => {
+  const g = maker(); const s = server(); const asked = [];
+  const call = async (w, action, m, d) => {
+    if (action === 'image-input') { asked.push([d.task_id, d.kind, d.description || null]); if (!d.description) throw err('conflict', 'IMAGE_DESCRIPTION_REQUIRED: Chưa có mô tả thiết kế của sản phẩm.'); }
+    return s.call(w, action, m, d);
+  };
+  const x = new ImageExecution({ call, generator: g, store: memory() });
+  x.add({ items: [{ siteId: 1, taskId: 7, existing: true }] }); await x.running;
+  assert.deepEqual([x.status().items[0].state, g.made.length], ['failed', 0], 'nothing is made from a guess');
+  x.add({ items: [{ siteId: 1, taskId: 7, existing: true, description: 'Balo da nâu' }] }); await x.running;
+  assert.deepEqual([x.status().state, g.made.length], ['completed', 2]);
+  assert.deepEqual(asked.slice(1).map((a) => a[2]), ['Balo da nâu', 'Balo da nâu']);
+  assert.equal(x.status().items[0].description, 'Balo da nâu', 'offered again when one image is made again');
+  assert.equal(s.calls.some((c) => c.action === 'image-submit' && 'description' in c), false, 'not stored with the image');
+});
+
 test('writing: one design for article and images; only new products are queued, and a full image queue never fails the article', async () => {
   const design = 'Túi tote vải canvas màu be, dáng chữ nhật đứng, hai quai vải cùng màu, đáy may gấp, mặt trước để trống chỗ in logo, lót trơn màu kem.';
   const prompts = []; const queued = []; const saved = [];
