@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Chart } from '../output/Chart';
 import { fmtDay } from './seo-intelligence.mjs';
 import { countStages, itemsOf } from './plan-flow.mjs';
-import { TREND, actionList, adjustments, allocationRows, capacityNow, consistency, horizon, insights, noteText, pct, siteDetail, siteTrends } from './master-dashboard.mjs';
+import { TREND, actionList, adjustments, allocationRows, capacityNow, consistency, handedOver, horizon, insights, noteText, pct, siteDetail, siteTrends } from './master-dashboard.mjs';
 import { Bar, MonthlyChart, monthLabel, num, siteLabel } from './shared';
 
 const goTo = (section) => {
@@ -48,6 +48,7 @@ function Summary({ board, rows, trends, plans, workPlan, domainOf, ineligible, e
   const t = workPlan && workPlan.totals;
   const sum = (k) => rows.reduce((a, r) => a + Number(r[k] || 0), 0);
   const typed = rows.length > 0 && rows.every((r) => r.articles != null);
+  const handed = handedOver(workPlan, plans);
   const actions = ineligible ? [] : actionList({ board, rows, trends, plans, workPlan, domainOf });
   const checks = consistency({ board, rows, trends, plans, workPlan, domainOf });
   const bad = checks.filter((c) => c.ok === false);
@@ -63,9 +64,9 @@ function Summary({ board, rows, trends, plans, workPlan, domainOf, ineligible, e
       <div className="pl-facts">
         <div data-field="target"><span className="muted small">Tổng bài · {board.session.period_start === board.session.period_end ? monthLabel(board.session.period_start) : monthLabel(board.session.period_start) + ' – ' + monthLabel(board.session.period_end)}</span><b>{num(s.target)}</b><span className="muted small">{num(s.scope_sites)} website</span></div>
         <div><span className="muted small">Viết mới / Viết lại</span><b>{num(s.new)} / {num(s.rewrite)}</b></div>
-        {typed && <div data-field="content-mix"><span className="muted small">Bài viết / Sản phẩm</span><b>{num(sum('articles'))} / {num(sum('products'))}</b>{sum('other') > 0 && <span className="muted small">{num(sum('other'))} loại khác</span>}</div>}
-        <div data-field="capacity"><span className="muted small">{cap.live ? 'Năng lực còn lại' : 'Năng lực lúc phân tích'}</span><b className={cap.value != null && cap.value < s.target ? 'danger-text' : ''}>{num(cap.value)}</b>{cap.live && cap.value != null && <span className="muted small">Đã dùng {num(cap.used)}/{num(cap.total)} suất tháng này</span>}</div>
-        {t && <div data-field="placed"><span className="muted small">Xếp được cho nhân viên</span><b className={t.planned < s.target ? 'danger-text' : ''}>{num(t.planned)} / {num(s.target)}</b><span className="muted small">{num(t.writers_used)} nhân viên</span></div>}
+        {typed && <div data-field="content-mix"><span className="muted small">Bài viết / Sản phẩm</span><b>{num(sum('articles'))} / {num(sum('products'))}</b>{sum('other') > 0 && <span className="muted small">{num(sum('other'))} loại khác</span>}{handed.outside > 0 && <span className="muted small">Chưa gồm {num(handed.outside)} bài đã giao</span>}</div>}
+        <div data-field="capacity"><span className="muted small">{cap.live ? 'Năng lực còn lại' : 'Năng lực lúc phân tích'}</span><b className={cap.value != null && cap.value < s.target - handed.total ? 'danger-text' : ''}>{num(cap.value)}</b>{cap.live && cap.value != null && <span className="muted small">Đã dùng {num(cap.used)}/{num(cap.total)} suất tháng này</span>}</div>
+        {t && <div data-field="placed"><span className="muted small">Xếp được cho nhân viên</span><b className={t.planned + handed.total < s.target ? 'danger-text' : ''}>{num(t.planned + handed.total)} / {num(s.target)}</b><span className="muted small">{num(t.writers_used)} nhân viên{handed.total > 0 ? ' · gồm ' + num(handed.total) + ' bài đã giao' : ''}</span></div>}
       </div>
       {actions.length > 0 && (
         <div className="stack" data-panel="actions">

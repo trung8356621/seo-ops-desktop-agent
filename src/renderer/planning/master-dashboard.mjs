@@ -231,21 +231,28 @@ export function capacityNow(board) {
   return { value: Math.max(0, cap.remaining - Number(cap.reserved_for_sessions || 0)), live: true, used: cap.used, total: cap.total };
 }
 
+/** Articles of the month already handed over; `outside` = those handed over through standalone plans that count towards it. */
+export function handedOver(workPlan, plans) {
+  const a = ((workPlan && workPlan.mix) || {}).assigned || {};
+  const total = Number(a.new || 0) + Number(a.rewrite || 0);
+  return { total, outside: Math.max(0, total - (plans ? countStages(itemsOf(plans)).handed : 0)) };
+}
+
 const signed = (v) => (v > 0 ? '+' : '−') + n(Math.abs(Math.round(v))) + '%';
 export const pct = (v) => (v == null ? '—' : Math.round(v) === 0 ? '0%' : signed(v));
 
 /** What the Manager has to act on, most urgent first. Computed from the plan, never written by the Agent. */
 export function actionList({ board, rows, trends, plans, workPlan, domainOf }) {
   const out = [];
-  const target = Number((board.summary || {}).target || 0);
+  const left = Number((board.summary || {}).target || 0) - handedOver(workPlan, plans).total;
   const cap = capacityNow(board);
   const t = (workPlan && workPlan.totals) || null;
   const open = (workPlan && workPlan.owner_review && workPlan.owner_review.blocking_open) || 0;
   if (t && t.unplaced > 0) {
     const where = rows.filter((r) => r.unplaced > 0).map((r) => domainOf(r.site_id) + ' ' + r.unplaced).join(', ');
     out.push({ key: 'unplaced', level: 'danger', text: 'Xếp được ' + n(t.planned) + '/' + n(t.planned + t.unplaced) + ' bài, ' + n(t.unplaced) + ' bài chưa có suất', hint: (cap.value != null && cap.live ? 'Nhân sự còn ' + n(cap.value) + ' suất trong tháng. ' : '') + (((workPlan.mix || {}).shortage || {}).rewrite === t.unplaced ? 'Cả ' + n(t.unplaced) + ' bài đều là viết lại' : 'Chưa xếp') + ': ' + where + '. Chốt lại số lượng hoặc bổ sung năng lực.', go: 'work-plan' });
-  } else if (cap.live && cap.value != null && target > cap.value) {
-    out.push({ key: 'capacity', level: 'danger', text: 'Kế hoạch vượt năng lực ' + n(target - cap.value) + ' bài', hint: 'Cần ' + n(target) + ' bài, nhân sự còn ' + n(cap.value) + ' suất trong tháng.', go: 'allocation' });
+  } else if (cap.live && cap.value != null && left > cap.value) {
+    out.push({ key: 'capacity', level: 'danger', text: 'Kế hoạch vượt năng lực ' + n(left - cap.value) + ' bài', hint: 'Cần ' + n(left) + ' bài, nhân sự còn ' + n(cap.value) + ' suất trong tháng.', go: 'allocation' });
   }
   if (open > 0) out.push({ key: 'exceptions', level: 'danger', text: n(open) + ' ngoại lệ cần Owner quyết định', hint: 'Các chủ đề trùng giữa website chưa có căn cứ để chọn.', go: 'work-plan' });
   const days = workPlan && workPlan.workdays && workPlan.workdays.count;
@@ -278,10 +285,12 @@ export function consistency({ board, rows, trends, plans, workPlan, domainOf }) 
   const sum = (k) => rows.reduce((a, r) => a + Number(r[k] || 0), 0);
   const items = plans ? itemsOf(plans) : null;
   const c = items && countStages(items);
+  const handed = handedOver(workPlan, plans);
+  const left = s.target - handed.total;
   const out = [];
   const add = (key, label, ok, detail) => out.push({ key, label, ok, detail });
   add('total', 'Tổng quan và phân bổ website', sum('total') === s.target && sum('new') === s.new && sum('rewrite') === s.rewrite, n(sum('total')) + ' / ' + n(s.target) + ' bài');
-  add('plans', 'Phân bổ và danh sách bài thật', c ? c.active === s.target : null, c ? n(c.active) + ' mục / ' + n(s.target) + ' bài' : 'Chưa tải xong danh sách bài');
+  add('plans', 'Phân bổ và danh sách bài thật', c ? c.active + handed.outside === s.target : null, c ? n(c.active) + ' mục' + (handed.outside ? ' + ' + n(handed.outside) + ' bài đã giao ngoài danh sách' : '') + ' / ' + n(s.target) + ' bài' : 'Chưa tải xong danh sách bài');
   const off = rows.filter((r) => r.weight != null && r.share != null && Math.abs(r.weight - r.share) > 1);
   const weight = rows.reduce((a, r) => a + Number(r.weight || 0), 0);
   add('weights', 'Tỷ trọng và số bài từng website', Math.abs(weight - 100) <= 0.05 && off.length === 0, off.length ? off.map((r) => domainOf(r.site_id) + ': đặt ' + n(r.weight) + '%, thực tế ' + n(r.share) + '%').join('; ') : 'Tổng tỷ trọng ' + n(weight) + '%');
@@ -290,9 +299,9 @@ export function consistency({ board, rows, trends, plans, workPlan, domainOf }) 
   add('ratio', 'Tỷ lệ viết mới', ratio == null || wanted == null ? null : Math.abs(ratio - wanted) <= 1, 'Đặt ' + n(wanted) + '%, thực tế ' + n(ratio) + '%');
   const cap = capacityNow(board);
   const stored = s.capacity_available;
-  add('capacity', 'Năng lực nhân sự', cap.value == null ? null : cap.value >= s.target, 'Cần ' + n(s.target) + ', còn ' + (cap.value == null ? 'chưa rõ' : n(cap.value)) + (cap.live && cap.value != null && stored != null && stored !== cap.value ? '. Lúc phân tích là ' + n(stored) + ', màn hình dùng số hiện tại' : ''));
+  add('capacity', 'Năng lực nhân sự', cap.value == null ? null : cap.value >= left, 'Cần ' + n(left) + ', còn ' + (cap.value == null ? 'chưa rõ' : n(cap.value)) + (cap.live && cap.value != null && stored != null && stored !== cap.value ? '. Lúc phân tích là ' + n(stored) + ', màn hình dùng số hiện tại' : ''));
   const t = workPlan && workPlan.totals;
-  add('placed', 'Bài xếp được cho nhân viên', t ? t.planned === s.target : null, t ? n(t.planned) + ' / ' + n(s.target) + ' bài' : 'Chưa có bảng phân công nháp');
+  add('placed', 'Bài xếp được cho nhân viên', t ? t.planned + handed.total === s.target : null, t ? n(t.planned + handed.total) + ' / ' + n(s.target) + ' bài' + (handed.total ? ', gồm ' + n(handed.total) + ' bài đã giao' : '') : 'Chưa có bảng phân công nháp');
   const adj = adjustments(board.session);
   if (adj.analysis) add('agent', 'Báo cáo Agent và bản hiện tại', adj.changes.length === 0, adj.changes.length ? 'Kế hoạch đã điều chỉnh ' + adj.changes.length + ' lần sau phân tích. Câu về tỷ trọng cũ được ẩn, bản gốc nằm trong báo cáo xuất.' : 'Cùng một phiên bản');
   const a = board.assessment || {};

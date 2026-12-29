@@ -75,6 +75,19 @@ test('consistency: live capacity replaces the stored one, an adjusted plan is to
   assert.equal(m.consistency({ ...ctx, board: off, rows: m.allocationRows(off, plans, work) }).find((c) => c.key === 'weights').ok, false);
 });
 
+test('articles already handed over count towards the month target, also those of a standalone lot', async () => {
+  const m = await load();
+  const b = board({ capacity: { month: '2026-12', total: 12, used: 5, remaining: 7, usage_available: true, reserved_for_sessions: 0 } });
+  const rest = [{ plan_ref: 'p', items: plans[0].items.slice(0, 8).map((it, i) => (i === 0 ? { ...it, task_id: 5 } : it)) }];
+  const w = { ...work, totals: { planned: 7, unplaced: 0, writers_used: 1 }, mix: { assigned: { new: 2, rewrite: 1 }, shortage: {} } };
+  assert.deepEqual(m.handedOver(w, rest), { total: 3, outside: 2 }, 'one of the three is an item of the month plan itself');
+  assert.deepEqual(m.handedOver(null, null), { total: 0, outside: 0 });
+  const ctx = { board: b, rows: m.allocationRows(b, rest, w), trends: m.siteTrends(null, [1, 2]), plans: rest, workPlan: w, domainOf };
+  const checks = Object.fromEntries(m.consistency(ctx).map((c) => [c.key, c.ok]));
+  assert.deepEqual([checks.plans, checks.capacity, checks.placed], [true, true, true]);
+  assert.ok(!m.actionList(ctx).some((a) => a.key === 'capacity'), 'seven places are enough for the seven articles left');
+});
+
 test('website detail: the reason for an old share is hidden only when the plan was adjusted', async () => {
   const { siteDetail, adjustments } = await load();
   const row = board().allocation_rows[0];
