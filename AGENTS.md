@@ -11,4 +11,5 @@
 - Update `CURRENT_TASK.md` at material checkpoints and before handoff. Record implementation, technical verification, Owner E2E status, blockers, files/commit, and the exact next step. Do not mark complete without evidence.
 - Keep shared handoff files concise; store detailed reports under `reports/` and sanitized artifacts under `evidence/`. Never store secrets, credentials, tokens, cookies, or private session identifiers.
 - Never read secrets, credentials, or authentication tokens.
+- Test policy (Owner decision, 2026-12-30): run the focused tests for what the change affects, not the full regression after each fix. Work in this checkout; no clone, worktree, temporary source copy, Docker or new environment is required. When a check needs the backend database, use PostgreSQL; use MySQL only to verify compatibility between the two engines. See `D:\Projects\seo-ops\AGENTS.md`.
 - For coding tasks, follow the global `compact-coding` skill; report files changed and checks run with `Verify: PASS / FAIL`.
