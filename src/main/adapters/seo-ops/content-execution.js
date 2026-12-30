@@ -398,7 +398,7 @@ class ContentExecution {
     this.persist();
     const sha = crypto.createHash('sha256').update(`${job.provider}\n${prompt}`).digest('hex');
     const kept = this.draft(it.taskId).steps[step];
-    if (!refused && kept && kept.sha === sha) { it.metrics.reusedSteps += 1; this.origins.push({ step, ...(kept.origin || {}) }); return kept.output; }
+    if (!refused && kept && kept.sha === sha) { it.metrics.reusedSteps += 1; this.origins.push({ step, ...(kept.origin || {}) }); if (step === 'paid_writing') this.writingPrompt = kept.prompt || prompt; return kept.output; }
     const retry = refused ? retryNote(refused) : '';
     const thread = () => ({
       id: this.thread.id, context: STEP_PREFIX + context, first: notes + task + retry,
@@ -420,7 +420,10 @@ class ContentExecution {
     if (!output) throw tagged('rejected', `Agent không trả nội dung cho bước ${step}.`);
     const origin = originOf(out, job.provider);
     this.origins.push({ step, ...origin });
-    this.keep(it.taskId, step, { sha, output, origin });
+    // The server keeps the words that led to the article, not only their hash.
+    const sent = step === 'paid_writing' ? { prompt: STEP_PREFIX + prompt + retry } : {};
+    if (sent.prompt) this.writingPrompt = sent.prompt;
+    this.keep(it.taskId, step, { sha, output, origin, ...sent });
     return output;
   }
 
@@ -447,6 +450,7 @@ class ContentExecution {
   async writeItem(job, it) {
     this.thread = { id: null, step: null, notes: false }; // one thread per article
     this.origins = []; // who wrote each part, in the order of the turns; the last one of a step wrote what is kept
+    this.writingPrompt = null;
     const item = await this.call('generation', 'item', 'GET', { site_id: it.siteId, task_id: it.taskId, ...(job.regenerate ? { regenerate_existing: 1 } : {}) });
     it.title = item.title || item.keyword || null;
     it.articleId = item.article_id || null;
@@ -563,6 +567,7 @@ class ContentExecution {
       site_id: it.siteId, task_id: it.taskId, request_id: `nm-${it.taskId}-${digest()}`,
       outline, vocabulary, article_body: body,
       provider: job.provider, ...writer, steps: this.origins.slice(-20).map(({ provider: __, ...o }) => o),
+      ...(this.writingPrompt ? { source_prompt: this.writingPrompt } : {}),
       ...(job.regenerate ? { regenerate_existing: true } : {}),
       ...(specialized ? { specialized, specialized_features_fingerprint: spec.fingerprint } : {}),
       ...(w.prompt_bundle_sha256 ? { prompt_bundle_sha256: w.prompt_bundle_sha256 } : {}),

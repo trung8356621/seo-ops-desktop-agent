@@ -466,6 +466,7 @@ test('origin: the article goes with the provider, the model and the prompt that 
   assert.equal(n, 3, 'the second run writes nothing again');
   const sub = srv.calls.find((c) => c.action === 'submit').data;
   assert.deepEqual([sub.provider, sub.model, sub.prompt_sha256], ['agy', 'm-content.paid_writing', '3'.repeat(64)]);
+  assert.match(sub.source_prompt, /^[\s\S]*paid/i, 'and with the words of the prompt, also from a kept step');
   assert.deepEqual(sub.steps.map((s) => [s.step, s.model]), [['outline', 'm-content.outline'], ['vocabulary', 'm-content.vocabulary'], ['paid_writing', 'm-content.paid_writing']]);
 
   const bare = fakeServer();
