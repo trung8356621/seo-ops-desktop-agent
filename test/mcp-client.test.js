@@ -24,24 +24,23 @@ test('manager transport: AbortError becomes timeout with endpoint detail (not ge
   );
 });
 
-test('manager transport: network failure names path; heavy foundation reads use >=45s budget', async () => {
+test('manager transport: network failure names path; every call has at least two minutes, heavy ones more', async () => {
   const client = new SeoOpsMcpClient({
     baseUrl: 'https://seo-ops.example',
     apiKey: 'k',
-    timeoutMs: 20000,
     fetchImpl: async () => {
       const err = new Error('fetch failed');
       err.code = 'ECONNRESET';
       throw err;
     },
   });
-  assert.equal(client.resolveTimeoutMs('workflows/foundation/overview'), 45000);
-  assert.equal(client.resolveTimeoutMs('workflows/foundation/batch'), 20000);
+  assert.equal(client.resolveTimeoutMs('workflows/foundation/overview'), 120000);
+  assert.equal(client.resolveTimeoutMs('workflows/foundation/batch'), 120000);
   assert.equal(client.resolveTimeoutMs('workflows/planning/session-context-read'), 180000);
   assert.equal(client.resolveTimeoutMs('workflows/foundation/apply'), 290000, 'the last Apply maps the whole run');
   assert.equal(client.resolveTimeoutMs('workflows/foundation/semantic-groups'), 870000, 'V6 Candidate Grouping V2 is a long server-side Semantic job');
   assert.equal(client.resolveTimeoutMs('workflows/market-research/submit'), 120000, 'research output must not be lost to a queued worker');
-  assert.equal(client.resolveTimeoutMs('workflows/market-research/overview'), 60000);
+  assert.equal(client.resolveTimeoutMs('workflows/market-research/overview'), 120000);
   assert.equal(client.resolveTimeoutMs('workflows/industry/direction-context'), 120000);
   assert.equal(client.resolveTimeoutMs('workflows/industry/workspace'), 120000);
   await assert.rejects(
@@ -94,15 +93,52 @@ test('a request allowed more than 5 minutes does not use fetch (its header limit
   } finally { globalThis.fetch = realFetch; server.closeAllConnections(); server.close(); }
 });
 
-test('too many calls in a minute: writing, checks and images wait as told and go on; other calls are told at once', async () => {
+test('too many calls in a minute: every call waits as told and goes on, writes too; it reports the limit after two waits', async () => {
   const waits = []; const answers = [429, 429, 200];
   const client = new SeoOpsMcpClient({
     baseUrl: 'https://seo-ops.example', apiKey: 'k', pause: async (ms) => { waits.push(ms); },
-    fetchImpl: async () => { const status = answers.shift() || 429; return { status, headers: new Headers({ 'Retry-After': '7' }), json: async () => ({ ok: status === 200 }) }; },
+    fetchImpl: async () => { const status = answers.shift() || 429; return { status, headers: new Headers({ 'Retry-After': '7' }), json: async () => (status === 200 ? { ok: true } : { message: 'Too Many Attempts.' }) }; },
   });
-  assert.deepEqual(await client.manager('GET', 'workflows/generation/audit-read'), { status: 200, body: { ok: true } });
+  assert.deepEqual(await client.manager('POST', 'workflows/foundation/batch', { body: {} }), { status: 200, body: { ok: true } });
   assert.deepEqual(waits, [7500, 7500]);
   assert.equal((await client.manager('GET', 'workflows/market-research/overview')).status, 429);
-  assert.equal(waits.length, 2);
-  assert.equal((await client.manager('GET', 'workflows/generation/queue')).status, 429, 'gives up after two waits');
+  assert.equal(waits.length, 4, 'gives up after two waits');
+});
+
+test('a refusal with its own code (quota) is an answer: never repeated', async () => {
+  let calls = 0;
+  const client = new SeoOpsMcpClient({
+    baseUrl: 'https://seo-ops.example', apiKey: 'k', pause: async () => assert.fail('must not wait'),
+    fetchImpl: async () => { calls += 1; return { status: 429, headers: new Headers({ 'Retry-After': '7' }), json: async () => ({ error: { code: 'api_quota_exceeded' } }) }; },
+  });
+  assert.equal((await client.manager('POST', 'workflows/market-research/tool', { body: {} })).status, 429);
+  assert.equal(calls, 1);
+});
+
+/** One SEO-OPS server for the connection check; `limited` = how many calls it refuses first. */
+function connectServer({ limited = 0, tools = ['seo.site_list'], scopes = ['seo:analysis:read'], session = 200 } = {}) {
+  let refuse = limited;
+  return async (url, init) => {
+    const reply = (status, body, h = {}) => ({ status, headers: new Headers(h), json: async () => body });
+    if (refuse > 0) { refuse -= 1; return reply(429, { message: 'Too Many Attempts.' }, { 'Retry-After': '1' }); }
+    if (/manager\/session/.test(url)) return reply(session, session === 200 ? { principal: { user_id: 1, manager: true } } : { message: 'x' });
+    const { method } = JSON.parse(init.body);
+    if (method === 'initialize') return reply(200, { result: { protocolVersion: 'x', connection: { id: 3, read_only: true, scopes } } });
+    if (method === 'tools/list') return reply(200, { result: { tools: tools.map((name) => ({ name })) } });
+    return reply(200, { result: { structuredContent: { sites: [] } } });
+  };
+}
+
+test('connection check: a busy or broken server is never reported as a missing scope', async () => {
+  const { createSeoOpsAdapter } = require('../src/main/adapters/seo-ops');
+  const go = (opts) => createSeoOpsAdapter({ fetchImpl: connectServer(opts) }).connect({ baseUrl: 'https://seo-ops.example', apiKey: 'k' });
+  assert.equal((await go({ limited: 1 })).connected, true, 'waits, then connects');
+  const busy = new SeoOpsMcpClient({ baseUrl: 'https://seo-ops.example', apiKey: 'k', pause: async () => {}, fetchImpl: connectServer({ limited: 99 }) });
+  await assert.rejects(busy.listTools(), (e) => e.kind === 'rate_limited');
+  const broken = new SeoOpsMcpClient({ baseUrl: 'https://seo-ops.example', apiKey: 'k', fetchImpl: async () => ({ status: 500, json: async () => ({ message: 'Server Error' }) }) });
+  await assert.rejects(broken.listTools(), (e) => e.kind === 'provider_error');
+  await assert.rejects(go({ tools: [] }), (e) => e.kind === 'unavailable' && /vẫn đủ quyền/.test(e.message));
+  await assert.rejects(go({ tools: [], scopes: ['prompt:read'] }), (e) => e.kind === 'permission_denied' && /thiếu scope/.test(e.message));
+  assert.equal((await go({ session: 404 })).managerApi, false, 'an older server still connects');
+  await assert.rejects(go({ session: 503 }), (e) => e.kind === 'offline', 'a failed read does not switch the Manager functions off');
 });

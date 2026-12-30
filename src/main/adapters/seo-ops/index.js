@@ -164,7 +164,10 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
       const { connection, protocolVersion } = await client.connect();
       if (connection.read_only === false) throw tagged('permission_denied', 'Connection key có quyền ghi. Desktop Manager chỉ nhận key chỉ đọc (seo:analysis:read).');
       const tools = await client.listTools();
-      if (!tools.includes('seo.site_list')) throw tagged('permission_denied', 'Connection key thiếu scope seo:analysis:read.');
+      if (!tools.includes('seo.site_list')) {
+        if ((connection.scopes || []).includes('seo:analysis:read')) throw tagged('unavailable', 'SEO-OPS chưa bật dịch vụ dữ liệu SEO. Connection key vẫn đủ quyền.');
+        throw tagged('permission_denied', 'Connection key thiếu scope seo:analysis:read.');
+      }
       let session = null;
       let managerApi = false;
       try {
@@ -174,9 +177,11 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
           throw tagged('permission_denied', code === 'manager_required'
             ? 'Desktop Manager chỉ dành cho Manager trở lên. Tài khoản của connection key không có quyền Manager.'
             : (res.body && res.body.error && res.body.error.message) || 'SEO-OPS từ chối truy cập Desktop Manager.');
-        }
+        } else if (res.status === 429) throw tagged('rate_limited', 'SEO-OPS đang giới hạn số lượt gọi (HTTP 429). Thử lại sau một phút.');
+        else if (res.status >= 500) throw tagged('provider_error', `SEO-OPS đang lỗi (HTTP ${res.status}). Thử kết nối lại.`, { status: res.status });
       } catch (err) {
-        if (err.kind === 'permission_denied' || err.kind === 'auth_required') throw err;
+        // A busy or failing server is not one without the Manager API: connecting anyway would switch its functions off.
+        if (['permission_denied', 'auth_required', 'rate_limited', 'timeout'].includes(err.kind) || err.status) throw err;
       }
       const { sites } = await client.listSites();
       state.client = client;

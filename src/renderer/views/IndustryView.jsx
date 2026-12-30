@@ -86,7 +86,7 @@ function elapsedLabel(startedAt, endedAt = null) {
   return m > 0 ? `${m}m ${rem}s` : `${rem}s`;
 }
 
-const READ_TIMEOUT_MS = 45000;
+const READ_TIMEOUT_MS = 300000;
 
 function withReadTimeout(promise, label, ms = READ_TIMEOUT_MS) {
   let timer;

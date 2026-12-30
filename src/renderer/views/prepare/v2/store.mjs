@@ -6,7 +6,8 @@
  *   - Reads of one lane share a small concurrency limit (the backend has few workers). Waiting in the lane does not
  *     count against the read's timeout, and one failed or slow read never fails the others.
  */
-const READ_TIMEOUT_MS = 45000;
+/** Longer than the main process may take for one call (up to 180 s) or for a call that waits its turn (HTTP 429). */
+const READ_TIMEOUT_MS = 300000;
 
 export function withTimeout(promise, ms = READ_TIMEOUT_MS) {
   let t;

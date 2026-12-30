@@ -6,6 +6,25 @@ const https = require('node:https');
 /** Node's fetch gives up when no response header arrives within 5 minutes, whatever the abort signal says. */
 const FETCH_HEADERS_LIMIT_MS = 300000;
 
+/**
+ * One ordinary call to SEO-OPS. The Native Manager is the Owner's own tool, so a busy server is waited for instead of
+ * reported as a failure; the limit only ends a call that will never answer.
+ */
+const CALL_TIMEOUT_MS = 120000;
+/** How many times one call waits for the server's calls-per-minute limit before it reports it. */
+const RATE_WAITS = 2;
+
+/**
+ * Milliseconds to wait when the server refused a call for its calls-per-minute limit, else 0. That limit refuses before
+ * anything runs, so a write is as safe to repeat as a read. A refusal with its own code (api_quota_exceeded) is an
+ * answer, never repeated.
+ */
+function rateWaitMs(res, body) {
+  if (res.status !== 429 || (body && body.error && body.error.code)) return 0;
+  const seconds = res.headers ? Number(res.headers.get('retry-after')) : 0;
+  return seconds > 0 && seconds <= 65 ? seconds * 1000 + 500 : 0;
+}
+
 /** fetch-shaped request without that limit, for the few server jobs that take longer. Ends by `signal` only. */
 function longFetch(url, { method = 'GET', headers = {}, body = null, signal } = {}) {
   return new Promise((resolve, reject) => {
@@ -15,7 +34,7 @@ function longFetch(url, { method = 'GET', headers = {}, body = null, signal } = 
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('error', reject);
-      res.on('end', () => resolve({ status: res.statusCode, json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
+      res.on('end', () => resolve({ status: res.statusCode, headers: new Headers(Object.entries(res.headers).map(([k, v]) => [k, String(v)])), json: async () => JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
     });
     req.setSocketKeepAlive(true, 30000); // minutes without traffic: keep NAT/firewall state alive
     req.on('error', reject);
@@ -29,7 +48,7 @@ function longFetch(url, { method = 'GET', headers = {}, body = null, signal } = 
  * native-provider turn. Further data calls, if any, are made by the native agent itself.
  */
 class SeoOpsMcpClient {
-  constructor({ baseUrl, apiKey, fetchImpl = globalThis.fetch, timeoutMs = 20000, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
+  constructor({ baseUrl, apiKey, fetchImpl = globalThis.fetch, timeoutMs = CALL_TIMEOUT_MS, pause = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
     this.pause = pause;
     this.baseUrl = normalizeBaseUrl(baseUrl);
     this.apiKey = apiKey;
@@ -38,14 +57,10 @@ class SeoOpsMcpClient {
     this.seq = 1;
   }
 
-  /** Heavy foundation reads can exceed default 20s when php-fpm is saturated — still below nginx 900s. */
+  /** Calls that need more than the ordinary limit — still below nginx 900s. */
   resolveTimeoutMs(relPath, override = null) {
     if (override != null) return override;
     const path = String(relPath || '');
-    if (/workflows\/foundation\/(overview|site-context)\b/.test(path)) return Math.max(this.timeoutMs, 45000);
-    if (/workflows\/industry\/(overview|summary|workspace|skill-catalog|direction-context|direction-draft-save|direction-confirm)\b/.test(path)) {
-      return Math.max(this.timeoutMs, 120000);
-    }
     // Planning over six websites: context reads, the Agent result and the staff plan each rebuild large candidate pools.
     if (/workflows\/planning\/(session-|schedule|prepare-readiness)/.test(path)) return Math.max(this.timeoutMs, 180000);
     // The last Apply call maps every kept keyword of the run and verifies it (6,840 keywords take minutes).
@@ -53,12 +68,6 @@ class SeoOpsMcpClient {
     // KF V6 Candidate Grouping V2 embeds the whole run inventory + Tag/Catalog concept matches server-side (no
     // Provider) — minutes on a 1k+ inventory, about 9 minutes on 6.8k. Still below nginx 900s.
     if (/workflows\/foundation\/semantic-groups\b/.test(path)) return Math.max(this.timeoutMs, 870000);
-    // Market Research (Prepare Step 1.5): writes carry a whole research output / dataset and must not be lost to a
-    // queued php-fpm worker after the agent has already spent provider quota; reads get the foundation margin+.
-    if (/workflows\/market-research\/(start|refresh|claim|import|submit|approve|acknowledge-gaps|request-changes|export)\b/.test(path)) return Math.max(this.timeoutMs, 120000);
-    if (/workflows\/market-research\//.test(path)) return Math.max(this.timeoutMs, 60000);
-    // Product images: up to 8 MB each way, and SEO-OPS cuts the sheet before it answers.
-    if (/workflows\/generation\/(image-(input|submit)|article-image)/.test(path)) return Math.max(this.timeoutMs, 120000);
     return this.timeoutMs;
   }
 
@@ -76,7 +85,7 @@ class SeoOpsMcpClient {
 
   get discoveryUrl() { return `${this.baseUrl}/api/v1/external-agent/context`; }
 
-  async rpc(method, params, { siteId = null, dataLanguage = null } = {}) {
+  async rpc(method, params, { siteId = null, dataLanguage = null, waits = RATE_WAITS } = {}) {
     const headers = {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
@@ -102,6 +111,12 @@ class SeoOpsMcpClient {
     }
     if (res.status === 401) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');
     const body = await res.json().catch(() => null);
+    const wait = waits > 0 ? rateWaitMs(res, body) : 0;
+    if (wait) {
+      await this.pause(wait);
+      return this.rpc(method, params, { siteId, dataLanguage, waits: waits - 1 });
+    }
+    if (res.status === 429) throw new SeoOpsError('rate_limited', 'SEO-OPS đang giới hạn số lượt gọi (HTTP 429). Thử lại sau một phút.');
     if (!body) throw new SeoOpsError('provider_error', `Unexpected SEO-OPS response (HTTP ${res.status}).`);
     if (res.status === 403 && body.error && body.error.code === 'manager_required') {
       throw new SeoOpsError('permission_denied', 'Desktop Manager chỉ dành cho Manager trở lên. Tài khoản của connection key không có (hoặc không còn) quyền Manager.');
@@ -110,6 +125,8 @@ class SeoOpsMcpClient {
       const kind = res.status === 403 || /permission/i.test(body.error.message || '') ? 'permission_denied' : 'provider_error';
       throw new SeoOpsError(kind, body.error.message || 'SEO-OPS error');
     }
+    // An answer with neither error nor result is not an empty list: read as one, it showed up as "missing scope".
+    if (body.result === undefined) throw new SeoOpsError('provider_error', `Unexpected SEO-OPS response (HTTP ${res.status}).`);
     return body.result;
   }
 
@@ -166,7 +183,7 @@ class SeoOpsMcpClient {
    * Native Manager API (same Bearer key; backend enforces Manager-or-above and the effective site scope on
    * every request). Returns {status, body}; 404 means the backend does not offer this capability yet.
    */
-  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null, waits = 2 } = {}) {
+  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null, waits = RATE_WAITS } = {}) {
     const path = relPath.replace(/^\/+/, '');
     const url = new URL(`${this.baseUrl}/api/v1/external-agent/manager/${path}`);
     for (const [k, v] of Object.entries(query || {})) {
@@ -196,13 +213,12 @@ class SeoOpsMcpClient {
         method, path: `manager/${path}`, status: res.status, timeoutMs,
       });
     }
-    // Writing, checks and images: too many calls in a minute is a matter of waiting. The refused call did nothing.
-    const wait = res.status === 429 && waits > 0 && /^workflows\/generation\//.test(path) && res.headers ? Number(res.headers.get('retry-after')) : 0;
-    if (wait > 0 && wait <= 65) {
-      await this.pause(wait * 1000 + 500);
+    const json = await res.json().catch(() => null);
+    const wait = waits > 0 ? rateWaitMs(res, json) : 0;
+    if (wait) {
+      await this.pause(wait);
       return this.manager(method, relPath, { query, body, timeoutMs: timeoutOverride, waits: waits - 1 });
     }
-    const json = await res.json().catch(() => null);
     if (res.status === 401) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');
     return { status: res.status, body: json };
   }
@@ -247,4 +263,4 @@ class SeoOpsError extends Error {
   }
 }
 
-module.exports = { SeoOpsMcpClient, SeoOpsError, normalizeBaseUrl };
+module.exports = { SeoOpsMcpClient, SeoOpsError, normalizeBaseUrl, CALL_TIMEOUT_MS };
