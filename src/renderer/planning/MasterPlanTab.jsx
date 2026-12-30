@@ -400,7 +400,8 @@ function ReviewView({ transport, board, setBoard, sites, busy, run, onChanged, l
 function DeployingView({ transport, board, setBoard, sites, busy, run, onOpenProjects, locked, ineligible, provider, language }) {
   const p = board.progress || {};
   const ref = board.session.session_ref;
-  const currentMonth = board.today ? board.today.slice(0, 7) : null;
+  // The month of the plan on screen: a plan can be made and handed over ahead of the current month.
+  const currentMonth = (board.capacity && board.capacity.month) || (board.today ? board.today.slice(0, 7) : null);
   const deployed = currentMonth && board.deployments && board.deployments[currentMonth];
   const [workPlan, setWorkPlan] = useState(undefined);
   const [confirmAssign, setConfirmAssign] = useState(false);
