@@ -424,7 +424,7 @@ export default function App() {
           {view === 'plans' && session.connected && <PlansView initialId={openPlan} onScope={syncScope} onAskAgent={askAgent} scope={siteId ? scope : { siteId: resources[0] && resources[0].id, dataLanguage: resources[0] && resources[0].primaryLanguage }} />}
           {view === 'planning' && session.connected && <PlanningView siteId={null} resources={resources} dataLanguage={null} provider={provider} providers={providers} setProvider={setProvider} onOpenProjects={(projectIds, month) => { setPlanTab('write'); setWriteTarget({ projectIds, month }); setView('content-projects'); }} onGoPrepare={onGoPrepare} />}
           {view === 'content-projects' && session.connected && resources.length > 0 && <ContentPlansView initialTab={planTab} initialTarget={writeTarget} siteId={siteId} resources={resources} provider={provider} onGo={goLifecycle} onGoPrepare={onGoPrepare} />}
-          {view === 'prepare' && session.connected && <PrepareView
+          {view === 'prepare' && session.connected && <PrepareView key={session.connection.id}
             tab={prepareTab} onTabChange={setPrepareTab} step={prepareStep} onStepChange={setPrepareStep}
             siteId={siteId} dataLanguage={scope.dataLanguage} provider={provider} providers={providers}
             siteLabel={siteLabel} life={life} resourceCount={resources.length} onLifecycleChanged={loadLife}

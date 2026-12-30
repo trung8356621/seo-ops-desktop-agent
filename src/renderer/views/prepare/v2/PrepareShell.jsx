@@ -6,6 +6,7 @@ import prepareSources from '../../../../shared/prepare-sources.js';
 import { LoadState, SourceStrip } from './ui';
 import { Overview } from './Overview';
 import { IndustryModule } from './Industry';
+import { industryRuns } from './industryUi';
 import { ResearchModule } from './Research';
 import { DirectionModule } from './Direction';
 import { StrategyModule } from './Strategy';
@@ -99,6 +100,9 @@ function Inner(props) {
     else if (ev.type === 'industry.directions_saved') store.invalidate('ind:');
     else if (ev.type === 'industry.progress' && ev.phase === 'done') store.invalidate('ws:industry', 'ind:', 'fnd:status:');
   }), [store]);
+
+  // An analysis of Kiến thức ngành that ends while another module is open still refreshes what it changed.
+  useEffect(() => industryRuns.subscribe((run) => { if (run && run.endedAt) store.invalidate('ws:industry', 'ind:'); }), [store]);
 
   const clusters = ws.clusters;
   const cluster = clusters.find((c) => c.key === clusterKey) || clusters.slice().sort((a, b) => b.sites.length - a.sites.length)[0] || null;

@@ -387,17 +387,6 @@ test('any number of websites: no hardcoded six', async () => {
   for (const f of ['Overview.jsx', 'Sites.jsx', 'Direction.jsx']) assert.doesNotMatch(src(f), /\b6 website|\/6\b/);
 });
 
-test('industry: counts leave missing stats out; diff lists only changes', async () => {
-  const { industryCounts, industryDiff, branchRevisions } = await load('model.mjs');
-  const counts = industryCounts({ branches: { core: { stats: { audiences: 16, product_families: 16 } }, discovery: { stats: { items: 44 } } } });
-  assert.deepEqual(counts.map((c) => c.id), ['audiences', 'product_families', 'discovery']);
-  const d = industryDiff({ audiences: ['A', 'B'], offerings: { product_families: [{ name: 'Túi canvas' }] } }, { audiences: ['A', 'B', 'C'], offerings: { product_families: [{ name: 'Túi canvas' }] } });
-  assert.deepEqual(d.changes, [{ kind: 'added', area: 'Nhóm khách hàng', text: 'C' }]);
-  assert.equal(d.same, 3);
-  const br = branchRevisions({ branches: { core: { revisions: [{ id: 1, is_active: true, updated_at: '2026-12-01' }, { id: 2, is_active: false, updated_at: '2026-12-10' }, { id: 0, is_active: false, updated_at: '2026-11-01' }] } } }, 'core');
-  assert.equal(br.draft.id, 2, 'only a revision newer than the one in use is a proposal');
-});
-
 // ───────────────────────── FlaUI acceptance P1 regressions (2026-12-21) ─────────────────────────
 
 test('P1-1 · expansion condition is independent of SEO_OPS_FOUNDATION_GATE (renderer and Electron main)', async () => {

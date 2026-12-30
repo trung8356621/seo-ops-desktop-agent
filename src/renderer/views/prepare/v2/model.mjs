@@ -808,67 +808,6 @@ export function compareTopics(active, draft) {
   return rows;
 }
 
-// ───────────────────────────── Industry Context ─────────────────────────────
-
-/** Content counts (summary.branches.*.stats); a missing stat is left out, never 0. */
-export function industryCounts(summary) {
-  const b = (summary && summary.branches) || {};
-  const st = (k) => (b[k] && b[k].stats) || {};
-  return [
-    { id: 'audiences', label: 'Nhóm khách hàng', value: num(st('core').audiences) },
-    { id: 'product_families', label: 'Dòng sản phẩm', value: num(st('core').product_families) },
-    { id: 'discovery', label: 'Chủ đề khám phá', value: num(st('discovery').items) },
-    { id: 'breakout', label: 'Hướng mở rộng', value: num(st('breakout').items) },
-    { id: 'taxonomy', label: 'Nhóm phân loại', value: num(st('match').taxonomy) },
-  ].filter((x) => x.value != null);
-}
-
-/** Active and draft revisions of a branch from industry.workspace(). */
-export function branchRevisions(workspace, type) {
-  const br = workspace && workspace.branches && workspace.branches[type];
-  const revs = (br && br.revisions) || [];
-  const isActive = (r) => r.is_active === true || (r.is_active == null && r.status === 'active');
-  const active = revs.find(isActive) || null;
-  const draft = revs.filter((r) => !isActive(r) && (!active || String(r.updated_at || '') >= String(active.updated_at || ''))).sort((x, y) => String(y.updated_at || '').localeCompare(String(x.updated_at || '')))[0] || null;
-  return { active, draft, all: revs };
-}
-
-export function productFamilies(ctx) {
-  return ((ctx && ctx.offerings && ctx.offerings.product_families) || []).map((p, i) => ({ id: p.id || `pf_${i}`, name: p.name || p.label || `Dòng ${i + 1}`, importance: p.importance || null, audiences: Array.isArray(p.audiences) ? p.audiences : [], raw: p }));
-}
-
-const labelOf = (x) => (x == null ? '' : typeof x === 'string' ? x : x.name || x.label || x.title || x.canonical || x.id || JSON.stringify(x));
-
-/**
- * Differences between two Industry Context revisions, item by item for the lists the Owner knows
- * (customer groups, product lines); anything else is summarised per field. Unchanged items are counted, not listed.
- */
-export function industryDiff(activeCtx, draftCtx) {
-  if (!draftCtx) return { changes: [], same: 0 };
-  const lists = [
-    { path: ['audiences'], label: 'Nhóm khách hàng' },
-    { path: ['offerings', 'product_families'], label: 'Dòng sản phẩm' },
-  ];
-  const get = (o, p) => p.reduce((a, k) => (a && a[k] != null ? a[k] : null), o);
-  const changes = [];
-  let same = 0;
-  for (const l of lists) {
-    const a = (get(activeCtx, l.path) || []).map(labelOf);
-    const d = (get(draftCtx, l.path) || []).map(labelOf);
-    const as = new Set(a.map((x) => x.toLowerCase()));
-    const ds = new Set(d.map((x) => x.toLowerCase()));
-    for (const x of d) if (!as.has(x.toLowerCase())) changes.push({ kind: 'added', area: l.label, text: x });
-    for (const x of a) if (!ds.has(x.toLowerCase())) changes.push({ kind: 'removed', area: l.label, text: x });
-    same += d.filter((x) => as.has(x.toLowerCase())).length;
-  }
-  const keys = new Set([...Object.keys(activeCtx || {}), ...Object.keys(draftCtx || {})]);
-  for (const k of keys) {
-    if (k === 'audiences' || k === 'offerings') continue;
-    if (JSON.stringify((activeCtx || {})[k] ?? null) !== JSON.stringify((draftCtx || {})[k] ?? null)) changes.push({ kind: 'changed', area: k, text: 'Nội dung thay đổi' });
-  }
-  return { changes, same };
-}
-
 // ───────────────────────────── Website Direction ─────────────────────────────
 
 /** Change kind of one website in the cluster confirmation preview. */

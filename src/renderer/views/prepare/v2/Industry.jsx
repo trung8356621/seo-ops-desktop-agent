@@ -1,237 +1,336 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
-import { ActionPanel, Advanced, Bar, Badge, Card, KV, LoadState, Rows, Stat, Table, Title, day } from './ui';
-import { branchRevisions, industryCounts, industryDiff, productFamilies } from './model.mjs';
+import { Advanced, LoadState, day, fmt } from './ui';
+import { DETAILS, Explorer } from './IndustryDetails';
+import { Compare, VersionHistory } from './IndustryCompare';
+import { Back, Head, Notice, StaleNotice, RunNotice, StepList, industryRuns, setView, useIndustryRun, useKept, useKeepScroll } from './industryUi';
+import { EXPAND_PARTS, PART_LABEL, STEPS, catalogOutdated, groupBars, industryCounts, industryData, industryFlow, partVersions, slug, updatedAt } from './industryModel.mjs';
+import { assetBars } from './model.mjs';
 import { IndustryView } from '../../IndustryView';
+import './industry.css';
 
 /**
- * 1 · Kiến thức ngành (cluster scope): summary of the shared knowledge, product lines, changes to consider.
- * 1a · Hồ sơ dòng sản phẩm. 1b · So sánh thay đổi (active vs proposed revision, changes only).
- * Reads are bounded (data layer timeout) so the screen can never stay on "Đang tải" for good.
+ * Kiến thức ngành (one cluster of websites): the shared base of customers, products, expertise groups, topics and ideas.
+ *   Tổng quan → one detail list (search, direct filters, item beside the list) → Quay lại. No further level.
+ *   Cập nhật → phân tích → thay đổi được đề xuất → áp dụng / giữ bản đang dùng.
+ * The overview draws from industry.summary() alone; the heavier workspace read fills details and proposals later, with
+ * its own loading and error. A failed read is always an error with Retry, never "chưa thiết lập".
  */
 
-const BRANCH_LABEL = { core: 'Kiến thức cốt lõi', discovery: 'Chủ đề khám phá', breakout: 'Hướng mở rộng', match: 'Đối chiếu tên gọi' };
-
 export function IndustryModule({ ctx }) {
-  const { cluster, nav } = ctx;
+  const { cluster, nav, go } = ctx;
   const key = cluster ? cluster.key : null;
   const sum = useResource(key ? `ind:summary:${key}` : null, () => unwrap(api.industry.summary(key)));
-  const ws = useResource(key ? `ind:ws:${key}` : null, () => unwrap(api.industry.workspace(key)));
-  if (!cluster) return <><Title crumbs={[{ label: 'Kiến thức ngành' }]} /><IndustryLegacy ctx={ctx} open /></>;
-  const p = { ctx, sum, ws };
-  if (nav.screen === 'product') return <Product {...p} />;
-  if (nav.screen === 'diff') return <Diff {...p} />;
-  if (nav.screen === 'history') return <VersionHistory {...p} />;
-  if (nav.screen === 'update') return <Update {...p} />;
-  return <IndustryMain {...p} />;
+  const versions = useResource(key ? `ind:ws:${key}` : null, () => unwrap(api.industry.workspace(key)));
+  const ws = useMemo(() => bothReads(sum, versions), [sum, versions]);
+  const [kept, keep] = useKept(key);
+  const flow = useMemo(() => industryFlow(sum.data, ws.data, kept), [sum.data, ws.data, kept]);
+  const data = useMemo(() => (ws.data ? industryData(ws.data) : null), [ws.data]);
+  const view = (screen) => `${key}:${screen}`;
+  const screen = nav.screen;
+  /** Opens a list from the overview (from = null) or from an item of another list. */
+  const open = (target, v = {}, from = null) => { setView(view(target), { q: '', page: v.sel ? null : 1, sel: null, kind: '', groupId: '', scroll: 0, ...v }); go('industry', target, from ? { from } : {}); };
+  const home = () => go('industry');
+
+  if (!cluster) return <Setup ctx={ctx} />;
+  if (!sum.data) return <LoadState state={sum.status === 'error' ? sum : { status: 'loading' }} what="kiến thức ngành" onRetry={sum.reload} testId="industry-summary" />;
+  if (DETAILS[screen]) {
+    const from = DETAILS[nav.params.from] ? nav.params.from : null;
+    return <Explorer key={screen} screen={screen} viewId={view(screen)} data={data} ws={ws} from={from} onBack={() => (from ? go('industry', from) : home())} open={(target, v) => open(target, v, screen)} />;
+  }
+  if (screen === 'diff') return <Compare key={nav.params.version || 'review'} ctx={ctx} ws={ws} kept={kept} onKeep={keep} viewId={view('diff')} onBack={() => (nav.params.version ? go('industry', 'history') : home())} />;
+  if (screen === 'history') return <VersionHistory ws={ws} kept={kept} viewId={view('history')} onBack={home} onOpen={(version) => { setView(view('diff'), {}); go('industry', 'diff', { version }); }} onReview={(part) => { keep({ [part]: 0 }); go('industry', 'diff'); }} />;
+  if (screen === 'update') return <Update ctx={ctx} sum={sum} ws={ws} flow={flow} onBack={home} />;
+  if (!flow.usable) return <Setup ctx={ctx} sum={sum} ws={ws} flow={flow} />;
+  return <Overview ctx={ctx} sum={sum} ws={ws} flow={flow} viewId={view('main')} open={open} />;
 }
 
+/** The next step needs the numbers and the versions of the same moment: while one is still being read again (or failed), neither is final. */
+const bothReads = (sum, ws) => (sum.data && sum.status !== 'ready' && ws.status === 'ready' ? { ...ws, status: sum.status, message: sum.message, kind: sum.kind, reload: () => { sum.reload(); ws.reload(); } } : ws);
+
+/** The previous full screens, kept working for grouping websites and technical work. */
 function IndustryLegacy({ ctx, open = false }) {
   return (
-    <Advanced label="Quản lý kiến thức ngành đầy đủ (tạo lại, Skill Map, gán website)" testId="industry-legacy" open={open}>
+    <Advanced label="Công cụ quản lý đầy đủ (gán website vào ngành hàng, tạo lại từng phần)" testId="industry-legacy" open={open}>
       {() => <IndustryView siteId={null} dataLanguage="all" provider={ctx.provider} providers={ctx.providers} siteLabel="Phạm vi cụm" resourceCount={ctx.resourceCount} onGo={(t) => ctx.go(t)} onLifecycleChanged={ctx.onLifecycleChanged} />}
     </Advanced>
   );
 }
 
-/** Branches with a proposed revision newer than the one in use. */
-function pendingBranches(workspace) {
-  if (!workspace || !workspace.branches) return [];
-  return Object.keys(workspace.branches).map((t) => ({ type: t, ...branchRevisions(workspace, t) })).filter((b) => b.draft && b.draft !== b.active);
-}
+const providerKind = (ctx) => ((ctx.providers || []).find((p) => p.id === ctx.provider) || {}).kind || 'acp';
 
-function IndustryMain({ ctx, sum, ws }) {
-  const { cluster, go } = ctx;
-  const s = sum.data;
-  const counts = s ? industryCounts(s) : [];
-  const max = Math.max(1, ...counts.map((c) => c.value || 0));
-  const core = ws.data ? branchRevisions(ws.data, 'core') : null;
-  const families = core && core.active ? productFamilies(core.active.context) : [];
-  const pending = pendingBranches(ws.data);
-  const cat = (s && s.skill_catalog) || {};
-  const ver = cat.catalog_revision ?? cat.revision ?? null;
-  const updated = s ? Object.values(s.branches || {}).map((b) => b && b.updated_at).filter(Boolean).sort().pop() || cat.activated_at : null;
-  const n = cluster.sites.length;
-  const ready = s && s.available !== false;
-  return (
-    <>
-      <Title crumbs={[{ label: 'Kiến thức ngành' }]} sub={[s && (s.name || s.key), ver != null ? `Bản ${ver} đang dùng` : null, updated ? `Cập nhật ${day(updated)}` : null]} testId="industry" />
-      {sum.status !== 'ready' && <LoadState state={sum.status === 'error' ? sum : { status: 'loading' }} what="kiến thức ngành" onRetry={sum.reload} testId="industry-summary" />}
-      {sum.data && (pending.length
-        ? <ActionPanel tone="warn" title={`${pending.length} đề xuất cập nhật đang chờ bạn xem`} text={`Agent đề xuất thay đổi ${pending.map((b) => BRANCH_LABEL[b.type] || b.type).join(', ').toLowerCase()}. Chỉ cần xem phần thay đổi.`} secondary={{ label: 'Lịch sử phiên bản', onClick: () => go('industry', 'history') }} primary={{ label: 'So sánh thay đổi', onClick: () => go('industry', 'diff', { type: pending[0].type }), testId: 'industry-diff' }} testId="industry-pending" />
-        : <ActionPanel title={ready ? `Đang dùng chung cho ${n} website` : 'Kiến thức ngành chưa hoàn tất'} text={ready ? 'Bạn chỉ cần cập nhật khi ngành hàng, sản phẩm hoặc khách hàng mục tiêu thay đổi.' : 'Agent cần kiến thức ngành trước khi nghiên cứu và đề xuất định hướng.'} secondary={{ label: 'Lịch sử phiên bản', onClick: () => go('industry', 'history') }} primary={{ label: ready ? 'Cập nhật kiến thức' : 'Hoàn tất kiến thức ngành', onClick: () => go('industry', 'update'), testId: 'industry-update' }} testId="industry-current" />)}
-      {sum.data && (
-        <div className="p2-grid2">
-          <Card title="Nội dung trong kho" testId="industry-counts" link={{ label: 'Xem toàn bộ', onClick: () => go('industry', 'update') }}>
-            {counts.length === 0 ? <div className="p2-empty">Chưa có thống kê nội dung.</div> : (
-              <div className="p2-stats">{counts.map((c) => <Stat key={c.id} label={c.label} value={c.value} bar={<Bar value={c.value} total={max} />} onClick={c.id === 'product_families' ? () => go('industry', 'main') : () => go('industry', 'update')} testId={`ind-${c.id}`} />)}</div>
-            )}
-          </Card>
-          <Card title="Dòng sản phẩm" testId="industry-products" link={families.length ? { label: `${families.length} dòng`, onClick: () => go('industry', 'product', { all: true }) } : null}>
-            {ws.status !== 'ready' && !ws.data && <LoadState state={ws.status === 'error' ? ws : { status: 'loading' }} what="dòng sản phẩm" onRetry={ws.reload} testId="industry-workspace" />}
-            {ws.data && <Rows items={families.slice(0, 5).map((f) => ({ key: f.id, main: f.name, side: f.audiences.length ? `${f.audiences.length} nhóm khách hàng` : (f.importance || ''), onClick: () => go('industry', 'product', { id: f.id }) }))} empty="Chưa có dòng sản phẩm." testId="products" />}
-            {families.length > 5 && <button type="button" className="p2-link" style={{ marginTop: 10 }} onClick={() => go('industry', 'product', { all: true })} data-p2-go="products-all">Xem {families.length - 5} dòng sản phẩm còn lại →</button>}
-          </Card>
-        </div>
-      )}
-      <TaxonomyCheck check={ws.data && ws.data.taxonomy_check} />
-      <IndustryLegacy ctx={ctx} />
-    </>
-  );
-}
-
-/** Names that are not the same concept and topics both branches cover. Information for the next Agent run: nothing to approve. */
-function TaxonomyCheck({ check }) {
-  const names = (check && check.review) || [];
-  const topics = (check && check.topic_links) || [];
-  if (!names.length && !topics.length) return null;
-  return (
-    <Advanced label={`Quan hệ tên gọi và chủ đề (${names.length} tên cần tách, ${topics.length} chủ đề giao nhau)`} testId="industry-taxonomy">
-      {() => (
-        <>
-          <div className="p2-note">Agent tự dùng danh sách này khi cập nhật kiến thức ngành. Bạn không cần duyệt.</div>
-          {names.length > 0 && <Rows items={names.map((r, i) => ({ key: `n${i}`, main: `${r.canonical} ≠ ${r.alias}`, side: r.label }))} testId="taxonomy-names" />}
-          {topics.length > 0 && <Rows items={topics.map((l, i) => ({ key: `t${i}`, main: l.relation === 'duplicate' ? l.discovery.topic : `${l.discovery.topic} ↔ ${l.breakout.topic}`, side: l.relation === 'duplicate' ? 'Trùng ở Khám phá và Mở rộng' : 'Liên quan' }))} testId="taxonomy-topics" />}
-        </>
-      )}
-    </Advanced>
-  );
-}
-
-function aliasesFor(workspace, name) {
-  const coreMatch = workspace && workspace.branches && branchRevisions(workspace, 'match').active;
-  const ctx = coreMatch && coreMatch.context;
-  const low = String(name || '').toLowerCase();
-  const rows = [...((ctx && ctx.aliases) || []), ...((ctx && ctx.ambiguities) || [])];
-  const hit = rows.filter((r) => String(r.canonical || r.term || r.name || '').toLowerCase() === low);
-  return {
-    aliases: [...new Set(hit.flatMap((r) => r.aliases || []))],
-    notConfuse: [...new Set(hit.flatMap((r) => r.do_not_confuse_with || []))],
+/** Starts an analysis with what this cluster already has; the result is saved as a proposal. */
+function useAnalyze(ctx, ws) {
+  const [error, setError] = useState(null);
+  const analyze = async (parts, notes = '') => {
+    setError(null);
+    try {
+      return await industryRuns.start({ key: ctx.cluster.key, name: (ws.data && ws.data.name) || ctx.cluster.name, parts, notes: notes.trim(), provider: ctx.provider, providerKind: providerKind(ctx), seed: (ws.data && ws.data.generation_seed) || {} });
+    } catch (e) { setError(e.message); return null; }
   };
+  return { analyze, error };
 }
 
-function Product({ ctx, ws }) {
-  const { nav, go, cluster } = ctx;
-  const core = ws.data ? branchRevisions(ws.data, 'core') : null;
-  const families = core && core.active ? productFamilies(core.active.context) : [];
-  const pending = pendingBranches(ws.data);
-  const crumbs = [{ label: 'Kiến thức ngành', onClick: () => go('industry') }];
-  if (!ws.data) return <><Title crumbs={[...crumbs, { label: 'Dòng sản phẩm' }]} /><LoadState state={ws.status === 'error' ? ws : { status: 'loading' }} what="dòng sản phẩm" onRetry={ws.reload} testId="product" /></>;
-  if (nav.params.all || !nav.params.id) {
-    return (
-      <>
-        <Title crumbs={[...crumbs, { label: 'Dòng sản phẩm' }]} sub={[`${families.length} dòng`, `Dùng chung cho ${cluster.sites.length} website`]} testId="products" />
-        <Card testId="products-all"><Rows items={families.map((f) => ({ key: f.id, main: f.name, side: f.audiences.length ? `${f.audiences.length} nhóm khách hàng` : (f.importance || ''), onClick: () => go('industry', 'product', { id: f.id }) }))} empty="Chưa có dòng sản phẩm." testId="products-all" /></Card>
-      </>
-    );
-  }
-  const f = families.find((x) => x.id === nav.params.id);
-  if (!f) return <><Title crumbs={[...crumbs, { label: 'Dòng sản phẩm' }]} /><Card><div className="p2-empty">Không tìm thấy dòng sản phẩm trong bản đang dùng.</div></Card></>;
-  const al = aliasesFor(ws.data, f.name);
-  const raw = f.raw || {};
-  const coreRevs = (core && core.all) || [];
-  return (
-    <>
-      <Title crumbs={[...crumbs, { label: f.name }]} sub={['Dòng sản phẩm', core.active ? `Bản đang dùng · ${day(core.active.updated_at) || ''}` : null, `Dùng chung cho ${cluster.sites.length} website`]} testId="product" />
-      {pending.length
-        ? <ActionPanel tone="warn" title={`${pending.length} đề xuất thay đổi đang chờ bạn xem`} text="Agent đề xuất cập nhật kiến thức ngành. Bản đang dùng được giữ cho đến khi bạn lưu phiên bản mới." secondary={{ label: 'Lịch sử', onClick: () => go('industry', 'history') }} primary={{ label: 'So sánh thay đổi', onClick: () => go('industry', 'diff', { type: pending[0].type }) }} testId="product-pending" />
-        : <ActionPanel title="Hồ sơ đang dùng" text="Không có đề xuất thay đổi cho kiến thức ngành." secondary={{ label: 'Lịch sử', onClick: () => go('industry', 'history') }} testId="product-current" />}
-      <div className="p2-grid-wide">
-        <Card title="Hồ sơ dòng sản phẩm" testId="product-profile">
-          <KV items={[
-            { label: 'Mô tả', value: raw.description || raw.summary || raw.definition || null, plain: true, empty: 'Chưa có mô tả' },
-            { label: 'Khách hàng chính', value: f.audiences.length ? f.audiences.map((a) => (typeof a === 'string' ? a : a.name || a.id)).join(', ') : null, plain: true, empty: 'Chưa gắn nhóm khách hàng' },
-            { label: 'Tên gọi tương đương', value: al.aliases.length ? al.aliases.join(', ') : null, plain: true, empty: 'Chưa có' },
-            { label: 'Đặc điểm dùng để phân biệt', value: al.notConfuse.length ? `Không nhầm với: ${al.notConfuse.join(', ')}` : (raw.differentiators ? [].concat(raw.differentiators).join(', ') : null), plain: true, empty: 'Chưa có' },
-          ]} />
-        </Card>
-        <Card title="Nội dung liên quan" testId="product-related">
-          <KV items={[
-            { label: 'Mức độ ưu tiên', value: f.importance, empty: 'Chưa xếp mức' },
-            { label: 'Nhóm khách hàng', value: f.audiences.length ? `${f.audiences.length} nhóm` : null, empty: '—' },
-            { label: 'Nguồn tham chiếu', value: Array.isArray(raw.sources) && raw.sources.length ? `${raw.sources.length} nguồn` : null, empty: 'Không ghi nguồn' },
-            { label: 'Lịch sử chỉnh sửa', value: `${coreRevs.length} phiên bản`, onClick: () => go('industry', 'history') },
-          ]} />
-        </Card>
-      </div>
-    </>
-  );
-}
+// ───────────── Tổng quan ─────────────
 
-function Diff({ ctx, ws }) {
-  const { nav, go, cluster } = ctx;
+const NEXT = {
+  core: { title: 'Cần phân tích khách hàng và sản phẩm', act: 'Phân tích ngành hàng' },
+  expand: { title: 'Cần mở rộng chủ đề và chuẩn hóa tên gọi', act: 'Phân tích tiếp' },
+  catalog: { title: 'Cần xếp nhóm chuyên môn, chủ đề và ý tưởng', act: 'Phân tích tiếp' },
+};
+
+/** The one thing to do now, in one line with its button. */
+function NextNotice({ ctx, ws, flow, run }) {
   const act = useAction();
   const store = useStore();
-  const pending = pendingBranches(ws.data);
-  const type = nav.params.type || (pending[0] && pending[0].type) || 'core';
-  const br = ws.data ? branchRevisions(ws.data, type) : null;
-  const diff = useMemo(() => (br && br.draft ? industryDiff(br.active && br.active.context, br.draft.context) : null), [br && br.draft, br && br.active]); // eslint-disable-line react-hooks/exhaustive-deps
-  const save = () => act.run('activate', async () => {
-    await unwrap(api.industry.activate(br.draft.id));
-    store.invalidate('ind:', 'ws:', 'fnd:status:');
-    go('industry');
-  }, 'Đã lưu phiên bản mới. Bản trước vẫn nằm trong lịch sử.');
-  const crumbs = [{ label: 'Kiến thức ngành', onClick: () => go('industry') }, { label: 'So sánh thay đổi' }];
-  if (!ws.data) return <><Title crumbs={crumbs} /><LoadState state={ws.status === 'error' ? ws : { status: 'loading' }} what="các phiên bản" onRetry={ws.reload} testId="diff" /></>;
-  if (!br || !br.draft) return <><Title crumbs={crumbs} /><ActionPanel title="Không có đề xuất thay đổi" text="Kiến thức ngành đang dùng là bản mới nhất." secondary={{ label: 'Quay lại', onClick: () => go('industry') }} testId="diff-none" /></>;
-  const changes = diff ? diff.changes : [];
-  const noCtx = !br.draft.context;
+  const { analyze, error } = useAnalyze(ctx, ws);
+  const n = flow.next;
+  if (run && run.key === ctx.cluster.key && run.status === 'running') return <RunNotice run={run} />;
+  if (ws.status === 'error') return <StaleNotice state={ws} title={ws.data ? undefined : 'Chưa kiểm tra được đề xuất mới và dữ liệu chi tiết'} />;
+  if (ws.status === 'loading') return ws.data ? <Notice testId="refreshing" title="Đang đọc lại dữ liệu…" /> : null;
+  if (!n) return null;
+  if (n.action === 'review') {
+    return <Notice tone="warn" testId="pending" title="Có thay đổi chờ bạn duyệt" text={`${n.parts.map((p) => PART_LABEL[p]).join(', ')}. Chỉ cần xem phần thay đổi.`}><button type="button" className="p2-btn" onClick={() => ctx.go('industry', 'diff')} data-p2-act="industry-diff">Xem thay đổi</button></Notice>;
+  }
+  if (n.action === 'apply') {
+    const apply = () => act.run('confirm', async () => {
+      const r = await unwrap(api.industry.confirmIndustrySetup(ctx.cluster.key));
+      store.invalidate('ind:', 'ws:', 'fnd:status:');
+      if (r.failed_count) throw new Error(`${r.failed_count} website chưa xác nhận được: ${(r.failed || []).slice(0, 3).map((f) => `${f.domain || f.site_id} (${f.reason || 'lỗi'})`).join('; ')}`);
+      return r;
+    });
+    return (
+      <Notice tone={act.error ? 'err' : 'warn'} testId="apply" title={act.error ? 'Chưa áp dụng đủ cho các website' : `${flow.total - flow.ready} website chưa xác nhận dùng kiến thức ngành này`} text={act.error || 'Xác nhận để các website tiếp tục lập chiến lược và kế hoạch.'}>
+        <button type="button" className="p2-btn" onClick={apply} disabled={!!act.busy} data-ik-act="confirm">{act.busy ? 'Đang xác nhận…' : `Áp dụng cho ${flow.total} website`}</button>
+      </Notice>
+    );
+  }
+  const text = n.stale ? `Khách hàng và sản phẩm đã đổi, nên cần phân tích lại: ${n.parts.map((p) => PART_LABEL[p].toLowerCase()).join(', ')}.` : 'Kết quả được lưu thành đề xuất để bạn duyệt.';
   return (
     <>
-      <Title crumbs={crumbs} sub={[BRANCH_LABEL[type] || type, pending.length > 1 ? `${pending.length} nhánh có đề xuất` : null]} testId="diff" />
-      <ActionPanel title={noCtx ? 'Chưa đọc được nội dung bản đề xuất' : `${changes.length} thay đổi được đề xuất`} text={`Bản mới chỉ cập nhật phần thay đổi. Bản đang dùng vẫn được giữ trong lịch sử.`} secondary={{ label: 'Hủy', onClick: () => go('industry') }} primary={{ label: act.busy ? 'Đang lưu…' : 'Lưu phiên bản mới', onClick: save, disabled: !!act.busy || noCtx, testId: 'industry-activate' }} testId="diff" />
-      {act.error && <div className="p2-inline-err">{act.error}</div>}
-      {pending.length > 1 && <div style={{ display: 'flex', gap: 8 }}>{pending.map((b) => <button key={b.type} type="button" className={`p2-mod${b.type === type ? ' on' : ''}`} onClick={() => go('industry', 'diff', { type: b.type })} data-p2-diff-branch={b.type}>{BRANCH_LABEL[b.type] || b.type}</button>)}</div>}
-      <div className="p2-grid-wide">
-        <Card title="Thay đổi dự kiến" testId="diff-changes">
-          {changes.length === 0 ? <div className="p2-empty">Không có khác biệt về nội dung.</div> : (
-            <div className="p2-kv">{changes.slice(0, 40).map((c, i) => (
-              <div key={i} className="p2-kv-item" data-p2-change={c.kind}>
-                <div className="p2-kv-label">{c.kind === 'added' ? <Badge tone="ok">Thêm</Badge> : c.kind === 'removed' ? <Badge tone="err">Bỏ</Badge> : <Badge tone="warn">Đổi</Badge>}{c.area}</div>
-                <div className={`p2-kv-value plain${c.kind === 'removed' ? ' p2-diff-old' : ''}`}>{c.text}</div>
-              </div>
-            ))}</div>
-          )}
-          {diff && diff.same > 0 && <div className="p2-note" style={{ marginTop: 8 }}>Giữ nguyên {diff.same} mục.</div>}
-        </Card>
-        <Card title="Phạm vi áp dụng" testId="diff-scope">
-          <KV items={[
-            { label: 'Phiên bản', value: `${br.active ? day(br.active.updated_at) || 'đang dùng' : 'chưa có'} → ${day(br.draft.updated_at) || 'đề xuất'}` },
-            { label: 'Phạm vi', value: `${cluster.sites.length} website trong cụm` },
-            { label: 'Nguồn đề xuất', value: br.draft.source_core_id ? 'Agent, theo kiến thức cốt lõi mới' : 'Agent', plain: true },
-          ]} />
-        </Card>
+      {run && run.key === ctx.cluster.key && <RunNotice run={run} />}
+      <Notice tone={error ? 'err' : 'warn'} testId="analyze" title={error ? 'Chưa bắt đầu được' : NEXT[n.step].title} text={error || text}><button type="button" className="p2-btn" onClick={() => analyze(n.parts)} data-ik-act="analyze">{NEXT[n.step].act}</button></Notice>
+    </>
+  );
+}
+
+function GroupChart({ summary, onTopics, onIdeas }) {
+  const { rows, max } = useMemo(() => groupBars(summary), [summary]);
+  const [tip, setTip] = useState(null);
+  if (!rows.length) return <div className="ik-empty" data-ik-empty="chart"><b>Chưa có nhóm chuyên môn</b><span>Biểu đồ hiện sau khi phần nhóm chuyên môn, chủ đề và ý tưởng được duyệt.</span></div>;
+  const show = (r) => (e) => { const box = e.currentTarget.closest('.ik-chart').getBoundingClientRect(); const b = e.currentTarget.getBoundingClientRect(); setTip({ r, top: b.bottom - box.top + 4 }); };
+  const bar = (r, k, label, fn) => (
+    <button type="button" className={`ik-bar ${k}`} onClick={() => fn(r.id)} onFocus={show(r)} onBlur={() => setTip(null)} aria-label={`${r.name}: ${r[k]} ${label}`} data-ik-bar={`${k}:${r.id}`} data-ik-value={r[k]}>
+      <i style={{ width: `${(r[k] / max) * 100}%` }} /><b>{fmt(r[k])}</b>
+    </button>
+  );
+  return (
+    <div className="ik-chart" data-ik-chart={rows.length} onMouseLeave={() => setTip(null)}>
+      <div className="ik-legend"><span className="topics">Chủ đề</span><span className="ideas">Ý tưởng</span><em>Bấm vào thanh để xem danh sách</em></div>
+      {rows.map((r) => (
+        <div key={r.id} className="ik-chart-row" onMouseEnter={show(r)}>
+          <button type="button" className="ik-chart-name" onClick={() => onTopics(r.id)} title={r.name} data-ik-group={r.id}>{r.name}</button>
+          <div>{bar(r, 'topics', 'chủ đề', onTopics)}{bar(r, 'ideas', 'ý tưởng', onIdeas)}</div>
+        </div>
+      ))}
+      {tip && <div className="ik-tip" role="tooltip" style={{ top: tip.top }}><b>{tip.r.name}</b><span>{fmt(tip.r.topics)} chủ đề, {fmt(tip.r.ideas)} ý tưởng</span><span>Trung bình {tip.r.topics ? (tip.r.ideas / tip.r.topics).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) : 0} ý tưởng mỗi chủ đề</span></div>}
+    </div>
+  );
+}
+
+/** Where the result is used, with the state each step already has. */
+function UsedIn({ ctx }) {
+  const { cluster, go } = ctx;
+  const r = cluster.research || {};
+  const bars = assetBars(cluster);
+  const of = (k) => { const u = bars.unread[k]; return u.loading ? 'Đang tải' : u.failed ? 'Chưa đọc đủ trạng thái' : `${bars[k]}/${bars.total} website`; };
+  const research = cluster.researchLoad ? (cluster.researchLoad === 'loading' ? 'Đang tải' : 'Chưa đọc được trạng thái')
+    : r.open_session && r.open_session.status === 'review' ? 'Báo cáo chờ duyệt' : r.open_session ? 'Đang nghiên cứu' : r.current_snapshot ? `Đã duyệt${r.current_snapshot.approved_at ? ` ${day(r.current_snapshot.approved_at)}` : ''}` : 'Chưa có báo cáo được duyệt';
+  const rows = [
+    ['market-research', 'Nghiên cứu thị trường', 'Chọn đúng khách hàng và sản phẩm để nghiên cứu', research],
+    ['website-strategy', 'Định hướng website', 'Phân vai cho từng website trong nhóm', of('direction')],
+    ['master-strategy', 'Chiến lược chủ đề', 'Chọn nhóm chuyên môn và chủ đề cần phát triển', of('strategy')],
+    ['foundation', 'Kho từ khóa', 'Gắn từ khóa vào chủ đề, nhận đúng tên gọi', of('keywords')],
+  ];
+  return (
+    <aside className="ik-used">
+      <h3>Kết quả được dùng ở đâu</h3>
+      {rows.map(([id, label, why, state]) => <button key={id} type="button" onClick={() => go(id)} data-ik-used={id}><b>{label}</b><em>{state}</em><span>{why}</span></button>)}
+    </aside>
+  );
+}
+
+function Overview({ ctx, sum, ws, flow, viewId, open }) {
+  const { cluster, go, nav } = ctx;
+  const run = useIndustryRun();
+  const host = useKeepScroll(viewId);
+  const s = sum.data;
+  const c = industryCounts(s);
+  const status = flow.next && flow.next.action === 'apply' ? 'Chờ xác nhận cho website' : !flow.complete ? 'Chưa thiết lập xong' : flow.stale.length ? 'Có phần cần cập nhật' : 'Đang dùng';
+  const waits = !!flow.next || (run && run.status === 'running');
+  return (
+    <div className="ik-sheet" ref={host} data-ik-screen="overview">
+      <Head title={s.name || cluster.name} testId="industry"
+        meta={[<span key="s" className={`ik-state ${status === 'Đang dùng' ? 'ok' : 'warn'}`} data-ik-status="1">{status}</span>, `${fmt(cluster.sites.length)} website dùng chung`, updatedAt(s) ? `Cập nhật ${day(updatedAt(s))}` : null]}
+        text="Nền tảng chung về khách hàng, sản phẩm và chủ đề để mọi website trong nhóm làm nội dung nhất quán."
+        actions={<>
+          <button type="button" className="p2-link" onClick={() => go('industry', 'history')} data-ik-act="history">Lịch sử phiên bản</button>
+          <button type="button" className="p2-btn ghost" onClick={() => go('industry', 'update')} data-p2-act="industry-update">Cập nhật kiến thức</button>
+        </>} />
+      {nav.params.flash && !(run && run.status === 'running') && <Notice tone="ok" testId="flash" title={nav.params.flash} />}
+      <NextNotice ctx={ctx} ws={ws} flow={flow} run={run} />
+      <div className="ik-strip" data-ik-metrics={c.main.length}>
+        {c.main.map((m) => <button key={m.id} type="button" onClick={() => open(m.id)} disabled={m.value == null} data-ik-metric={m.id} data-ik-value={m.value ?? ''}><strong>{fmt(m.value)}</strong><span>{m.label}</span></button>)}
       </div>
+      {c.extra.length > 0 && <div className="ik-extra"><span>Dữ liệu bổ trợ:</span>{c.extra.map((m) => <button key={m.id} type="button" className="p2-link" onClick={() => open(m.id, m.id === 'names' ? { kind: 'alias' } : {})} data-ik-metric={m.id} data-ik-value={m.value}>{fmt(m.value)} {m.label}</button>)}</div>}
+      <div className="ik-cols">
+        <section>
+          <h3>Chủ đề và ý tưởng theo nhóm chuyên môn</h3>
+          {ws.data && catalogOutdated(ws.data) && <p className="ik-quiet" data-ik-outdated="1">Nhóm chuyên môn đang xếp theo dữ liệu trước lần đổi gần nhất. <button type="button" className="p2-link" onClick={() => go('industry', 'update', { part: 'catalog' })}>Phân tích lại</button></p>}
+          <GroupChart summary={s} onTopics={(id) => open('topics', { groupId: id })} onIdeas={(id) => open('ideas', { groupId: id })} />
+        </section>
+        <div className="ik-side">
+          <UsedIn ctx={ctx} />
+          <div className="ik-next"><b>Bước tiếp theo</b><span>{waits ? 'Xử lý việc đang chờ ở trên, sau đó nghiên cứu thị trường.' : 'Nghiên cứu thị trường dựa trên khách hàng và sản phẩm ở đây.'}</span>
+            <button type="button" className={`p2-btn${waits ? ' ghost' : ''}`} onClick={() => go('market-research')} data-ik-act="research">Tiếp tục nghiên cứu thị trường</button></div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ───────────── Chưa thiết lập ─────────────
+
+const INTRO = 'Hãy mô tả lĩnh vực kinh doanh chung của nhóm website. Hệ thống sẽ sử dụng thông tin này để nghiên cứu thị trường, xác định khách hàng, xây dựng chủ đề và đề xuất từ khóa phù hợp.';
+
+function Setup({ ctx, sum = null, ws = null, flow = null }) {
+  const { cluster, go } = ctx;
+  const run = useIndustryRun();
+  const mine = run && (cluster ? run.key === cluster.key : run.fresh);
+  const running = mine && run.status === 'running';
+  // Main process checkpoint: an analysis that ended before anything was saved leaves its name and websites to reuse.
+  const [last, setLast] = useState(null);
+  useEffect(() => { let on = true; unwrap(api.industry.runner()).then((r) => on && setLast(r || {})).catch(() => on && setLast({})); return () => { on = false; }; }, []);
+  const steps = (current) => STEPS.map((s, i) => ({ ...s, state: i < current ? 'done' : i === current ? 'current' : 'todo' }));
+  const waiting = cluster && ws && (ws.status === 'error' || (ws.status !== 'ready' && !ws.data));
+  const review = flow && flow.next && flow.next.action === 'review';
+  const legacy = <IndustryLegacy ctx={ctx} />;
+  if (sum && sum.data && sum.data.reason === 'summary_unavailable') return <><Notice tone="warn" testId="unsupported" title="Máy chủ SEO-OPS này chưa có số liệu tổng quan ngành hàng" text="Dùng công cụ quản lý đầy đủ bên dưới." /><IndustryLegacy ctx={ctx} open /></>;
+  return (
+    <>
+      <div className="ik-sheet" data-ik-screen="setup">
+        <Head title="Xác định ngành hàng của bạn" text={INTRO} testId="industry-setup" actions={cluster ? <button type="button" className="p2-link" onClick={() => go('industry', 'history')}>Lịch sử phiên bản</button> : null} />
+        {mine && !running && <RunNotice run={run} />}
+        {waiting ? <LoadState state={ws.status === 'error' ? ws : { status: 'loading' }} what="tình trạng thiết lập" onRetry={ws.reload} testId="industry-workspace" /> : running ? (
+          <div className="ik-setup-run"><StepList steps={steps(1)} /><RunNotice run={run} /></div>
+        ) : review ? (
+          <div className="ik-setup-run"><StepList steps={flow.steps} /><Notice tone="warn" testId="pending" title="Đã phân tích xong khách hàng và sản phẩm" text="Xem kết quả và duyệt để hệ thống phân tích tiếp."><button type="button" className="p2-btn" onClick={() => go('industry', 'diff')} data-p2-act="industry-diff">Xem kết quả</button></Notice></div>
+        ) : last && <SetupForm ctx={ctx} ws={ws} last={last} run={mine ? run : null} />}
+      </div>
+      {legacy}
     </>
   );
 }
 
-function VersionHistory({ ctx, ws }) {
-  const { go } = ctx;
-  const crumbs = [{ label: 'Kiến thức ngành', onClick: () => go('industry') }, { label: 'Lịch sử phiên bản' }];
-  if (!ws.data) return <><Title crumbs={crumbs} /><LoadState state={ws.status === 'error' ? ws : { status: 'loading' }} what="lịch sử phiên bản" onRetry={ws.reload} testId="ind-history" /></>;
-  const rows = Object.entries(ws.data.branches || {}).flatMap(([t, b]) => (b.revisions || []).map((r) => ({ key: `${t}:${r.id}`, branch: BRANCH_LABEL[t] || t, updated: r.updated_at, active: !!r.is_active, stale: !!r.stale })));
-  rows.sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || '')));
+function SetupForm({ ctx, ws, last, run }) {
+  const { cluster } = ctx;
+  const store = useStore();
+  const overview = store.peek('ws:industry') || {};
+  const industries = overview.industries || [];
+  const taken = useMemo(() => { const m = new Map(); industries.forEach((i) => (i.sites || []).forEach((s) => m.set(Number(s.site_id), i))); return m; }, [industries]);
+  const sites = (ctx.sites || []).map((s) => ({ id: Number(s.id), label: s.label, owner: taken.get(Number(s.id)) || null }));
+  const free = (s) => !s.owner || (cluster && s.owner.key === cluster.key);
+  const from = (run && run.form) || (!cluster && last.kind === 'industry.initialize' && last.key && !industries.some((i) => i.key === last.key) ? { name: last.name, about: last.scopeNotes, siteIds: last.siteIds } : {});
+  const [name, setName] = useState(from.name || (cluster ? cluster.name : ''));
+  const [about, setAbout] = useState(from.about || '');
+  const [picked, setPicked] = useState(() => new Set(((from.siteIds || []).length ? from.siteIds : sites.filter(free).map((s) => s.id)).map(Number)));
+  const [error, setError] = useState(null);
+  const siteIds = sites.filter((s) => free(s) && picked.has(s.id)).map((s) => s.id);
+  const key = cluster ? cluster.key : slug(name);
+  const dup = !cluster && industries.find((i) => i.key === key);
+  const why = !name.trim() ? 'Nhập ngành hàng.' : !key ? 'Tên ngành hàng cần có chữ cái hoặc chữ số.' : dup ? `Ngành hàng "${dup.name}" đã có. Chọn tên khác.` : !siteIds.length ? 'Chọn ít nhất một website.' : null;
+  const start = async (e) => {
+    e.preventDefault();
+    if (why) { setError(why); return; }
+    setError(null);
+    try {
+      await industryRuns.start({ key, name: name.trim(), parts: ['core'], siteIds, scopeNotes: about.trim(), provider: ctx.provider, providerKind: providerKind(ctx), seed: (ws && ws.data && ws.data.generation_seed) || {}, fresh: !cluster, form: { name, about, siteIds } });
+    } catch (x) { setError(x.message); }
+  };
   return (
-    <>
-      <Title crumbs={crumbs} sub={['Mọi phiên bản được giữ lại']} testId="ind-history" />
-      <Card testId="ind-history">
-        <Table testId="ind-history" rows={rows} columns={[
-          { key: 'branch', label: 'Phần', strong: true },
-          { key: 'updated', label: 'Cập nhật', render: (r) => day(r.updated) || '—' },
-          { key: 'state', label: 'Trạng thái', render: (r) => <Badge tone={r.active ? 'ok' : 'warn'}>{r.active ? 'Đang dùng' : 'Bản đề xuất / cũ'}</Badge> },
-        ]} empty="Chưa có phiên bản." />
-      </Card>
-    </>
+    <form className="ik-form" onSubmit={start} data-ik-form="setup">
+      <div>
+        <label htmlFor="ik-name">Ngành hàng</label>
+        <input id="ik-name" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} placeholder="Ví dụ: Sản xuất và gia công balo, túi xách" data-ik-field="name" />
+        <label htmlFor="ik-about">Mô tả thêm <span>không bắt buộc</span></label>
+        <textarea id="ik-about" rows={5} value={about} maxLength={2000} onChange={(e) => setAbout(e.target.value)} placeholder="Bạn bán gì, bán cho ai, phần nào không làm" data-ik-field="about" />
+      </div>
+      <fieldset>
+        <legend>Website dùng chung kiến thức này ({siteIds.length}/{sites.length})</legend>
+        {sites.length === 0 && <p className="ik-quiet">Kết nối này chưa có website nào.</p>}
+        {sites.map((s) => (
+          <label key={s.id} className="ik-check"><input type="checkbox" checked={free(s) && picked.has(s.id)} disabled={!free(s)} onChange={(e) => { const n = new Set(picked); if (e.target.checked) n.add(s.id); else n.delete(s.id); setPicked(n); }} data-ik-site={s.id} /><span>{s.label}{!free(s) && <em>Đang thuộc {s.owner.name}</em>}</span></label>
+        ))}
+      </fieldset>
+      <div className="ik-form-foot">
+        <button type="submit" className="p2-btn" data-ik-act="setup-start">Phân tích ngành hàng</button>
+        <span className={error ? 'p2-inline-err' : 'ik-quiet'} role={error ? 'alert' : undefined} data-ik-form-note={error ? 'error' : 'info'}>{error || 'AI phân tích trong vài phút. Bạn xem và duyệt kết quả trước khi website sử dụng.'}</span>
+      </div>
+    </form>
   );
 }
 
-function Update({ ctx }) {
-  const { go } = ctx;
+// ───────────── Cập nhật ─────────────
+
+function Update({ ctx, sum, ws, flow, onBack }) {
+  const run = useIndustryRun();
+  const { analyze, error } = useAnalyze(ctx, ws);
+  const c = industryCounts(sum.data);
+  const v = (id) => fmt(([...c.main, ...c.extra].find((x) => x.id === id) || {}).value);
+  const at = (part) => { const a = ws.data && partVersions(ws.data, part).active; return a && a.at ? day(a.at) : null; };
+  const options = [
+    { id: 'core', parts: ['core'], label: 'Khách hàng và sản phẩm', now: `${v('audiences')} nhóm khách hàng, ${v('products')} dòng sản phẩm`, at: at('core'), note: `Sau khi duyệt, các phần còn lại cần phân tích lại và ${ctx.cluster.sites.length} website cần xác nhận lại.` },
+    { id: 'expand', parts: EXPAND_PARTS, label: 'Nguồn chủ đề và tên gọi', now: `${v('discovery')} chủ đề khám phá, ${v('breakout')} hướng mở rộng, ${v('names')} tên gọi`, at: at('discovery'), note: 'Ba phần được phân tích lần lượt. Khách hàng và sản phẩm giữ nguyên.', off: !flow.usable },
+    { id: 'catalog', parts: ['catalog'], label: 'Nhóm chuyên môn, chủ đề và ý tưởng', now: `${v('groups')} nhóm, ${v('topics')} chủ đề, ${v('ideas')} ý tưởng`, at: at('catalog'), note: 'Xếp lại từ các phần đang dùng.', off: flow.missing.length > 0, hint: ws.data && catalogOutdated(ws.data) ? 'Đang xếp theo dữ liệu cũ' : null },
+  ];
+  const suggested = flow.next && flow.next.action === 'analyze' ? flow.next.step : 'core';
+  const [picked, setPicked] = useState(ctx.nav.params.part || null);
+  const pick = picked || suggested;
+  const [notes, setNotes] = useState('');
+  const opt = options.find((o) => o.id === pick);
+  const running = run && run.status === 'running';
+  const mine = run && run.key === ctx.cluster.key;
+  const pending = flow.pending.length > 0;
   return (
     <>
-      <Title crumbs={[{ label: 'Kiến thức ngành', onClick: () => go('industry') }, { label: 'Cập nhật kiến thức' }]} sub={['Agent tạo bản đề xuất; bản đang dùng chỉ thay đổi khi bạn lưu phiên bản mới']} testId="ind-update" />
-      <IndustryLegacy ctx={ctx} open />
+      <div className="ik-sheet" data-ik-screen="update">
+        <Back onClick={onBack} />
+        <Head title="Cập nhật kiến thức" text="Chọn phần cần cập nhật và ghi yêu cầu nếu có. Kết quả là đề xuất: bạn xem thay đổi rồi mới áp dụng." testId="ind-update" />
+        {mine && <RunNotice run={run} />}
+        {mine && run.status === 'done' && ws.status === 'loading' && <Notice testId="refreshing" title="Phân tích xong. Đang đọc kết quả…" />}
+        {ws.status === 'error' && !running && <StaleNotice state={ws} />}
+        {pending && !running && ws.status === 'ready' && <Notice tone="warn" testId="pending" title="Có thay đổi chờ bạn duyệt" text="Nên xem đề xuất đang có trước khi phân tích thêm."><button type="button" className="p2-btn" onClick={() => ctx.go('industry', 'diff')} data-p2-act="industry-diff">Xem thay đổi</button></Notice>}
+        <div className="ik-form">
+          <fieldset disabled={!!running}>
+            <legend>Phần cần cập nhật</legend>
+            {options.map((o) => (
+              <label key={o.id} className={`ik-option${pick === o.id ? ' on' : ''}`}>
+                <input type="radio" name="ik-part" checked={pick === o.id} disabled={o.off} onChange={() => setPicked(o.id)} data-ik-part-option={o.id} />
+                <span><b>{o.label}</b><em>Hiện có {o.now}{o.at ? `, cập nhật ${o.at}` : ''}{o.hint ? `. ${o.hint}.` : ''}</em>{pick === o.id && <em>{o.note}</em>}</span>
+              </label>
+            ))}
+          </fieldset>
+          <div>
+            <label htmlFor="ik-notes">Yêu cầu cập nhật <span>không bắt buộc</span></label>
+            <textarea id="ik-notes" rows={7} maxLength={4000} value={notes} disabled={!!running} onChange={(e) => setNotes(e.target.value)} placeholder="Ví dụ: thêm dòng túi giữ nhiệt, bỏ nhóm khách hàng xuất khẩu" data-ik-field="notes" />
+          </div>
+          <div className="ik-form-foot">
+            <button type="button" className={`p2-btn${pending ? ' ghost' : ''}`} disabled={!!running || ws.status === 'loading' || !!opt.off} onClick={() => analyze(opt.parts, notes)} data-ik-act="update-start">{running ? 'Đang phân tích…' : 'Bắt đầu phân tích'}</button>
+            <span className={error ? 'p2-inline-err' : 'ik-quiet'} role={error ? 'alert' : undefined}>{error || 'AI phân tích trong vài phút. Bản đang dùng không đổi cho đến khi bạn áp dụng.'}</span>
+          </div>
+        </div>
+      </div>
+      <IndustryLegacy ctx={ctx} open={!!ctx.nav.params.tools} />
     </>
   );
 }

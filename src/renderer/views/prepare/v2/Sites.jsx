@@ -40,7 +40,7 @@ function SitesTable({ ctx }) {
       </Card>
       {cluster && ws.unassigned.length > 0 && (
         <Card title="Website chưa thuộc cụm ngành" testId="sites-unassigned">
-          <Table testId="sites-unassigned" rowKey={(r) => r.site_id} rows={ws.unassigned} onRow={() => go('industry', 'update')} columns={[
+          <Table testId="sites-unassigned" rowKey={(r) => r.site_id} rows={ws.unassigned} onRow={() => go('industry', 'update', { tools: true })} columns={[
             { key: 'domain', label: 'Website', strong: true },
             { key: 'state', label: 'Tình trạng', render: (r) => r.cells.industry.detail },
           ]} />
