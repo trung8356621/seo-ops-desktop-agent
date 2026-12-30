@@ -170,8 +170,9 @@ function CreateCard({ transport, board, setBoard, busy, run, provider, providers
   const [newPercent, setNewPercent] = useState((board.defaults && board.defaults.new_percent) ?? 80);
   const cap = board.capacity || {};
   const capacityKnown = cap.usage_available !== false && cap.remaining != null;
-  // Month 1 uses what is still free; later months are a projection from full capacity.
-  const expected = capacityKnown ? Math.max(0, Number(cap.remaining || 0) - Number(cap.reserved_for_sessions || 0)) + (duration - 1) * Number(cap.total || 0) : null;
+  // Month 1 uses what is still free, with what older plans hold: approving the new plan replaces them (the server plans the
+  // same way). Later months are a projection from full capacity.
+  const expected = capacityKnown ? Math.max(0, Number(cap.remaining || 0)) + (duration - 1) * Number(cap.total || 0) : null;
   const expectedNew = expected == null ? null : Math.round((expected * newPercent) / 100);
   const blockedReason = !provider ? 'Chọn Agent Provider trước.'
     : !capacityKnown ? (cap.usage_error || 'Chưa xác định được năng lực nhân sự.')
@@ -190,7 +191,7 @@ function CreateCard({ transport, board, setBoard, busy, run, provider, providers
         <div><span className="muted small">Website</span><b>{board.site_count}</b></div>
         <div><span className="muted small">Nhân sự khả dụng</span><b>{cap.writers ?? '—'}</b></div>
         <div><span className="muted small">Năng lực tháng {monthLabel(cap.month)}</span><b>{num(cap.total)}</b><span className="muted small">Đã dùng {num(cap.used)} · còn {num(cap.remaining)}</span></div>
-        <div><span className="muted small">Khả dụng cho kế hoạch</span><b>{capacityKnown ? num(Math.max(0, cap.remaining - (cap.reserved_for_sessions || 0))) : '—'}</b>{cap.reserved_for_sessions > 0 && <span className="muted small">{cap.reserved_for_sessions} bài đã dành cho kế hoạch đã duyệt</span>}</div>
+        <div><span className="muted small">Khả dụng cho kế hoạch</span><b>{capacityKnown ? num(Math.max(0, cap.remaining)) : '—'}</b>{cap.reserved_for_sessions > 0 && <span className="muted small">{cap.reserved_for_sessions} bài kế hoạch cũ đang giữ, được nhả khi duyệt kế hoạch mới</span>}</div>
       </div>
       <div className="stack">
         <span className="muted small">Thời hạn kế hoạch (độc lập với 12 tháng dữ liệu GSC dùng để phân tích)</span>
