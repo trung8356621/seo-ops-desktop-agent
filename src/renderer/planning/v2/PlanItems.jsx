@@ -6,6 +6,8 @@ import { num } from '../shared';
 import { HOLD, KIND, LINK_REJECT, MAX_LINKS, NO_FILTER, STAGE_TEXT, articleRows, canPick, filterArticles, linksOf, originalOf, periodText, rowNote, stageCounts } from './planModel.mjs';
 import { Btn, Empty, Link, Pager, StageBadge } from './parts';
 import { EXCLUDE_REASONS } from '../../views/prepare/v2/keywordStoreModel.mjs';
+import { useScreenContext } from '../../command/screenContext.mjs';
+import { planItemsScreen } from '../../command/screens.mjs';
 
 const SIZE = 20;
 const KEEP = { ...NO_FILTER, page: 1, open: '' };
@@ -22,6 +24,7 @@ export function ItemsModule({ ctx }) {
   useLayoutEffect(() => { if (Object.keys(nav.params).length) { set({ ...KEEP, ...nav.params }); setPicked(new Set()); } }, [nav.params]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => articleRows(plans, workPlan), [plans, workPlan]);
   const shown = useMemo(() => filterArticles(rows, v), [rows, v]);
+  useScreenContext('planning:items', planItemsScreen({ session, plans, v, shown, picked, edit, size: SIZE }));
   if (!session || board.phase === 'analyzing' || !plans) return <NoList ctx={ctx} />;
 
   const filter = (p) => { set({ ...p, page: 1, open: '' }); setPicked(new Set()); setEdit(false); };
@@ -167,9 +170,10 @@ function Jobs({ ctx }) {
     const n = j.total ? num(j.updated) + '/' + num(j.total) : num(j.updated);
     const close = <Link onClick={() => { seenJobs.add(j.siteId + ':' + j.startedAt); tick((x) => x + 1); }}>Đóng</Link>;
     if (j.status === 'running') return <Notice key={j.siteId} testId="job" title={'Agent đang viết Idea cho ' + siteName(j.siteId)} text={n + ' bài đã lưu. Bạn có thể mở màn hình khác.'}><Link act="ideas-cancel" disabled={!!act.busy} onClick={() => act.run('cancel', async () => { await transport.ideasCancel(j.siteId); await ctx.refreshJobs(); })}>Dừng</Link></Notice>;
-    if (j.status === 'failed') return <Notice key={j.siteId} tone="err" testId="job-failed" title={'Agent dừng sau ' + n + ' bài của ' + siteName(j.siteId)} text={(j.message || '') + ' Các Idea đã lưu được giữ nguyên.'}>{close}</Notice>;
-    if (j.status === 'cancelled') return <Notice key={j.siteId} testId="job-cancelled" title={'Đã dừng viết Idea cho ' + siteName(j.siteId)} text={n + ' bài đã có Idea.'}>{close}</Notice>;
-    return <Notice key={j.siteId} tone={j.errors ? 'warn' : 'ok'} testId="job-done" title={'Agent đã viết xong ' + n + ' Idea cho ' + siteName(j.siteId)} text={j.errors ? num(j.errors) + ' phần không dùng được, bấm tạo tiếp để viết lại.' : 'Đọc và duyệt trong danh sách.'}>{close}</Notice>;
+    const notes = (j.notes || []).map((t) => ' ' + t).join(''); // what the Ideas were written without
+    if (j.status === 'failed') return <Notice key={j.siteId} tone="err" testId="job-failed" title={'Agent dừng sau ' + n + ' bài của ' + siteName(j.siteId)} text={(j.message || '') + ' Các Idea đã lưu được giữ nguyên.' + notes}>{close}</Notice>;
+    if (j.status === 'cancelled') return <Notice key={j.siteId} testId="job-cancelled" title={'Đã dừng viết Idea cho ' + siteName(j.siteId)} text={n + ' bài đã có Idea.' + notes}>{close}</Notice>;
+    return <Notice key={j.siteId} tone={j.errors || notes ? 'warn' : 'ok'} testId="job-done" title={'Agent đã viết xong ' + n + ' Idea cho ' + siteName(j.siteId)} text={(j.errors ? num(j.errors) + ' phần không dùng được, bấm tạo tiếp để viết lại.' : 'Đọc và duyệt trong danh sách.') + notes}>{close}</Notice>;
   });
 }
 

@@ -14,6 +14,8 @@ import { DirectionModule } from './Direction';
 import { StrategyModule } from './Strategy';
 import { KeywordsModule } from './Keywords';
 import { SitesModule } from './Sites';
+import { useScreenContext } from '../../../command/screenContext.mjs';
+import { prepareScreen } from '../../../command/screens.mjs';
 import './prepare-v2.css';
 
 const { composeWorkspace, clusterList } = prepareSources;
@@ -129,6 +131,7 @@ function Inner(props) {
     window.addEventListener('prepare:go', onGo);
     return () => window.removeEventListener('prepare:go', onGo);
   }, []);
+  useScreenContext('prepare', prepareScreen({ module, nav, cluster, siteId }));
   const ctx = {
     ...props,
     ws, sources, cluster, clusters, nav, go,

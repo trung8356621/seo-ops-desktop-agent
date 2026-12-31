@@ -19,6 +19,9 @@ import { PrepareView } from './views/PrepareView';
 import { PlanningView } from './views/PlanningView';
 import { deriveLifecycle, lockReason, viewAllowed } from './lifecycle';
 import { decorateProviders, modelText, nextProvider, providerProblem } from './providerChoice.mjs';
+import { CommandDock } from './command/CommandDock';
+import { useScreenContext } from './command/screenContext.mjs';
+import { appScreen } from './command/screens.mjs';
 
 // Main navigation. "Kế hoạch lẻ" (key content-projects) manages the plans outside the Owner-wide session and the native
 // writing queue; Content Projects themselves (staff, review) stay on the Web.
@@ -281,6 +284,8 @@ export default function App() {
   const goEdit = (id) => { setEditTemplate(id); setView('templates'); };
   const reportTemplates = templates.filter((t) => t.kind === 'report');
   const p = session.principal;
+  const viewTitle = (k) => (ALL_VIEWS.find(([v]) => v === k) || [k, 'Màn hình này'])[1];
+  useScreenContext('app', appScreen({ view, title: viewTitle(view), siteId, sites: resources, dataLanguage: scope.dataLanguage }));
 
   return (
     <div className="shell">
@@ -453,6 +458,7 @@ export default function App() {
           </>}
         </main>
       </div>
+      <CommandDock provider={provider} app={{ view, siteId, sites: resources, connected: session.connected, connection: session.connected ? session.connection.id : null, life, title: viewTitle, setView, setSite: setSiteId }} />
     </div>
   );
 }

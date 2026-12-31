@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, unwrap } from '../api';
+import { useScreenContext } from '../command/screenContext.mjs';
+import { auditScreen } from '../command/screens.mjs';
 
 /**
  * SEO Audit menu — parity with the Web SEO Audit (Project Planner) Draft table and Publish modal.
@@ -58,6 +60,7 @@ export function SeoAuditView({ dataLanguage, provider }) {
   const setFilter = (k, v) => { setFilters((f) => ({ ...f, [k]: v })); setPage(1); };
   const ids = Object.keys(sel).filter((k) => sel[k]).map(Number);
   const rows = (drafts && drafts.rows) || [];
+  useScreenContext('seo-audit', auditScreen({ filters, month, drafts, selected: ids }));
   const allOnPage = rows.length > 0 && rows.every((r) => sel[r.id]);
   const run = async (label, fn, after) => {
     setBusy(label); setMsg(null);

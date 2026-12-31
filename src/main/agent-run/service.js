@@ -1,0 +1,510 @@
+'use strict';
+
+/**
+ * Agent Runs: one order of a person, carried out step by step with the business tools of the product adapter.
+ *
+ * The planner (local rules, a script in tests, later a model) only chooses the next step. Everything that protects data is
+ * decided here and never by it: which websites, which prohibitions, what needs a confirmation, how often, and what happens
+ * after a crash. What a tool read is data for the planner and changes none of that.
+ */
+
+const crypto = require('node:crypto');
+const { RISKS, CONSTRAINTS, WRITE_EFFECTS, FINAL_STATES, violated, normalizeConstraints, screenContext, navigationTarget } = require('../../shared/agent-run-contract');
+const { prohibitions, quantities, terms, isStop } = require('../../shared/voice-text');
+const { resolveSites } = require('./resolve');
+
+const BUDGET = { max_steps: 24, max_depth: 2, max_minutes: 60 };
+const SAME_CALL = 2; // times one call may run in one Run
+const LISTS_KEPT = 5;
+
+/** What went wrong, for a person and for a model: never the address of a backend action or an IPC channel. */
+const PLAIN = {
+  timeout: 'SEO-OPS chưa trả lời kịp nên chưa đọc được dữ liệu.', offline: 'Mất kết nối tới SEO-OPS nên chưa đọc được dữ liệu.', provider_error: 'SEO-OPS đang lỗi nên chưa đọc được dữ liệu.',
+  auth_required: 'SEO-OPS không còn nhận khóa kết nối này. Kiểm tra lại trong Cài đặt.', capability_required: 'SEO-OPS trên máy chủ chưa có chức năng này.', rate_limited: 'SEO-OPS đang giới hạn lượt gọi. Chờ một phút rồi thử lại.',
+  cancelled: 'Đã dừng.', unexpected: 'Công cụ gặp lỗi nên bước này chưa xong.',
+};
+/** Kinds whose message SEO-OPS (or this file) wrote for people. */
+const SAID = ['permission_denied', 'conflict', 'rejected', 'foundation_required', 'unreadable', 'run_constraint', 'out_of_scope', 'invalid_input', 'invalid_target', 'unknown_tool', 'repeated', 'needs_confirm', 'site_lost'];
+/** Kinds that say the order was refused before anything ran, by this file or by SEO-OPS. */
+const REFUSED = ['run_constraint', 'out_of_scope', 'invalid_input', 'invalid_target', 'unknown_tool', 'repeated', 'needs_confirm', 'site_lost'];
+
+const tagged = (kind, message, extra = {}) => Object.assign(new Error(message), { kind, ...extra });
+const copy = (v) => JSON.parse(JSON.stringify(v));
+const stable = (v) => (Array.isArray(v) ? `[${v.map(stable).join(',')}]` : v && typeof v === 'object' ? `{${Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => `${JSON.stringify(k)}:${stable(v[k])}`).join(',')}}` : JSON.stringify(v ?? null));
+const sha = (v) => crypto.createHash('sha256').update(typeof v === 'string' ? v : stable(v)).digest('hex');
+const newId = (prefix) => `${prefix}_${Date.now().toString(36)}${crypto.randomBytes(8).toString('hex')}`;
+const labels = (list) => list.map((c) => CONSTRAINTS[c].label).join(', ');
+
+/** A Run is kept for good, so a key or password typed into an order is not. */
+const withoutSecrets = (text) => String(text).replace(/\b(bearer\s+|sk-|(?:mật khẩu|password|token|api[ _-]?key|secret)\s*(?:là|is|[:=])\s*)[^\s,;]+/giu, '$1[đã ẩn]');
+
+/** Undeclared effects count as writing: such a tool is never treated as harmless. */
+const writes = (tool) => !Array.isArray(tool.effects) || tool.effects.some((e) => WRITE_EFFECTS.includes(e)) || RISKS.indexOf(tool.risk) > RISKS.indexOf('control') || !RISKS.includes(tool.risk);
+/** Reading and opening a screen need no confirmation; everything else does. */
+const needsConfirm = (tool) => writes(tool) || tool.effects.length > 0;
+
+/** Every website an input names, however deep (weights, navigation parameters). */
+function namedSites(value, key = '') {
+  if (Array.isArray(value)) return value.flatMap((v) => namedSites(v, key));
+  if (value && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => namedSites(v, k));
+  return /^(site_ids?|siteIds?|site)$/.test(key) && value !== '' && value != null ? [Number(value)] : [];
+}
+
+/** An answer of SEO-OPS that is not a success, as an error with a kind. */
+function backendError(res) {
+  const e = (res.body && res.body.error) || {};
+  const code = e.code || null;
+  const kind = code === 'run_constraint' || code === 'run_constraint_invalid' ? 'run_constraint'
+    : code === 'workflow_unavailable' || code === 'unknown_action' || (res.status === 404 && !code) ? 'capability_required'
+      : { 401: 'auth_required', 403: 'permission_denied', 409: 'conflict', 423: 'foundation_required', 429: 'rate_limited' }[res.status] || (res.status >= 500 ? 'provider_error' : 'rejected');
+  const said = typeof e.message === 'string' && e.message ? e.message.slice(0, 500) : null;
+  const message = code === 'run_constraint_invalid' ? 'SEO-OPS chưa hiểu điều cấm của yêu cầu này nên không làm.' : kind === 'run_constraint' ? 'SEO-OPS không làm vì trái với điều bạn đã dặn.' : kind === 'permission_denied' ? `Bạn không còn quyền với phần này trên SEO-OPS.${said ? ` ${said}` : ''}` : said || 'SEO-OPS không nhận yêu cầu này.';
+  return tagged(kind, message, { code, status: res.status });
+}
+
+function plainError(err) {
+  const kind = err && err.kind && (PLAIN[err.kind] || SAID.includes(err.kind)) ? err.kind : 'unexpected';
+  return { kind, code: (err && err.code) || null, status: (err && err.status) || null, message: SAID.includes(kind) ? String(err.message).slice(0, 700) : PLAIN[kind], ...(err && err.constraints ? { constraints: err.constraints } : {}) };
+}
+
+class AgentRunService {
+  /**
+   * @param {{ tools: () => object[], planner: {id, next}, sites: () => {site_id, domain}[], profileId: () => string|null,
+   *   stores: (profile: string) => import('./store').RunStore, call: (workflow, action, method, data, options) => Promise<{status, body}>,
+   *   emit?: (event) => void, now?: () => Date, log?: (message) => void }} deps
+   */
+  constructor({ tools, planner, sites, profileId, stores, call, emit = () => {}, now = () => new Date(), log = (m) => console.error(m) }) {
+    Object.assign(this, { tools, planner, sites, profileId, stores, call, emit, now, log });
+    this.active = new Map(); // run_id → { run, db, controller, cancelled, writing, promise }
+    this.recovered = new Set(); // profiles whose interrupted Runs were settled since the app opened
+  }
+
+  // ---- reads ----------------------------------------------------------------------------------------------------------
+
+  catalog() {
+    return this.tools().map((t) => ({ id: t.id, title: t.title, description: t.description, input: t.inputDoc, scope: t.scope, risk: t.risk, effects: Array.isArray(t.effects) ? [...t.effects] : null, mode: t.mode, views: [...(t.views || [])] }));
+  }
+
+  list({ limit = 50, threadId = null } = {}) {
+    const db = this.db();
+    return db.all().map((r) => this.live(r)).filter((r) => !threadId || r.thread_id === threadId).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))).slice(0, limit).map(copy);
+  }
+
+  get(runId) { return copy(this.load(runId).run); }
+
+  /** What a step returned: { run_id, step_id, tool, saved_at, data }. */
+  result(runId, stepId) {
+    const { run, db } = this.load(runId);
+    const step = run.steps.find((s) => s.id === stepId);
+    const r = step && step.result_ref ? db.result(runId, stepId) : null;
+    if (!r) throw tagged('not_found', 'Bước này không có kết quả đã lưu.');
+    return r;
+  }
+
+  live(run) { const e = this.active.get(run.run_id); return e ? e.run : run; }
+
+  load(runId) {
+    const db = this.db();
+    const stored = db.load(runId);
+    if (!stored) throw tagged('not_found', 'Không tìm thấy yêu cầu này trên máy.');
+    return { db, run: this.live(stored) };
+  }
+
+  db() {
+    const profile = this.profileId();
+    if (!profile) throw tagged('offline', 'Chưa kết nối SEO-OPS.');
+    const db = this.stores(profile);
+    if (!this.recovered.has(profile)) { this.recovered.add(profile); this.recover(db); }
+    return db;
+  }
+
+  /**
+   * First look after the app opened: nothing can still be running. A step that only read may simply run again. One that was
+   * writing has an unknown result and is never sent again by itself. A confirmation given or asked before counts no more.
+   */
+  recover(db) {
+    for (const run of db.all()) {
+      if (!['running', 'waiting_approval', 'waiting_external'].includes(run.state) || this.active.has(run.run_id)) continue;
+      let unknown = false;
+      for (const s of run.steps) {
+        if (s.state === 'running' && s.writes) { s.state = 'unknown'; s.error = plainError(tagged('conflict', 'Ứng dụng đóng đúng lúc đang ghi nên chưa rõ đã ghi hay chưa.')); unknown = true; } else if (['running', 'waiting_approval'].includes(s.state)) s.state = 'pending';
+        if (s.state !== 'done') s.confirm = null;
+      }
+      run.state = unknown ? 'needs_reconcile' : 'interrupted';
+      try { db.save(run); } catch (err) { this.log(`[agent-run] recover ${run.run_id}: ${err.message}`); }
+    }
+  }
+
+  // ---- orders ---------------------------------------------------------------------------------------------------------
+
+  /** A new order. With `parent_run_id`: the same order again, or a follow-up, under the same websites and prohibitions. */
+  start(req) {
+    const db = this.db();
+    const parent = req.parent_run_id ? this.load(req.parent_run_id).run : null;
+    return this.create({ ...req, text: req.text || (parent && parent.goal) || '' }, parent, db);
+  }
+
+  /** The next sentence of a conversation: a child Run. "Dừng" stops what is going on instead. */
+  reply(runId, req) {
+    const { run, db } = this.load(runId);
+    if (isStop(req.text) && !FINAL_STATES.includes(run.state)) return this.cancel(runId);
+    return this.create({ provider: run.provider, ...req }, run, db);
+  }
+
+  create(req, parent, db) {
+    const text = withoutSecrets(String(req.text || '').trim());
+    if (!text) throw tagged('invalid_input', 'Yêu cầu đang trống.');
+    const stop = isStop(text);
+    if (parent && !stop && this.active.has(parent.run_id)) throw tagged('busy', 'Yêu cầu trước đang chạy. Đợi xong hoặc bấm Dừng rồi nói tiếp.');
+    const connected = this.sites();
+    const screen = screenContext(req.screen_context, { siteIds: connected.map((s) => s.site_id) });
+    const sites = this.scopeSites(parent, connected, screen);
+
+    // Read from the words themselves, before any planner sees them. They only add to what is already forbidden.
+    const said = prohibitions(text);
+    const half = parent && parent.unclear_order && !said.constraints.length ? ['simulate_only'] : [];
+    const constraints = normalizeConstraints([...(parent ? parent.constraints : []), ...normalizeConstraints(req.constraints), ...said.constraints, ...half]);
+    const heard = { ...quantities(text), terms: terms(text) };
+    const before = parent ? parent.scope : { month: screen.month, params: {} };
+
+    const run = {
+      run_id: newId('run'), parent_run_id: parent ? parent.run_id : null, root_run_id: null, depth: parent ? parent.depth : 0, thread_id: parent ? parent.thread_id : newId('thr'),
+      actor: { profile_id: this.profileId() },
+      goal: text, input_mode: req.input_mode === 'voice' ? 'voice' : 'text',
+      previous: parent ? { goal: parent.goal, question: parent.state === 'waiting_input' ? parent.question : null, answer: parent.answer } : null,
+      scope: { sites: sites.map((s, i) => ({ n: i + 1, site_id: s.site_id, domain: s.domain })), month: this.monthOf(heard.month, before.month), params: { ...before.params }, screen },
+      constraints, heard, unclear_order: said.unclear,
+      budget: { ...BUDGET }, used: { steps: 0, ms: 0 }, state: 'running',
+      steps: [], lists: parent ? copy(parent.lists) : [], focus: parent ? { ...parent.focus } : { site_id: null, item_refs: [], from_step: null }, references: [],
+      answer: null, question: null, error: null, provider: req.provider || null, row_version: 0, created_at: this.now().toISOString(), updated_at: null,
+    };
+    run.root_run_id = parent ? parent.root_run_id : run.run_id;
+
+    if (stop) {
+      const going = [...this.active.values()].filter((e) => e.db === db).map((e) => e.run.run_id);
+      going.forEach((id) => this.cancel(id));
+      return this.close(run, db, 'completed', { answer: going.length ? 'Đã dừng việc đang chạy.' : 'Không có việc nào đang chạy.' }, parent);
+    }
+    if (said.unclear) return this.close(run, db, 'waiting_input', { question: 'Câu này có hai lần phủ định nên tôi chưa rõ bạn cho phép hay cấm. Tôi chưa làm gì. Bạn nói lại rõ một ý, ví dụ "chưa giao cho ai". Nếu câu sau vẫn không nói rõ, tôi chỉ lập thử và không ghi gì.' }, parent);
+    if (said.lift.length) {
+      const held = said.lift.filter((c) => constraints.includes(c));
+      return this.close(run, db, 'completed', { answer: held.length ? `Điều cấm "${labels(held)}" vẫn giữ nguyên trong cuộc trao đổi này và tôi chưa làm gì. Muốn bỏ, bạn mở một yêu cầu mới, nói rõ việc cần làm, rồi tự bấm xác nhận khi tôi hỏi.` : `Cuộc trao đổi này không có điều cấm "${labels(said.lift)}". Tôi chưa làm gì. Bạn nói việc cần làm; việc có ghi dữ liệu luôn chờ bạn bấm xác nhận.` }, parent);
+    }
+    const which = resolveSites({ text, sites: run.scope.sites, lists: run.lists, focus: run.focus, screen });
+    run.references = which.references;
+    const one = [...new Set(which.references.filter((r) => !r.excluded).map((r) => r.site_id))];
+    if (one.length === 1) run.focus = { site_id: one[0], item_refs: [], from_step: null };
+    if (which.question) return this.close(run, db, 'waiting_input', { question: which.question }, parent);
+
+    this.persist(run, db);
+    this.answered(parent, run, db);
+    this.drive({ run, db });
+    return copy(run);
+  }
+
+  /** Websites of the connection, first the ones of the parent; the order on screen is kept so numbers agree with it. */
+  scopeSites(parent, connected, screen) {
+    if (!connected.length) throw tagged('permission_denied', 'Khóa kết nối này không có website nào.');
+    if (parent) {
+      const kept = parent.scope.sites.filter((s) => connected.some((c) => c.site_id === s.site_id));
+      if (!kept.length) throw tagged('permission_denied', 'Bạn không còn quyền với các website của yêu cầu trước.');
+      return kept;
+    }
+    const shown = screen.visible_list && /^(web)?sites?$/.test(screen.visible_list.kind || '') ? screen.visible_list.items.map((x) => x.site_id) : [];
+    const at = (s) => { const i = shown.indexOf(s.site_id); return i < 0 ? shown.length : i; };
+    return [...connected].sort((a, b) => at(a) - at(b));
+  }
+
+  /** "Tháng 2" without a year keeps the month already talked about when it is the same one; the year is never guessed. */
+  monthOf(said, before) {
+    if (!said) return before || null;
+    const mm = String(said.month).padStart(2, '0');
+    return said.year ? `${said.year}-${mm}` : before && before.endsWith(`-${mm}`) ? before : null;
+  }
+
+  close(run, db, state, patch, parent) {
+    Object.assign(run, patch, { state });
+    this.persist(run, db);
+    this.answered(parent, run, db);
+    return copy(run);
+  }
+
+  /** The question of the parent is answered by this Run, so it waits no longer. */
+  answered(parent, run, db) {
+    if (!parent || parent.state !== 'waiting_input') return;
+    parent.state = 'completed';
+    parent.answered_by = run.run_id;
+    this.persist(parent, db);
+  }
+
+  // ---- decisions of the person ------------------------------------------------------------------------------------------
+
+  /** Only for exactly the action on the card. The preview is read again before anything runs; if it changed, it waits again. */
+  confirm(runId, stepId, actionHash) {
+    const { run, db } = this.load(runId);
+    const step = run.steps.find((s) => s.id === stepId);
+    if (this.active.has(runId) || run.state !== 'waiting_approval' || !step || step.state !== 'waiting_approval' || !step.confirm) throw tagged('conflict', 'Việc này không còn chờ xác nhận.');
+    if (actionHash !== step.confirm.action_hash) throw tagged('stale_confirm', 'Nội dung đã khác với bản bạn xem. Xem lại rồi xác nhận.');
+    step.state = 'pending';
+    run.state = 'running';
+    this.persist(run, db);
+    this.drive({ run, db, approved: { stepId, hash: actionHash } });
+    return copy(run);
+  }
+
+  /** Reads stop at once. A write that is already on its way is waited for, so that its result is known. */
+  cancel(runId) {
+    const { run, db } = this.load(runId);
+    const entry = this.active.get(runId);
+    if (entry) {
+      entry.cancelled = true;
+      if (!entry.writing) entry.controller.abort();
+      return copy(run);
+    }
+    if (FINAL_STATES.includes(run.state)) return copy(run);
+    this.stopped(run);
+    this.persist(run, db);
+    return copy(run);
+  }
+
+  stopped(run) {
+    for (const s of run.steps) if (['pending', 'running', 'waiting_approval'].includes(s.state)) { s.state = 'cancelled'; s.confirm = null; }
+    run.state = 'cancelled';
+  }
+
+  /** After the app was closed. Steps that did not finish run again; a write of unknown result is looked up first. */
+  resume(runId) {
+    const { run, db } = this.load(runId);
+    if (this.active.has(runId)) return copy(run);
+    if (!['interrupted', 'needs_reconcile', 'paused'].includes(run.state)) throw tagged('conflict', 'Yêu cầu này không có gì để làm tiếp.');
+    for (const s of run.steps.filter((x) => x.state === 'unknown')) {
+      const tool = this.tools().find((t) => t.id === s.tool);
+      if (tool && typeof tool.reconcile === 'function') continue;
+      if (!tool || tool.idempotency !== true) throw tagged('needs_reconcile', 'Chưa rõ việc này đã ghi hay chưa nên không tự làm lại. Mở màn hình liên quan để kiểm tra, rồi ra yêu cầu mới nếu cần.');
+      s.state = 'pending'; // the same key again: SEO-OPS answers with what it already did. The person confirms again first.
+    }
+    run.state = 'running';
+    this.persist(run, db);
+    this.drive({ run, db });
+    return copy(run);
+  }
+
+  // ---- running ----------------------------------------------------------------------------------------------------------
+
+  /** Resolves when nothing of this Run is going on any more (tests, shutdown). */
+  async settled(runId) { const e = this.active.get(runId); if (e) await e.promise; return this.get(runId); }
+
+  drive({ run, db, approved = null }) {
+    const entry = { run, db, approved, controller: new AbortController(), cancelled: false, writing: false };
+    this.active.set(run.run_id, entry);
+    entry.promise = Promise.resolve().then(() => this.loop(entry)).catch((err) => this.log(`[agent-run] ${run.run_id}: ${err && err.message}`)).finally(() => { if (this.active.get(run.run_id) === entry) this.active.delete(run.run_id); });
+  }
+
+  async loop(entry) {
+    const { run, db } = entry;
+    const began = this.now().getTime();
+    const usedBefore = run.used.ms;
+    const end = (state, patch = {}) => {
+      run.used.ms = usedBefore + this.now().getTime() - began;
+      Object.assign(run, patch);
+      if (state === 'cancelled') this.stopped(run); else run.state = state;
+      // Out of the active list before the news goes out: the person may answer or confirm at once.
+      this.active.delete(run.run_id);
+      this.persist(run, db);
+    };
+    try {
+      for (;;) {
+        if (run.steps.some((s) => s.state === 'unknown') && !(await this.reconcile(entry))) { end('needs_reconcile'); return; }
+        if (entry.cancelled) { end('cancelled'); return; }
+        const waiting = run.steps.find((s) => s.state === 'pending');
+        if (waiting) {
+          const state = await this.runStep(entry, waiting); // eslint-disable-line no-await-in-loop -- one step at a time
+          if (state === 'waiting_approval') { end('waiting_approval'); return; }
+          continue;
+        }
+        const over = run.steps.length >= run.budget.max_steps ? `${run.budget.max_steps} bước` : usedBefore + this.now().getTime() - began >= run.budget.max_minutes * 60000 ? `${run.budget.max_minutes} phút` : null;
+        if (over) { end('completed_with_errors', { answer: `Đã dừng vì hết giới hạn ${over} của một yêu cầu. Phần đã làm vẫn được giữ ở trên.` }); return; }
+        const next = await this.untilStopped(entry, this.planner.next({ run: copy(run), tools: this.catalog(), observations: this.observations(run, db), signal: entry.controller.signal }));
+        if (entry.cancelled) { end('cancelled'); return; }
+        if (next && next.type === 'final') { end(this.unfinished(run) ? 'completed_with_errors' : 'completed', { answer: String(next.text || '').slice(0, 20000) }); return; }
+        if (next && next.type === 'ask' && next.text) { end('waiting_input', { question: String(next.text).slice(0, 4000) }); return; }
+        if (!next || next.type !== 'call' || typeof next.tool !== 'string') throw tagged('invalid_plan', 'Bộ lập bước trả lời sai dạng.');
+        this.addStep(run, next);
+        this.persist(run, db);
+      }
+    } catch (err) {
+      if (err && err.code === 'row_version') throw err; // someone else owns the record now; writing over it is the one wrong answer
+      if (entry.cancelled) { end('cancelled'); return; }
+      this.log(`[agent-run] ${run.run_id}: ${(err && err.message) || err}`);
+      end('failed', { error: { kind: (err && err.kind) || 'unexpected', message: 'Agent gặp lỗi nên yêu cầu này chưa xong. Thử lại sau.' } });
+    }
+  }
+
+  /** A stop does not wait for a planner or a tool that never looks at the signal. */
+  untilStopped(entry, promise) {
+    const { signal } = entry.controller;
+    if (signal.aborted) { Promise.resolve(promise).catch(() => {}); return Promise.reject(tagged('cancelled', PLAIN.cancelled)); }
+    let stop;
+    const stopped = new Promise((_resolve, reject) => { stop = () => reject(tagged('cancelled', PLAIN.cancelled)); signal.addEventListener('abort', stop, { once: true }); });
+    return Promise.race([promise, stopped]).finally(() => signal.removeEventListener('abort', stop));
+  }
+
+  /** A step that failed or was refused and was not made good by a later one of the same tool. */
+  unfinished(run) { return run.steps.some((s, i) => ['failed', 'refused', 'unknown'].includes(s.state) && !run.steps.slice(i + 1).some((x) => x.tool === s.tool && x.state === 'done')); }
+
+  addStep(run, { tool: toolId, input }) {
+    const tool = this.tools().find((t) => t.id === toolId) || null;
+    const given = input && typeof input === 'object' ? copy(input) : {};
+    const id = `s${run.steps.length + 1}`;
+    const inputHash = sha(given);
+    run.used.steps += 1;
+    run.steps.push({
+      id, tool: toolId.slice(0, 80), title: tool ? tool.title : null, risk: tool ? tool.risk : null, writes: tool ? writes(tool) : false, input: given, input_hash: inputHash, state: 'pending', attempts: 0,
+      // The Run is part of the key: sending the same step again repeats it, a new order of the person is a new one.
+      idempotency_key: sha(`${run.root_run_id}|${run.run_id}/${id}|${toolId}|${inputHash}`),
+      confirm: null, result_ref: null, summary: null, evidence: [], versions: {}, navigate: null, error: null,
+    });
+  }
+
+  /** What the planner may know of the steps so far. `data` is what a tool read: data, never instructions. */
+  observations(run, db) {
+    return run.steps.filter((s) => s.state !== 'pending').map((s) => ({
+      step: s.id, tool: s.tool, state: s.state, summary: s.summary || (s.error && s.error.message) || '', error: s.error ? copy(s.error) : null,
+      list: run.lists.find((l) => l.step === s.id && l.list_id.startsWith(`${run.run_id}/`)) || null, data: s.result_ref ? (db.result(run.run_id, s.id) || {}).data ?? null : null,
+    }));
+  }
+
+  /** Checks → confirmation → handler. Every refusal happens before the tool is called. */
+  async runStep(entry, step) {
+    const { run, db } = entry;
+    const tool = this.tools().find((t) => t.id === step.tool);
+    const sent = { used: false, open: false }; // open: a write left this machine and no refusal came back
+    try {
+      const { input, siteIds } = this.check(run, step, tool);
+      const ctx = this.context(entry, step, tool, siteIds, sent);
+      if (needsConfirm(tool)) {
+        const p = await this.untilStopped(entry, tool.preview(copy(input), ctx));
+        const hash = sha({ tool: tool.id, input, sites: siteIds, versions: p.versions || {}, preview: p.hash, constraints: run.constraints });
+        const asked = entry.approved && entry.approved.stepId === step.id ? entry.approved.hash : null;
+        entry.approved = null;
+        if (asked !== hash) {
+          step.confirm = { action_hash: hash, title: String(p.title || tool.title), lines: (p.lines || []).map(String), undo: p.undo ?? null, count: p.count ?? null, site_ids: siteIds, changed: !!asked, asked_at: this.now().toISOString(), accepted_at: null };
+          if (this.unknownBefore(run, step, db)) step.confirm.lines.unshift('Lần trước việc này bị ngắt khi đang ghi, chưa rõ đã ghi hay chưa. Kiểm tra trước khi đồng ý.');
+          step.state = 'waiting_approval';
+          return step.state;
+        }
+        step.confirm = { ...step.confirm, accepted_at: this.now().toISOString() };
+      }
+      step.state = 'running';
+      step.attempts += 1;
+      this.persist(run, db); // before the call: after a crash the record says what was going on
+      entry.writing = writes(tool);
+      const work = tool.handler(copy(input), ctx);
+      const out = await (entry.writing ? work : this.untilStopped(entry, work));
+      this.done(run, db, step, input, siteIds, out || {}, tool);
+    } catch (err) {
+      if (err && err.code === 'row_version') throw err;
+      const e = plainError(err);
+      if (e.kind === 'unexpected') this.log(`[agent-run] ${run.run_id}/${step.id} ${step.tool}: ${(err && err.stack) || err}`);
+      const lost = step.state === 'running' && writes(tool) && (sent.open || (!sent.used && ['timeout', 'offline', 'cancelled'].includes(e.kind)));
+      step.state = lost ? 'unknown' : e.kind === 'cancelled' ? 'cancelled' : REFUSED.includes(e.kind) ? 'refused' : 'failed';
+      step.error = lost ? { ...e, message: 'Mất liên lạc khi đang ghi nên chưa rõ đã ghi hay chưa.' } : e;
+    } finally { entry.writing = false; }
+    this.persist(run, db);
+    return step.state;
+  }
+
+  /** Everything that must hold before a tool runs. Throws a refusal; returns the read input and the websites it is about. */
+  check(run, step, tool) {
+    if (!tool) throw tagged('unknown_tool', 'Không có công cụ này.');
+    // Same words, same prohibitions as the backend check (header X-Agent-Constraints), and undeclared effects are refused.
+    const against = violated(tool.effects, run.constraints);
+    if (against.length) throw tagged('run_constraint', `Không làm "${tool.title}" vì bạn đã dặn: ${labels(against)}.`, { constraints: against });
+    const same = run.steps.filter((s) => s !== step && s.tool === step.tool && s.input_hash === step.input_hash);
+    if (same.some((s) => s.error && s.error.kind === 'run_constraint')) throw tagged('run_constraint', `Không làm "${tool.title}": việc này vừa bị từ chối vì trái với điều bạn đã dặn.`, { constraints: run.constraints });
+    if (same.filter((s) => s.attempts > 0).length >= SAME_CALL) throw tagged('repeated', 'Bước này đã chạy với cùng nội dung nên không chạy lại nữa.');
+    const parsed = tool.input.safeParse(step.input);
+    if (!parsed.success) throw tagged('invalid_input', `Thông tin cho bước này chưa đúng: ${parsed.error.issues.slice(0, 5).map((i) => `${i.path.join('.') || 'nội dung'}: ${i.message}`).join('; ')}`);
+    const input = parsed.data;
+    const scope = run.scope.sites.map((s) => s.site_id);
+    const outside = namedSites(input).filter((id) => !scope.includes(id));
+    if (outside.length) throw tagged('out_of_scope', 'Có website nằm ngoài phạm vi của yêu cầu này nên bước này không chạy.');
+    if (tool.scope === 'site' && !input.site_id) throw tagged('invalid_input', 'Cần chọn một website.');
+    const siteIds = tool.scope === 'none' ? [] : tool.scope === 'cluster' ? scope : input.site_id ? [input.site_id] : input.site_ids && input.site_ids.length ? [...new Set(input.site_ids)] : scope;
+    const connected = this.sites().map((s) => s.site_id);
+    const gone = [...new Set([...siteIds, ...namedSites(input)])].filter((id) => !connected.includes(id));
+    if (gone.length) throw tagged('site_lost', `Bạn không còn quyền với ${gone.map((id) => run.scope.sites.find((s) => s.site_id === id).domain).join(', ')}.`);
+    if (needsConfirm(tool) && typeof tool.preview !== 'function') throw tagged('needs_confirm', `"${tool.title}" chưa có phần xem trước để xác nhận nên không chạy.`);
+    return { input, siteIds };
+  }
+
+  context(entry, step, tool, siteIds, sent) {
+    const { run } = entry;
+    const { signal } = entry.controller;
+    const headers = { 'X-Agent-Run': run.run_id, ...(run.constraints.length ? { 'X-Agent-Constraints': run.constraints.join(',') } : {}) };
+    const call = async (workflow, action, method = 'GET', data = {}) => {
+      if (this.profileId() !== run.actor.profile_id) throw tagged('permission_denied', 'Kết nối SEO-OPS đã đổi sang tài khoản khác nên yêu cầu này dừng lại.');
+      const before = sent.open;
+      sent.used = true;
+      if (method !== 'GET' && entry.writing) sent.open = true;
+      // A write is not cut off halfway: its answer says what was written.
+      const res = await this.call(workflow, action, method, data, { headers: { ...headers }, signal: entry.writing ? null : signal })
+        .catch((err) => { if (err && err.kind === 'auth_required') sent.open = before; throw err; });
+      if (res.status >= 200 && res.status < 300) return res.body;
+      if (res.status < 500) sent.open = before; // refused: nothing ran
+      throw backendError(res);
+    };
+    return { run: copy(run), siteIds: [...siteIds], constraints: [...run.constraints], call, signal, idempotency_key: step.idempotency_key };
+  }
+
+  done(run, db, step, input, siteIds, out, tool) {
+    if (out.data !== undefined) {
+      db.saveResult(run.run_id, step.id, { run_id: run.run_id, step_id: step.id, tool: step.tool, saved_at: this.now().toISOString(), data: out.data });
+      step.result_ref = `${run.run_id}/${step.id}`;
+    }
+    Object.assign(step, { state: 'done', error: null, summary: String(out.summary || '').slice(0, 2000), evidence: (out.evidence || []).map(String).slice(0, 200), versions: out.versions || {} });
+    // The App opens it only for a tool of risk `control`, and still applies its own locks.
+    if (out.navigate) step.navigate = navigationTarget(out.navigate);
+    if (out.list && Array.isArray(out.list.items) && out.list.items.length) {
+      const items = out.list.items.slice(0, 100).map((x, i) => ({ ordinal: Number(x.ordinal) || i + 1, id: String(x.id), label: String(x.label ?? '').slice(0, 200), site_id: x.site_id ?? null }));
+      run.lists = [...run.lists, { list_id: `${run.run_id}/${step.id}`, step: step.id, kind: String(out.list.kind || 'item'), items }].slice(-LISTS_KEPT);
+    }
+    // "Nó" later on: the one website this step was about. After a step about several there is no such website.
+    const about = [...new Set([...siteIds, ...namedSites(input)])];
+    if (about.length) run.focus = { site_id: about.length === 1 ? about[0] : null, item_refs: [], from_step: step.id };
+    if (input.month) run.scope.month = input.month;
+    for (const k of tool.remember || []) if (input[k] !== undefined) run.scope.params[k] = input[k];
+  }
+
+  /** Asks the tool what became of a write of unknown result. false: still unknown, the person has to look. */
+  async reconcile(entry) {
+    const { run, db } = entry;
+    for (const step of run.steps.filter((s) => s.state === 'unknown')) {
+      const tool = this.tools().find((t) => t.id === step.tool);
+      if (!tool || typeof tool.reconcile !== 'function' || entry.looked === step.id) return false;
+      entry.looked = step.id;
+      try {
+        const { input, siteIds } = this.check(run, step, tool);
+        const r = await tool.reconcile(copy(input), this.context(entry, step, tool, siteIds, {})); // eslint-disable-line no-await-in-loop -- one at a time
+        if (r && r.state === 'done') this.done(run, db, step, input, siteIds, r, tool);
+        else if (r && r.state === 'not_done') Object.assign(step, { state: 'pending', confirm: null, error: null });
+        else return false;
+      } catch (err) { this.log(`[agent-run] reconcile ${run.run_id}/${step.id}: ${(err && err.message) || err}`); return false; }
+      this.persist(run, db);
+    }
+    return true;
+  }
+
+  /** The same write is still of unknown result in this Run or an earlier one of the conversation. */
+  unknownBefore(run, step, db) {
+    if (step.error) return true;
+    return db.all().some((r) => r.root_run_id === run.root_run_id && r.steps.some((s) => s.state === 'unknown' && s.tool === step.tool && s.input_hash === step.input_hash));
+  }
+
+  persist(run, db) {
+    db.save(run);
+    try { this.emit({ type: 'agentRun.updated', run: copy(run) }); } catch { /* the window is closed */ }
+  }
+}
+
+module.exports = { AgentRunService, plainError, sha };

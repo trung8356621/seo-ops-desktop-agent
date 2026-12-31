@@ -131,7 +131,7 @@ export function ContentExecutionPanel({ sites, language, provider, initialSite =
           {job.pause && <div>{job.pause.message} Xử lý xong thì bấm Tiếp tục.</div>}
           <details open={s.total <= 10}>
             <summary>Từng bài</summary>
-            <ul>{job.items.map((i) => <li key={i.taskId}>{name(i)} — {JOB_ITEM[i.state] || i.state}{i.step ? ` · ${STEP[i.step] || i.step}` : ''}{timing(i)}{audited(i.audit)}{i.source ? ' · đã đọc bài cũ' : ''}{i.error ? ` · ${i.error.message}` : ''}</li>)}</ul>
+            <ul>{job.items.map((i) => <li key={i.taskId}>{name(i)} — {JOB_ITEM[i.state] || i.state}{i.step ? ` · ${STEP[i.step] || i.step}` : ''}{timing(i)}{audited(i.audit)}{i.source ? ' · đã đọc bài cũ' : ''}{i.notice ? ` · ${i.notice}` : ''}{i.error ? ` · ${i.error.message}` : ''}</li>)}</ul>
           </details>
         </section>
       )}

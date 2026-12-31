@@ -51,6 +51,22 @@ const typeFacts = ({ kind, content_type: t, proposal: p }) => ({
   ...(kind === 'new' && p && p.content_type_by === 'owner' ? { content_type_set_by_owner: true } : {}),
 });
 
+/** Approved layers of Prepare, by the names the Manager knows. */
+const PREPARE_LAYERS = { industry_context: 'Kiến thức ngành', market_research: 'Nghiên cứu thị trường', website_direction: 'Định hướng website', master_strategy: 'Chiến lược chủ đề', keyword_foundation: 'Nền tảng từ khóa', business_facts: 'Dữ kiện doanh nghiệp' };
+const layerNames = (keys) => keys.map((k) => PREPARE_LAYERS[k] || k).join(', ');
+
+/** A backend that does not serve Prepare to Ideas yet (or has Planning switched off): Ideas are made as before. */
+const NO_PREPARE = new Set(['unknown_action', 'workflow_unavailable', 'planning_disabled']);
+
+const MAX_SOURCES = 8;
+const PREPARE_REF = /\s*[([]?\b(?:ic|mr|wd|ms|kf|bf):\d+:[^\s)\],;]+[)\]]?/g;
+
+/** Sources are kept as refs the backend really gave; a ref written into the text people read is taken out. */
+function withSources(idea, cite) {
+  const text = Object.fromEntries(['title', 'description', 'writing_direction', 'reason'].filter((k) => typeof idea[k] === 'string').map((k) => [k, idea[k].replace(PREPARE_REF, '').trim()]));
+  return { ...idea, ...text, sources: [...new Set(Array.isArray(idea.sources) ? idea.sources : [])].filter((r) => cite.has(r)).slice(0, MAX_SOURCES) };
+}
+
 class ContentPlanning {
   /**
    * @param {{ adapter, skills: () => import('../../core/skills/skill-registry').SkillRegistry, runTask: (req) => Promise<{text: string, conversationId: string}> }} deps
@@ -91,6 +107,26 @@ class ContentPlanning {
 
   // ---- Step 2 ---------------------------------------------------------------------------------------
   /**
+   * The approved Prepare for these items (POST planning/idea-context); null when this backend does not have it.
+   * A layer nobody approved yet is only reported. A layer that could not be READ stops the batch: an Idea written
+   * without it would look as if it followed the strategy.
+   */
+  async ideaContext(planRef, siteId, refs) {
+    const stop = (what, cause = {}) => tagged('unavailable', `Chưa đọc được ${what} đã duyệt nên Agent chưa viết nhóm bài này. Bạn thử tạo lại sau ít phút.`, { code: 'prepare_unreadable', retryable: true, status: cause.status || null });
+    let ctx;
+    try {
+      ctx = await this.call('planning', 'idea-context', 'POST', { plan_ref: planRef, site_id: siteId, refs });
+    } catch (err) {
+      if (NO_PREPARE.has(err.code)) return null;
+      if (['permission_denied', 'conflict'].includes(err.kind) || err.status === 422) throw err; // asking again gives the same answer
+      throw stop('dữ liệu chuẩn bị', err);
+    }
+    if (!ctx || !ctx.layers) throw stop('dữ liệu chuẩn bị');
+    if ((ctx.read_errors || []).length) throw stop(layerNames(ctx.read_errors));
+    return ctx;
+  }
+
+  /**
    * Agent Ideas for one website of one plan: every candidate without an Idea, or only the given refs (an item that
    * already has an Idea is regenerated, identity kept). A plan can cover several websites, so items are always cut to
    * `siteId`. Work goes out in batches and each batch is saved at once: a stop or a provider error keeps what is done.
@@ -109,7 +145,8 @@ class ContentPlanning {
     const create = registry.forTask('new-content');
     const titles = new Map(own.filter((i) => i.state === 'idea' && i.proposal && i.proposal.title).map((i) => [i.ref, i.proposal.title]));
     const total = batches.reduce((n, b) => n + b.items.length, 0);
-    const out = { updated: 0, total, errors: [], batches: batches.length, conversationId: null, plan: null };
+    const out = { updated: 0, total, errors: [], batches: batches.length, conversationId: null, plan: null, context: { unavailable: false, missing: [], notes: [] } };
+    const note = (text) => { if (!out.context.notes.includes(text)) out.context.notes.push(text); };
     let badAnswers = 0;
     for (const { regen, items } of batches) {
       if (stopped()) break;
@@ -117,17 +154,29 @@ class ContentPlanning {
       // Published pages that need internal links and fit these articles. Ideas are still made when this read fails.
       const links = await this.linkTargets(plan.plan_ref, siteId, [...inBatch]).catch(() => null);
       const pages = new Map(((links && links.status === 'ok' && links.targets) || []).map((t) => [Number(t.article_id), t]));
+      let prepare;
+      try { prepare = await this.ideaContext(plan.plan_ref, siteId, [...inBatch]); } catch (err) { throw Object.assign(err, { partial: out }); }
+      if (stopped()) break;
+      if (!prepare) {
+        out.context.unavailable = true;
+        note('SEO-OPS này chưa cung cấp dữ liệu chuẩn bị cho Idea: Idea được viết không có định hướng, chiến lược và nghiên cứu đã duyệt.');
+      } else if ((prepare.missing || []).length) {
+        out.context.missing = [...new Set([...out.context.missing, ...prepare.missing])];
+        note(`Website chưa có: ${layerNames(prepare.missing)}. Idea được viết không có phần này.`);
+      }
+      const cite = new Set((prepare && prepare.cite) || []);
       const payload = {
         plan_ref: plan.plan_ref,
         site_ref: `site:${siteId}`,
         data_language: dataLanguage || plan.data_language,
         mode: regen ? 'regen_selected' : 'initial',
-        items: items.map((i) => ({ ref: i.ref, kind: i.kind, content_type: i.content_type || 'article', ...typeFacts(i), original: i.original, ...(pages.size ? { link_target_ids: links.items[i.ref] || [] } : {}), ...(regen ? { current_proposal: i.proposal, manager_instruction: instruction || i.instruction || null } : {}) })),
+        items: items.map((i) => ({ ref: i.ref, kind: i.kind, content_type: i.content_type || 'article', ...typeFacts(i), original: i.original, ...(pages.size ? { link_target_ids: links.items[i.ref] || [] } : {}), ...(prepare ? { prepare: prepare.items[i.ref] || null } : {}), ...(regen ? { current_proposal: { ...i.proposal, prepare: undefined }, manager_instruction: instruction || i.instruction || null } : {}) })),
         history: Object.fromEntries(Object.entries(history || {}).filter(([ref]) => inBatch.has(ref)).slice(0, MAX_HISTORY)),
         other_titles: [...titles].filter(([ref]) => !inBatch.has(ref)).map(([, t]) => t).slice(-200),
         ...(pages.size ? { link_targets: [...pages.values()].map((t) => ({ article_id: t.article_id, title: t.title, keyword: t.focus_keyword || null, topic: t.topic || undefined, anchor_hint: t.anchor_hint || undefined, why: t.why })) } : {}),
+        ...(prepare ? { prepare: { layers: prepare.layers, missing: prepare.missing || [] }, cite: [...cite] } : {}),
         skills: { rewrite: skillView(rewrite), new: skillView(create) },
-        output_template: `{"ideas":[{"ref":"","content_type":"article|product","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip","skip_code":"","skip_article_id":0${pages.size ? ',"internal_links":[{"article_id":0,"anchor":""}]' : ''}}]}`,
+        output_template: `{"ideas":[{"ref":"","content_type":"article|product","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip","skip_code":"","skip_article_id":0${pages.size ? ',"internal_links":[{"article_id":0,"anchor":""}]' : ''}${prepare ? ',"sources":[""]' : ''}}]}`,
       };
       const rules = [
         'Return one Idea per item ref in `items`; never add, drop or swap refs.',
@@ -145,6 +194,14 @@ class ContentPlanning {
           'Link only where a reader of that article would really want the linked page next; an empty list is fine. Use each page for one Idea only and never link a rewritten article to itself. Skip pages that are only news, recruitment or a customer logo.',
           '`anchor` is 2 to 8 natural words in the website language that describe the linked page; not the Idea\'s own primary_keyword.',
         ] : []),
+        ...(prepare ? [
+          '`prepare.layers` is what the Owner approved for this website. It is complete for this task: do not research the market, the strategy or the website again and do not replace it with your own view.',
+          'Follow the approved topic of the item (`prepare.topic`, its details in `prepare.layers.master_strategy.topics`): write for its audience, serve its goal and stay inside its content_scope and limits. An item without a topic only has to stay inside the website direction, scope and restrictions. When the keyword cannot be written inside them, recommend "skip" and say why.',
+          'Facts about the company come only from `prepare.layers.business_facts`, word for word and only when `only_when` allows it. What is listed there as "Không được viết" must never be claimed. No confirmed fact: leave the statement out. Never invent a number, year, price, quantity, promise or customer.',
+          '`prepare.findings` of an item are the market findings closest to it, listed in `prepare.layers.market_research.findings`. Only a finding with classification "verified_fact" may be stated as a fact; "inference" and "assumption" may guide the angle but are never written as facts or figures.',
+          'A layer listed in `prepare.missing` does not exist yet: do not guess what it would say.',
+          '`sources` lists the refs of `cite` this Idea is really based on, 1 to 8, copied exactly; an empty list when none was used. Refs stand only in `sources`, never in title, description, writing_direction or reason.',
+        ] : []),
       ];
       let ideas;
       try {
@@ -154,7 +211,8 @@ class ContentPlanning {
         const parsed = parseTaskResult(run.text);
         const seen = new Set();
         ideas = (Array.isArray(parsed.ideas) ? parsed.ideas : []).filter((x) => x && inBatch.has(x.ref) && !seen.has(x.ref) && seen.add(x.ref))
-          .map(({ internal_links: found, ...x }) => (pages.size ? { ...x, internal_links: (Array.isArray(found) ? found : []).filter((l) => l && pages.has(Number(l.article_id))).slice(0, 3).map((l) => ({ article_id: Number(l.article_id), anchor: String(l.anchor || '') })) } : x));
+          .map(({ internal_links: found, ...x }) => (pages.size ? { ...x, internal_links: (Array.isArray(found) ? found : []).filter((l) => l && pages.has(Number(l.article_id))).slice(0, 3).map((l) => ({ article_id: Number(l.article_id), anchor: String(l.anchor || '') })) } : x))
+          .map((x) => (prepare ? withSources(x, cite) : x));
         if (!ideas.length) throw tagged('unsupported', 'Agent không trả Idea nào cho nhóm bài này.');
       } catch (err) {
         if (stopped()) break;
@@ -166,7 +224,10 @@ class ContentPlanning {
       const saved = await this.call('content-plans', 'ideas', 'POST', {
         plan_ref: plan.plan_ref, site_id: siteId, ideas, regen,
         skill_versions: [rewrite, create].map((s) => ({ skill: s.skill, version: s.version, hash: s.hash })),
+        ...(prepare ? { context: { basis_ref: prepare.basis_ref || null } } : {}),
       });
+      if (saved.prepare_state === 'changed') note('Dữ liệu chuẩn bị đã được sửa trong lúc Agent viết. Idea vẫn được lưu nhưng có thể theo bản cũ; nên tạo lại các Idea này.');
+      if (saved.prepare_state === 'unreadable') note('Idea đã được lưu, nhưng SEO-OPS chưa ghi lại được bản chuẩn bị đã dùng.');
       out.updated += saved.updated || 0;
       out.errors.push(...(saved.errors || []));
       out.plan = saved.plan || out.plan;
@@ -183,8 +244,9 @@ class ContentPlanning {
   startIdeas({ siteId, dataLanguage, provider, targets, instruction = '' }) {
     const running = [...this.ideaJobs.values()].find((j) => j.status === 'running');
     if (running) throw tagged('conflict', 'Agent đang tạo Content Ideas cho một website khác. Chờ xong hoặc bấm Dừng ở website đó.');
-    const job = { siteId, planRefs: targets.map((t) => t.planRef), status: 'running', updated: 0, total: targets.reduce((n, t) => n + (t.refs ? t.refs.length : 0), 0), errors: 0, message: null, startedAt: new Date().toISOString(), finishedAt: null, stop: false, cancel: null };
+    const job = { siteId, planRefs: targets.map((t) => t.planRef), status: 'running', updated: 0, total: targets.reduce((n, t) => n + (t.refs ? t.refs.length : 0), 0), errors: 0, message: null, notes: [], startedAt: new Date().toISOString(), finishedAt: null, stop: false, cancel: null };
     this.ideaJobs.set(siteId, job);
+    const keep = (o) => { job.notes = [...new Set([...job.notes, ...o.context.notes])]; };
     job.done = (async () => {
       try {
         let base = 0;
@@ -194,11 +256,12 @@ class ContentPlanning {
             planRef: t.planRef, refs: t.refs || null, siteId, dataLanguage, provider, instruction,
             stopped: () => job.stop,
             onStart: ({ cancel }) => { job.cancel = cancel; },
-            onProgress: (o) => { job.updated = base + o.updated; },
+            onProgress: (o) => { job.updated = base + o.updated; keep(o); },
           });
           base += r.updated;
           job.updated = base;
           job.errors += r.errors.length;
+          keep(r);
         }
         job.status = job.stop ? 'cancelled' : 'done';
       } catch (err) {
@@ -212,7 +275,7 @@ class ContentPlanning {
     return this.ideaJobView(job);
   }
 
-  ideaJobView({ siteId, planRefs, status, updated, total, errors, message, startedAt, finishedAt }) { return { siteId, planRefs, status, updated, total, errors, message, startedAt, finishedAt }; }
+  ideaJobView({ siteId, planRefs, status, updated, total, errors, message, notes, startedAt, finishedAt }) { return { siteId, planRefs, status, updated, total, errors, message, notes, startedAt, finishedAt }; }
   ideasStatus() { return [...this.ideaJobs.values()].map((j) => this.ideaJobView(j)); }
   cancelIdeas(siteId) {
     const job = this.ideaJobs.get(siteId);

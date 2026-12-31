@@ -23,6 +23,10 @@
  *   validatePlan(plan, scope)      -> {issues:[...], warnings:[...]} product rules beyond the contracts (e.g. ordering)
  *   operations(scope)              -> [{id,label,status,...}] for the Operations area
  *   members(scope)                 -> [{...}] for the Members area
+ *   businessTools()                -> [{id, title, description, input: zodSchema (strict), inputDoc, scope, risk, effects:[...], mode:'sync'|'job', views:[...],
+ *                                      handler(input, ctx), preview?(input, ctx), idempotency?, reconcile?(input, ctx)}] what the Agent may do.
+ *                                    Words of scope, risk and effects: src/shared/agent-run-contract.js. A tool above risk 'control'
+ *                                    needs `preview`; one with undeclared effects never runs under a prohibition
  *   agentProfile                   {skillDoc, refetchTools, dataToolPattern} for the routed native-agent turn
  *   capabilityGaps()               -> [{id, area, reason}] things the backend cannot provide yet
  */

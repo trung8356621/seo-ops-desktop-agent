@@ -11,6 +11,7 @@ const { JsonStore } = require('./core/store/json-store');
 const { SessionService } = require('./session-service');
 const { buildProviders } = require('./providers');
 const { registerProviderAuthIpc } = require('./provider-auth/ipc');
+const { registerAgentRunIpc } = require('./agent-run/ipc');
 const webSession = require('./seoops/web-session');
 const { createSeoOpsAdapter } = require('./adapters/seo-ops');
 const { KeywordStore } = require('./adapters/seo-ops/keyword-store');
@@ -1217,6 +1218,11 @@ app.whenReady().then(() => {
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
     quotaHold: (id) => service.quotaBlock(id),
     sessionCatalog: (id) => (sessionCatalogProbe ? sessionCatalogProbe(id) : Promise.reject(new Error('unavailable'))),
+  });
+  // Orders to the Agent (command dock). Off unless DESKTOP_AGENT_COMMAND_DOCK=1.
+  registerAgentRunIpc({
+    handle, adapter, storeFactory, tx: localDb ? (fn) => localDb.tx(fn) : null, profileId: () => (service.seo ? service.seo.profileId : null),
+    emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
   });
   handle('conv:list', (siteId, dataLanguage, provider) => service.listConversations(int(siteId), str(dataLanguage, 16), str(provider, 64)));
   handle('conv:create', (siteId, dataLanguage, provider) => service.createConversation(int(siteId), str(dataLanguage, 16), str(provider, 64)));

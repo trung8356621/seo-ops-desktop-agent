@@ -53,6 +53,18 @@ contextBridge.exposeInMainWorld('agent', {
     preferences: () => call('providerAuth:preferences'),
     openGuide: (provider) => call('providerAuth:openGuide', provider),
   },
+  // Orders to the Agent. Progress arrives through onEvent as `agentRun.updated`.
+  agentRun: {
+    tools: () => call('agentRun:tools'),
+    list: (options) => call('agentRun:list', options || {}),
+    get: (runId) => call('agentRun:get', runId),
+    start: (req) => call('agentRun:start', req),
+    reply: (runId, req) => call('agentRun:reply', runId, req),
+    confirm: (runId, stepId, actionHash) => call('agentRun:confirm', runId, stepId, actionHash),
+    cancel: (runId) => call('agentRun:cancel', runId),
+    resume: (runId) => call('agentRun:resume', runId),
+    result: (runId, stepId) => call('agentRun:result', runId, stepId),
+  },
   manager: {
     session: () => call('manager:session'),
     dashboard: (templateId, scope) => call('manager:dashboard', templateId, scope),

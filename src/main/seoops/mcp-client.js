@@ -182,8 +182,10 @@ class SeoOpsMcpClient {
   /**
    * Native Manager API (same Bearer key; backend enforces Manager-or-above and the effective site scope on
    * every request). Returns {status, body}; 404 means the backend does not offer this capability yet.
+   * `headers`: extra headers (an Agent Run names itself and its prohibitions); they never replace the ones below.
+   * `signal`: the caller stopped; reported as `cancelled`, not as a timeout.
    */
-  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null, waits = RATE_WAITS } = {}) {
+  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null, waits = RATE_WAITS, headers = null, signal = null } = {}) {
     const path = relPath.replace(/^\/+/, '');
     const url = new URL(`${this.baseUrl}/api/v1/external-agent/manager/${path}`);
     for (const [k, v] of Object.entries(query || {})) {
@@ -192,21 +194,27 @@ class SeoOpsMcpClient {
       else url.searchParams.set(k, String(v));
     }
     const timeoutMs = this.resolveTimeoutMs(path, timeoutOverride);
+    const stopped = () => new SeoOpsError('cancelled', 'Đã dừng.');
+    if (signal && signal.aborted) throw stopped();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const stop = () => controller.abort();
+    if (signal) signal.addEventListener('abort', stop, { once: true });
     let res;
     try {
       const send = timeoutMs > FETCH_HEADERS_LIMIT_MS && this.fetch === globalThis.fetch ? longFetch : this.fetch;
       res = await send(url.toString(), {
         method,
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
+        headers: { ...(headers || {}), Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: controller.signal,
       });
     } catch (err) {
+      if (signal && signal.aborted) throw stopped();
       throw this.transportError(err, { method, path: `manager/${path}`, timeoutMs });
     } finally {
       clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', stop);
     }
     if (res.status === 502 || res.status === 503 || res.status === 504) {
       throw new SeoOpsError('offline', `SEO-OPS HTTP ${res.status} (${method} manager/${path}).`, {
@@ -217,7 +225,7 @@ class SeoOpsMcpClient {
     const wait = waits > 0 ? rateWaitMs(res, json) : 0;
     if (wait) {
       await this.pause(wait);
-      return this.manager(method, relPath, { query, body, timeoutMs: timeoutOverride, waits: waits - 1 });
+      return this.manager(method, relPath, { query, body, timeoutMs: timeoutOverride, waits: waits - 1, headers, signal });
     }
     if (res.status === 401) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');
     return { status: res.status, body: json };

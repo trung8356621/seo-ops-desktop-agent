@@ -196,13 +196,17 @@ test('Rewrite: with confirmed business facts the old article is no source for th
     const cx = new ContentExecution({ call, runTask: async (r) => { seen[r.kind.slice(8)] = r.prompt; return runTask(r); } });
     cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [31] });
     await wait(cx);
-    return { seen, submit: srv.calls.find((c) => c.action === 'submit').data };
+    return { seen, submit: srv.calls.find((c) => c.action === 'submit').data, notice: cx.status().items[0].notice };
   };
   const [bound, unbound, before] = [await go({ business_facts: 'hop-phat@3' }), await go({ business_facts: null }), await go({})];
   assert.deepEqual(['outline', 'vocabulary', 'paid_writing'].map((s) => bound.seen[s].includes('the approved business facts in the task below decide')), [true, false, true]);
   assert.equal(bound.submit.business_facts, 'hop-phat@3', 'the article records which version it was written with');
   assert.deepEqual(unbound.seen, before.seen);
   assert.equal('business_facts' in unbound.submit, false);
+  // Written without facts: the job says whether nobody confirmed any or they could not be read; nothing for an older backend.
+  assert.deepEqual([bound.notice, before.notice], [null, null]);
+  assert.match((await go({ business_facts: null, business_facts_state: 'none' })).notice, /chưa có dữ kiện doanh nghiệp/);
+  assert.match((await go({ business_facts: null, business_facts_state: 'unreadable' })).notice, /Chưa đọc được dữ kiện doanh nghiệp/);
 });
 
 test('Product (Case Study): Outline and Paid Writing know it is a design on offer, or a page to keep; an article never does', async () => {

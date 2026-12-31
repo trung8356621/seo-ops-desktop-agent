@@ -462,6 +462,9 @@ class ContentExecution {
     it.contentType = item.content_type || null;
     it.plan = { topic: item.topic || null, tags: item.tags || [], skill: item.skill || null };
     this.facts = item.business_facts || null; // version of the confirmed business facts, null for a website without them
+    // An older backend sends no state: then nothing is said.
+    it.notice = item.business_facts_state === 'unreadable' ? 'Chưa đọc được dữ kiện doanh nghiệp: bài được viết không có dữ kiện đã xác nhận, cần kiểm tra kỹ khi duyệt.'
+      : item.business_facts_state === 'none' ? 'Website chưa có dữ kiện doanh nghiệp được xác nhận: bài không nêu số liệu về công ty.' : null;
     this.source = item.rewrite_source || null; // not part of the job: status() is copied to the window every few seconds
     this.planned = (item.planned_links || []).filter((l) => l && l.url);
     it.source = this.source ? { chars: (this.source.content || '').length, truncated: !!this.source.content_truncated } : null;

@@ -1,8 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StatusLine, dayLabel, errText, fmtTime, siteLabel, useAction } from './shared';
 import { PrepareGateCard } from './MasterPlanTab';
 import { PlanFlow, useIdeaJobs, usePlans } from './PlanFlow';
 import { countStages, handoffGate, itemsOf } from './plan-flow.mjs';
+import { useScreenContext } from '../command/screenContext.mjs';
+import { ideasScreen } from '../command/screens.mjs';
 
 const KIND = { new: 'Viết mới', rewrite: 'Viết lại' };
 const STATUS = { candidates: ['Chưa có Idea', ''], ideas: ['Đang duyệt Ideas', 'pill-partial'], publishing: ['Đang chuyển', 'pill-partial'], completed: ['Đã bàn giao', 'pill-ok'], cancelled: ['Đã hủy', ''] };
@@ -39,7 +41,7 @@ const planSites = (p) => { const ids = [...new Set((p.items || []).map((it) => N
  * Kế hoạch lẻ: plans outside the Owner-wide session, of every website. The detail is the same PlanFlow as Planning.
  * Creating or changing a plan needs Prepare of the whole cluster; existing plans stay readable without it.
  */
-export function StandalonePlansTab({ transport, sites, provider, language, onOpenProjects, onGoPrepare, renderCreate }) {
+export function StandalonePlansTab({ ideasTarget = null, transport, sites, provider, language, onOpenProjects, onGoPrepare, renderCreate }) {
   const [plans, setPlans] = useState(null);
   const [loadError, setLoadError] = useState('');
   const [group, setGroup] = useState('open');
@@ -62,6 +64,7 @@ export function StandalonePlansTab({ transport, sites, provider, language, onOpe
     } catch (e) { setLoadError(errText(e)); }
   }, [transport]);
   useEffect(() => { loadPlans(); }, [loadPlans]);
+  useEffect(() => { if (ideasTarget) setSelected(''); }, [ideasTarget]); // Kho Idea is on the list screen, not inside a plan
 
   const inSite = (p) => site == null || planSites(p).includes(site);
   const count = (statuses) => (plans || []).filter((p) => statuses.includes(p.status) && inSite(p)).length;
@@ -149,7 +152,7 @@ export function StandalonePlansTab({ transport, sites, provider, language, onOpe
           </div>
         )}
       </section>
-      <IdeaWarehouse gate={gate} transport={transport} sites={sites} busy={busy} run={run} language={language} onCreated={open} />
+      <IdeaWarehouse target={ideasTarget} gate={gate} transport={transport} sites={sites} busy={busy} run={run} language={language} onCreated={open} />
     </div>
   );
 }
@@ -293,7 +296,7 @@ function PlanHistory({ plan, info }) {
 }
 
 /** Kho Idea: seeds collected by hand. Chosen seeds become a new single plan and continue in the same three steps. */
-function IdeaWarehouse({ gate, transport, sites, busy, run, language, onCreated }) {
+function IdeaWarehouse({ target, gate, transport, sites, busy, run, language, onCreated }) {
   const [site, setSite] = useState('');
   const [ideas, setIdeas] = useState(null);
   const [kw, setKw] = useState('');
@@ -301,15 +304,33 @@ function IdeaWarehouse({ gate, transport, sites, busy, run, language, onCreated 
   const [text, setText] = useState('');
   const [picked, setPicked] = useState([]);
   const [title, setTitle] = useState('');
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const box = useRef(null);
+  const reading = useRef('');
+  reading.current = site;
+  // Opened by an order or another screen: this store, its website and its filter.
+  useEffect(() => {
+    if (!target) return;
+    setOpen(true);
+    setQ(target.q);
+    setPicked([]); // never keep a tick on a row the filter hides
+    if (target.siteId) setSite(String(target.siteId));
+    if (box.current) box.current.scrollIntoView({ block: 'start' });
+  }, [target]);
   useEffect(() => { if (!site && sites[0]) setSite(String(sites[0].id)); }, [sites, site]);
-  const loadIdeas = useCallback(async () => { if (!site) return null; const r = await transport.ideas(Number(site)); setIdeas(r); return r; }, [transport, site]);
-  useEffect(() => { setIdeas(null); setPicked([]); setHits([]); loadIdeas().catch(() => setIdeas({ available: false })); }, [loadIdeas]);
+  const loadIdeas = useCallback(async () => { if (!site) return null; const r = await transport.ideas(Number(site)); if (reading.current === site) setIdeas(r); return r; }, [transport, site]);
+  useEffect(() => { setIdeas(null); setPicked([]); setHits([]); loadIdeas().catch(() => { if (reading.current === site) setIdeas({ available: false }); }); }, [loadIdeas]);
   const rows = (ideas && ideas.items) || [];
   const chosen = () => picked.map((i) => rows[i]).filter(Boolean);
+  const words = q.trim().toLowerCase();
+  const found = rows.map((idea, at) => ({ idea, at })).filter((r) => !words || [r.idea.seed_text, ...(r.idea.dna || [])].join(' ').toLowerCase().includes(words));
+  const shown = found.slice(0, 60);
+  useScreenContext('content-projects:ideas', ideasScreen({ open, site, sites, q: q.trim(), rows: shown, total: found.length, picked: chosen(), typed: text.trim() || title.trim() }));
   const why = gate.why || (picked.length === 0 ? 'Chọn Idea' : !title.trim() ? 'Nhập tên kế hoạch' : '');
 
   return (
-    <details className="card" data-panel="idea-warehouse">
+    <details className="card" data-panel="idea-warehouse" ref={box} open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Kho Idea · ghi lại ý tưởng và tạo kế hoạch từ ý tưởng đã chọn</summary>
       <div className="stack">
         <div className="si-toggle" role="group" aria-label="Website của Kho Idea">
@@ -325,8 +346,10 @@ function IdeaWarehouse({ gate, transport, sites, busy, run, language, onCreated 
         {!ideas ? <div className="muted">Đang tải…</div> : ideas.available === false ? <div className="muted">Kho Idea chưa sẵn sàng.</div> : (
           <div className="stack">
             {rows.length === 0 && <div className="muted">Kho Idea của website này trống.</div>}
-            {rows.length > 0 && <label><input type="checkbox" checked={picked.length === Math.min(rows.length, 60)} onChange={(e) => setPicked(e.target.checked ? rows.slice(0, 60).map((_, i) => i) : [])} /> Chọn tất cả</label>}
-            {rows.slice(0, 60).map((idea, idx) => (
+            {rows.length > 0 && <div className="row"><input type="search" className="inline" placeholder="Lọc ý tưởng" aria-label="Lọc ý tưởng" value={q} data-field="ideas-filter" onChange={(e) => { setQ(e.target.value); setPicked([]); }} />{(words || found.length > shown.length) && <span className="muted small">Đang hiện {shown.length} trên {rows.length} ý tưởng</span>}</div>}
+            {rows.length > 0 && found.length === 0 && <div className="muted">Không có ý tưởng nào khớp bộ lọc.</div>}
+            {shown.length > 0 && <label><input type="checkbox" checked={picked.length === shown.length} onChange={(e) => setPicked(e.target.checked ? shown.map((r) => r.at) : [])} /> Chọn tất cả</label>}
+            {shown.map(({ idea, at: idx }) => (
               <label key={idx}>
                 <input type="checkbox" checked={picked.includes(idx)} onChange={(e) => setPicked(e.target.checked ? picked.concat([idx]) : picked.filter((x) => x !== idx))} />
                 {idx + 1}. {idea.seed_text}{(idea.dna || []).length ? <span className="muted small"> · {(idea.dna || []).join(', ')}</span> : null}

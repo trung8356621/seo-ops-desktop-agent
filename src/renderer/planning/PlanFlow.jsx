@@ -60,9 +60,10 @@ function JobLine({ job, sites, onCancel }) {
       </div>
     );
   }
-  if (job.status === 'failed') return <div className="banner danger" data-job="failed">Agent dừng sau {n} bài: {job.message} Các Idea đã lưu được giữ nguyên.</div>;
-  if (job.status === 'cancelled') return <div className="banner warn" data-job="cancelled">Đã dừng. {n} bài đã có Idea và được giữ lại.</div>;
-  return <div className={'banner ' + (job.errors ? 'warn' : 'ok')} data-job="done">Agent đã xong {n} bài{job.errors ? '. ' + job.errors + ' phần không dùng được, bấm tạo tiếp để làm lại' : ''}.</div>;
+  const notes = (job.notes || []).map((t) => <div key={t} data-job="note">{t}</div>); // what the Ideas were written without
+  if (job.status === 'failed') return <div className="banner danger" data-job="failed">Agent dừng sau {n} bài: {job.message} Các Idea đã lưu được giữ nguyên.{notes}</div>;
+  if (job.status === 'cancelled') return <div className="banner warn" data-job="cancelled">Đã dừng. {n} bài đã có Idea và được giữ lại.{notes}</div>;
+  return <div className={'banner ' + (job.errors || notes.length ? 'warn' : 'ok')} data-job="done">Agent đã xong {n} bài{job.errors ? '. ' + job.errors + ' phần không dùng được, bấm tạo tiếp để làm lại' : ''}.{notes}</div>;
 }
 
 /**

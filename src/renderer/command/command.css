@@ -1,0 +1,85 @@
+/* Command bar: one line at the foot of the app, or a panel on the right. Exists only while the Agent command is on. */
+.shell:has(> .cmd-bar) .workspace { padding-bottom: 53px; }
+.shell:has(> .cmd-bar) .agent { height: calc(100vh - 163px); }
+.cmd { --cmd-brand: #4459dd; --cmd-soft: #edf0ff; --cmd-ink: #1d2140; color: var(--cmd-ink); background: var(--panel); font-size: 13.5px; }
+.cmd button:focus-visible, .cmd textarea:focus-visible, .cmd .cmd-talk:focus-visible { outline: 2px solid var(--cmd-brand); outline-offset: 1px; }
+.cmd button.primary { background: var(--cmd-brand); border-color: var(--cmd-brand); }
+.cmd button.link { color: var(--cmd-brand); font-weight: 600; text-decoration: none; }
+.cmd button.link:hover:not(:disabled) { text-decoration: underline; background: none; }
+.cmd textarea { min-height: 0; resize: none; font-size: 13.5px; }
+.cmd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.cmd-bar { position: fixed; left: 178px; right: 0; bottom: 0; z-index: 10; display: flex; align-items: center; gap: 12px; height: 53px; padding: 0 20px; border-top: 1px solid var(--line); }
+.cmd-bar .cmd-form { flex: 1; min-width: 0; position: relative; }
+.cmd-bar .cmd-partial, .cmd-bar .cmd-where { position: absolute; left: 0; bottom: calc(100% + 10px); max-width: 100%; margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: var(--shadow); }
+.cmd-line { display: flex; gap: 8px; align-items: flex-end; }
+.cmd-bar textarea { height: 35px; overflow: hidden; white-space: nowrap; }
+.cmd-status { display: inline-flex; align-items: center; gap: 8px; max-width: 360px; }
+.cmd-status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-status.warn { background: var(--warn-soft); border-color: #f0dcae; color: var(--warn); font-weight: 600; }
+
+.cmd-panel { flex: none; width: 430px; height: 100vh; display: flex; flex-direction: column; border-left: 1px solid var(--line); }
+.cmd-head { display: flex; align-items: center; gap: 12px; padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+.cmd-head h2 { font-size: 17px; margin-right: auto; }
+.cmd-close { padding: 4px 9px; border-color: transparent; color: var(--muted); }
+.cmd-talk { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; margin: 0; display: flex; flex-direction: column; gap: 22px; }
+.cmd-empty { margin: auto 0; color: var(--muted); }
+.cmd-empty b { color: var(--cmd-ink); font-size: 14.5px; }
+.cmd-empty p { margin: 6px 0 0; }
+.cmd-panel .cmd-form { padding: 10px 16px 14px; border-top: 1px solid var(--line); }
+.cmd-where { color: var(--muted); font-size: 12.5px; margin-bottom: 6px; }
+.cmd-partial { margin-bottom: 8px; padding: 7px 10px; border: 1px dashed #b9c2ee; border-radius: 8px; color: var(--muted); font-style: italic; }
+.cmd-partial b { font-style: normal; color: var(--cmd-brand); margin-right: 6px; }
+
+.cmd-run { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.cmd-run > * { max-width: 100%; }
+.cmd-said { align-self: flex-end; max-width: 88%; margin: 0; padding: 8px 12px; border-radius: 12px 12px 3px 12px; background: var(--cmd-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd-wait { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); }
+.cmd-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--muted); }
+.cmd-state { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: #4a5370; white-space: nowrap; }
+.cmd-state.ok { color: #0c7a63; } .cmd-state.warn { color: #a86a0c; } .cmd-state.err { color: #c0394a; } .cmd-state.info { color: var(--cmd-brand); }
+.cmd-chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; }
+.cmd-chips li { padding: 2px 10px; border-radius: 999px; border: 1px solid #f0dcae; background: var(--warn-soft); color: #86560a; font-size: 12.5px; font-weight: 600; }
+.cmd-steps { list-style: none; width: 100%; margin: 0; padding: 0; }
+.cmd-steps li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; padding: 4px 0; }
+.cmd-steps i { font-style: normal; text-align: center; color: var(--muted); font-weight: 700; }
+.cmd-steps em { font-style: normal; color: var(--muted); margin-left: 6px; }
+.cmd-steps li[data-step-state="done"] i { color: #0c7a63; }
+.cmd-steps li[data-step-state="running"] span { font-weight: 600; }
+.cmd-steps li:is([data-step-state="failed"], [data-step-state="unknown"]) i { color: #c0394a; }
+.cmd-steps li:is([data-step-state="refused"], [data-step-state="waiting_approval"]) i { color: #a86a0c; }
+.cmd-steps .rt { margin-top: 2px; color: var(--muted); }
+.cmd-answer { width: 100%; line-height: 1.55; }
+.cmd .rt > :last-child { margin-bottom: 0; }
+.cmd-note { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border-radius: 8px; background: var(--cmd-soft); }
+.cmd-note.warn { background: #fff4e0; } .cmd-note.err { background: #fdecee; }
+.cmd-panel > .cmd-note { width: auto; margin: 0 16px 10px; }
+.cmd-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.cmd-open { border-color: var(--cmd-brand); color: var(--cmd-brand); font-weight: 600; text-align: left; }
+
+.cmd-card { width: 100%; padding: 14px; border: 1px solid #e6c98a; border-radius: 10px; }
+.cmd-card h3 { font-size: 14.5px; line-height: 1.4; margin: 0 0 6px; }
+.cmd-card ul { margin: 0 0 10px; padding-left: 18px; }
+.cmd-card dl { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 5px 10px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line2); }
+.cmd-card dt { color: var(--muted); } .cmd-card dd { margin: 0; overflow-wrap: anywhere; }
+.cmd-why { margin: 10px 0 0; color: #a86a0c; font-weight: 600; }
+.cmd-card .cmd-acts { margin-top: 12px; }
+
+.cmd-result { width: 100%; overflow-x: auto; }
+.cmd-result .cmd-note { margin-top: 8px; }
+.cmd-result caption { text-align: left; font-weight: 700; padding: 0 0 6px; }
+.cmd-result table.dt th, .cmd-result table.dt td { padding-left: 5px; padding-right: 5px; }
+.cmd-result table.dt th.num { width: 78px; }
+.cmd-result table.dt th:last-child.num { width: 44px; }
+.cmd-result tr.cmd-row-note td { padding-top: 0; color: var(--muted); font-size: 12.5px; }
+.cmd-result table.dt tr:has(+ .cmd-row-note) td { border-bottom: 0; }
+.cmd-history { list-style: none; gap: 0; padding: 6px 0; }
+.cmd-history button { display: grid; gap: 2px; width: 100%; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line2); border-radius: 0; text-align: left; }
+.cmd-history b { font-weight: 600; overflow-wrap: anywhere; } .cmd-history span { color: var(--muted); font-size: 12.5px; }
+
+/* The panel stands beside the screen, never over it: its buttons stay reachable. A narrow screen scrolls sideways. */
+@media (max-width: 1500px) {
+  .cmd-panel { width: 380px; }
+  .shell:has(> .cmd-panel) .content > * { min-width: 882px; } /* what a screen gets in the smallest window */
+  .shell:has(> .cmd-panel) .content > .p2 { min-width: 922px; }
+}

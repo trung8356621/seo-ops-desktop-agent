@@ -228,6 +228,75 @@ test('Content Ideas: batches of one website, kept after a stop or a provider err
   } finally { await h.close(); }
 });
 
+test('Content Ideas: the approved Prepare goes to the Agent, sources are checked and kept; missing is told, unreadable stops', async () => {
+  const h = await harness();
+  try {
+    const { plan } = await h.planning.createPlan({ siteId: 5, dataLanguage: 'vi', scope: 'outside_projects', count: 4, rewritePercent: 50 });
+    const fake = h.server.contentPlanning.state;
+    const stored = fake.plans[0];
+    const ref = (i) => `${stored.items[i].object_type}:${stored.items[i].object_id}`;
+    const payload = (n) => JSON.parse(h.tasks[n].prompt.match(/<manager_task[^>]*>\n([\s\S]*?)\n<\/manager_task>/)[1]);
+    const ready = {
+      basis_ref: 'bas_a1', cite: ['ms:5:4:dir:tui', 'mr:5:mrs_1:opportunities/f1'], item: { topic: 'Túi canvas', topic_ref: 'ms:5:4:dir:tui', findings: ['mr:5:mrs_1:opportunities/f1'] },
+      layers: { website_direction: { status: 'ok', ref: 'wd:5:2', direction: 'Chuyên túi vải' }, master_strategy: { status: 'ok', ref: 'ms:5:4', topics: [{ ref: 'ms:5:4:dir:tui', name: 'Túi canvas', limits: 'Không viết túi da' }] } },
+    };
+    fake.prepare = ready;
+    const run = h.planning.runTask;
+    // A ref written into the text for people is taken out; it only stands in `sources`.
+    h.planning.runTask = async (req) => { const r = await run(req); return { ...r, text: r.text.replace('Bằng chứng:', 'Theo chủ đề (ms:5:4:dir:tui) bằng chứng:') }; };
+    let r = await h.planning.generateIdeas({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi', refs: [ref(0)] });
+    let sent = payload(0);
+    assert.deepEqual([sent.prepare.layers.website_direction.direction, sent.items[0].prepare.topic, sent.cite], ['Chuyên túi vải', 'Túi canvas', ready.cite]);
+    assert.match(sent.output_template, /"sources"/);
+    assert.match(h.tasks[0].prompt, /Follow the approved topic[\s\S]*Never invent a number[\s\S]*Refs stand only in `sources`/);
+    assert.deepEqual([r.updated, r.context], [1, { unavailable: false, missing: [], notes: [] }]);
+    assert.deepEqual(stored.items[0].proposal.prepare, { basis_ref: 'bas_a1', sources: ['ms:5:4:dir:tui'] }, 'the invented ref is dropped');
+    assert.match(stored.items[0].proposal.reason, /^Theo chủ đề bằng chứng: SEO score/);
+
+    // Written again after the strategy changed: the new source replaces the old one, which the Agent does not see.
+    fake.prepare = { ...ready, basis_ref: 'bas_b2', cite: ['ms:5:5:dir:tui'] };
+    await h.planning.generateIdeas({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi', refs: [ref(0)] });
+    assert.equal('prepare' in payload(1).items[0].current_proposal, false);
+    assert.deepEqual(stored.items[0].proposal.prepare, { basis_ref: 'bas_b2', sources: ['ms:5:5:dir:tui'] });
+
+    // A layer nobody approved: the Idea is made and the run says what was missing. So does a Prepare changed meanwhile.
+    fake.prepare = { ...ready, missing: ['market_research', 'business_facts'] };
+    fake.prepareState = 'changed';
+    h.planning.startIdeas({ siteId: 5, dataLanguage: 'vi', provider: 'mock', targets: [{ planRef: plan.plan_ref, refs: [ref(1)] }] });
+    await h.planning.ideaJobs.get(5).done;
+    let [job] = h.planning.ideasStatus();
+    assert.deepEqual([job.status, job.updated, job.notes.length], ['done', 1, 2]);
+    assert.equal(job.notes[0], 'Website chưa có: Nghiên cứu thị trường, Dữ kiện doanh nghiệp. Idea được viết không có phần này.');
+    assert.match(job.notes[1], /đã được sửa trong lúc Agent viết/);
+    assert.deepEqual(payload(2).prepare.missing, ['market_research', 'business_facts']);
+
+    // A layer that could not be read stops this batch before the Agent is asked; trying again works.
+    const asked = h.tasks.length;
+    for (const broken of [{ ...ready, basis_ref: null, read_errors: ['master_strategy'] }, { status: 500, body: { error: { code: 'planning_failed', message: 'x' } } }, { status: 200, body: {} }]) {
+      fake.prepare = broken;
+      await assert.rejects(() => h.planning.generateIdeas({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi' }), (err) => err.code === 'prepare_unreadable' && err.retryable === true && err.partial.updated === 0 && /thử tạo lại/.test(err.message));
+    }
+    h.planning.startIdeas({ siteId: 5, dataLanguage: 'vi', provider: 'mock', targets: [{ planRef: plan.plan_ref }] });
+    await h.planning.ideaJobs.get(5).done;
+    assert.equal(h.planning.ideasStatus()[0].status, 'failed');
+    // A website outside the connection is not a matter of trying again.
+    fake.prepare = { status: 403, body: { error: { code: 'external_agent_site_scope_denied', message: 'Website ngoài phạm vi.' } } };
+    await assert.rejects(() => h.planning.generateIdeas({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi' }), { kind: 'permission_denied', message: 'Website ngoài phạm vi.' });
+    assert.deepEqual([h.tasks.length, stored.items[2].state], [asked, 'candidate']);
+    fake.prepare = ready;
+    fake.prepareState = 'current';
+    r = await h.planning.generateIdeas({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi' });
+    assert.equal(r.updated, 2);
+
+    // A backend without the action: as before, and the run says so.
+    fake.prepare = null;
+    r = await h.planning.generateIdeas({ planRef: plan.plan_ref, provider: 'mock', siteId: 5, dataLanguage: 'vi', refs: [ref(0)] });
+    sent = payload(h.tasks.length - 1);
+    assert.deepEqual([r.updated, r.context.unavailable, r.context.notes.length, 'prepare' in sent, 'cite' in sent], [1, true, 1, false, false]);
+    assert.equal('prepare' in stored.items[0].proposal, false);
+  } finally { await h.close(); }
+});
+
 test('Content Plan: shortage reported (not silently changed), Ideas via Skill-backed task, regen only selected, publish', async () => {
   const h = await harness();
   try {

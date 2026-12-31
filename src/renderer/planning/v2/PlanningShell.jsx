@@ -17,6 +17,8 @@ import { HistoryModule } from './PlanHistory';
 import '../../views/prepare/v2/prepare-v2.css';
 import '../../views/prepare/v2/industry.css';
 import '../../views/prepare/v2/research.css';
+import { useScreenContext } from '../../command/screenContext.mjs';
+import { planningScreen } from '../../command/screens.mjs';
 import './planning-v2.css';
 
 /**
@@ -153,6 +155,7 @@ export function PlanningShell({ transport, language, provider, providers, dataLa
     readOnly, blocked, locked: !readOnly && blocked ? 'Prepare chưa hoàn tất ở mọi website nên chưa tạo, duyệt hay giao được.' : '',
     todo, analysis, jobs, refreshJobs, gsc, act, nav, go, back: () => go(nav.tab), open, openRef, picked, setPicked,
   };
+  useScreenContext('planning', planningScreen({ nav, session, month: ctx.month, sites }));
   const Module = (TABS.find(([k]) => k === nav.tab) || TABS[0])[2];
   const openPlans = (board && board.open_sessions) || [];
   const listed = !session || openPlans.some((s) => s.session_ref === session.session_ref);

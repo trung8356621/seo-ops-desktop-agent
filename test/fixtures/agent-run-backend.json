@@ -1,0 +1,721 @@
+{
+    "sites": [
+        {
+            "site_id": 990101,
+            "domain": "lane-a.test"
+        },
+        {
+            "site_id": 990102,
+            "domain": "lane-b.test"
+        },
+        {
+            "site_id": 990103,
+            "domain": "lane-d.test"
+        }
+    ],
+    "answers": {
+        "plan-simulate": {
+            "version": "planning-simulation.v1",
+            "simulated": true,
+            "month": "2027-02",
+            "prepare": {
+                "ready": true,
+                "message": "Toàn bộ 3 website đủ điều kiện Prepare.",
+                "site_count": 3,
+                "ready_site_count": 3,
+                "blocking": []
+            },
+            "capacity": {
+                "articles_per_writer": 30,
+                "source": "input",
+                "team_capacity": 60,
+                "used": 0,
+                "total": 60,
+                "reserved_by_approved_plan": 0,
+                "writers": [
+                    {
+                        "id": 837,
+                        "name": "Writer One",
+                        "counted": true,
+                        "capacity": 30,
+                        "used": 0,
+                        "remaining": 30,
+                        "planned": 20,
+                        "planned_new": 16,
+                        "planned_rewrite": 4
+                    },
+                    {
+                        "id": 838,
+                        "name": "Writer Two",
+                        "counted": true,
+                        "capacity": 30,
+                        "used": 0,
+                        "remaining": 30,
+                        "planned": 6,
+                        "planned_new": 2,
+                        "planned_rewrite": 4
+                    },
+                    {
+                        "id": 839,
+                        "name": "Writer Zero",
+                        "counted": false,
+                        "capacity": 0,
+                        "used": 0,
+                        "remaining": 0,
+                        "planned": 0,
+                        "planned_new": 0,
+                        "planned_rewrite": 0
+                    }
+                ]
+            },
+            "mix": {
+                "source": "settings",
+                "new_percent": 80,
+                "rewrite_percent": 20,
+                "target": {
+                    "new": 48,
+                    "rewrite": 12
+                },
+                "planned": {
+                    "new": 18,
+                    "rewrite": 8
+                }
+            },
+            "weights": {
+                "source": "equal",
+                "label": "Chia đều vì chưa có tỷ trọng nào được đặt"
+            },
+            "sites": [
+                {
+                    "order": 1,
+                    "site_id": 990101,
+                    "domain": "lane-a.test",
+                    "status": "ok",
+                    "weight": 33.33,
+                    "target": 20,
+                    "planned": 20,
+                    "available": 80,
+                    "shortage": 0,
+                    "held_duplicate": 0,
+                    "unplaced": 0,
+                    "by_kind": {
+                        "new": {
+                            "target": 16,
+                            "planned": 16,
+                            "available": 40,
+                            "shortage": 0,
+                            "scanned": 40,
+                            "truncated": false
+                        },
+                        "rewrite": {
+                            "target": 4,
+                            "planned": 4,
+                            "available": 40,
+                            "shortage": 0,
+                            "scanned": 40,
+                            "truncated": false
+                        }
+                    },
+                    "reasons": [],
+                    "excluded": [],
+                    "held_by_plans": [
+                        {
+                            "kind": "new",
+                            "count": 1,
+                            "plan": "Nháp tháng 1",
+                            "month": "2027-01"
+                        }
+                    ],
+                    "read_errors": [],
+                    "prepare": {
+                        "ready": true,
+                        "reasons": [],
+                        "warnings": []
+                    },
+                    "versions": {
+                        "industry_context": "ic:990101:balo@5",
+                        "market_research": "mr:990101:mrs_1",
+                        "website_direction": "wd:990101:3",
+                        "master_strategy": "ms:990101:2",
+                        "keyword_foundation": "kf:990101:fr_990101@2026-12-15 09:00:00",
+                        "business_facts": "bf:990101:biz@1"
+                    },
+                    "basis_ref": "bas_22a5eee9bbf3f083",
+                    "samples": [
+                        {
+                            "kind": "new",
+                            "ref": "keyword:101001",
+                            "text": "balo laptop loại 990101 số 1",
+                            "score": 0
+                        },
+                        {
+                            "kind": "new",
+                            "ref": "keyword:101002",
+                            "text": "balo laptop loại 990101 số 2",
+                            "score": 0
+                        },
+                        {
+                            "kind": "new",
+                            "ref": "keyword:101003",
+                            "text": "balo laptop loại 990101 số 3",
+                            "score": 0
+                        },
+                        {
+                            "kind": "new",
+                            "ref": "keyword:101004",
+                            "text": "balo laptop loại 990101 số 4",
+                            "score": 0
+                        },
+                        {
+                            "kind": "new",
+                            "ref": "keyword:101005",
+                            "text": "balo laptop loại 990101 số 5",
+                            "score": 0
+                        },
+                        {
+                            "kind": "rewrite",
+                            "ref": "article:101501",
+                            "text": "Bài cũ 101501",
+                            "score": 24
+                        },
+                        {
+                            "kind": "rewrite",
+                            "ref": "article:101502",
+                            "text": "Bài cũ 101502",
+                            "score": 24
+                        },
+                        {
+                            "kind": "rewrite",
+                            "ref": "article:101503",
+                            "text": "Bài cũ 101503",
+                            "score": 24
+                        },
+                        {
+                            "kind": "rewrite",
+                            "ref": "article:101504",
+                            "text": "Bài cũ 101504",
+                            "score": 24
+                        }
+                    ]
+                },
+                {
+                    "order": 2,
+                    "site_id": 990102,
+                    "domain": "lane-b.test",
+                    "status": "short",
+                    "weight": 33.33,
+                    "target": 20,
+                    "planned": 6,
+                    "available": 42,
+                    "shortage": 14,
+                    "held_duplicate": 0,
+                    "unplaced": 0,
+                    "by_kind": {
+                        "new": {
+                            "target": 16,
+                            "planned": 2,
+                            "available": 2,
+                            "shortage": 14,
+                            "scanned": 2,
+                            "truncated": false
+                        },
+                        "rewrite": {
+                            "target": 4,
+                            "planned": 4,
+                            "available": 40,
+                            "shortage": 0,
+                            "scanned": 40,
+                            "truncated": false
+                        }
+                    },
+                    "reasons": [
+                        {
+                            "code": "too_few_candidates",
+                            "message": "Thiếu 14 bài viết mới: cần 16, chỉ có 2 từ khóa dùng được (đã xét 2, loại 0)."
+                        }
+                    ],
+                    "excluded": [],
+                    "held_by_plans": [],
+                    "read_errors": [
+                        {
+                            "source": "business_facts",
+                            "message": "Chưa đọc được Dữ kiện doanh nghiệp."
+                        }
+                    ],
+                    "prepare": {
+                        "ready": true,
+                        "reasons": [],
+                        "warnings": []
+                    },
+                    "versions": {
+                        "industry_context": "ic:990102:balo@5",
+                        "market_research": "mr:990102:mrs_1",
+                        "website_direction": "wd:990102:3",
+                        "master_strategy": "ms:990102:2",
+                        "keyword_foundation": "kf:990102:fr_990102@2026-12-15 09:00:00",
+                        "business_facts": null
+                    },
+                    "basis_ref": null,
+                    "samples": [
+                        {
+                            "kind": "new",
+                            "ref": "keyword:102001",
+                            "text": "balo laptop loại 990102 số 1",
+                            "score": 0
+                        },
+                        {
+                            "kind": "new",
+                            "ref": "keyword:102002",
+                            "text": "balo laptop loại 990102 số 2",
+                            "score": 0
+                        },
+                        {
+                            "kind": "rewrite",
+                            "ref": "article:102501",
+                            "text": "Bài cũ 102501",
+                            "score": 24
+                        },
+                        {
+                            "kind": "rewrite",
+                            "ref": "article:102502",
+                            "text": "Bài cũ 102502",
+                            "score": 24
+                        },
+                        {
+                            "kind": "rewrite",
+                            "ref": "article:102503",
+                            "text": "Bài cũ 102503",
+                            "score": 24
+                        },
+                        {
+                            "kind": "rewrite",
+                            "ref": "article:102504",
+                            "text": "Bài cũ 102504",
+                            "score": 24
+                        }
+                    ]
+                },
+                {
+                    "order": 3,
+                    "site_id": 990103,
+                    "domain": "lane-d.test",
+                    "status": "unreadable",
+                    "weight": 33.33,
+                    "target": 20,
+                    "planned": null,
+                    "available": null,
+                    "shortage": null,
+                    "held_duplicate": null,
+                    "unplaced": null,
+                    "by_kind": [],
+                    "reasons": [
+                        {
+                            "code": "unreadable",
+                            "message": "Chưa đọc được dữ liệu nên chưa tính được số bài. Đây không phải là thiếu bài: Chưa đọc được từ khóa của website lane-d.test."
+                        }
+                    ],
+                    "excluded": [],
+                    "held_by_plans": [],
+                    "read_errors": [
+                        {
+                            "source": "keywords",
+                            "message": "Chưa đọc được từ khóa của website lane-d.test."
+                        }
+                    ],
+                    "prepare": {
+                        "ready": true,
+                        "reasons": [],
+                        "warnings": []
+                    },
+                    "versions": {
+                        "industry_context": "ic:990103:balo@5",
+                        "market_research": "mr:990103:mrs_1",
+                        "website_direction": "wd:990103:3",
+                        "master_strategy": "ms:990103:2",
+                        "keyword_foundation": "kf:990103:fr_990103@2026-12-15 09:00:00",
+                        "business_facts": "bf:990103:biz@1"
+                    },
+                    "basis_ref": "bas_144eefe21776825f",
+                    "samples": []
+                }
+            ],
+            "totals": {
+                "target": 60,
+                "planned": 26,
+                "held_duplicate": 0,
+                "unplaced": 0,
+                "shortage": 14,
+                "unreadable_sites": 1
+            },
+            "duplicates": [],
+            "duplicate_count": 0,
+            "unplaced": 0,
+            "notes": [
+                "Đây là bản lập thử: chưa tạo kế hoạch, chưa giữ từ khóa, chưa giao bài cho ai.",
+                "Bản thử không có định hướng của Agent (hướng từng website, chủ đề ưu tiên, số trang sản phẩm) nên số bài có thể khác kế hoạch thật.",
+                "Cách chia bài: Chia đều vì chưa có tỷ trọng nào được đặt.",
+                "Chưa đọc được dữ liệu của lane-d.test. Các website này không có số bài và chưa được so trùng với website khác.",
+                "Mỗi nhân viên 30 bài trong tháng, đã trừ số bài đã giao. Chỉ dùng cho lượt thử, Settings không đổi.",
+                "Không tính Writer Zero vì mức riêng đang đặt là 0 bài.",
+                "Từ khóa và bài đang nằm trong kế hoạch khác không được chọn lại: Nháp tháng 1 (1)."
+            ]
+        },
+        "prepare-audit": {
+            "checked_at": "2026-12-31T17:00:00+07:00",
+            "sites": [
+                {
+                    "order": 1,
+                    "site_id": 990101,
+                    "domain": "lane-a.test",
+                    "state": "ready",
+                    "layers": {
+                        "industry_context": {
+                            "status": "ok",
+                            "ref": "ic:990101:balo@5",
+                            "version": 5,
+                            "approved_at": null,
+                            "reason": null,
+                            "error": null
+                        },
+                        "market_research": {
+                            "status": "ok",
+                            "ref": "mr:990101:mrs_1",
+                            "version": "mrs_1",
+                            "approved_at": "2026-12-05",
+                            "reason": null,
+                            "error": null
+                        },
+                        "website_direction": {
+                            "status": "ok",
+                            "ref": "wd:990101:3",
+                            "version": 3,
+                            "approved_at": "2026-12-10 10:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "master_strategy": {
+                            "status": "ok",
+                            "ref": "ms:990101:2",
+                            "version": 2,
+                            "approved_at": "2026-12-12 10:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "keyword_foundation": {
+                            "status": "ok",
+                            "ref": "kf:990101:fr_990101@2026-12-15 09:00:00",
+                            "version": "fr_990101",
+                            "approved_at": "2026-12-15 09:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "business_facts": {
+                            "status": "ok",
+                            "ref": "bf:990101:biz@1",
+                            "version": "biz@1",
+                            "approved_at": null,
+                            "reason": null,
+                            "error": null
+                        }
+                    },
+                    "basis_ref": "bas_22a5eee9bbf3f083",
+                    "read_errors": [],
+                    "issues": [
+                        {
+                            "layer": "market_research",
+                            "code": "market_research_industry_required",
+                            "severity": "warning",
+                            "message": "Website chưa gắn Industry Context nên chưa thể nghiên cứu thị trường.",
+                            "fix": {
+                                "view": "prepare",
+                                "step": "market-research",
+                                "screen": null,
+                                "site_id": 990101,
+                                "label": "Mở Nghiên cứu thị trường"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "order": 2,
+                    "site_id": 990102,
+                    "domain": "lane-b.test",
+                    "state": "unreadable",
+                    "layers": {
+                        "industry_context": {
+                            "status": "ok",
+                            "ref": "ic:990102:balo@5",
+                            "version": 5,
+                            "approved_at": null,
+                            "reason": null,
+                            "error": null
+                        },
+                        "market_research": {
+                            "status": "ok",
+                            "ref": "mr:990102:mrs_1",
+                            "version": "mrs_1",
+                            "approved_at": "2026-12-05",
+                            "reason": null,
+                            "error": null
+                        },
+                        "website_direction": {
+                            "status": "ok",
+                            "ref": "wd:990102:3",
+                            "version": 3,
+                            "approved_at": "2026-12-10 10:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "master_strategy": {
+                            "status": "ok",
+                            "ref": "ms:990102:2",
+                            "version": 2,
+                            "approved_at": "2026-12-12 10:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "keyword_foundation": {
+                            "status": "ok",
+                            "ref": "kf:990102:fr_990102@2026-12-15 09:00:00",
+                            "version": "fr_990102",
+                            "approved_at": "2026-12-15 09:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "business_facts": {
+                            "status": "unreadable",
+                            "ref": null,
+                            "version": null,
+                            "approved_at": null,
+                            "reason": "read_failed",
+                            "error": "Chưa đọc được dữ liệu này."
+                        }
+                    },
+                    "basis_ref": null,
+                    "read_errors": [
+                        "business_facts"
+                    ],
+                    "issues": [
+                        {
+                            "layer": "business_facts",
+                            "code": "unreadable",
+                            "severity": "warning",
+                            "message": "Chưa đọc được Dữ kiện doanh nghiệp. Đây là lỗi đọc dữ liệu, không phải là thiếu. Hãy thử kiểm tra lại.",
+                            "fix": {
+                                "view": "prepare",
+                                "step": "overview",
+                                "screen": "facts",
+                                "site_id": 990102,
+                                "label": "Mở Dữ kiện doanh nghiệp"
+                            }
+                        },
+                        {
+                            "layer": "market_research",
+                            "code": "market_research_industry_required",
+                            "severity": "warning",
+                            "message": "Website chưa gắn Industry Context nên chưa thể nghiên cứu thị trường.",
+                            "fix": {
+                                "view": "prepare",
+                                "step": "market-research",
+                                "screen": null,
+                                "site_id": 990102,
+                                "label": "Mở Nghiên cứu thị trường"
+                            }
+                        }
+                    ]
+                },
+                {
+                    "order": 3,
+                    "site_id": 990103,
+                    "domain": "lane-d.test",
+                    "state": "ready",
+                    "layers": {
+                        "industry_context": {
+                            "status": "ok",
+                            "ref": "ic:990103:balo@5",
+                            "version": 5,
+                            "approved_at": null,
+                            "reason": null,
+                            "error": null
+                        },
+                        "market_research": {
+                            "status": "ok",
+                            "ref": "mr:990103:mrs_1",
+                            "version": "mrs_1",
+                            "approved_at": "2026-12-05",
+                            "reason": null,
+                            "error": null
+                        },
+                        "website_direction": {
+                            "status": "ok",
+                            "ref": "wd:990103:3",
+                            "version": 3,
+                            "approved_at": "2026-12-10 10:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "master_strategy": {
+                            "status": "ok",
+                            "ref": "ms:990103:2",
+                            "version": 2,
+                            "approved_at": "2026-12-12 10:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "keyword_foundation": {
+                            "status": "ok",
+                            "ref": "kf:990103:fr_990103@2026-12-15 09:00:00",
+                            "version": "fr_990103",
+                            "approved_at": "2026-12-15 09:00:00",
+                            "reason": null,
+                            "error": null
+                        },
+                        "business_facts": {
+                            "status": "ok",
+                            "ref": "bf:990103:biz@1",
+                            "version": "biz@1",
+                            "approved_at": null,
+                            "reason": null,
+                            "error": null
+                        }
+                    },
+                    "basis_ref": "bas_144eefe21776825f",
+                    "read_errors": [],
+                    "issues": [
+                        {
+                            "layer": "market_research",
+                            "code": "market_research_industry_required",
+                            "severity": "warning",
+                            "message": "Website chưa gắn Industry Context nên chưa thể nghiên cứu thị trường.",
+                            "fix": {
+                                "view": "prepare",
+                                "step": "market-research",
+                                "screen": null,
+                                "site_id": 990103,
+                                "label": "Mở Nghiên cứu thị trường"
+                            }
+                        }
+                    ]
+                }
+            ],
+            "summary": {
+                "total": 3,
+                "ready": 2,
+                "incomplete": 0,
+                "unreadable": 1,
+                "issues": {
+                    "blocking": 0,
+                    "warning": 4,
+                    "info": 0
+                },
+                "message": "2/3 website đã hoàn tất Prepare, 1 website chưa đọc được đủ dữ liệu."
+            }
+        },
+        "prepare-impact": {
+            "site_id": 990101,
+            "layer": "master_strategy",
+            "change": {
+                "kind": "topic",
+                "has_change": true,
+                "summary": "Thay đổi chủ đề: Balo quà tặng.",
+                "current": "2",
+                "topics": [
+                    {
+                        "id": "dir_topic01",
+                        "name": "Balo quà tặng",
+                        "change": "changed"
+                    }
+                ],
+                "keywords": []
+            },
+            "site_ids": [
+                990101
+            ],
+            "impact": "affected",
+            "message": "Có ảnh hưởng. Kế hoạch tổng: 1 không xác định; kế hoạch con: 1 có thể; mục: 1 có thể.",
+            "counts": {
+                "sessions": {
+                    "unknown": 1,
+                    "certain": 0,
+                    "possible": 0
+                },
+                "plans": {
+                    "possible": 1,
+                    "certain": 0,
+                    "unknown": 0
+                },
+                "items": {
+                    "possible": 1,
+                    "certain": 0,
+                    "unknown": 0
+                },
+                "tasks": {
+                    "certain": 0,
+                    "possible": 0,
+                    "unknown": 0
+                }
+            },
+            "sessions": [
+                {
+                    "session_ref": "ps_lane_1",
+                    "title": "Nháp tháng 1",
+                    "status": "draft",
+                    "phase": "legacy",
+                    "period_start": "2027-01",
+                    "period_end": "2027-01",
+                    "site_ids": [
+                        990101
+                    ],
+                    "built_on": null,
+                    "waiting": 1,
+                    "certainty": "unknown",
+                    "why": "Kế hoạch không ghi được lập từ bản Chiến lược chủ đề nào nên không xác định được."
+                }
+            ],
+            "plans": [
+                {
+                    "plan_ref": "cp_lane_2",
+                    "title": "Kế hoạch con 2",
+                    "kind": "new",
+                    "session_ref": "ps_lane_1",
+                    "standalone": false,
+                    "matched_items": 1,
+                    "certainty": "possible",
+                    "why": "1 mục thuộc hoặc gần với chủ đề thay đổi."
+                }
+            ],
+            "items": [
+                {
+                    "item_id": 1192,
+                    "plan_ref": "cp_lane_2",
+                    "session_ref": "ps_lane_1",
+                    "ref": "keyword:700001",
+                    "site_id": 990101,
+                    "kind": "new",
+                    "text": "balo quà tặng",
+                    "state": "candidate",
+                    "task_id": null,
+                    "certainty": "possible",
+                    "why": "Mục có chữ trùng với chủ đề \"Balo quà tặng\"."
+                }
+            ],
+            "tasks": [],
+            "blocks_handoff": {
+                "will_block": false,
+                "certainty": null,
+                "message": null,
+                "sessions": []
+            },
+            "suggestions": [
+                {
+                    "code": "reanalyze_draft",
+                    "message": "1 kế hoạch chưa duyệt: phân tích lại sau khi thay đổi có hiệu lực."
+                }
+            ],
+            "read_errors": [],
+            "notes": [
+                "Chỉ xét kế hoạch còn hiệu lực từ tháng 12/2026 và kế hoạch lẻ đang mở. Đây là phân tích, chưa thay đổi gì."
+            ]
+        }
+    }
+}

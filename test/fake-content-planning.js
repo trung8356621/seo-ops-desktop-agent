@@ -152,6 +152,13 @@ function createContentPlanningFake() {
         }
         return ok({ approved, skipped, plan: planning(p) });
       }
+      // state.prepare: what the approved Prepare answers. Not set = a backend that does not have the action yet.
+      case 'planning.idea-context': {
+        if (!state.prepare) return err(404, 'unknown_action', `Unknown workflow action ${key}.`);
+        const answer = typeof state.prepare === 'function' ? state.prepare(input) : state.prepare;
+        if (answer.status) return answer;
+        return ok({ version: 'prepare-idea-context.v1', plan_ref: input.plan_ref, site_id: input.site_id, layers: {}, cite: [], basis_ref: 'bas_1', missing: [], read_errors: [], ...answer, items: Object.fromEntries(input.refs.map((r) => [r, answer.item || { topic: null, topic_ref: null, findings: [] }])) });
+      }
       case 'content-plans.ideas': {
         if (!['candidates', 'ideas'].includes(plan.status)) return err(409, 'plan_not_editable', 'Ideas can only change before Publish.');
         let updated = 0;
@@ -160,7 +167,7 @@ function createContentPlanningFake() {
           const it = plan.items.find((i) => itemRef(i) === idea.ref);
           if (!it || ['quarantined', 'transferred'].includes(it.state)) { errors.push({ ref: idea.ref, code: 'unknown_ref' }); continue; }
           if (idea.recommendation === 'skip') { it.state = 'excluded'; updated++; continue; }
-          it.proposal = { title: idea.title, primary_keyword: idea.primary_keyword, description: idea.description, writing_direction: idea.writing_direction || null, reason: idea.reason || null };
+          it.proposal = { title: idea.title, primary_keyword: idea.primary_keyword, description: idea.description, writing_direction: idea.writing_direction || null, reason: idea.reason || null, ...(input.context ? { prepare: { basis_ref: input.context.basis_ref, sources: idea.sources } } : {}) };
           it.urgency = Math.max(1, Math.min(5, Number(idea.urgency) || 3));
           if (input.regen === true) { it.regen_count++; it.approved_at = null; }
           if (it.state === 'candidate') it.state = 'idea';
@@ -169,7 +176,7 @@ function createContentPlanningFake() {
         }
         plan.status = 'ideas';
         if (Array.isArray(input.skill_versions)) plan.skill_versions = input.skill_versions;
-        return { status: errors.length ? 207 : 200, body: { updated, errors, plan: present(plan) } };
+        return { status: errors.length ? 207 : 200, body: { updated, errors, plan: present(plan), ...(input.context ? { prepare_state: state.prepareState || 'current' } : {}) } };
       }
       case 'content-plans.edit': {
         const it = plan.items.find((i) => itemRef(i) === input.ref);

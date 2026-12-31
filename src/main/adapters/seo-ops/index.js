@@ -12,7 +12,7 @@ const { SeoOpsMcpClient } = require('../../seoops/mcp-client');
 const { SEO_OPS_PRODUCT } = require('../../seoops/product');
 const { BINDINGS } = require('./bindings');
 const { DEFAULT_TEMPLATES } = require('./templates');
-const { WRITE_CONTRACTS, validateSeoPlan } = require('./contracts');
+const { WRITE_CONTRACTS, BUSINESS_TOOLS, validateSeoPlan } = require('./contracts');
 const { skillProfile } = require('./skills');
 const { ContentPlanning } = require('./content-planning');
 const { PlanningV2 } = require('./planning-v2');
@@ -268,6 +268,7 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
 
     defaultTemplates() { return DEFAULT_TEMPLATES; },
     writeContracts() { return WRITE_CONTRACTS; },
+    businessTools() { return BUSINESS_TOOLS; },
     validatePlan(plan, ctx) { return validateSeoPlan(plan, ctx); },
 
     /** Backend plan validation (target existence + website membership), when the backend offers it. */
@@ -281,12 +282,14 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
     /**
      * SEO-OPS business workflows (/manager/workflows/{workflow}/{action}). The backend re-verifies Manager-or-above,
      * the Desktop Manager audience and website scope on every call (D-60); the read-only MCP key stays read-only.
+     * `options`: { headers, signal } of an Agent Run.
      */
-    async workflow(name, action, method = 'GET', data = {}) {
+    async workflow(name, action, method = 'GET', data = {}, options = null) {
       if (!state.client) throw tagged('offline', 'Chưa kết nối SEO-OPS.');
       if (!/^[a-z][a-z0-9-]{0,40}$/.test(name) || !/^[a-z][a-z0-9-]{0,40}$/.test(action)) throw tagged('unsupported', 'Workflow không hợp lệ.');
       const rel = `workflows/${name}/${action}`;
-      const res = method === 'GET' ? await state.client.manager('GET', rel, { query: data }) : await state.client.manager('POST', rel, { body: data });
+      const extra = options ? { headers: options.headers || null, signal: options.signal || null } : {};
+      const res = method === 'GET' ? await state.client.manager('GET', rel, { query: data, ...extra }) : await state.client.manager('POST', rel, { body: data, ...extra });
       state.workflows = !(res.status === 404 && res.body && res.body.error && res.body.error.code === 'workflow_unavailable' && name === 'content-plans');
       return res;
     },
