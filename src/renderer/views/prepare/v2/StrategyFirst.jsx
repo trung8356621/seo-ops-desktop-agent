@@ -59,12 +59,12 @@ export function StrategyFirst({ ctx, row, catalog, viewId, x, fresh, reads, onAp
       {!cond.canStart && !topics.length && <div data-p2-action="initial-blocked"><Notice tone="warn" testId="initial-blocked" title="Chưa đủ điều kiện để tạo chủ đề" text={`Còn thiếu: ${missing.map((c) => c.label.toLowerCase()).join(', ') || cond.blockedReason || 'điều kiện từ máy chủ'}.`}><Btn onClick={() => ctx.go(fix[1])} data-p2-primary="initial-fix">{fix[0]}</Btn></Notice></div>}
       <ul className="st-conds" data-p2-card="initial-conditions">{cond.conds.map((c) => <li key={c.id} data-p2-kv={`cond-${c.id}`} className={c.ok ? 'ok' : c.ok === false && !cond.canStart ? 'bad' : ''}>{c.ok ? '✓' : c.ok === false ? '✕' : '?'} {c.label}{c.ok == null ? ' (chưa đọc được)' : c.ok === false ? (cond.canStart ? ': chưa có, vẫn làm được' : ': chưa có') : ''}</li>)}</ul>
       {!topics.length ? !flow.running && cond.canStart && (
-        <div className="ik-empty" data-p2-action="initial-ready"><b>{flow.failed ? 'Lượt đề xuất trước chưa xong' : 'Chưa có chủ đề nào'}</b><span>{flow.failed ? plainText(flow.error) : 'Agent đề xuất 5 chủ đề, mỗi chủ đề có mục tiêu, khách hàng, phạm vi và ý tưởng nội dung.'}</span>
+        <div className="ik-empty" data-p2-action="initial-ready"><b>{flow.failed ? 'Lượt đề xuất trước chưa xong' : 'Chưa có chủ đề nào'}</b><span>{flow.failed ? plainText(flow.error) : 'Agent đề xuất 5 chủ đề, mỗi chủ đề có mục tiêu, khách hàng, phạm vi và ví dụ bài viết.'}</span>
           <div className="st-acts"><Btn disabled={busy || !!issue} onClick={x.proposeAll} data-p2-primary="initial-propose">{flow.failed ? 'Chạy lại' : 'Nhờ Agent đề xuất'}</Btn>{x.canRecover && <Btn ghost disabled={busy || !!issue} onClick={x.recover} act="first-recover">Lấy lại kết quả lượt trước</Btn>}<Link disabled={busy} onClick={() => append(emptyTopic())} act="first-add">Tự nhập chủ đề</Link></div>
           {issue && <span data-p2-blocked={issue.code}>{issue.text}</span>}</div>
       ) : (
         <>
-          {warnings.length > 0 && !v.dirty && <Notice tone="warn" testId="first-ideas" title={`${warnings.length} chủ đề thiếu ý tưởng nội dung`} text={`${warnings.map((w) => w.direction).join(', ')}. Mở từng chủ đề để xem và bổ sung.`} />}
+          {warnings.length > 0 && !v.dirty && <Notice tone="warn" testId="first-ideas" title={`${warnings.length} chủ đề thiếu ví dụ bài viết`} text={`${warnings.map((w) => w.direction).join(', ')}. Mở từng chủ đề để xem và bổ sung.`} />}
           <div className="ik-split rs-split">
             <div data-p2-rows="first-topics">
               <div className="ik-row ik-row-head st-first-row"><span>Dùng</span><span>Chủ đề</span><span>Mục tiêu</span></div>

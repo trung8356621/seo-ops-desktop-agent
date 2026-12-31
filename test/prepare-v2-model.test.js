@@ -174,6 +174,7 @@ test('8 · cluster confirmation preview: every website, its change and its check
   assert.equal(directionChange({ confirmed_direction: '', direction: 'A' }), 'Xác nhận lần đầu');
   assert.equal(directionChange({ confirmed_direction: 'A', direction: 'B' }), 'Thay định hướng (phiên bản mới)');
   assert.equal(directionChange({ confirmed_direction: 'A', direction: 'A', confirmed: true }), 'Giữ nguyên');
+  assert.equal(directionChange({ confirmed_direction: 'A', direction: 'A', confirmed: false }), 'Thay tiêu chí, tỷ trọng (phiên bản mới)');
   const ui = src('Direction.jsx');
   assert.match(ui, /function Preview\(/);
   assert.match(ui, /confirmDirections\(cluster\.key, payload\(rows\)\)/, 'one call for all websites');

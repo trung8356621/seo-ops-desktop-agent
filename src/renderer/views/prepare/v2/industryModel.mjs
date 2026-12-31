@@ -53,14 +53,25 @@ export function partVersions(ws, part) {
     return { active: wrap(a), draft: wrap(d) };
   }
   const { active, draft } = branchRevisions(ws, part);
-  const wrap = (x) => (x ? { id: Number(x.id), at: x.updated_at || null, stale: !!x.stale, context: x.context || null } : null);
+  const wrap = (x) => (x ? { id: Number(x.id), at: x.updated_at || null, stale: !!x.stale, expiring: ['expired', 'expiring'].includes(x.expiry_status), context: x.context || null } : null);
   return { active: wrap(active), draft: wrap(draft) };
 }
 
 /** Parts with a proposal the Owner has not set aside. kept = { part: id of the last proposal set aside }. */
 export function pendingParts(ws, kept = {}) {
   if (!ws) return [];
-  return PARTS.map((part) => ({ part, ...partVersions(ws, part) })).filter((p) => p.draft && !(Number(kept[p.part]) >= p.draft.id));
+  return PARTS.map((part) => ({ part, ...partVersions(ws, part) })).filter((p) => p.draft && !(Number(kept[p.part]) >= p.draft.id) && needsDecision(p, ws));
+}
+
+/**
+ * A proposal that says the same as the version in use has nothing to decide, so it is not announced. Three cases still
+ * wait for a person even without a change: the part must be marked as right for the current products, its validity is
+ * running out, or a version cannot be read and so cannot be called the same.
+ */
+export function needsDecision(p, ws = null) {
+  if (!p.active || p.active.stale || p.active.expiring || !p.active.context || !p.draft.context) return true;
+  if (p.part === 'catalog' && catalogOutdated(ws)) return true;
+  return industryDiff(p.active.context, p.draft.context, p.part).changes.length > 0;
 }
 
 /** The catalog was built from versions that are no longer in use. */
@@ -335,12 +346,13 @@ export function changesByArea(changes) {
 /** Every version the backend returns, newest first. */
 export function historyRows(ws) {
   if (!ws) return [];
+  const open = (part) => needsDecision({ part, ...partVersions(ws, part) }, ws);
   const rows = Object.keys(obj(ws.branches)).flatMap((part) => {
     const { active, draft, all } = branchRevisions(ws, part);
-    return all.map((r) => ({ key: `${part}:${r.id}`, part, id: Number(r.id), at: r.updated_at || null, state: r === active ? 'active' : r === draft ? 'proposed' : 'old', context: r.context || null }));
+    return all.map((r) => ({ key: `${part}:${r.id}`, part, id: Number(r.id), at: r.updated_at || null, state: r === active ? 'active' : r === draft ? (open(part) ? 'proposed' : 'same') : 'old', context: r.context || null }));
   });
   const c = partVersions(ws, 'catalog');
-  for (const [v, state] of [[c.active, 'active'], [c.draft, 'proposed']]) if (v) rows.push({ key: `catalog:${v.id}`, part: 'catalog', id: v.id, at: v.at, state, context: v.context });
+  for (const [v, state] of [[c.active, 'active'], [c.draft, c.draft && open('catalog') ? 'proposed' : 'same']]) if (v) rows.push({ key: `catalog:${v.id}`, part: 'catalog', id: v.id, at: v.at, state, context: v.context });
   // By part, newest first: the server's two time columns do not share a time zone, so times are not compared.
   return rows.sort((a, b) => PARTS.indexOf(a.part) - PARTS.indexOf(b.part) || b.id - a.id);
 }

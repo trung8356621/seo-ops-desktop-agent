@@ -54,19 +54,26 @@ export function createIndustryRuns({ api, unwrap, now = () => Date.now() }) {
   const work = async ({ key, name, parts, provider, providerKind, notes, siteIds, scopeNotes, seed }) => {
     const base = { key, name, provider, providerKind, dataLanguage: 'all', notes: notes || undefined };
     if (siteIds) return unwrap(api.industry.initializeIndustry({ ...base, siteIds, scopeNotes: scopeNotes || undefined }));
-    if (parts[0] === 'catalog') return unwrap(api.industry.generateSemanticCatalog({ key, provider, providerKind, dataLanguage: 'all', notes: notes || undefined, language: seed.language || 'vi' }));
-    const failed = [];
+    // The server says when a result equals the version in use: nothing was saved, so nothing waits for a decision.
+    if (parts[0] === 'catalog') {
+      const out = await unwrap(api.industry.generateSemanticCatalog({ key, provider, providerKind, dataLanguage: 'all', notes: notes || undefined, language: seed.language || 'vi' }));
+      if (out && out.draft && out.draft.unchanged) set({ same: ['catalog'] });
+      return out;
+    }
+    const failed = []; const same = [];
     for (const type of parts) {
       if (run.cancelled) return null;
       set({ part: type, text: PHASE_TEXT.preparing });
       try {
-        await unwrap(api.industry.generateBranch({ ...base, type, notes: notes || seed.notes || undefined, language: seed.language || 'vi', market: seed.market || undefined, persist: true, activate: false }));
+        const out = await unwrap(api.industry.generateBranch({ ...base, type, notes: notes || seed.notes || undefined, language: seed.language || 'vi', market: seed.market || undefined, persist: true, activate: false }));
+        if (out && out.unchanged) same.push(type);
       } catch (e) {
         failed.push({ type, message: String((e && e.message) || e) });
         if (parts.length === 1) throw e;
       }
     }
     if (failed.length === parts.length) throw new Error(failed[0].message);
+    if (same.length) set({ same });
     if (failed.length) set({ failed });
     return { failed };
   };

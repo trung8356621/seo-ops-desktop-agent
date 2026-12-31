@@ -125,3 +125,16 @@ test('direction review suggestion is advisory and keeps the confirmed version ef
   assert.match(a.review.label, /không bắt buộc/);
   assert.equal(a.next, 'Xem định hướng');
 });
+
+test('new weights alone are a proposal of the direction; equal ones are not', async () => {
+  const { directionAsset } = await load('assetModel.mjs');
+  const { compactSummary } = require('../src/shared/prepare-sources.js');
+  const criteria = (core, geo) => [['core', core], ['geo', geo], ['traffic', 20], ['engagement', 20], ['expansion', 10]].map(([id, weight]) => ({ id, direction: `Nội dung ${id}`, weight }));
+  const site = (draft) => compactSummary({ available: true, sites: [{ site_id: 1, direction: 'Xưởng', direction_draft: 'Xưởng', direction_confirmed_at: '2026-12-23T00:00:00Z', direction_status: 'confirmed', criteria_status: 'confirmed', criteria: criteria(30, 20), criteria_draft: draft }] }).sites[0];
+  assert.equal(directionAsset(site(criteria(30, 20))).pending, null);
+  assert.equal(directionAsset(site(null)).pending, null);
+  const a = directionAsset(site(criteria(20, 30)));
+  assert.match(a.pending[0].label, /tỷ trọng/);
+  assert.equal(a.next, 'Xem đề xuất thay đổi');
+  assert.ok(a.effective, 'the confirmed direction stays in effect');
+});

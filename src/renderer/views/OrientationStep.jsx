@@ -78,7 +78,7 @@ function DirectionCard({
             Generate lại chủ đề
           </button>
           <button onClick={onToggleIdeas} data-act={`toggle-ideas-${index}`}>
-            {ideasOpen ? 'Thu gọn Ideas' : `Xem ${count}/5 Ideas`}
+            {ideasOpen ? 'Thu gọn ví dụ' : `Xem ${count}/5 ví dụ`}
           </button>
         </div>
       </div>
@@ -137,7 +137,7 @@ function DirectionCard({
 
       {ideasOpen && (
         <div className="stack small" data-orient="ideas">
-          <FieldLabel>Content Ideas mẫu · {count}/5</FieldLabel>
+          <FieldLabel>Ví dụ bài viết · {count}/5</FieldLabel>
           <IdeaWarnings warnings={ideaWarnings} name={d.name} />
           {ideas.map((idea, k) => (
             <div key={k} className="stack" style={{ gap: 2 }}>
@@ -359,12 +359,12 @@ export function OrientationStep({
   return (
     <div className="card stack" data-ms="orientation-step" data-fnd="step1" data-orient-phase={phase}>
       <div className="row between">
-        <b>Master Strategy — 5 chủ đề chiến lược × 5 ý tưởng</b>
+        <b>Master Strategy — 5 chủ đề chiến lược × 5 ví dụ bài viết</b>
         <span className="pill">{confirmed ? `Đã xác nhận · v${status.strategy_init.confirmed_version}` : (busy || orientLive ? 'Đang Generate…' : (dirs.length ? 'Chờ xác nhận' : 'Chưa Generate'))}</span>
       </div>
       <div className="muted small">
-        Agent đề xuất 5 chủ đề chiến lược × 5 Content Ideas + Skill Nodes từ Official Site Context, Industry Context, Website Direction và Skill Catalog.
-        Xác nhận tại đây để mở Keyword Foundation. Không tạo bài viết, keyword hay chủ đề từ ý tưởng mẫu.
+        Agent đề xuất 5 chủ đề chiến lược × 5 ví dụ bài viết + Skill Nodes từ Official Site Context, Industry Context, Website Direction và Skill Catalog.
+        Xác nhận tại đây để mở Keyword Foundation. Không tạo bài viết, keyword hay chủ đề từ các ví dụ này.
       </div>
       {!canStart && !confirmed && (
         <div className="banner warn small">

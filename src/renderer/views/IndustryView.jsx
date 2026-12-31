@@ -31,7 +31,8 @@ function mergeSkillCatalogIntoWorkspace(workspace, skillCatalog) {
 
 function skillCatalogFromSaveResult(saved) {
   const draft = saved && saved.draft ? saved.draft : null;
-  if (!draft) return null;
+  // An unchanged result has no draft: the workspace is read again as it is.
+  if (!draft || draft.unchanged) return null;
   return {
     available: true,
     active: null,

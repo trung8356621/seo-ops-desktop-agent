@@ -61,10 +61,42 @@ test('a proposal is newer by id: the version just replaced is not offered again'
   assert.equal(branchRevisions(ws, 'core').draft, null);
   assert.deepEqual(pendingParts(ws), []);
   assert.deepEqual(historyRows(ws).filter((r) => r.part === 'core').map((r) => [r.id, r.state]), [[5, 'active'], [1, 'old']]);
-  ws.branches.core.revisions.push(rev(6, {}, false), rev(7, {}, false));
+  ws.branches.core.revisions.push(rev(6, { audiences: [{ id: 'a', name: 'A' }] }, false), rev(7, { audiences: [{ id: 'b', name: 'B' }] }, false));
   assert.equal(branchRevisions(ws, 'core').draft.id, 7);
   assert.deepEqual(pendingParts(ws, { core: 7 }), [], 'a proposal set aside does not come back');
   assert.equal(pendingParts(ws, { core: 6 }).length, 1, 'a newer one does');
+});
+
+test('a proposal equal to the version in use is not announced, unless a person still has to act on it', async () => {
+  const { pendingParts, historyRows, industryFlow } = await load('industryModel.mjs');
+  const equal = (part, id, active = {}) => { const ws = workspace(); const b = ws.branches[part]; Object.assign(b.revisions[0], active); b.revisions.push(rev(id, copy(b.revisions[0].context), false)); return ws; };
+  const parts = (ws) => pendingParts(ws).map((p) => p.part);
+  for (const part of ['core', 'discovery', 'breakout', 'match']) assert.deepEqual(parts(equal(part, 9)), [], part);
+  const same = equal('core', 9);
+  assert.equal(industryFlow(summary(), same).next, null, 'nothing to do on the overview');
+  assert.deepEqual(historyRows(same).filter((r) => r.part === 'core').map((r) => r.state), ['same', 'active'], 'history still shows it');
+
+  const changed = equal('match', 9); changed.branches.match.revisions[1].context = { ...changed.branches.match.revisions[1].context, aliases: [] };
+  assert.deepEqual(parts(changed), ['match']);
+  assert.deepEqual(parts(equal('discovery', 9, { stale: true })), ['discovery'], 'approving marks the part as right for the current products');
+  assert.deepEqual(parts(equal('core', 9, { expiry_status: 'expiring' })), ['core'], 'approving renews it');
+  const unread = equal('core', 9); unread.branches.core.revisions[1].context = null;
+  assert.deepEqual(parts(unread), ['core'], 'a version that cannot be read is never called the same');
+
+  const cat = workspace(); cat.skill_catalog.draft = { ...copy(cat.skill_catalog.active), catalog_revision: 2 };
+  assert.deepEqual(parts(cat), []);
+  cat.skill_catalog.active.source_core_revision_id = 0;
+  assert.deepEqual(parts(cat), ['catalog'], 'approving clears "built from older data"');
+});
+
+test('an analysis whose result equals the version in use says so', async () => {
+  const { createIndustryRuns } = await load('industryRun.mjs');
+  const api = { industry: { runner: async () => ({}), generateBranch: async ({ type }) => ({ type, unchanged: type !== 'match' }), generateSemanticCatalog: async () => ({ draft: { catalog_revision: 1, unchanged: true } }) } };
+  const runs = createIndustryRuns({ api, unwrap: async (x) => x });
+  await runs.start({ key: 'k', name: 'K', parts: ['discovery', 'breakout', 'match'], provider: 'p' });
+  assert.deepEqual([runs.current().status, runs.current().same], ['done', ['discovery', 'breakout']]);
+  await runs.start({ key: 'k', name: 'K', parts: ['catalog'], provider: 'p' });
+  assert.deepEqual(runs.current().same, ['catalog']);
 });
 
 test('comparison lists changes only, by id, with the field that changed', async () => {

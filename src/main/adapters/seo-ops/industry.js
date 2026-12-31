@@ -568,7 +568,7 @@ class Industry {
         live: false,
       });
       this.progress('catalog_draft_ready', {
-        message: `Đã lưu bản nháp Skill Map rev #${catalogRevision || '?'} — chờ Manager xác nhận.`,
+        message: saved && saved.draft && saved.draft.unchanged ? 'Kết quả giống bản đang dùng, không tạo bản nháp mới.' : `Đã lưu bản nháp Skill Map rev #${catalogRevision || '?'} — chờ Manager xác nhận.`,
         conversationId: out.conversationId,
         key,
         catalogRevision,
@@ -1090,7 +1090,7 @@ class Industry {
           },
         });
         this.progress('branch_done', {
-          message: `Recover OK — Skill Catalog draft #${(saved && saved.draft && saved.draft.catalog_revision) || '?'} (chưa Activate).`,
+          message: saved && saved.draft && saved.draft.unchanged ? 'Kết quả giống bản đang dùng, không tạo bản nháp mới.' : `Recover OK — Skill Catalog draft #${(saved && saved.draft && saved.draft.catalog_revision) || '?'} (chưa Activate).`,
           conversationId: convId,
           key: industryKey,
           status: 'idle',
@@ -1107,12 +1107,12 @@ class Industry {
       });
       this.progress('persisting', { message: 'Đang persist Core draft (activate=false)…', conversationId: convId, key: industryKey, branch: type });
       const saved = await this.persist({ type, key: industryKey, name: industryName, context, activate: false });
-      if (saved && saved.is_active) {
+      if (saved && saved.is_active && !saved.unchanged) {
         // Defensive: recovery must never leave Core active without Manager confirm.
         throw tagged('unsupported', `Persist trả is_active=true (revision ${saved.revision_id}) — expect draft. Kiểm tra server activate=false.`);
       }
-      this.progress(type === 'core' ? 'awaiting_core_review' : 'branch_done', {
-        message: `Recover OK — ${type} draft #${saved.revision_id} đã lưu (chưa Activate).`,
+      this.progress(type === 'core' && !saved.unchanged ? 'awaiting_core_review' : 'branch_done', {
+        message: saved.unchanged ? `Kết quả ${type} giống bản đang dùng #${saved.revision_id}, không tạo đề xuất.` : `Recover OK — ${type} draft #${saved.revision_id} đã lưu (chưa Activate).`,
         revision_id: saved.revision_id,
         conversationId: convId,
         key: saved.key || industryKey,

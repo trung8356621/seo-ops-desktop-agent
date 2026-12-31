@@ -32,7 +32,7 @@ export function isLegacyDraft(draft) {
 
 export const TOPIC_FIELDS = [
   ['name', 'Tên chủ đề'], ['goal', 'Mục tiêu'], ['objective', 'Loại mục tiêu'], ['audience', 'Khách hàng'], ['content_scope', 'Phạm vi nội dung'],
-  ['limits', 'Giới hạn'], ['focus', 'Trọng tâm'], ['reason', 'Căn cứ'], ['keywords_hint', 'Từ khóa gợi ý'], ['content_ideas', 'Ý tưởng nội dung'],
+  ['limits', 'Giới hạn'], ['focus', 'Trọng tâm'], ['reason', 'Căn cứ'], ['keywords_hint', 'Từ khóa gợi ý'], ['content_ideas', 'Ví dụ bài viết'],
   ['skill_node_ids', 'Nhóm kiến thức'], ['supports_product', 'Hỗ trợ sản phẩm'], ['depends_on_gaps', 'Khoảng trống bằng chứng'],
 ];
 export const TEXT_FIELDS = [

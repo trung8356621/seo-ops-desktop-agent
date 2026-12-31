@@ -155,7 +155,7 @@ function Preview({ ctx, rows, crumbs }) {
   }, `Đã xác nhận định hướng ${rows.length} website.`);
   return (
     <>
-      <Title crumbs={[...crumbs, { label: 'Xem trước xác nhận' }]} sub={[`Toàn bộ ${rows.length} website sẽ được cập nhật cùng lúc`]} testId="direction-preview" />
+      <Title crumbs={[...crumbs, { label: 'Xem trước xác nhận' }]} sub={[`Xác nhận ${rows.length} website cùng lúc; website không đổi giữ nguyên phiên bản và ngày xác nhận`]} testId="direction-preview" />
       <ActionPanel tone={gate.canConfirm ? '' : 'warn'}
         title={gate.canConfirm ? `Sẵn sàng xác nhận định hướng ${rows.length} website` : gate.research === false ? 'Chưa thể xác nhận: cần báo cáo nghiên cứu thị trường đã duyệt' : 'Chưa thể xác nhận cả cụm'}
         text={gate.canConfirm ? 'Định hướng đang dùng được giữ trong lịch sử phiên bản.' : `${valid.length}/${rows.length} bản nháp hợp lệ. Chưa đạt: ${unmet.join('; ')}.${gate.research === false ? ' Định hướng đang dùng vẫn giữ hiệu lực.' : ''}`}

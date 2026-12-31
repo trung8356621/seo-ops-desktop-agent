@@ -371,6 +371,12 @@ class MarketResearchService {
   // One-click start / refresh / resume
   // -----------------------------------------------------------------------------------------------
 
+  /** A run covers the whole cluster: data imported for any of its websites is on offer, as the screens show it. */
+  async clusterSites(siteId) {
+    const cluster = resolveCluster((await this.call('overview', 'GET', {})).clusters, { siteId });
+    return cluster ? cluster.sites.map((s) => Number(s.site_id)) : null;
+  }
+
   /**
    * Starts (or refreshes) research for the website's cluster and runs the agent in the background.
    * Returns at once with the backend session and the local run id; progress arrives as `marketResearch.progress`.
@@ -378,7 +384,7 @@ class MarketResearchService {
   async start(siteId, opts = {}) {
     // The selected provider is checked before anything reaches the backend: no session is opened for a refused one.
     const sel = this.selectProvider(opts.providerId);
-    const discovery = await this.discover(siteId, { skillId: opts.skillId, providerId: sel.id, selected: true });
+    const discovery = await this.discover(siteId, { siteIds: await this.clusterSites(siteId), skillId: opts.skillId, providerId: sel.id, selected: true });
     const web = opts.web !== false && discovery.provider.web;
     const declared = [];
     if (web) declared.push('web_search', 'web_fetch');
@@ -401,7 +407,7 @@ class MarketResearchService {
   async resume(ref, siteId, opts = {}) {
     const sessionRef = refArg(ref);
     const sel = this.selectProvider(opts.providerId);
-    const discovery = await this.discover(siteId, { skillId: opts.skillId, providerId: sel.id, selected: true });
+    const discovery = await this.discover(siteId, { siteIds: await this.clusterSites(siteId), skillId: opts.skillId, providerId: sel.id, selected: true });
     const web = opts.web !== false && discovery.provider.web;
     return { session_ref: sessionRef, run_id: this.launch(sessionRef, { ...opts, discovery, web }) };
   }

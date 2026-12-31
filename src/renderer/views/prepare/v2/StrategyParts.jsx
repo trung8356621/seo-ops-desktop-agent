@@ -21,7 +21,7 @@ const lines = (v) => (Array.isArray(v) ? v : []).map((x) => plainText(String(x |
  * One topic in full, in reading order: what it is for, who it is for, what it covers, what it stands on. Codes stay in
  * "Dữ liệu gốc". onGroup / onGap make the groups and the research gaps clickable where the screen can open them.
  */
-export function TopicBody({ d, groups = [], warnings = [], onGroup = null, onGap = null, extra = null }) {
+export function TopicBody({ d, groups = [], warnings = [], quiet = false, onGroup = null, onGap = null, extra = null }) {
   const ideas = lines(d.content_ideas);
   const hints = lines(d.keywords_hint);
   const gaps = Array.isArray(d.depends_on_gaps) ? d.depends_on_gaps : [];
@@ -39,7 +39,7 @@ export function TopicBody({ d, groups = [], warnings = [], onGroup = null, onGap
       {gaps.length > 0 && <section data-st-gaps={gaps.length}><h4>Phần chưa đủ bằng chứng</h4><p>Chủ đề này dựa vào {gaps.length} điểm mà nghiên cứu thị trường chưa xác nhận được.</p>{onGap && <ul className="ik-links">{gaps.map((g, i) => <li key={g}><button type="button" onClick={() => onGap(g)} data-st-gap={g}>Xem điểm {gaps.length > 1 ? i + 1 : 'này'} trong nghiên cứu</button></li>)}</ul>}</section>}
       <section><h4>Nhóm kiến thức</h4>{groups.length ? <div className="ik-in">{groups.map((g) => (onGroup ? <button key={g.key} type="button" className="p2-link" onClick={() => onGroup(g.key)} data-st-group={g.key}>{g.label}</button> : <span key={g.key}>{g.label}</span>))}</div> : <p className="ik-quiet">Chưa gắn nhóm kiến thức nào.</p>}</section>
       {extra}
-      {(ideas.length > 0 || warnings.length > 0) && <section><h4>Ý tưởng nội dung{ideas.length ? ` (${ideas.length})` : ''}</h4>{warnings.map((w, i) => <p key={i} className="st-warn" data-p2-idea-warning={w.direction}>{w.message}</p>)}<ul>{ideas.map((x, i) => <li key={i}>{x}</li>)}</ul></section>}
+      {(ideas.length > 0 || warnings.length > 0) && <section><h4>Ví dụ bài viết{ideas.length ? ` (${ideas.length})` : ''}</h4>{warnings.map((w, i) => <p key={i} className={quiet ? 'ik-quiet st-note' : 'st-warn'} data-p2-idea-warning={w.direction}>{w.message}</p>)}<ul>{ideas.map((x, i) => <li key={i}>{x}</li>)}</ul></section>}
       {hints.length > 0 && <section><h4>Từ khóa gợi ý</h4><p>{hints.join(', ')}</p></section>}
       {nothing && <p className="ik-quiet" data-st-empty="topic">Chủ đề này chỉ có tên. Mục tiêu, khách hàng và phạm vi chưa được ghi.</p>}
     </>
@@ -69,7 +69,7 @@ export function TopicFields({ d, onChange, first = false, catalog = null }) {
       {(first ? FIRST_FIELDS : FIELDS).map(([k, l, rows]) => <label key={k}>{l}<textarea className="p2-textarea" rows={rows} maxLength={1500} value={d[k] || ''} onChange={(e) => onChange({ [k]: e.target.value })} data-st-field={k} /></label>)}
       <label>Loại mục tiêu<select value={d.objective || ''} onChange={(e) => onChange({ objective: e.target.value })} data-st-field="objective"><option value="">Chưa chọn</option>{!known && d.objective && <option value={d.objective}>{d.objective}</option>}{OBJECTIVES.map((o) => <option key={o} value={o}>{objectiveLabel(o)}</option>)}</select></label>
       {!first && <label>Từ khóa gợi ý, cách nhau bằng dấu phẩy<input value={listText(d.keywords_hint)} onChange={(e) => onChange({ keywords_hint: e.target.value })} data-st-field="keywords_hint" /></label>}
-      {first && <fieldset><legend>Ý tưởng nội dung</legend>{Array.from({ length: 5 }, (_, k) => <input key={k} aria-label={`Ý tưởng ${k + 1}`} value={(d.content_ideas || [])[k] || ''} onChange={(e) => { const ideas = Array.from({ length: Math.max(5, (d.content_ideas || []).length) }, (_x, n) => (d.content_ideas || [])[n] || ''); ideas[k] = e.target.value; onChange({ content_ideas: ideas }); }} data-st-idea={k} />)}</fieldset>}
+      {first && <fieldset><legend>Ví dụ bài viết</legend>{Array.from({ length: 5 }, (_, k) => <input key={k} aria-label={`Ví dụ ${k + 1}`} value={(d.content_ideas || [])[k] || ''} onChange={(e) => { const ideas = Array.from({ length: Math.max(5, (d.content_ideas || []).length) }, (_x, n) => (d.content_ideas || [])[n] || ''); ideas[k] = e.target.value; onChange({ content_ideas: ideas }); }} data-st-idea={k} />)}</fieldset>}
       {catalog && catalog.size > 0 && <fieldset data-st-field="groups"><legend>Nhóm kiến thức</legend><div className="st-groups">{[...catalog].filter(([, name]) => name).map(([id, name]) => <label key={id} className="st-check"><input type="checkbox" checked={inGroup.includes(id)} onChange={(e) => onChange({ skill_node_ids: e.target.checked ? [...inGroup, id] : inGroup.filter((x) => x !== id) })} data-st-group-pick={id} /> {name}</label>)}</div></fieldset>}
       <label className="st-check"><input type="checkbox" checked={d.supports_product === true} onChange={(e) => onChange({ supports_product: e.target.checked })} data-st-field="supports_product" /> Có hỗ trợ sản phẩm</label>
     </div>

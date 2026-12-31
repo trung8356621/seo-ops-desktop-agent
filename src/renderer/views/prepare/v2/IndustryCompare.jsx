@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { api, unwrap, useAction, useStore } from './data';
 import { LoadState, day, fmt } from './ui';
 import { Back, Head, Notice, StaleNotice, useKeepScroll } from './industryUi';
-import { PART_LABEL, changesByArea, historyRows, industryDiff, partVersions, pendingParts } from './industryModel.mjs';
+import { PART_LABEL, changesByArea, historyRows, industryDiff, needsDecision, partVersions, pendingParts } from './industryModel.mjs';
 
 /** Proposed changes (changes only, approve or keep) and the versions the backend still holds. */
 
@@ -52,8 +52,6 @@ function Part({ part, before, after, right = null, view = false }) {
   );
 }
 
-const hasChanges = (p) => !p.active || industryDiff(p.active.context, p.draft.context, p.part).changes.length > 0;
-
 export function Compare({ ctx, ws, kept, onKeep, onBack, viewId }) {
   const { nav, go, cluster } = ctx;
   const act = useAction();
@@ -64,8 +62,7 @@ export function Compare({ ctx, ws, kept, onKeep, onBack, viewId }) {
   // Everything else is built on customers and products: they are decided first.
   const shown = all.some((p) => p.part === 'core') ? all.filter((p) => p.part === 'core') : all;
   const later = all.length - shown.length;
-  // An unchanged proposal needs no approval, unless its part must be marked as still right for the current products.
-  const todo = shown.filter((p) => p.draft.context && (hasChanges(p) || p.active.stale));
+  const todo = shown.filter((p) => p.draft.context && needsDecision(p, ws.data));
   const done = (text) => go('industry', 'main', { flash: text });
   const apply = () => act.run('apply', async () => {
     const ok = [];
@@ -118,7 +115,7 @@ export function Compare({ ctx, ws, kept, onKeep, onBack, viewId }) {
 }
 
 const stamp = (v) => { const t = new Date(v || NaN); if (!/T/.test(String(v))) return day(v) || '—'; return Number.isNaN(t.getTime()) ? '—' : `${t.toLocaleDateString('en-GB')} ${t.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`; };
-const STATE = { active: ['ok', 'Đang dùng'], proposed: ['warn', 'Đề xuất'], old: ['', 'Bản cũ'] };
+const STATE = { active: ['ok', 'Đang dùng'], proposed: ['warn', 'Đề xuất'], same: ['', 'Giống bản đang dùng'], old: ['', 'Bản cũ'] };
 
 export function VersionHistory({ ws, kept, onOpen, onReview, onBack, viewId }) {
   const host = useKeepScroll(viewId, !!ws.data);
@@ -133,9 +130,9 @@ export function VersionHistory({ ws, kept, onOpen, onReview, onBack, viewId }) {
           {rows.map((r) => {
             const aside = r.state === 'proposed' && Number(kept[r.part]) >= r.id;
             return (
-              <button key={r.key} type="button" className="ik-row ik-hist" onClick={() => (r.state === 'proposed' ? onReview(r.part) : onOpen(r.key))} data-ik-version={r.key} data-ik-version-state={r.state}>
+              <button key={r.key} type="button" className="ik-row ik-hist" disabled={r.state === 'same'} onClick={() => (r.state === 'proposed' ? onReview(r.part) : onOpen(r.key))} data-ik-version={r.key} data-ik-version-state={r.state}>
                 <span className="ik-name">{PART_LABEL[r.part]}</span><span>{r.state === 'old' ? 'đến ' : ''}{stamp(r.at)}</span>
-                <span><span className={`p2-badge ${aside ? '' : STATE[r.state][0]}`}>{aside ? 'Đề xuất đã bỏ qua' : STATE[r.state][1]}</span></span><span className="p2-link">{r.state === 'active' ? 'Xem nội dung' : r.state === 'proposed' ? (aside ? 'Xem lại' : 'Xem và quyết định') : 'Xem đã đổi gì'}</span>
+                <span><span className={`p2-badge ${aside ? '' : STATE[r.state][0]}`}>{aside ? 'Đề xuất đã bỏ qua' : STATE[r.state][1]}</span></span><span className="p2-link">{r.state === 'active' ? 'Xem nội dung' : r.state === 'proposed' ? (aside ? 'Xem lại' : 'Xem và quyết định') : r.state === 'same' ? '' : 'Xem đã đổi gì'}</span>
               </button>
             );
           })}

@@ -81,5 +81,5 @@ test('Actual coverage only when provided; export keeps full directions without s
   const md = masterStrategyToMarkdown(payload);
   assert.match(md, /Strategic Skill Map scope/);
   assert.match(md, /Hướng A/);
-  assert.match(md, /Idea/);
+  assert.match(md, /Ví dụ bài viết/);
 });

@@ -15,8 +15,10 @@
  */
 
 import sharedDraft from '../../../shared/research-draft.js';
+import sharedStrategy from '../../../shared/website-strategy.js';
 
 const { openState } = sharedDraft;
+const { normalizeCriteria } = sharedStrategy;
 
 export const MODULES = {
   industry: { label: 'Industry Context', scope: 'cluster', hint: 'Kiến thức ngành và kinh doanh dùng chung cho cả cụm.' },
@@ -143,11 +145,13 @@ export function directionAsset(site) {
   const confirmed = !!(site.direction_confirmed_at || version);
   const reviewState = lc ? (typeof lc.review === 'string' ? lc.review : lc.review && lc.review.state) : null;
   const draftDiffers = !!(site.direction_draft && site.direction_draft !== site.direction);
-  const criteriaDraft = site.criteria_status === 'draft';
+  const drafted = normalizeCriteria(site.criteria_draft);
+  // Weights decide how a plan is split, so new weights are a change of the direction even when its text stays.
+  const criteriaDraft = site.criteria_status === 'draft' || (confirmed && !!drafted && JSON.stringify(drafted) !== JSON.stringify(normalizeCriteria(site.criteria)));
   const effective = confirmed ? { version, label: `Đã xác nhận${version ? ` · v${version}` : ''}${site.direction_confirmed_at ? ` · ${day(site.direction_confirmed_at)}` : ''}`, text: site.direction || null } : null;
   const pending = [];
   if (draftDiffers || (!confirmed && site.direction_draft)) pending.push({ kind: 'draft', label: confirmed ? 'Có đề xuất thay đổi chưa xác nhận' : 'Bản nháp chưa xác nhận' });
-  else if (criteriaDraft) pending.push({ kind: 'draft', label: 'Tỷ trọng 5 tiêu chí chưa xác nhận' });
+  else if (criteriaDraft) pending.push({ kind: 'draft', label: confirmed && site.criteria_status !== 'draft' ? 'Có đề xuất đổi tiêu chí, tỷ trọng chưa xác nhận' : 'Tỷ trọng 5 tiêu chí chưa xác nhận' });
   return {
     module: 'website-strategy',
     effective,

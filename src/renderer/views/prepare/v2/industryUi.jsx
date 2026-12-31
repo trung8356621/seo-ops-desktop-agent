@@ -98,6 +98,9 @@ export function RunNotice({ run }) {
   if (run.status === 'error') return <Notice tone="err" testId="run-error" title="Phân tích chưa hoàn tất" text={`${errorText(run.error)} Dữ liệu đang dùng không thay đổi.`} detail={errorText(run.error) === run.error ? null : run.error}>{close}</Notice>;
   if (run.status === 'cancelled') return <Notice testId="run-cancelled" title="Đã dừng phân tích" text="Dữ liệu đang dùng không thay đổi.">{close}</Notice>;
   if (run.failed) return <Notice tone="warn" testId="run-partial" title={`${run.failed.length} phần chưa phân tích được`} text={`${errorText(run.failed[0].message)} Các phần còn lại đã lưu thành đề xuất.`} detail={run.failed.map((f) => f.message).join('\n')}>{close}</Notice>;
+  if (run.same) {
+    return <Notice tone="ok" testId="run-same" title={run.same.length === run.parts.length ? 'Phân tích xong, không có gì thay đổi' : `${run.same.length}/${run.parts.length} phần không thay đổi`} text={run.same.length === run.parts.length ? 'Kết quả mới giống bản đang dùng nên không có đề xuất cần duyệt.' : 'Các phần này giống bản đang dùng. Phần còn lại đã lưu thành đề xuất.'}>{close}</Notice>;
+  }
   return null;
 }
 

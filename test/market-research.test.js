@@ -320,6 +320,15 @@ test('researchPrompt keeps every site and folds GSC query lists into one dedupli
   assert.equal(input.input.sites[0].gsc.queries.lists.top_clicks.length, 50, 'caller input is not mutated');
 });
 
+test('a run takes the data imported for every website of the cluster, whichever website starts it', async () => {
+  const { mr } = setup(); // everything is imported for website 7
+  const shown = (await mr.overview(null, { providerId: 'mock-acp', selected: true })).discovery.datasets.filter((d) => d.selected).map((d) => d.id).sort();
+  assert.ok(shown.length >= 2);
+  const { session } = await mr.start(5, { providerId: 'mock-acp' });
+  await mr.wait(session.session_ref);
+  assert.deepEqual(mr.runs(session.session_ref)[0].imports.map((i) => i.dataset_id).sort(), shown, 'the run imports what the screen offered');
+});
+
 test('fallback: live web blocked → imported external evidence (EXT-n) cited as dated manual sources', async () => {
   const { mr, fake, seoData } = setup();
   importFixture(seoData, 'web-evidence_research-notes_2026-12-15.csv');

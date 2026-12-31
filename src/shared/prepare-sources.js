@@ -81,7 +81,7 @@ function compactSummary(sum) {
       direction: x.direction || null, direction_draft: x.direction_draft || null, direction_confirmed_at: x.direction_confirmed_at || null,
       direction_status: x.direction_status || null, criteria_status: x.criteria_status || null,
       criteria: Array.isArray(x.criteria) ? x.criteria.map((c) => ({ id: c.id, direction: c.direction, weight: num(c.weight) })) : null,
-      criteria_draft: Array.isArray(x.criteria_draft) ? x.criteria_draft.length : null,
+      criteria_draft: Array.isArray(x.criteria_draft) ? x.criteria_draft.map((c) => ({ id: c.id, direction: c.direction, weight: num(c.weight) })) : null,
       direction_lifecycle: x.direction_lifecycle ? {
         version: num(x.direction_lifecycle.active && x.direction_lifecycle.active.version),
         review: (x.direction_lifecycle.review && x.direction_lifecycle.review.state) || 'none',

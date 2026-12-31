@@ -860,7 +860,7 @@ export function directionChange(row) {
   if (!row.confirmed_direction) return 'Xác nhận lần đầu';
   if (String(row.direction || '').trim() !== String(row.confirmed_direction || '').trim()) return 'Thay định hướng (phiên bản mới)';
   if (row.confirmed) return 'Giữ nguyên';
-  return 'Xác nhận lại tỷ trọng';
+  return 'Thay tiêu chí, tỷ trọng (phiên bản mới)';
 }
 
 // ───────────────────────────── Quick Audit run (agent) ─────────────────────────────
