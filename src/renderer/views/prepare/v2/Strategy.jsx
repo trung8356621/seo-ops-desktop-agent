@@ -1,24 +1,26 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { LoadState } from './ui';
-import { setView, toTop } from './industryUi';
+import { setView, toTop, useView } from './industryUi';
 import './industry.css';
 import './research.css';
 import './strategy.css';
 import { WEBSITE_STRATEGY_CRITERIA } from '../../../../shared/website-strategy.js';
 import { buildMasterStrategyExport, masterStrategyToMarkdown } from '../../../../shared/master-strategy-presentation.js';
 import { StrategyOverview } from './StrategyOverview';
+import { StrategySwap } from './StrategySwap';
+import { SWAP_VIEW, replaySwaps, swapRequest } from './swapModel.mjs';
 import { LIST_VIEW, StrategyTopics } from './StrategyTopics';
 import { StrategyEdit, StrategyReview, StrategySite } from './StrategySite';
 import { StrategyExpand, StrategyFirst } from './StrategyFirst';
 import { inUse, topicKey } from './strategyModel.mjs';
-import { agentIssue, svc, useFirstTopics, useGoalProposals, useRedraft, useSiteAction, useSiteContext, useSiteReads, useStrategyCluster, useVersion } from './strategyData';
+import { agentIssue, svc, useFirstTopics, useGoalProposals, useRedraft, useSiteAction, useSiteContext, useSiteReads, useStrategyCluster, useSwapCheck, useSwapSave, useVersion } from './strategyData';
 import { useExpansion } from './Expansion';
 import { api, unwrap } from './data';
 
 /**
  * Chiến lược chủ đề of the whole cluster: Tổng quan → one screen → Quay lại.
  *   main (overview) · list (topics of all websites) · site (one website: strategy, ratio, versions) · compare (approve a
- *   draft) · edit (write a draft) · initial (first topics) · expand (more topics).
+ *   draft) · edit (write a draft) · initial (first topics) · expand (more topics) · swap (topics that exchange websites).
  * This file reads, writes and moves between screens; the screens only show what they are given.
  */
 
@@ -31,6 +33,8 @@ export function StrategyModule({ ctx }) {
   const act = useSiteAction();
   const scope = cluster ? cluster.key : 'all';
   const id = (screen) => `${scope}:st-${screen}`;
+  // Exchanges not approved yet stay while other screens are open.
+  const [swapView] = useView(id('swap'), SWAP_VIEW);
   // Links from the rest of the app name a website: "main" with one opens that website, as it always did.
   const siteId = nav.params.siteId != null ? Number(nav.params.siteId) : null;
   const screen = nav.screen === 'main' ? (siteId != null ? 'site' : 'main') : nav.screen === 'compare' && nav.params.history ? 'site' : nav.screen;
@@ -51,12 +55,13 @@ export function StrategyModule({ ctx }) {
   const openList = (v = {}) => { setView(id('list'), { ...LIST_VIEW, ...v, siteId: v.siteId || '', page: v.sel ? null : 1 }); visit('list'); };
   const openSite = (r, to = 'site') => visit(to, { siteId: r.siteId });
   const domainOf = (x) => (model.rows.find((r) => r.siteId === Number(x)) || {}).domain || 'chiến lược website';
-  const label = !prev || (prev.screen === 'main' && prev.params.siteId == null) ? 'Tổng quan' : { list: 'danh sách chủ đề', compare: 'so sánh', edit: 'bản nháp', initial: 'chủ đề đầu tiên', expand: 'mở rộng chủ đề' }[prev.screen] || domainOf(prev.params.siteId);
+  const label = !prev || (prev.screen === 'main' && prev.params.siteId == null) ? 'Tổng quan' : { list: 'danh sách chủ đề', compare: 'so sánh', edit: 'bản nháp', swap: 'hoán đổi chủ đề', initial: 'chủ đề đầu tiên', expand: 'mở rộng chủ đề' }[prev.screen] || domainOf(prev.params.siteId);
   // A message belongs to the screen it was shown on.
   useEffect(() => { act.setError(null); act.setNotice(null); }, [screen, siteId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!model.rows.length) return <div className="ik-sheet" data-st-screen="empty"><div className="ik-empty"><b>Chưa có website nào</b><span>Thêm website vào nhóm ở Kiến thức ngành trước, sau đó quay lại đây.</span></div></div>;
-  if (screen === 'main') return <StrategyOverview ctx={ctx} model={model} viewId={id('main')} flash={nav.params.flash} open={openList} openSite={openSite} onRetry={model.retry} act={act} onCloseDraft={closeDraft} />;
+  if (screen === 'main') return <StrategyOverview ctx={ctx} model={model} viewId={id('main')} flash={nav.params.flash} open={openList} openSite={openSite} onRetry={model.retry} act={act} onCloseDraft={closeDraft} onSwap={() => visit('swap')} swaps={swapView.swaps.length} />;
+  if (screen === 'swap') return <Swap key={scope} {...{ ctx, model, act, back, label, closeDraft, openSite, home }} viewId={id('swap')} />;
   if (screen === 'list') {
     return <StrategyTopics ctx={ctx} model={model} viewId={id('list')} act={act} backLabel={label} onBack={back} openSite={openSite}
       onSave={(t, d) => act.run('topic', t.siteId, () => svc.topic(t.siteId, 'update', { ...d, id: t.d.id }))}
@@ -66,6 +71,25 @@ export function StrategyModule({ ctx }) {
   if (!row) return <div className="ik-sheet"><div className="ik-empty"><b>Website này không thuộc nhóm đang xem</b><span>Chọn nhóm website khác ở góc phải trên.</span><div className="ik-actions rs-start"><button type="button" className="p2-btn" onClick={() => home()}>Về tổng quan</button></div></div></div>;
   if (row.load) return <LoadState state={row.load === 'error' ? { status: 'error', message: row.message, kind: row.kind } : { status: 'loading' }} what={`chiến lược của ${row.domain}`} onRetry={() => model.retry(row.siteId)} testId="strategy" />;
   return <SiteScreen key={`${row.siteId}:${screen}`} {...{ ctx, model, row, screen, act, id, openList, openSite, home, back, label, closeDraft }} />;
+}
+
+/** Topics that exchange websites: the list is played over what was read, checked by SEO-OPS and approved in one save. */
+function Swap({ ctx, model, act, back, label, closeDraft, openSite, home, viewId }) {
+  const [view, set] = useView(viewId, SWAP_VIEW);
+  const plan = useMemo(() => replaySwaps(model.rows, view.swaps), [model.rows, view.swaps]);
+  const request = useMemo(() => swapRequest(plan), [plan]);
+  const check = useSwapCheck(request);
+  const save = useSwapSave();
+  const approve = async () => {
+    const r = await save.run(request);
+    if (!r) return;
+    set({ swaps: [], scroll: 0 });
+    const domain = (id) => (model.rows.find((x) => x.siteId === Number(id)) || {}).domain;
+    home(r.unchanged ? 'Không có chủ đề nào đổi website nên không tạo phiên bản mới.' : `Đã hoán đổi ${r.moves.length} chủ đề. ${Object.entries(r.strategies).map(([id, s]) => `${domain(id)} đang dùng bản v${s.version}`).join(', ')}.`);
+  };
+  return <StrategySwap rows={model.rows} catalog={model.catalog} plan={plan} check={check} view={view} set={set} viewId={viewId} directionsOk={model.directionsOk}
+    act={{ retry: model.retry, close: closeDraft, review: (r) => openSite(r, 'compare') }} error={save.error || act.error} notice={act.notice} busy={!!save.busy || !!act.busy}
+    onBack={back} backLabel={label} onApprove={approve} onDirection={() => ctx.go('website-strategy')} />;
 }
 
 /** The screens of one website. Its two reads are the ones the overview already made. */

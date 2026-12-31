@@ -11,35 +11,42 @@ const ROWS = 12;
 const STEPS = 4;
 const tint = (n) => Math.min(STEPS, n);
 
-function Domain({ name }) {
+export function Domain({ name }) {
   const at = name.lastIndexOf('.');
   return at > 0 ? <>{name.slice(0, at)}<wbr />{name.slice(at)}</> : name;
 }
 
-/** Groups × websites. Colour repeats the number written in the cell; a website that was not read shows "?" and never 0. */
-function Matrix({ m, rows, view, set, open }) {
+const Delta = ({ n }) => (n ? <sup className="st-delta" data-st-delta={n}>{n > 0 ? `+${n}` : `−${-n}`}</sup> : null);
+
+/**
+ * Groups × websites. Colour repeats the number written in the cell; a website that was not read shows "?" and never 0.
+ * Without open it only shows (a plan that is not saved has no list to open); a group with delta says what the plan changes.
+ */
+export function Matrix({ m, rows, view, set, open = null }) {
   const [tip, setTip] = useState(null);
   const box = useRef(null);
   const groups = view.shared ? m.groups.filter((g) => g.sites > 1 && m.named && !['none', 'unnamed'].includes(g.key)) : m.groups;
-  const visible = view.more ? groups : groups.slice(0, ROWS);
+  const visible = view.more ? groups : groups.filter((g, i) => i < ROWS || g.changed);
+  const hidden = groups.filter((g, i) => i >= ROWS && !g.changed).length;
   const show = (g, r) => (e) => {
     const b = box.current.getBoundingClientRect(); const c = e.currentTarget.getBoundingClientRect();
     setTip({ g, r, top: c.bottom - b.top + 4, left: Math.min(Math.max(0, c.left - b.left - 40), Math.max(0, b.width - 330)) });
   };
   const hide = () => setTip(null);
   return (
-    <div className="st-matrix" ref={box} onMouseLeave={hide} data-st-matrix={groups.length}>
+    <div className={`st-matrix${open ? '' : ' plan'}`} ref={box} onMouseLeave={hide} data-st-matrix={groups.length}>
       <table>
-        <thead><tr><th scope="col">Nhóm kiến thức</th>{rows.map((r) => <th key={r.siteId} scope="col"><button type="button" onClick={() => open({ siteId: r.siteId })} title={`Xem chủ đề của ${r.domain}`} data-st-col={r.siteId}><Domain name={r.domain} /></button></th>)}<th scope="col">Website</th></tr></thead>
+        <thead><tr><th scope="col">Nhóm kiến thức</th>{rows.map((r) => <th key={r.siteId} scope="col">{open ? <button type="button" onClick={() => open({ siteId: r.siteId })} title={`Xem chủ đề của ${r.domain}`} data-st-col={r.siteId}><Domain name={r.domain} /></button> : <Domain name={r.domain} />}</th>)}<th scope="col">Website</th></tr></thead>
         <tbody>
           {visible.map((g) => (
             <tr key={g.key} data-st-row={g.key}>
-              <th scope="row"><button type="button" onClick={() => open({ group: g.key })} data-st-group-row={g.key}>{g.label}</button></th>
+              <th scope="row">{open ? <button type="button" onClick={() => open({ group: g.key })} data-st-group-row={g.key}>{g.label}</button> : g.label}</th>
               {rows.map((r) => {
                 const n = g.cells[r.siteId];
+                const delta = (g.delta && g.delta[r.siteId]) || 0;
                 if (n == null) return <td key={r.siteId} className="off" title={r.state === 'error' ? 'Chưa đọc được website này' : 'Đang tải'} data-st-cell={`${g.key}:${r.siteId}`} data-value="">{r.state === 'error' ? '?' : '…'}</td>;
-                if (!n) return <td key={r.siteId} className="off" data-st-cell={`${g.key}:${r.siteId}`} data-value="0"><span aria-label="Không có chủ đề">·</span></td>;
-                return <td key={r.siteId}><button type="button" className={`t${tint(n)}`} onClick={() => open({ group: g.key, siteId: r.siteId })} onMouseEnter={show(g, r)} onFocus={show(g, r)} onBlur={hide} aria-label={`${g.label}, ${r.domain}: ${n} chủ đề`} data-st-cell={`${g.key}:${r.siteId}`} data-value={n}>{n}</button></td>;
+                if (!n) return <td key={r.siteId} className="off" data-st-cell={`${g.key}:${r.siteId}`} data-value="0"><span aria-label="Không có chủ đề">·</span><Delta n={delta} /></td>;
+                return <td key={r.siteId}><button type="button" className={`t${tint(n)}`} onClick={open ? () => open({ group: g.key, siteId: r.siteId }) : undefined} onMouseEnter={show(g, r)} onFocus={show(g, r)} onBlur={hide} aria-label={`${g.label}, ${r.domain}: ${n} chủ đề`} data-st-cell={`${g.key}:${r.siteId}`} data-value={n}>{n}<Delta n={delta} /></button></td>;
               })}
               <td className="sum">{g.sites}</td>
             </tr>
@@ -47,7 +54,7 @@ function Matrix({ m, rows, view, set, open }) {
         </tbody>
       </table>
       {tip && <div className="ik-tip" role="tooltip" style={{ top: tip.top, left: tip.left }}><b>{tip.r.domain}</b><span>{tip.g.label}</span>{tip.g.names[tip.r.siteId].slice(0, 5).map((n) => <span key={n}>• {n}</span>)}{tip.g.names[tip.r.siteId].length > 5 && <span>và {tip.g.names[tip.r.siteId].length - 5} chủ đề khác</span>}</div>}
-      {groups.length > ROWS && <Link onClick={() => set({ more: !view.more })} act="matrix-more">{view.more ? 'Thu gọn' : `Xem thêm ${groups.length - ROWS} nhóm`}</Link>}
+      {(view.more ? groups.length > ROWS : hidden > 0) && <Link onClick={() => set({ more: !view.more })} act="matrix-more">{view.more ? 'Thu gọn' : `Xem thêm ${hidden} nhóm`}</Link>}
     </div>
   );
 }
@@ -112,7 +119,7 @@ function SiteTable({ rows, all, view, set, openSite, open, onRetry, host, act, o
   );
 }
 
-export function StrategyOverview({ ctx, model, viewId, flash = null, open, openSite, onRetry, act, onCloseDraft }) {
+export function StrategyOverview({ ctx, model, viewId, flash = null, open, openSite, onRetry, act, onCloseDraft, onSwap = null, swaps = 0 }) {
   const [view, set] = useView(viewId, MAIN_VIEW);
   const host = useKeepScroll(viewId);
   const table = useRef(null);
@@ -136,7 +143,7 @@ export function StrategyOverview({ ctx, model, viewId, flash = null, open, openS
   return (
     <div className="ik-sheet" ref={host} data-st-screen="overview">
       <Head title="Chiến lược chủ đề" testId="strategy" text="Quyết định mỗi website viết về mảng nào, cho ai và nhằm mục tiêu gì. Kho từ khóa và kế hoạch nội dung chỉ dùng chủ đề đã duyệt ở đây."
-        actions={all.length > 1 && <select className="p2-select st-site" value={view.siteId} aria-label="Website" onChange={(e) => set({ siteId: e.target.value, sites: '', shared: false })} data-st-filter="site"><option value="">Tất cả {all.length} website</option>{all.map((r) => <option key={r.siteId} value={r.siteId}>{r.domain}</option>)}</select>} />
+        actions={all.length > 1 && <>{onSwap && all.filter((r) => r.topics.length).length > 1 && <Btn small ghost onClick={onSwap} act="open-swap">{swaps ? `Tiếp tục hoán đổi (${swaps} lượt chưa duyệt)` : 'Hoán đổi chủ đề'}</Btn>}<select className="p2-select st-site" value={view.siteId} aria-label="Website" onChange={(e) => set({ siteId: e.target.value, sites: '', shared: false })} data-st-filter="site"><option value="">Tất cả {all.length} website</option>{all.map((r) => <option key={r.siteId} value={r.siteId}>{r.domain}</option>)}</select></>} />
       {(flash || act.notice) && <Notice tone="ok" testId="flash" title={act.notice || flash} />}{act.error && <Notice tone="err" testId="site-act" title="Chưa đóng được bản nháp" text={act.error} />}
       {next && !view.siteId && <Notice tone={next.id === 'done' ? 'ok' : 'warn'} testId="next" title={next.title} text={next.text}>
         {next.id === 'review' && next.count > 1 && <Link onClick={() => sites('waiting')} act="next-list">Xem cả {next.count} website</Link>}

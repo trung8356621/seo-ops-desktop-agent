@@ -48,6 +48,40 @@ export function useSiteAction() {
   return { ...act, run };
 }
 
+/** SEO-OPS checks the exchanges as they are listed now: refusals, directions, keywords. Nothing is written. */
+export function useSwapCheck(request) {
+  const store = useStore();
+  const key = request ? JSON.stringify(request) : '';
+  const [state, setState] = useState({ key: '' });
+  const [round, setRound] = useState(0);
+  // Asked again after the websites are read again: a refusal is usually about something that changed on SEO-OPS.
+  const retry = useCallback(async () => {
+    setState({ key: '' });
+    await Promise.all((key ? JSON.parse(key).versions : []).map((v) => store.load(`fnd:strategy:${v.site_id}`, null, true)));
+    setRound((n) => n + 1);
+  }, [key, store]);
+  useEffect(() => {
+    if (!key) return undefined;
+    let live = true;
+    // Several exchanges in a row ask once, for the last list.
+    const t = setTimeout(() => svc.swapCheck(JSON.parse(key)).then(
+      (data) => { if (live) setState({ key, status: 'ready', data }); },
+      (e) => { if (live) setState({ key, status: 'error', message: String((e && e.message) || e) }); },
+    ), 250);
+    return () => { live = false; clearTimeout(t); };
+  }, [key, round]);
+  // An answer about another list is never used for this one.
+  return useMemo(() => ({ ...(key && state.key === key ? state : { status: key ? 'loading' : 'idle' }), retry }), [key, state, retry]);
+}
+
+/** One save for all websites. Whatever the answer, every website of the request is read again. */
+export function useSwapSave() {
+  const act = useAction();
+  const store = useStore();
+  const run = (request) => act.run('swap', async () => { try { return await svc.swap(request); } finally { for (const v of request.versions) store.invalidateSite(v.site_id); } });
+  return { ...act, run };
+}
+
 const immutable = (siteId, version) => `stv:${siteId}:${version}`;
 export const useVersion = (siteId, version) => useResource(version ? immutable(siteId, version) : null, () => svc.version(siteId, version));
 export const useSiteContext = (siteId, on = true) => useResource(on ? `fnd:overview:${siteId}` : null, () => svc.siteContext(siteId));

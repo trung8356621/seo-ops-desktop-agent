@@ -766,6 +766,19 @@ app.whenReady().then(() => {
   handle('fnd:strategySave', (siteId, req) => F().strategySave(int(siteId), { body: obj(req && req.body, 200000), changeNote: req && req.changeNote ? str(req.changeNote, 500) : '', ...(req && 'newArticleRatio' in req ? { newArticleRatio: ratioArg(req.newArticleRatio) } : {}) }).then(after(int(siteId))));
   handle('fnd:strategyActivate', (siteId, version) => F().strategyActivate(int(siteId), int(version)).then(after(int(siteId))));
   handle('fnd:strategyCloseDraft', (siteId, version) => F().strategyCloseDraft(int(siteId), int(version)).then(after(int(siteId))));
+  // Topics that exchange websites: every website named in the exchanges, in one request.
+  const swapArg = (req) => {
+    const rows = (v, max) => { if (!Array.isArray(v) || !v.length || v.length > max) throw new Error('invalid swap'); return v; };
+    return {
+      swaps: rows(req && req.swaps, 50).map((s) => ({ site_a: int(s && s.site_a), topic_a: str(s.topic_a, 64), site_b: int(s.site_b), topic_b: str(s.topic_b, 64) })),
+      versions: rows(req.versions, 100).map((v) => ({ site_id: int(v && v.site_id), version: int(v.version) })),
+    };
+  };
+  handle('fnd:strategySwapCheck', (req) => F().strategySwap(swapArg(req), { check: true }));
+  handle('fnd:strategySwap', (req) => {
+    const x = swapArg(req);
+    return F().strategySwap(x).finally(() => { for (const v of x.versions) manager.forgetFoundation(v.site_id); });
+  });
   handle('fnd:direction', (siteId, op, direction) => {
     if (!['add', 'update', 'pause', 'resume'].includes(op)) throw new Error('invalid op');
     return F().direction(int(siteId), op, obj(direction, 20000), { source: 'manual' }).then(after(int(siteId)));

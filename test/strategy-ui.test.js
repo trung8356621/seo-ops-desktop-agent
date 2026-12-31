@@ -99,7 +99,7 @@ test('saving a draft keeps what the form does not show', async () => {
 });
 
 test('the screens do not touch Electron, technical names stay in the raw data, text is Markdown', () => {
-  for (const f of ['StrategyOverview.jsx', 'StrategyTopics.jsx', 'StrategySite.jsx', 'StrategyFirst.jsx', 'StrategyParts.jsx']) {
+  for (const f of ['StrategyOverview.jsx', 'StrategyTopics.jsx', 'StrategySite.jsx', 'StrategyFirst.jsx', 'StrategyParts.jsx', 'StrategySwap.jsx']) {
     const src = read(f);
     assert.doesNotMatch(src, /\bapi\b\.|window\.agent|from '\.\/(data|strategyData|strategyService)'|useResource/, f);
     assert.doesNotMatch(src, /dangerouslySetInnerHTML/, f);

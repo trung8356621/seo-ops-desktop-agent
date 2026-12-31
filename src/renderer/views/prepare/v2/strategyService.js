@@ -14,6 +14,8 @@ export function createStrategyService(f, onEvent) {
     saveDraft: (siteId, body, changeNote) => unwrap(f().strategySave(siteId, { body, changeNote })),
     activate: (siteId, version) => unwrap(f().strategyActivate(siteId, version)),
     closeDraft: (siteId, version) => unwrap(f().strategyCloseDraft(siteId, version)),
+    swapCheck: (request) => unwrap(f().strategySwapCheck(request)),
+    swap: (request) => unwrap(f().strategySwap(request)),
     topic: (siteId, op, topic) => unwrap(f().direction(siteId, op, topic)),
     ratio: (siteId, value) => unwrap(f().ratio(siteId, value)),
     // The Agent's work. It runs outside the screen and is found again by its task state.

@@ -1383,6 +1383,21 @@ class Foundation {
   }
   /** Closes a draft without changes (SEO-OPS refuses one that has any); the version in effect is not touched. */
   strategyCloseDraft(siteId, version) { return this.call('strategy-close-draft', 'POST', { site_id: siteId, version }); }
+  /**
+   * Topics that exchange websites, all websites in one save on SEO-OPS (never one save per website). check: the same
+   * request, nothing written. The sentence of SEO-OPS is shown without its code.
+   */
+  async strategySwap(request, { check = false } = {}) {
+    try {
+      return await this.call(check ? 'strategy-swap-preview' : 'strategy-swap', 'POST', request);
+    } catch (e) {
+      if (e.code === 'unknown_action') throw Object.assign(new Error('Máy chủ SEO-OPS chưa có chức năng hoán đổi chủ đề. Cần cập nhật máy chủ trước.'), { kind: 'capability_required', code: e.code });
+      // No clear answer (server error, timeout, lost connection): say what is certain, the screen reads the websites again.
+      if (!check && !(e.status >= 400 && e.status < 500)) e.message = 'SEO-OPS không trả lời rõ khi lưu. Các website được lưu cùng một lần nên hoặc tất cả đã đổi, hoặc không website nào đổi. Xem lại các cột bên dưới rồi duyệt lại nếu cần.';
+      e.message = String(e.message || '').replace(/^[A-Z_]{6,}:\s*/, '');
+      throw e;
+    }
+  }
   async strategyActivate(siteId, version) {
     // A draft that brings topics the version in effect does not have is an expansion of a confirmed registry.
     const st = await this.status(siteId, { fresh: true }).catch(() => null);

@@ -144,6 +144,7 @@ export function siteRows({ sites, strategies, statuses, directions = {} }) {
     const row = {
       siteId: id, domain: s.domain, load, message: e && e.message, kind: e && e.kind,
       stale: !load && e.status === 'error' ? e.message || 'Lỗi tải' : null,
+      rereading: !load && e.status === 'loading',
       statusLoad: loadOf(st), status, active, draft, legacy, diff, closable, history: list(e && e.data && e.data.history),
       topics: inUse(active), pausedTopics: paused(active), proposals, first,
       direction: dir ? text(dir.confirmed_direction) : null, directionKnown: !!dir,

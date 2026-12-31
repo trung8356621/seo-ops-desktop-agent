@@ -95,6 +95,25 @@ function strategyServer({ sites, firstDraft = false, confirmed = true, unverifie
   };
   let seq = 900;
   const withIds = (list) => list.map((d) => ({ status: 'active', ...d, id: d.id || `d${seq += 1}` }));
+  const exchange = (i) => {
+    const after = new Map();
+    const home = {};
+    for (const v of i.versions) {
+      const x = state.sites[v.site_id];
+      if (!x.active || x.active.version !== v.version) return { status: 409, error: `STRATEGY_CHANGED: Chiến lược của website ${v.site_id} vừa được thay đổi. Chưa website nào được lưu. Hãy tải lại rồi xem lại các lượt hoán đổi.` };
+      if (x.draft) return { status: 409, error: `STRATEGY_SWAP_DRAFT_OPEN: website ${v.site_id} có bản nháp chưa xử lý.` };
+      after.set(v.site_id, clone(x.active.body.directions));
+      for (const d of x.active.body.directions) home[d.id] = v.site_id;
+    }
+    for (const s of i.swaps) {
+      const [a, b] = [after.get(s.site_a), after.get(s.site_b)];
+      const [p, q] = [a.findIndex((d) => d.id === s.topic_a), b.findIndex((d) => d.id === s.topic_b)];
+      if (p < 0 || q < 0) return { status: 422, error: 'DIRECTION_NOT_FOUND: không còn chủ đề này.' };
+      [a[p], b[q]] = [b[q], a[p]];
+    }
+    const moves = [...after].flatMap(([id, topics]) => topics.filter((d) => home[d.id] !== id).map((d) => ({ topic_id: d.id, name: d.name, from: home[d.id], to: id })));
+    return { after, moves };
+  };
   const handlers = {
     'industry/overview': () => ({ industries: [{ key: 'balo', name: 'Balo túi xách', sites: sites.map((s) => ({ ...s, is_primary_domain: s.site_id === 1, industry_context_key: 'balo', step0: { step0_ready: true, knowledge_complete: true, catalog_ready: true, site_confirmed: true, completeness: { complete: true, core: true, discovery: true, breakout: true, match: true }, skill_catalog: catalog } })) }], primary_domain: { sites }, step0_ready_sites: sites, bound_unconfirmed_sites: [], bound_missing_core_sites: [], unbound_sites: [] }),
     'industry/summary': () => ({
@@ -121,6 +140,21 @@ function strategyServer({ sites, firstDraft = false, confirmed = true, unverifie
       if (x.active) x.old.unshift({ ...x.active, status: 'superseded' });
       x.active = { ...x.draft, status: 'active', approved_at: '2026-12-31T03:00:00Z' }; x.draft = null;
       return strategy(i);
+    },
+    // The rules of MasterStrategyService::planSwaps in short: same versions, no open draft, all websites or none.
+    'foundation/strategy-swap-preview': (i) => {
+      const p = exchange(i);
+      if (p.error) return fail(p.status, p.error);
+      const said = state.warnings || {};
+      return { moves: p.moves.map((m) => ({ ...m, warnings: said[m.topic_id] || [] })), sites: i.versions.map((v) => ({ site_id: v.site_id, version: v.version })) };
+    },
+    'foundation/strategy-swap': (i) => {
+      const p = exchange(i);
+      if (p.error) return fail(p.status, p.error);
+      if (state.swapFails) { const message = state.swapFails; state.swapFails = null; return fail(500, message); }
+      const strategies = {};
+      for (const [id, topics] of p.after) if (p.moves.some((m) => m.to === id)) { publish(state.sites[id], topics, { change_note: 'Hoán đổi chủ đề', provenance: { source: 'topic_swap' } }); strategies[id] = clone(state.sites[id].active); }
+      return { unchanged: !p.moves.length, ref: 'swap_test', moves: p.moves, strategies };
     },
     'foundation/direction': (i) => {
       const x = of(i);
