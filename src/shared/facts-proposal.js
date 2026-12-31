@@ -61,20 +61,28 @@ const uniq = (a) => [...new Set(a)];
 
 /** Sentences of a page that say something the record has a field for; short, each once. */
 const TOPIC = /\d+\s*\+?\s*năm|kinh nghiệm|thập (?:kỷ|niên)|thành lập|công nhân|nhân sự|thợ|tối thiểu|ít nhất|\bmoq\b|số lượng|\d\s*(?:sản phẩm|cái|chiếc|túi|balo|bộ)|làm mẫu|may mẫu|lên mẫu|\d\s*(?:ngày|tuần|tháng)|bảo hành|vận chuyển|giao hàng|freeship|miễn phí|thiết kế|địa chỉ|trụ sở|xưởng sản xuất|nhà xưởng|văn phòng|cam kết|đổi trả|hoàn tiền/iu;
+/** Of those, the ones with something to confirm: a figure, or a promise that can be kept or broken. */
+const SAYS = /\d\s*\+?\s*(?:năm|tháng|ngày|giờ|h\b|tuần|sản phẩm|cái|chiếc|túi|balo|bộ|công nhân|người|nhân|thợ|%|xưởng|nhà xưởng)|năm\s+\d{4}|thập (?:kỷ|niên)|\d+(?:\/\d+)*,?\s*đường|địa chỉ[^:]{0,20}:|miễn phí|freeship|hoàn tiền|đổi trả|đổi mới|trọn đời|toàn quốc/iu;
+const NAMED = { nbsp: ' ', amp: '&', quot: '"', lt: '<', gt: '>', ndash: '–', mdash: '—', ldquo: '“', rdquo: '”', lsquo: '‘', rsquo: '’', hellip: '…', bull: '•' };
+const MARK = { grave: '\u0300', acute: '\u0301', circ: '\u0302', tilde: '\u0303' };
+/** Some pages still carry “&agrave;” and the like after the markup is gone. */
+const decode = (t) => t.replace(/&([a-z])(grave|acute|circ|tilde);/gi, (_, c, m) => (c + MARK[m.toLowerCase()]).normalize('NFC')).replace(/&([a-z]+);/gi, (all, n) => NAMED[n.toLowerCase()] ?? all);
+
 function relevantLines(text, { max = 14 } = {}) {
   const seen = new Set();
   const out = [];
-  for (const line of String(text || '').split('\n')) {
+  for (const line of decode(String(text || '')).split('\n')) {
     for (const s of line.length > 400 ? line.split(/(?<=[^\s.]{2}[.!?])\s+(?=[\p{Lu}\d])/u) : [line]) {
       const t = s.replace(/\s+/g, ' ').trim().slice(0, 400);
       const k = fold(t);
-      if (t.length < 12 || !TOPIC.test(t) || seen.has(k)) continue;
+      const says = SAYS.test(t);
+      // A question or a heading only names the subject.
+      if (t.length < 12 || !TOPIC.test(t) || seen.has(k) || (!says && (t.length < 40 || t.endsWith('?')))) continue;
       seen.add(k);
-      out.push(t);
-      if (out.length >= max) return out;
+      out.push({ t, says, i: out.length });
     }
   }
-  return out;
+  return out.sort((a, b) => b.says - a.says || a.i - b.i).slice(0, Math.max(0, max)).sort((a, b) => a.i - b.i).map((x) => x.t);
 }
 
 /** One numbered list out of everything that was read; the same sentence found twice is one entry. */

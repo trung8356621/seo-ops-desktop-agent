@@ -16,7 +16,7 @@ const STORE = 'facts-agent';
 const REGISTER = 'https://api.vietqr.io/v2/business/';
 const MAX_PROMPT = 110000;
 /** Sentences kept per page and per website. */
-const LINES = { product: 3, page: 10, site: 22 };
+const LINES = { product: 3, page: 10, site: 45 };
 
 const RULES = [
   'Task: from `evidence`, list what this company says about itself, one row per kind and case, for its owner to confirm. The owner decides; you never decide which of two values is true.',

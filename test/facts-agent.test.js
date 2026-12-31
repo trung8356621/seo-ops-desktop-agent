@@ -91,6 +91,8 @@ test('against a record only differences are asked, and a decision is not asked t
 
 test('lines of a page: only what the record has a field for, each once', () => {
   assert.deepEqual(relevantLines('Trang chủ\nXưởng có hơn 20 năm kinh nghiệm.\nXưởng có hơn 20 năm kinh nghiệm.\nVải dù 600D chống thấm.\nBảo hành 12 tháng cho đường may.'), ['Xưởng có hơn 20 năm kinh nghiệm.', 'Bảo hành 12 tháng cho đường may.']);
+  assert.deepEqual(relevantLines('Với hơn 10 năm kinh nghiệm, ch&uacute;ng t&ocirc;i đổi trả h&agrave;ng lỗi &ndash; miễn phí.'), ['Với hơn 10 năm kinh nghiệm, chúng tôi đổi trả hàng lỗi – miễn phí.']);
+  assert.deepEqual(relevantLines('Hình Ảnh Văn Phòng\nThời gian giao hàng là bao lâu vậy công ty may balo Hợp Phát?\nĐội ngũ thiết kế luôn tư vấn tận tình cho từng khách hàng của xưởng.\nGiao hàng miễn phí tại TP.HCM.\nBảo hành 1 năm.', { max: 2 }), ['Giao hàng miễn phí tại TP.HCM.', 'Bảo hành 1 năm.'], 'what can be confirmed comes before what only names a subject');
 });
 
 // ── the run ──
