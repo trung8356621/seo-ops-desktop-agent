@@ -6,6 +6,7 @@
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { think } = require('./fixtures/agent-run-brain');
 
 const FENCE = '```';
 
@@ -46,6 +47,8 @@ function semanticReviewFence(cwd) {
 }
 
 function taskReply(text, cwd = null) {
+  const run = think(String(text)); // a turn of an Agent Run
+  if (run) return JSON.stringify(run);
   if (cwd && /Read \.\/review-keywords\.json/.test(String(text))) return semanticReviewFence(cwd);
   const filePayload = /industry\.group_directions/.test(String(text)) ? loadGroupDirectionsPayload(text, cwd) : null;
   if (filePayload) return groupDirectionsFence(filePayload);

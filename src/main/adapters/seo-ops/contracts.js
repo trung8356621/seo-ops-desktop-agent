@@ -11,7 +11,8 @@
  */
 
 const { z } = require('zod');
-const { VIEWS, navigationTarget } = require('../../../shared/agent-run-contract');
+const { VIEWS, INSIDE, navigationTarget } = require('../../../shared/agent-run-contract');
+const { STAGE_TEXT, STATES, BUCKETS, REASON_TEXT, leftOut } = require('../../../shared/keyword-store-text');
 
 const ref = (type) => z.string().regex(new RegExp(`^${type}:[0-9]+$`), `${type}:<id>`);
 const lang = z.string().regex(/^[a-z]{2,3}(-[A-Za-z]{2})?$/).optional();
@@ -96,6 +97,38 @@ function perSite(rows, ctx, missing) {
   return ctx.siteIds.map((id) => rows.find((r) => Number(r.site_id) === id) || { site_id: id, ...missing }).map((r, i) => ({ ...r, site_id: Number(r.site_id), order: i + 1, domain: r.domain || domainOf(ctx, r.site_id) }));
 }
 
+/** Reads one website of several. What stops the whole Run is thrown; any other failure is said about that website only. */
+async function readSite(fn) {
+  try { return { body: await fn() }; } catch (err) {
+    if (['cancelled', 'auth_required', 'permission_denied', 'offline'].includes(err && err.kind)) throw err;
+    return { error: ['unreadable', 'rejected', 'conflict', 'foundation_required'].includes(err && err.kind) ? cut(err.message, 300) : 'SEO-OPS chưa trả lời được nên chưa đọc được phần này.' };
+  }
+}
+/** Every website failed: the step itself was not read. */
+const someRead = (rows, what) => { if (rows.length && rows.every((r) => r.state === 'unreadable')) throw unreadable(what); };
+
+const nameKey = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+const folded = (v) => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().trim();
+/** The strategy in use. An answer without the field was not read; null is a website without an approved strategy. */
+function activeStrategy(body) {
+  if (!body || body.active === undefined) throw unreadable('Chiến lược chủ đề');
+  return body.active;
+}
+const topicsOf = (active) => arr(active && active.body && active.body.directions).filter((d) => d && d.name)
+  .map((d) => ({ id: String(d.id || nameKey(d.name)), name: cut(d.name, 200), status: d.status || 'active', objective: cut(d.objective, 60), audience: cut(Array.isArray(d.audience) ? d.audience.join('; ') : d.audience, 300), goal: cut(d.goal, 300) }));
+
+const KEYWORD_FILTERS = {
+  topic: z.string().max(120).optional().describe('Mã chủ đề chiến lược; hoặc none = chưa xác định chủ đề, several = hợp nhiều chủ đề. Mã chủ đề chỉ dùng kèm website của nó'),
+  bucket: z.enum(BUCKETS.map(([id]) => id)).optional().describe(BUCKETS.map(([k, l]) => `${k} = ${l}`).join('; ')),
+  stage: z.enum(['selectable', ...Object.keys(STAGE_TEXT)]).optional().describe(`selectable = Planning có thể chọn; ${Object.entries(STAGE_TEXT).map(([k, l]) => `${k} = ${l}`).join('; ')}`),
+  reason: z.string().max(200).regex(/^[a-z_,]+$/).optional().describe('Lý do bị bỏ qua, lấy từ kết quả của công cụ khác'),
+  state: z.enum(Object.keys(STATES)).optional().describe(`Đánh giá theo chiến lược: ${Object.entries(STATES).map(([k, [l]]) => `${k} = ${l}`).join('; ')}`),
+  q: z.string().max(200).optional().describe('Chữ có trong từ khóa'),
+};
+const filtersOf = (input) => Object.fromEntries(Object.keys(KEYWORD_FILTERS).filter((k) => input[k]).map((k) => [k, input[k]]));
+/** A ready input that opens exactly these keywords on screen. */
+const openKeywords = (id, filter) => ({ view: 'prepare', module: 'foundation', screen: 'lookup', params: { ...(id ? { siteId: id } : {}), ...filter } });
+
 const BUSINESS_TOOLS = [
   T('ui.open', {
     title: 'Mở màn hình',
@@ -104,8 +137,8 @@ const BUSINESS_TOOLS = [
       view: z.enum(VIEWS).describe(`Màn hình: ${Object.entries(VIEW_NAMES).map(([k, v]) => `${k} = ${v}`).join('; ')}. Kho Idea là content-projects với tab "plans" và screen "ideas"`),
       module: z.string().max(60).optional().describe('Phần của Prepare: overview, industry, market-research, website-strategy, master-strategy, foundation, sites'),
       tab: z.string().max(60).optional().describe('Tab của Planning (plan, items, handoff, staff, seo, history) hoặc Kế hoạch lẻ (plans, write)'),
-      screen: z.string().max(60).optional(),
-      params: z.record(z.string().max(40), z.union([z.string().max(200), z.number(), z.boolean()])).optional(),
+      screen: z.string().max(60).optional().describe('Màn con. Danh sách từ khóa: module foundation, screen lookup. Bỏ trống: màn chính của phần đó'),
+      params: z.record(z.string().max(40), z.union([z.string().max(200), z.number(), z.boolean()])).optional().describe(`Bộ lọc của màn. Danh sách từ khóa (foundation/lookup) nhận siteId, topic, stage, reason, state, q: "từ khóa chưa xác định" là state=unknown (${STATES.unknown[0]}, đánh giá theo chiến lược); "chưa xác định chủ đề" là topic=none`),
       site_ids: siteIds.describe('Website cần mở'),
       highlight_ids: z.array(z.string().max(120)).max(200).optional(),
       reason: z.string().max(300).optional().describe('Một câu ngắn: mở để xem gì'),
@@ -113,6 +146,10 @@ const BUSINESS_TOOLS = [
     scope: 'none', risk: 'control', effects: [],
     async handler(input) {
       const target = navigationTarget(input);
+      const spec = INSIDE[target.view];
+      const part = target.module || target.tab;
+      const strange = spec ? [...(part && !spec.parts.includes(part) ? [part] : []), ...Object.keys(target.params).filter((k) => !spec.params.includes(k))] : [];
+      if (strange.length) throw Object.assign(new Error(`${VIEW_NAMES[target.view]} không có phần "${strange.join(', ')}". Các phần có: ${spec.parts.join(', ')}. Bộ lọc có: ${spec.params.join(', ')}.`), { kind: 'invalid_target' });
       return { data: { target }, summary: `Mở ${VIEW_NAMES[target.view]}.`, navigate: target };
     },
   }),
@@ -135,7 +172,7 @@ const BUSINESS_TOOLS = [
       if (of('incomplete').length) parts.push(`còn thiếu hoặc cần sửa: ${named(of('incomplete'))}`);
       if (of('unreadable').length) parts.push(`chưa đọc được (không tính là thiếu): ${named(of('unreadable'))}`);
       return {
-        data: { checked_at: r.checked_at || null, sites }, summary: `${parts.join('; ')}.`, list: siteList(sites),
+        data: { checked_at: r.checked_at || null, sites }, summary: `${parts.join('; ')}.`, list: siteList(sites), unread: of('unreadable').map((s) => s.domain),
         evidence: sites.flatMap((s) => Object.values(s.layers).map((l) => l.ref).filter(Boolean)).slice(0, 200),
         versions: Object.fromEntries(sites.map((s) => [s.site_id, Object.fromEntries(Object.entries(s.layers).map(([k, l]) => [k, l.ref]))])),
       };
@@ -159,7 +196,7 @@ const BUSINESS_TOOLS = [
       const unread = sites.filter((s) => s.state === 'unreadable');
       return {
         data: { checked_at: r.checked_at || null, whole_group_ready: r.ready === true, sites },
-        summary: `${ready}/${sites.length} website đủ điều kiện Prepare.${unread.length ? ` Chưa đọc được: ${named(unread)}.` : ''}`, list: siteList(sites),
+        summary: `${ready}/${sites.length} website đủ điều kiện Prepare.${unread.length ? ` Chưa đọc được: ${named(unread)}.` : ''}`, list: siteList(sites), unread: unread.map((s) => s.domain),
       };
     },
   }),
@@ -190,13 +227,14 @@ const BUSINESS_TOOLS = [
           blocks_handoff: r.blocks_handoff || null, suggestions: arr(r.suggestions).slice(0, 20), read_errors: readErrors.slice(0, 20),
         },
         summary: `${words.join(', ')}.${r.blocks_handoff && r.blocks_handoff.will_block ? ' Thay đổi này sẽ chặn việc giao bài.' : ''}${readErrors.length ? ' Có phần chưa đọc được nên kết quả chưa đầy đủ.' : ''}`,
+        unread: readErrors.length ? ['một phần dữ liệu của phép tính ảnh hưởng'] : [],
       };
     },
   }),
 
   T('planning.simulate', {
     title: 'Lập thử kế hoạch tháng',
-    description: 'Tính thử kế hoạch của một tháng: mỗi website được bao nhiêu bài, thiếu bao nhiêu, trùng nhau ở đâu. Không tạo kế hoạch, không giữ từ khóa, không giao việc.',
+    description: 'Tính thử kế hoạch của một tháng: mỗi website được bao nhiêu bài, thiếu bao nhiêu và vì sao, trùng nhau ở đâu. Số bài mỗi người đã tự trừ số bài đã giao trong tháng. Không tạo kế hoạch, không giữ từ khóa, không giao việc.',
     input: z.object({
       month: monthOf, articles_per_writer: z.number().int().min(1).max(600).optional().describe('Số bài mỗi người trong tháng, chỉ dùng cho lần tính này'),
       site_ids: siteIds, site_weights: z.array(z.object({ site_id: siteId, weight: z.number().min(0).max(100) }).strict()).max(100).optional().describe('Tỷ trọng thử của từng website, cộng lại bằng 100'),
@@ -215,6 +253,8 @@ const BUSINESS_TOOLS = [
         return {
           order: s.order, site_id: s.site_id, domain: s.domain, status: unread ? 'unreadable' : s.status, weight: n(s.weight), target: n(s.target), planned: n(s.planned), available: n(s.available), shortage: n(s.shortage),
           reasons: arr(s.reasons).slice(0, 10), read_errors: arr(s.read_errors).slice(0, 10), prepare: s.prepare || null, basis_ref: s.basis_ref || null, samples: arr(s.samples).slice(0, 5),
+          by_kind: unread ? null : Object.fromEntries(Object.entries(s.by_kind || {}).map(([k, v]) => [k, { target: num(v.target), planned: num(v.planned), available: num(v.available), shortage: num(v.shortage) }])),
+          left_out: unread ? null : arr(s.excluded).slice(0, 20), held_by_plans: unread ? null : arr(s.held_by_plans).slice(0, 10), held_duplicate: n(s.held_duplicate),
         };
       });
       const unread = sites.filter((s) => s.status === 'unreadable');
@@ -226,10 +266,10 @@ const BUSINESS_TOOLS = [
       if (unread.length) parts.push(`chưa đọc được: ${named(unread)}`);
       return {
         data: {
-          version: r.version || null, simulated: true, month: input.month, prepare: r.prepare || null, capacity: { articles_per_writer: num(c.articles_per_writer), source: c.source || null, total: num(c.total), writers: arr(c.writers).slice(0, 60) },
+          version: r.version || null, simulated: true, month: input.month, prepare: r.prepare || null, capacity: { articles_per_writer: num(c.articles_per_writer), source: c.source || null, team_capacity: num(c.team_capacity), already_assigned: num(c.used), total: num(c.total), writers: arr(c.writers).slice(0, 60) },
           mix: r.mix || null, weights: r.weights || null, sites, duplicates: arr(r.duplicates).slice(0, 30), duplicate_count: twice, unplaced: r.unplaced ?? null, notes: arr(r.notes).slice(0, 20),
         },
-        summary: `${parts.join('; ')}. Chưa ghi gì.`, list: siteList(sites), evidence: sites.map((s) => s.basis_ref).filter(Boolean),
+        summary: `${parts.join('; ')}. Chưa ghi gì.`, list: siteList(sites), unread: unread.map((s) => s.domain), evidence: sites.map((s) => s.basis_ref).filter(Boolean),
         versions: Object.fromEntries(sites.map((s) => [s.site_id, s.basis_ref])),
       };
     },
@@ -294,6 +334,147 @@ const BUSINESS_TOOLS = [
         },
         summary: `Kế hoạch "${cut(s.title, 120)}", kỳ ${s.period_start} đến ${s.period_end}: ${num(sum.target) ?? 'chưa rõ số'} bài, ${s.approved_at ? 'đã duyệt' : 'chưa duyệt'}.${open.length > 1 ? ` Có ${open.length} kế hoạch đang mở.` : ''}`,
         list: siteList(sites), evidence: [s.session_ref], versions: { session: `${s.session_ref}:r${s.revision}` },
+      };
+    },
+  }),
+
+  T('keywords.overview.read', {
+    title: 'Xem kho từ khóa của từng website',
+    description: 'Mỗi website còn bao nhiêu từ khóa Planning chọn được cho bài mới, bao nhiêu từ nên ưu tiên, và các từ còn lại bị loại vì lý do gì. Dùng để trả lời website nào đang thiếu từ khóa phù hợp và tại sao. Muốn biết có đủ cho số bài của một tháng hay không thì lập thử tháng đó. Chỉ đọc.',
+    input: z.object({ site_ids: siteIds }).strict(),
+    scope: 'sites', risk: 'read', effects: [],
+    async handler(_input, ctx) {
+      const all = await ctx.call('keyword-store', 'overview', 'GET', {});
+      const kept = rowsOf(all, 'sites', 'kho từ khóa');
+      const rows = [];
+      for (const [i, id] of ctx.siteIds.entries()) {
+        const base = { order: i + 1, site_id: id, domain: domainOf(ctx, id) };
+        const have = kept.find((r) => Number(r.site_id) === id && !r.stale) || null;
+        // Numbers from before the latest change are not the numbers of now: such a website is worked out again.
+        const got = have ? { body: have } : await readSite(() => ctx.call('keyword-store', 'site', 'GET', { site_id: id })); // eslint-disable-line no-await-in-loop -- one website at a time: each one is heavy
+        const b = got.body;
+        if (!b || !b.counts || !b.stages || b.read_failed) { rows.push({ ...base, state: 'unreadable', error: got.error || 'Chưa đọc được hết kho từ khóa của website này.' }); continue; }
+        const c = (k) => num(b.counts[k]);
+        rows.push({
+          ...base, state: 'ok', lack: c('selectable') === 0 ? 'none_left' : c('priority') === 0 ? 'no_priority' : null, incomplete: b.truncated === true,
+          total: c('total'), usable: c('usable'), unwritten: c('unwritten'), selectable: c('selectable'), distinct: c('distinct'), priority: c('priority'), waiting_decision: c('decisions'), to_survey: c('to_survey'),
+          not_for_new_articles: leftOut({ stages: b.stages, filtered: b.filtered }).sort((x, y) => y.count - x.count).slice(0, 8).map((x) => ({ reason: x.label, count: x.count, later: x.again, filter: x.filter })),
+          evaluation: Object.entries(b.states || {}).map(([k, v]) => ({ state: k, label: (STATES[k] || [k])[0], count: num(v) })),
+          topics: arr(b.topics).slice(0, 30).map((t) => ({ id: String(t.id), name: cut(t.name, 200), priority: num(t.priority), open: num(t.open), article: num(t.article) })), strategy_version: b.strategy_version ?? null, computed_at: b.computed_at || null,
+        });
+      }
+      someRead(rows, 'kho từ khóa');
+      const ok = rows.filter((r) => r.state === 'ok');
+      const few = [...ok].sort((a, b) => a.selectable - b.selectable || a.priority - b.priority);
+      const unread = rows.filter((r) => r.state === 'unreadable');
+      const why = (r) => { const w = r.not_for_new_articles.slice(0, 2); return w.length ? `, nhiều nhất là ${w.map((x) => `${x.count} từ ${x.reason.charAt(0).toLowerCase()}${x.reason.slice(1)}`).join(' và ')}` : ''; };
+      return {
+        data: { sites: rows, fewest_first: few.map((r) => r.site_id), words: { selectable: 'Planning có thể chọn cho bài mới', priority: 'đúng chủ đề chiến lược, chưa có bài, không trùng ý: nên viết trước' } },
+        summary: `${few.map((r) => `${r.domain} còn ${r.selectable} từ khóa chọn được, ${r.priority} từ ưu tiên${r === few[0] ? why(r) : ''}`).join('; ')}.${unread.length ? ` Chưa đọc được (không tính là thiếu): ${named(unread)}.` : ''}`,
+        list: siteList(rows), unread: unread.map((r) => r.domain), versions: Object.fromEntries(ok.map((r) => [r.site_id, r.strategy_version ? `strategy v${r.strategy_version}` : null])),
+      };
+    },
+  }),
+
+  T('keywords.list.read', {
+    title: 'Xem danh sách từ khóa',
+    description: 'Danh sách từ khóa của kho theo website, chủ đề, tình trạng, lý do hoặc chữ có trong từ. Mỗi từ có lý do vì sao đang ở tình trạng đó. Chỉ đọc. Khi người dùng muốn MỞ danh sách trên màn hình thì dùng công cụ mở màn hình với cùng bộ lọc.',
+    input: z.object({ site_id: siteId.optional().describe('Bỏ trống: mọi website trong phạm vi của yêu cầu'), ...KEYWORD_FILTERS, page: z.number().int().min(1).max(1000).optional() }).strict(),
+    scope: 'sites', risk: 'read', effects: [],
+    async handler(input, ctx) {
+      const one = ctx.siteIds.length === 1 ? ctx.siteIds[0] : null;
+      const filter = filtersOf(input);
+      if (!one && filter.topic && !['none', 'several'].includes(filter.topic)) throw Object.assign(new Error('Lọc theo một chủ đề thì cần chọn website của chủ đề đó.'), { kind: 'invalid_input' });
+      const r = await ctx.call('keyword-store', 'search', 'GET', { ...(one ? { site_id: one } : {}), ...filter, page: input.page || 1, per_page: 50 });
+      const rows = rowsOf(r, 'items', 'danh sách từ khóa');
+      const mine = rows.filter((x) => ctx.siteIds.includes(Number(x.site_id)));
+      const total = one || mine.length === rows.length ? num(r.total) : null; // a total that counts other websites is not this answer
+      const from = ((num(r.page) || 1) - 1) * (num(r.per_page) || 50);
+      const items = mine.map((x, i) => ({
+        ordinal: from + i + 1, id: `keyword:${x.keyword_id}`, site_id: Number(x.site_id), domain: x.domain || domainOf(ctx, x.site_id), keyword: cut(x.phrase, 200), stage: STAGE_TEXT[x.stage] || x.stage, why: x.reason ? REASON_TEXT[x.reason] || x.reason : null,
+        evaluation: (STATES[x.state] || [x.state || null])[0], topic: cut(x.topic_name, 200), article: x.article ? cut(x.article.title, 200) : null,
+      }));
+      return {
+        data: { total, page: num(r.page), per_page: num(r.per_page), filter, items, open: openKeywords(one, filter) },
+        summary: total === null ? `Đang hiện ${items.length} từ khóa của các website trong yêu cầu.` : `Có ${total} từ khóa${one ? ` của ${domainOf(ctx, one)}` : ''} khớp${total > items.length ? `, đang hiện ${items.length} từ ở trang ${num(r.page) || 1}` : ''}.`,
+        list: { kind: 'keyword', items: items.map((x) => ({ ordinal: x.ordinal, id: x.id, label: x.keyword, site_id: x.site_id })) },
+      };
+    },
+  }),
+
+  T('strategy.topics.read', {
+    title: 'Xem chủ đề chiến lược đã duyệt',
+    description: 'Các chủ đề trong Chiến lược chủ đề đang dùng của từng website, có mã chủ đề, kèm khách hàng, mục tiêu và giới hạn mà Manager đã duyệt. Dùng để tìm mã của chủ đề được nhắc tên. Chỉ đọc.',
+    input: z.object({ site_ids: siteIds, q: z.string().max(200).optional().describe('Chữ có trong tên chủ đề') }).strict(),
+    scope: 'sites', risk: 'read', effects: [],
+    async handler(input, ctx) {
+      const rows = [];
+      for (const [i, id] of ctx.siteIds.entries()) {
+        const base = { order: i + 1, site_id: id, domain: domainOf(ctx, id) };
+        const got = await readSite(async () => activeStrategy(await ctx.call('foundation', 'strategy', 'GET', { site_id: id }))); // eslint-disable-line no-await-in-loop -- one website at a time
+        if (got.error) { rows.push({ ...base, state: 'unreadable', error: got.error, topics: [] }); continue; }
+        const a = got.body;
+        const body = (a && a.body) || {};
+        const text = (v) => cut(Array.isArray(v) ? v.join('; ') : v, 800);
+        rows.push({
+          ...base, state: a ? 'ok' : 'missing', version: a ? a.version : null, approved: a ? { audiences: text(body.audiences), goals: text(body.goals), focus: text(body.focus), content_scope: text(body.content_scope), restrictions: text(body.restrictions) } : null,
+          topics: topicsOf(a).filter((t) => !input.q || folded(t.name).includes(folded(input.q))),
+        });
+      }
+      someRead(rows, 'Chiến lược chủ đề');
+      const topics = rows.flatMap((r) => r.topics.map((t) => ({ ...t, site_id: r.site_id, domain: r.domain })));
+      const of = (state) => rows.filter((r) => r.state === state);
+      return {
+        data: { sites: rows, total: topics.length },
+        summary: `${topics.length} chủ đề${input.q ? ` có chữ "${input.q}"` : ''} trên ${of('ok').length} website.${of('missing').length ? ` Chưa có chiến lược đã duyệt: ${named(of('missing'))}.` : ''}${of('unreadable').length ? ` Chưa đọc được (không tính là thiếu): ${named(of('unreadable'))}.` : ''}`,
+        list: { kind: 'topic', items: topics.map((t, i) => ({ ordinal: i + 1, id: t.id, label: t.name, site_id: t.site_id })) },
+        unread: of('unreadable').map((r) => r.domain), versions: Object.fromEntries(of('ok').map((r) => [r.site_id, `strategy v${r.version}`])),
+      };
+    },
+  }),
+
+  T('strategy.move.impact', {
+    title: 'Xem ảnh hưởng khi chuyển chủ đề sang website khác',
+    description: 'Nếu một chủ đề chiến lược rời website đang giữ nó thì những kế hoạch, mục đang chờ, bài đã giao và bài đã có nào liên quan; website nhận đã có chủ đề đó chưa. Chưa biết website nhận thì bỏ trống to_site_id. Chỉ phân tích, không chuyển gì.',
+    input: z.object({
+      site_id: siteId.describe('Website đang giữ chủ đề'), topic_id: z.string().min(1).max(120).describe('Mã chủ đề'), to_site_id: siteId.optional().describe('Website nhận chủ đề, nếu đã biết'),
+    }).strict(),
+    scope: 'site', risk: 'read', effects: [],
+    async handler(input, ctx) {
+      if (input.to_site_id === input.site_id) throw Object.assign(new Error('Website nhận phải khác website đang giữ chủ đề.'), { kind: 'invalid_input' });
+      const what = 'ảnh hưởng của việc chuyển chủ đề';
+      const r = await ctx.call('planning', 'prepare-impact', 'POST', { site_id: input.site_id, layer: 'master_strategy', change: { kind: 'topic', topic_ids: [input.topic_id] } });
+      const parts = Object.fromEntries(['sessions', 'plans', 'items', 'tasks'].map((k) => [k, rowsOf(r, k, what)]));
+      const topic = arr(r.change && r.change.topics)[0] || { id: input.topic_id, name: null };
+      const readErrors = arr(r.read_errors).slice(0, 20);
+      // Articles the topic already has. They stay where they are published; only the topic would leave.
+      const own = await readSite(async () => { const x = await ctx.call('keyword-store', 'search', 'GET', { site_id: input.site_id, topic: input.topic_id, bucket: 'article', page: 1, per_page: 100 }); rowsOf(x, 'items', 'bài đã có của chủ đề'); return x; });
+      const seen = new Map();
+      for (const x of own.body ? own.body.items : []) if (x.article && !seen.has(x.article.id)) seen.set(x.article.id, { article_id: x.article.id, title: cut(x.article.title, 200), keyword: cut(x.phrase, 200) });
+      const articles = own.body ? { state: 'ok', count: seen.size, items: [...seen.values()].slice(0, 60), complete: num(own.body.total) !== null && own.body.total <= own.body.items.length } : { state: 'unreadable', error: own.error, items: [] };
+      let to = null;
+      if (input.to_site_id) {
+        const dest = await readSite(async () => activeStrategy(await ctx.call('foundation', 'strategy', 'GET', { site_id: input.to_site_id })));
+        const list = dest.error ? [] : topicsOf(dest.body);
+        to = { site_id: input.to_site_id, domain: domainOf(ctx, input.to_site_id), state: dest.error ? 'unreadable' : dest.body ? 'ok' : 'missing', error: dest.error || null, topic_count: dest.error ? null : list.length, same_topic: list.find((t) => topic.name && nameKey(t.name) === nameKey(topic.name)) || null };
+      }
+      const count = (list, c) => list.filter((x) => x.certainty === c).length;
+      const say = (list, label) => (list.length ? `${list.length} ${label} (${['certain', 'possible', 'unknown'].map((c, i) => [count(list, c), ['chắc chắn', 'có thể', 'chưa rõ'][i]]).filter(([x]) => x).map(([x, l]) => `${x} ${l}`).join(', ')})` : null);
+      const said = [say([...parts.sessions, ...parts.plans], 'kế hoạch'), say(parts.items, 'mục trong kế hoạch'), say(parts.tasks, 'bài đã giao')].filter(Boolean);
+      const lines = [
+        `Chuyển chủ đề "${topic.name || input.topic_id}" khỏi ${domainOf(ctx, input.site_id)}: ${said.length ? `liên quan ${said.join('; ')}` : readErrors.length ? 'chưa kết luận được có kế hoạch nào liên quan hay không' : 'không có kế hoạch hoặc bài đã giao nào liên quan'}.`,
+        articles.state === 'unreadable' ? 'Chưa đọc được các bài đã có của chủ đề.' : `${articles.complete ? '' : 'Ít nhất '}${articles.count} bài đã có gắn với chủ đề này.`,
+        to && (to.state === 'unreadable' ? `Chưa đọc được chiến lược của ${to.domain}.` : to.state === 'missing' ? `${to.domain} chưa có chiến lược đã duyệt.` : to.same_topic ? `${to.domain} đã có chủ đề cùng tên.` : `${to.domain} chưa có chủ đề cùng tên.`),
+        readErrors.length ? 'Có phần chưa đọc được nên kết quả chưa đầy đủ.' : null,
+      ].filter(Boolean);
+      return {
+        data: {
+          topic: { id: String(topic.id), name: topic.name || null, site_id: input.site_id, domain: domainOf(ctx, input.site_id) }, to, impact: r.impact || null, message: cut(r.message, 500),
+          ...Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.slice(0, 60)])), totals: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.length])), published_articles: articles,
+          blocks_handoff: r.blocks_handoff || null, suggestions: arr(r.suggestions).slice(0, 20), read_errors: readErrors, notes: [...arr(r.notes).slice(0, 10), 'Bài đã có vẫn nằm ở website đang đăng.', 'SEO-OPS chưa tính ảnh hưởng tới kế hoạch của website nhận; chuyển thật thì chiến lược của cả hai website phải được duyệt lại.'],
+        },
+        summary: lines.join(' '), unread: [...(articles.state === 'unreadable' ? ['bài đã có của chủ đề'] : []), ...(to && to.state === 'unreadable' ? [`chiến lược của ${to.domain}`] : []), ...(readErrors.length ? ['một phần dữ liệu của phép tính ảnh hưởng'] : [])],
+        ...(parts.tasks.length ? { list: { kind: 'task', items: parts.tasks.slice(0, 60).map((x, i) => ({ ordinal: i + 1, id: `task:${x.task_id ?? i + 1}`, label: x.title || '', site_id: x.site_id ? Number(x.site_id) : input.site_id })) } } : {}),
       };
     },
   }),

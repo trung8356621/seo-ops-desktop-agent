@@ -73,13 +73,18 @@ function parse(text, { sites, references, screen, answered = false }) {
   return { target: { ...target, ...(ids.length ? { site_ids: ids } : {}) }, label: [place ? place.label : null, site].filter(Boolean).join(' của ') };
 }
 
+/** The plain order in the sentence of a Run, or null: then a model has to read it. */
+function localOrder(run) {
+  const { sites, screen } = run.scope;
+  const from = { sites, screen, references: run.references };
+  // "Bạn muốn nói website nào?" → "abc.com": the order is the one of the question.
+  return parse(run.goal, from) || (run.previous && run.previous.question && run.references.length ? parse(run.previous.goal, { ...from, answered: true }) : null);
+}
+
 const localPlanner = {
   id: 'local',
   async next({ run, observations }) {
-    const { sites, screen } = run.scope;
-    const from = { sites, screen, references: run.references };
-    // "Bạn muốn nói website nào?" → "abc.com": the order is the one of the question.
-    const order = parse(run.goal, from) || (run.previous && run.previous.question && run.references.length ? parse(run.previous.goal, { ...from, answered: true }) : null);
+    const order = localOrder(run);
     if (!order) return { type: 'final', text: NOT_YET };
     if (order.ask) return { type: 'ask', text: order.ask };
     const done = observations[observations.length - 1];
@@ -88,4 +93,4 @@ const localPlanner = {
   },
 };
 
-module.exports = { localPlanner, NOT_YET };
+module.exports = { localOrder, localPlanner, NOT_YET };

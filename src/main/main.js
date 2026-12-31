@@ -1222,6 +1222,10 @@ app.whenReady().then(() => {
   // Orders to the Agent (command dock). Off unless DESKTOP_AGENT_COMMAND_DOCK=1.
   registerAgentRunIpc({
     handle, adapter, storeFactory, tx: localDb ? (fn) => localDb.tx(fn) : null, profileId: () => (service.seo ? service.seo.profileId : null),
+    models: {
+      runTask: (req) => service.runTask(req), agentDir: path.join(userData, 'agent-run', 'agent'),
+      model: async (providerId) => { service.assertQuota(providerId); try { return providerAuth ? ((await providerAuth.preferences()).models || {})[providerId] || null : null; } catch { return null; } },
+    },
     emit: (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); },
   });
   handle('conv:list', (siteId, dataLanguage, provider) => service.listConversations(int(siteId), str(dataLanguage, 16), str(provider, 64)));

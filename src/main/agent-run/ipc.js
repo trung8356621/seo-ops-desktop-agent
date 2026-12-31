@@ -2,7 +2,9 @@
 
 const { AgentRunService } = require('./service');
 const { runStores } = require('./store');
-const { localPlanner } = require('./planner-local');
+const { jsonPlanner } = require('./planner-json');
+const { mcpPlanner, runAgentFactory } = require('./planner-mcp');
+const { TRANSPORTS, plannerRouter } = require('./planner-router');
 const { plannerFromEnv } = require('./planner-mock');
 const { CONSTRAINTS } = require('../../shared/agent-run-contract');
 
@@ -26,13 +28,32 @@ function order(req) {
   };
 }
 
+const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/**
+ * The planner of the app: local rules, then the provider chosen for the order. Real models answer only with
+ * DESKTOP_AGENT_RUN_AI=1. The mock provider exists only in test mode; DESKTOP_AGENT_RUN_MOCK_AGENT (a .js ACP agent, tests
+ * only) makes it call the tools itself, like OpenCode, instead of answering in JSON, like Claude.
+ */
+function modelPlanner({ models, env }) {
+  const { runTask, agentDir, model, today = localDay } = models;
+  const file = env.DESKTOP_AGENT_RUN_MOCK_AGENT;
+  const mockAgentPath = file && /\.js$/i.test(file) && require('node:fs').existsSync(file) ? file : null;
+  const createAgent = runAgentFactory({ baseDir: agentDir, mockAgentPath });
+  const planners = Object.fromEntries(Object.entries(TRANSPORTS).map(([provider, t]) => {
+    const deps = { provider, label: t.label, today };
+    return [provider, t.transport === 'json' || (t.mock && !mockAgentPath) ? jsonPlanner({ ...deps, runTask }) : mcpPlanner({ ...deps, createAgent, model })];
+  }));
+  return plannerRouter({ planners, ai: env.DESKTOP_AGENT_RUN_AI === '1' });
+}
+
 /** Registers the `agentRun:*` IPC channels (allowlisted, validated). Off by default: only `tools` answers, with enabled: false. */
-function registerAgentRunIpc({ handle, adapter, storeFactory, tx, profileId, emit, env = process.env }) {
+function registerAgentRunIpc({ handle, adapter, storeFactory, tx, profileId, emit, models = {}, env = process.env }) {
   const enabled = env.DESKTOP_AGENT_COMMAND_DOCK === '1' && typeof adapter.businessTools === 'function';
   // DESKTOP_AGENT_RUN_MOCK_PLANNER (tests/E2E only): a .json script instead of the local rules. No real AI.
   const mock = enabled ? plannerFromEnv(env.DESKTOP_AGENT_RUN_MOCK_PLANNER) : null;
   const service = enabled ? new AgentRunService({
-    tools: () => adapter.businessTools(), planner: mock || localPlanner, sites: () => adapter.sites().map((s) => ({ site_id: s.site_id, domain: s.domain })), profileId,
+    tools: () => adapter.businessTools(), planner: mock || modelPlanner({ models, env }), sites: () => adapter.sites().map((s) => ({ site_id: s.site_id, domain: s.domain })), profileId,
     stores: runStores({ product: adapter.id, storeFactory, tx }), call: (...args) => adapter.workflow(...args), emit,
   }) : null;
   const on = () => service || (() => { throw Object.assign(new Error('Phần ra lệnh cho Agent chưa được bật.'), { kind: 'unsupported' }); })();

@@ -7,12 +7,7 @@ import { OWN_WEBSITE } from './screens.mjs';
  * asked about first, and a change of the selected website is told. The address inside a menu (tab, screen, filters) is
  * handed over only after that menu is on screen.
  */
-const SITE = ['siteId'];
-export const INSIDE = {
-  prepare: { event: 'prepare:go', key: 'module', parts: ['overview', 'industry', 'market-research', 'website-strategy', 'master-strategy', 'foundation', 'sites'], first: 'overview', params: [...SITE, 'ref', 'filter', 'group', 'topic', 'view', 'tab', 'key', 'tag', 'section', 'part', 'history', 'version', 'uid', 'bucket', 'claim', 'used', 'q', 'stage', 'reason', 'state'] },
-  planning: { event: 'planning:go', key: 'tab', parts: ['plan', 'items', 'handoff', 'staff', 'seo', 'history'], first: 'plan', params: [...SITE, 'site', 'stage', 'staff', 'kind', 'type', 'hold', 'q', 'open'] },
-  'content-projects': { event: 'content-projects:go', key: 'tab', parts: ['plans', 'write'], first: 'plans', params: [...SITE, 'q'] },
-};
+export const { INSIDE } = contract;
 const refuse = (status, text) => ({ status, text });
 
 /** { target, inner, siteId } or a refusal; nothing is opened for an address the app does not know. */
@@ -30,7 +25,7 @@ export function readTarget(raw, siteIds) {
   if (siteId != null && params.siteId == null && params.site == null) params[t.view === 'planning' && part === 'items' ? 'site' : 'siteId'] = siteId;
   for (const k of ['siteId', 'site', 'staff']) if (params[k] != null) params[k] = Number(params[k]);
   const bare = !part && t.screen === 'main' && !Object.keys(params).length;
-  return { target: t, siteId, inner: bare ? null : { event: spec.event, detail: { [spec.key]: part || spec.first, screen: t.screen, params } } };
+  return { target: t, siteId, inner: bare ? null : { event: `${t.view}:go`, detail: { [spec.key]: part || spec.first, screen: t.screen, params } } };
 }
 
 /** app(): { view, siteId, siteIds, connected, title(view), siteName(id), lifeOf(id), setView, setSite } as they are now. */

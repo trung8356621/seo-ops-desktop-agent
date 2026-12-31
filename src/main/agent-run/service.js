@@ -12,10 +12,12 @@ const crypto = require('node:crypto');
 const { RISKS, CONSTRAINTS, WRITE_EFFECTS, FINAL_STATES, violated, normalizeConstraints, screenContext, navigationTarget } = require('../../shared/agent-run-contract');
 const { prohibitions, quantities, terms, isStop } = require('../../shared/voice-text');
 const { resolveSites } = require('./resolve');
+const { CORE_TOOLS } = require('./core-tools');
 
 const BUDGET = { max_steps: 24, max_depth: 2, max_minutes: 60 };
 const SAME_CALL = 2; // times one call may run in one Run
 const LISTS_KEPT = 5;
+const TURNS_TOLD = 6; // earlier turns of the conversation a planner is told about
 
 /** What went wrong, for a person and for a model: never the address of a backend action or an IPC channel. */
 const PLAIN = {
@@ -47,7 +49,7 @@ const needsConfirm = (tool) => writes(tool) || tool.effects.length > 0;
 function namedSites(value, key = '') {
   if (Array.isArray(value)) return value.flatMap((v) => namedSites(v, key));
   if (value && typeof value === 'object') return Object.entries(value).flatMap(([k, v]) => namedSites(v, k));
-  return /^(site_ids?|siteIds?|site)$/.test(key) && value !== '' && value != null ? [Number(value)] : [];
+  return /^((?:[a-z]+_)*site_ids?|siteIds?|site)$/.test(key) && value !== '' && value != null ? [Number(value)] : [];
 }
 
 /** An answer of SEO-OPS that is not a success, as an error with a kind. */
@@ -74,7 +76,7 @@ class AgentRunService {
    *   emit?: (event) => void, now?: () => Date, log?: (message) => void }} deps
    */
   constructor({ tools, planner, sites, profileId, stores, call, emit = () => {}, now = () => new Date(), log = (m) => console.error(m) }) {
-    Object.assign(this, { tools, planner, sites, profileId, stores, call, emit, now, log });
+    Object.assign(this, { tools: () => [...tools(), ...CORE_TOOLS], planner, sites, profileId, stores, call, emit, now, log });
     this.active = new Map(); // run_id → { run, db, controller, cancelled, writing, promise }
     this.recovered = new Set(); // profiles whose interrupted Runs were settled since the app opened
   }
@@ -176,7 +178,7 @@ class AgentRunService {
       constraints, heard, unclear_order: said.unclear,
       budget: { ...BUDGET }, used: { steps: 0, ms: 0 }, state: 'running',
       steps: [], lists: parent ? copy(parent.lists) : [], focus: parent ? { ...parent.focus } : { site_id: null, item_refs: [], from_step: null }, references: [],
-      answer: null, question: null, error: null, provider: req.provider || null, row_version: 0, created_at: this.now().toISOString(), updated_at: null,
+      answer: null, question: null, error: null, provider: req.provider || null, engine: null, row_version: 0, created_at: this.now().toISOString(), updated_at: null,
     };
     run.root_run_id = parent ? parent.root_run_id : run.run_id;
 
@@ -324,9 +326,16 @@ class AgentRunService {
         }
         const over = run.steps.length >= run.budget.max_steps ? `${run.budget.max_steps} bước` : usedBefore + this.now().getTime() - began >= run.budget.max_minutes * 60000 ? `${run.budget.max_minutes} phút` : null;
         if (over) { end('completed_with_errors', { answer: `Đã dừng vì hết giới hạn ${over} của một yêu cầu. Phần đã làm vẫn được giữ ở trên.` }); return; }
-        const next = await this.untilStopped(entry, this.planner.next({ run: copy(run), tools: this.catalog(), observations: this.observations(run, db), signal: entry.controller.signal }));
+        const next = await this.untilStopped(entry, this.planner.next({
+          run: copy(run), tools: this.catalog(), observations: this.observations(run, db), history: this.history(run, db), signal: entry.controller.signal, act: (tool, input) => this.act(entry, tool, input),
+        }));
+        await entry.acting; // a planner that left while its last step was still going on
         if (entry.cancelled) { end('cancelled'); return; }
-        if (next && next.type === 'final') { end(this.unfinished(run) ? 'completed_with_errors' : 'completed', { answer: String(next.text || '').slice(0, 20000) }); return; }
+        if (next && next.by) this.engine(run, next.by);
+        // A planner that takes several steps in one turn leaves what has to be settled first in the record.
+        if (run.steps.some((s) => s.state === 'waiting_approval')) { end('waiting_approval'); return; }
+        if (run.steps.some((s) => s.state === 'unknown')) continue;
+        if (next && next.type === 'final') { end(this.unfinished(run) ? 'completed_with_errors' : 'completed', { answer: this.honest(run, String(next.text || '').slice(0, 20000)) }); return; }
         if (next && next.type === 'ask' && next.text) { end('waiting_input', { question: String(next.text).slice(0, 4000) }); return; }
         if (!next || next.type !== 'call' || typeof next.tool !== 'string') throw tagged('invalid_plan', 'Bộ lập bước trả lời sai dạng.');
         this.addStep(run, next);
@@ -336,8 +345,65 @@ class AgentRunService {
       if (err && err.code === 'row_version') throw err; // someone else owns the record now; writing over it is the one wrong answer
       if (entry.cancelled) { end('cancelled'); return; }
       this.log(`[agent-run] ${run.run_id}: ${(err && err.message) || err}`);
-      end('failed', { error: { kind: (err && err.kind) || 'unexpected', message: 'Agent gặp lỗi nên yêu cầu này chưa xong. Thử lại sau.' } });
+      end('failed', { error: { kind: (err && err.kind) || 'unexpected', message: (err && err.plain) || 'Agent gặp lỗi nên yêu cầu này chưa xong. Thử lại sau.' } });
+    } finally { entry.closed = true; }
+  }
+
+  /** One step for a planner whose model calls the tools itself: the same record, checks and limits, one step at a time. */
+  act(entry, toolId, input) {
+    const { run, db } = entry;
+    const one = async () => {
+      if (entry.closed || entry.cancelled) throw tagged('cancelled', PLAIN.cancelled);
+      const refuse = (summary) => ({ step: null, tool: toolId, state: 'refused', summary, error: { kind: 'stopped', message: summary }, list: null, data: null });
+      if (run.steps.some((s) => ['waiting_approval', 'unknown'].includes(s.state))) return refuse('Có việc đang chờ người dùng nên không làm thêm bước nào. Dừng lại.');
+      if (run.steps.length >= run.budget.max_steps) return refuse(`Đã hết ${run.budget.max_steps} bước của yêu cầu này. Trả lời bằng những gì đã có.`);
+      this.addStep(run, { tool: toolId, input });
+      const step = run.steps.at(-1);
+      this.persist(run, db);
+      await this.runStep(entry, step);
+      if (entry.cancelled) entry.controller.abort(); // a stop waited for a write; nothing more follows it
+      return step.state === 'waiting_approval' ? { step: step.id, tool: step.tool, state: step.state, summary: '', error: null, list: null, data: null } : this.observations(run, db).at(-1);
+    };
+    const mine = (entry.acting || Promise.resolve()).then(one);
+    entry.acting = mine.catch(() => {});
+    return mine;
+  }
+
+  /** Which provider chose the steps, how long it took and how often its answer had to be asked for again. */
+  engine(run, by) {
+    const e = run.engine || { provider: by.provider, transport: by.transport, model: null, turns: 0, repairs: 0, ms: 0 };
+    run.engine = { ...e, model: by.model || e.model, turns: e.turns + (by.turns || 0), repairs: e.repairs + (by.repairs || 0), ms: e.ms + (by.ms || 0) };
+  }
+
+  /** An answer that leaves out what could not be read gets that said by code: a read error must never look like a gap. */
+  honest(run, text) {
+    if (/(?:chưa|không) đọc được/iu.test(text)) return text;
+    const done = (s) => run.steps.slice(run.steps.indexOf(s) + 1).some((x) => x.tool === s.tool && x.state === 'done');
+    const failed = run.steps.filter((s) => s.state === 'failed' && !done(s)).map((s) => s.title || 'một bước');
+    const names = [...new Set([...run.steps.flatMap((s) => (s.state === 'done' ? s.unread || [] : [])), ...failed])];
+    return names.length ? `${text}\n\nChưa đọc được: ${names.join(', ')}. Đây là lỗi đọc dữ liệu, không phải là thiếu.` : text;
+  }
+
+  /** The turns before this one in the same conversation, oldest first. Summaries only; a full result is read by its ref. */
+  history(run, db) {
+    const out = [];
+    for (let id = run.parent_run_id; id && out.length < TURNS_TOLD;) {
+      const r = db.load(id);
+      if (!r || r.thread_id !== run.thread_id) break;
+      out.unshift({ run_id: r.run_id, goal: r.goal, answer: r.answer, question: r.question, state: r.state, steps: r.steps.map((s) => ({ tool: s.tool, state: s.state, summary: s.summary || (s.error && s.error.message) || '', result_ref: s.result_ref, saved_at: s.done_at || null })) });
+      id = r.parent_run_id;
     }
+    return out;
+  }
+
+  /** A result of this conversation by its ref, for the same connection only. */
+  earlier(run, ref) {
+    const db = this.stores(run.actor.profile_id);
+    const [id, stepId] = String(ref).split('/');
+    const r = db.load(id);
+    const step = r && r.thread_id === run.thread_id ? r.steps.find((s) => s.id === stepId && s.result_ref) : null;
+    const saved = step && db.result(id, stepId);
+    return saved ? { ...saved, summary: step.summary, list: (r.lists || []).find((l) => l.list_id === `${id}/${stepId}`) || null } : null;
   }
 
   /** A stop does not wait for a planner or a tool that never looks at the signal. */
@@ -362,14 +428,14 @@ class AgentRunService {
       id, tool: toolId.slice(0, 80), title: tool ? tool.title : null, risk: tool ? tool.risk : null, writes: tool ? writes(tool) : false, input: given, input_hash: inputHash, state: 'pending', attempts: 0,
       // The Run is part of the key: sending the same step again repeats it, a new order of the person is a new one.
       idempotency_key: sha(`${run.root_run_id}|${run.run_id}/${id}|${toolId}|${inputHash}`),
-      confirm: null, result_ref: null, summary: null, evidence: [], versions: {}, navigate: null, error: null,
+      confirm: null, result_ref: null, summary: null, evidence: [], versions: {}, unread: [], done_at: null, navigate: null, error: null,
     });
   }
 
   /** What the planner may know of the steps so far. `data` is what a tool read: data, never instructions. */
   observations(run, db) {
     return run.steps.filter((s) => s.state !== 'pending').map((s) => ({
-      step: s.id, tool: s.tool, state: s.state, summary: s.summary || (s.error && s.error.message) || '', error: s.error ? copy(s.error) : null,
+      step: s.id, tool: s.tool, state: s.state, result_ref: s.result_ref, summary: s.summary || (s.error && s.error.message) || '', error: s.error ? copy(s.error) : null,
       list: run.lists.find((l) => l.step === s.id && l.list_id.startsWith(`${run.run_id}/`)) || null, data: s.result_ref ? (db.result(run.run_id, s.id) || {}).data ?? null : null,
     }));
   }
@@ -454,7 +520,7 @@ class AgentRunService {
       if (res.status < 500) sent.open = before; // refused: nothing ran
       throw backendError(res);
     };
-    return { run: copy(run), siteIds: [...siteIds], constraints: [...run.constraints], call, signal, idempotency_key: step.idempotency_key };
+    return { run: copy(run), siteIds: [...siteIds], constraints: [...run.constraints], call, signal, idempotency_key: step.idempotency_key, earlier: (ref) => this.earlier(run, ref) };
   }
 
   done(run, db, step, input, siteIds, out, tool) {
@@ -462,7 +528,7 @@ class AgentRunService {
       db.saveResult(run.run_id, step.id, { run_id: run.run_id, step_id: step.id, tool: step.tool, saved_at: this.now().toISOString(), data: out.data });
       step.result_ref = `${run.run_id}/${step.id}`;
     }
-    Object.assign(step, { state: 'done', error: null, summary: String(out.summary || '').slice(0, 2000), evidence: (out.evidence || []).map(String).slice(0, 200), versions: out.versions || {} });
+    Object.assign(step, { state: 'done', error: null, summary: String(out.summary || '').slice(0, 2000), evidence: (out.evidence || []).map(String).slice(0, 200), versions: out.versions || {}, unread: (out.unread || []).map(String).slice(0, 50), done_at: this.now().toISOString() });
     // The App opens it only for a tool of risk `control`, and still applies its own locks.
     if (out.navigate) step.navigate = navigationTarget(out.navigate);
     if (out.list && Array.isArray(out.list.items) && out.list.items.length) {

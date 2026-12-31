@@ -24,7 +24,7 @@ async function run(id, input, body, siteIds = [5, 7]) {
 
 test('every business tool has a complete contract; wave 1 only reads or opens a screen', () => {
   assert.equal(createSeoOpsAdapter().businessTools(), BUSINESS_TOOLS);
-  assert.deepEqual(BUSINESS_TOOLS.map((t) => t.id).sort(), ['planning.capacity.read', 'planning.ideas.read', 'planning.session.read', 'planning.simulate', 'prepare.audit', 'prepare.impact', 'prepare.readiness.read', 'seo_audit.drafts.read', 'ui.open', 'writing.queue.read']);
+  assert.deepEqual(BUSINESS_TOOLS.map((t) => t.id).sort(), ['keywords.list.read', 'keywords.overview.read', 'planning.capacity.read', 'planning.ideas.read', 'planning.session.read', 'planning.simulate', 'prepare.audit', 'prepare.impact', 'prepare.readiness.read', 'seo_audit.drafts.read', 'strategy.move.impact', 'strategy.topics.read', 'ui.open', 'writing.queue.read']);
   for (const t of BUSINESS_TOOLS) {
     assert.match(t.id, /^[a-z_]+(\.[a-z_]+)+$/, t.id);
     assert.ok(t.title && t.description, t.id);
@@ -39,7 +39,7 @@ test('every business tool has a complete contract; wave 1 only reads or opens a 
 });
 
 test('nothing a model sees names an IPC channel or a backend action', () => {
-  const actions = ['prepare-audit', 'plan-simulate', 'prepare-impact', 'prepare-readiness', 'session-board', 'workflows/', 'external-agent', 'generation', 'drafts'];
+  const actions = ['prepare-audit', 'plan-simulate', 'prepare-impact', 'prepare-readiness', 'session-board', 'workflows/', 'keyword-store', 'external-agent', 'generation', 'drafts'];
   const channels = [...read('main.js').matchAll(/handle\('([a-zA-Z0-9]+:[a-zA-Z0-9]+)'/g)].map((m) => m[1]);
   assert.ok(channels.length > 100);
   for (const t of BUSINESS_TOOLS) {
@@ -71,7 +71,7 @@ test('a tool and the button of the same screen use the same backend action', asy
 });
 
 test('an answer that was not read is an error, never an empty list', async () => {
-  const inputs = { 'planning.simulate': { month: '2027-02' }, 'planning.capacity.read': { month: '2027-02' }, 'prepare.impact': { site_id: 5, layer: 'market_research', change: { kind: 'draft' } }, 'writing.queue.read': { site_id: 5, month: '2027-01' } };
+  const inputs = { 'planning.simulate': { month: '2027-02' }, 'planning.capacity.read': { month: '2027-02' }, 'prepare.impact': { site_id: 5, layer: 'market_research', change: { kind: 'draft' } }, 'writing.queue.read': { site_id: 5, month: '2027-01' }, 'strategy.move.impact': { site_id: 5, topic_id: 'd1' } };
   for (const t of BUSINESS_TOOLS.filter((x) => x.risk === 'read')) for (const body of [{}, null, new Error('boom')]) {
     const { out, error } = await run(t.id, inputs[t.id] || {}, body);
     assert.equal(out, null, t.id); assert.ok(error, t.id);
@@ -119,6 +119,64 @@ test('the other reads: unknown stays unknown, other websites do not leak in', as
   assert.equal(queue.out.data.items[0].id, 'task:9'); assert.match(queue.out.summary, /mot\.test có 1 bài/);
   const impact = await run('prepare.impact', { site_id: 5, layer: 'market_research', change: { kind: 'draft' } }, { sessions: [], plans: [], items: [{ certainty: 'unknown' }], tasks: [], read_errors: ['x'], blocks_handoff: { will_block: true } }, [5]);
   assert.match(impact.out.summary, /0 mục chắc chắn.*1 mục chưa rõ/); assert.match(impact.out.summary, /chưa đầy đủ/); assert.match(impact.out.summary, /chặn việc giao bài/);
+});
+
+/** The same against a backend that answers per action. */
+async function ask(id, input, answers, siteIds = [5, 7]) {
+  const calls = [];
+  const ctx = { run: { scope: { sites: SITES } }, siteIds, constraints: [], signal: null, call: async (w, a, m, d) => { calls.push([`${w}/${a}`, m, d]); const x = answers[`${w}/${a}`]; const v = typeof x === 'function' ? x(d) : x; if (v instanceof Error) throw v; return v; } };
+  try { return { out: await tool(id).handler(tool(id).input.parse(input), ctx), error: null, calls }; } catch (error) { return { out: null, error, calls }; }
+}
+const store = (selectable, priority, more = {}) => ({ counts: { total: 900, usable: 700, unwritten: 300, selectable, distinct: 20, priority, decisions: 0, to_survey: 4 }, stages: { has_article: 300, held: 5, filtered: 90, quarantine: 7 }, filtered: { existing_article: 60, kf_off_strategy: 30 }, states: { unknown: 40, fit: 3 }, topics: [{ id: 'd1', name: 'Balo', priority, open: 2, article: 9 }], strategy_version: 3, read_failed: false, truncated: false, ...more });
+const boom = Object.assign(new Error('SEO-OPS HTTP 500 (GET x).'), { kind: 'provider_error' });
+
+test('keywords.overview.read: stale numbers are worked out again, a website that fails is unreadable, the reasons carry their filter', async () => {
+  const { out, calls } = await ask('keywords.overview.read', {}, { 'keyword-store/overview': { sites: [{ site_id: 5, stale: false, ...store(0, 0) }, { site_id: 7, stale: true, ...store(1, 1) }], pending: [7] }, 'keyword-store/site': store(80, 0) });
+  assert.deepEqual(calls.map((c) => c[0]), ['keyword-store/overview', 'keyword-store/site']); assert.deepEqual(calls[1][2], { site_id: 7 });
+  assert.deepEqual(out.data.sites.map((s) => [s.state, s.lack, s.selectable]), [['ok', 'none_left', 0], ['ok', 'no_priority', 80]]);
+  assert.deepEqual(out.data.sites[0].not_for_new_articles[0], { reason: 'Đã có bài', count: 300, later: 'Dùng để viết lại. Quay về kho khi bài không còn.', filter: { stage: 'has_article' } });
+  assert.match(out.summary, /^mot\.test còn 0 từ khóa chọn được, 0 từ ưu tiên, nhiều nhất là 300 từ đã có bài và 60 từ trùng với bài đã có; hai\.test còn 80/);
+  const half = await ask('keywords.overview.read', {}, { 'keyword-store/overview': { sites: [{ site_id: 5, stale: false, ...store(9, 1) }], pending: [7] }, 'keyword-store/site': boom });
+  assert.deepEqual([half.out.data.sites[1].state, half.out.data.sites[1].selectable, half.out.unread], ['unreadable', undefined, ['hai.test']]); assert.match(half.out.summary, /không tính là thiếu\): hai\.test/); assert.equal(JSON.stringify(half.out).includes('HTTP 500'), false);
+  assert.equal((await ask('keywords.overview.read', {}, { 'keyword-store/overview': { sites: [], pending: [5, 7] }, 'keyword-store/site': boom })).error.kind, 'unreadable');
+  assert.equal((await ask('keywords.overview.read', {}, { 'keyword-store/overview': { sites: [] }, 'keyword-store/site': Object.assign(new Error('x'), { kind: 'cancelled' }) })).error.kind, 'cancelled', 'a stop is not a read error of one website');
+});
+
+test('keywords.list.read: the filter that was read is the filter that opens; one topic needs its website', async () => {
+  const row = { keyword_id: 3, site_id: 5, phrase: 'balo', stage: 'filtered', reason: 'existing_article', state: 'unknown', topic_name: null, article: { id: 1, title: 'Bài' } };
+  const { out, calls } = await ask('keywords.list.read', { site_id: 5, state: 'unknown' }, { 'keyword-store/search': { items: [row], total: 120, page: 2, per_page: 50 } }, [5]);
+  assert.deepEqual(calls[0][2], { site_id: 5, state: 'unknown', page: 1, per_page: 50 });
+  assert.deepEqual([out.data.items[0].ordinal, out.data.items[0].why, out.data.items[0].evaluation], [51, 'Trùng với bài đã có', 'Chưa xác định']);
+  assert.deepEqual(out.data.open, { view: 'prepare', module: 'foundation', screen: 'lookup', params: { siteId: 5, state: 'unknown' } }); assert.equal((await tool('ui.open').handler(out.data.open)).navigate.screen, 'lookup');
+  assert.equal((await ask('keywords.list.read', { topic: 'd1' }, {})).error.kind, 'invalid_input');
+  const other = await ask('keywords.list.read', {}, { 'keyword-store/search': { items: [row, { ...row, site_id: 9 }], total: 2, page: 1, per_page: 50 } });
+  assert.equal(other.out.data.total, null); assert.equal(other.out.data.items.length, 1);
+});
+
+test('strategy.topics.read: no approved strategy and a failed read are two different things', async () => {
+  const active = { version: 4, body: { audiences: 'Công ty', directions: [{ id: 'd1', name: 'Balo quà tặng', status: 'active' }, { name: 'Túi vải' }] } };
+  const read = (d) => (d.site_id === 5 ? { active, draft: null } : { active: null });
+  const { out } = await ask('strategy.topics.read', { q: 'qua tang' }, { 'foundation/strategy': read });
+  assert.deepEqual(out.data.sites.map((s) => [s.state, s.topics.map((t) => t.id)]), [['ok', ['d1']], ['missing', []]]); assert.equal(out.data.sites[0].approved.audiences, 'Công ty'); assert.match(out.summary, /Chưa có chiến lược đã duyệt: hai\.test/);
+  const bad = await ask('strategy.topics.read', {}, { 'foundation/strategy': (d) => (d.site_id === 5 ? { active } : {}) });
+  assert.equal(bad.out.data.sites[1].state, 'unreadable'); assert.deepEqual(bad.out.unread, ['hai.test']);
+});
+
+test('strategy.move.impact: plans, given work and articles apart; what is not known is said', async () => {
+  const impact = { change: { topics: [{ id: 'd1', name: 'Balo quà tặng' }] }, sessions: [], plans: [{ certainty: 'possible' }], items: [{ certainty: 'certain' }, { certainty: 'unknown' }], tasks: [{ task_id: 9, title: 'Bài A', site_id: 5, certainty: 'certain' }], read_errors: [] };
+  const answers = { 'planning/prepare-impact': impact, 'keyword-store/search': { items: [{ phrase: 'a', article: { id: 1, title: 'Cũ' } }, { phrase: 'b', article: { id: 1, title: 'Cũ' } }], total: 2 }, 'foundation/strategy': { active: { version: 1, body: { directions: [{ id: 'x', name: 'balo  quà tặng' }] } } } };
+  const { out, calls } = await ask('strategy.move.impact', { site_id: 5, topic_id: 'd1', to_site_id: 7 }, answers, [5]);
+  assert.deepEqual(calls[0][2], { site_id: 5, layer: 'master_strategy', change: { kind: 'topic', topic_ids: ['d1'] } }); assert.ok(calls.every((c) => !/save|swap|activate/.test(c[0])));
+  assert.match(out.summary, /1 kế hoạch \(1 có thể\); 2 mục trong kế hoạch \(1 chắc chắn, 1 chưa rõ\); 1 bài đã giao \(1 chắc chắn\)\. 1 bài đã có gắn với chủ đề này\. hai\.test đã có chủ đề cùng tên/); assert.deepEqual(out.list.items, [{ ordinal: 1, id: 'task:9', label: 'Bài A', site_id: 5 }]);
+  assert.ok(out.data.notes.some((n) => /chưa tính ảnh hưởng tới kế hoạch của website nhận/.test(n)));
+  const half = await ask('strategy.move.impact', { site_id: 5, topic_id: 'd1' }, { ...answers, 'keyword-store/search': boom, 'planning/prepare-impact': { ...impact, plans: [], items: [], tasks: [], read_errors: ['x'] } }, [5]);
+  assert.match(half.out.summary, /chưa kết luận được có kế hoạch nào liên quan.*Chưa đọc được các bài đã có.*chưa đầy đủ/); assert.equal(half.out.data.to, null); assert.equal(half.out.unread.length, 2);
+  assert.equal((await ask('strategy.move.impact', { site_id: 5, topic_id: 'd1', to_site_id: 5 }, answers, [5])).error.kind, 'invalid_input');
+});
+
+test('ui.open refuses a part or a filter the screen does not have, and says which it has', async () => {
+  await assert.rejects(tool('ui.open').handler({ view: 'prepare', module: 'kho' }), (e) => e.kind === 'invalid_target' && /foundation/.test(e.message));
+  await assert.rejects(tool('ui.open').handler({ view: 'prepare', module: 'foundation', params: { trang_thai: 'x' } }), (e) => e.kind === 'invalid_target' && /state/.test(e.message));
 });
 
 test('headers and stop signal of a Run reach SEO-OPS; ordinary calls stay as they were', async () => {

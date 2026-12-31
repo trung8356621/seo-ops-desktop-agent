@@ -39,6 +39,16 @@ const READ_STATES = ['ok', 'missing', 'unreadable'];
 
 const VIEWS = ['overview', 'prepare', 'quarantine', 'agent', 'planning', 'content-projects', 'skills', 'settings', 'reports', 'operations', 'members', 'templates', 'link-pool', 'plans', 'seo-audit'];
 
+/**
+ * The addresses inside a menu: its parts, the first one, and the filters a screen understands. The screens apply them
+ * (renderer/command/navigation.mjs); the Agent's "mở màn hình" is checked against the same table before anything opens.
+ */
+const INSIDE = {
+  prepare: { key: 'module', parts: ['overview', 'industry', 'market-research', 'website-strategy', 'master-strategy', 'foundation', 'sites'], first: 'overview', params: ['siteId', 'ref', 'filter', 'group', 'topic', 'view', 'tab', 'key', 'tag', 'section', 'part', 'history', 'version', 'uid', 'bucket', 'claim', 'used', 'q', 'stage', 'reason', 'state'] },
+  planning: { key: 'tab', parts: ['plan', 'items', 'handoff', 'staff', 'seo', 'history'], first: 'plan', params: ['siteId', 'site', 'stage', 'staff', 'kind', 'type', 'hold', 'q', 'open'] },
+  'content-projects': { key: 'tab', parts: ['plans', 'write'], first: 'plans', params: ['siteId', 'q'] },
+};
+
 /** Constraint names among `constraints` that forbid one of `effects`. Undeclared effects are refused by every constraint. */
 function violated(effects, constraints) {
   const list = normalizeConstraints(constraints);
@@ -99,4 +109,4 @@ function navigationTarget(raw) {
   };
 }
 
-module.exports = { RISKS, EFFECTS, WRITE_EFFECTS, CONSTRAINTS, SCOPES, RUN_STATES, FINAL_STATES, STEP_STATES, READ_STATES, VIEWS, violated, normalizeConstraints, screenContext, navigationTarget };
+module.exports = { RISKS, EFFECTS, WRITE_EFFECTS, CONSTRAINTS, SCOPES, RUN_STATES, FINAL_STATES, STEP_STATES, READ_STATES, VIEWS, INSIDE, violated, normalizeConstraints, screenContext, navigationTarget };

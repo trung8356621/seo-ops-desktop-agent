@@ -62,54 +62,13 @@ function appToolsFor(serverName = SERVER_NAME, { web = true, serp = false, trend
 }
 
 /**
- * @param {object} o
- * @param {import('./web-research').Ledger} o.ledger
- * @param {(e: object) => void} [o.trace]
- * @param {AbortSignal} [o.signal] run signal (aborts in-flight requests)
- * @returns {Promise<{url: string, name: string, entry: object, close: () => Promise<void>, calls: object[]}>}
+ * The transport alone: one MCP server on 127.0.0.1, a random port, behind an unguessable path. `handle` answers one
+ * JSON-RPC message (undefined for a notification; an error may carry `rpc`, its code). The Agent's business tools use it too.
+ * @returns {Promise<{url: string, name: string, entry: object, close: () => Promise<void>}>}
  */
-async function startResearchMcp({ ledger = null, serp = null, trends = null, webTools = null, trace = () => {}, signal = null, name = SERVER_NAME }) {
-  const web = ledger ? TOOLS.filter((t) => !webTools || webTools.includes(t.name)) : [];
-  const tools = [...web, ...(serp ? [SERP_TOOL] : []), ...(trends ? [TREND_TOOL] : [])];
-  const listed = new Set(tools.map((t) => t.name));
-  const token = crypto.randomBytes(18).toString('hex');
-  const route = `/mcp/${token}`;
-  const calls = [];
+async function serveMcp({ name, handle, trace = () => {} }) {
+  const route = `/mcp/${crypto.randomBytes(18).toString('hex')}`;
   const sessionId = crypto.randomUUID();
-
-  const handle = async (msg) => {
-    if (msg.method === 'initialize') {
-      return { protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL, capabilities: { tools: { listChanged: false } }, serverInfo: { name, version: '1.0.0' } };
-    }
-    if (msg.method === 'ping') return {};
-    if (msg.method === 'tools/list') return { tools };
-    if (msg.method === 'tools/call') {
-      const p = msg.params || {};
-      const args = p.arguments || {};
-      const started = Date.now();
-      const call = { tool: p.name, at: new Date().toISOString(), args: p.name === 'web_search' ? { query: String(args.query || '').slice(0, 200), limit: args.limit || null } : p.name === 'serp_search' ? { query: String(args.query || '').slice(0, 200), reason: String(args.reason || '').slice(0, 200), gl: args.gl || null, device: args.device || null } : p.name === 'trend_search' ? { query: String(args.query || '').slice(0, 200), reason: String(args.reason || '').slice(0, 200), data_type: args.data_type || null, geo: args.geo || null, date: args.date || null } : { url: String(args.url || '').slice(0, 500), focus: args.focus ? String(args.focus).slice(0, 120) : null } };
-      calls.push(call);
-      try {
-        let out;
-        if (!listed.has(p.name)) throw Object.assign(new Error(`Unknown tool ${p.name}`), { kind: 'unknown_tool' });
-        if (p.name === 'web_search' && ledger) out = await ledger.search({ query: args.query, limit: args.limit }, { signal });
-        else if (p.name === 'web_fetch' && ledger) out = await ledger.fetch({ url: args.url, focus: args.focus }, { signal });
-        else if (p.name === 'serp_search' && serp) out = await serp.search({ query: args.query, reason: args.reason, gl: args.gl, device: args.device }, { signal });
-        else if (p.name === 'trend_search' && trends) out = await trends.search({ query: args.query, reason: args.reason, data_type: args.data_type, geo: args.geo, date: args.date }, { signal });
-        else throw Object.assign(new Error(`Unknown tool ${p.name}`), { kind: 'unknown_tool' });
-        Object.assign(call, { ok: true, ms: Date.now() - started, source_ref: out.source_ref, results: out.results ? out.results.length : undefined, url: out.url || undefined, chars: out.chars, reused: out.reused, searches_left: out.searches_left });
-        trace({ dir: 'call', ...call });
-        return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
-      } catch (e) {
-        Object.assign(call, { ok: false, ms: Date.now() - started, error: e.kind || 'error', message: String(e.message || e).slice(0, 200) });
-        trace({ dir: 'call', ...call });
-        return { content: [{ type: 'text', text: JSON.stringify({ error: e.kind || 'error', message: String(e.message || e).slice(0, 300) }) }], isError: true };
-      }
-    }
-    if (typeof msg.method === 'string' && msg.method.startsWith('notifications/')) return undefined;
-    throw Object.assign(new Error(`Method not found: ${msg.method}`), { rpc: -32601 });
-  };
-
   const server = http.createServer((req, res) => {
     const remote = req.socket.remoteAddress || '';
     if (!/^(::ffff:)?127\.0\.0\.1$|^::1$/.test(remote) || req.url !== route) { res.writeHead(404).end(); return; }
@@ -145,10 +104,58 @@ async function startResearchMcp({ ledger = null, serp = null, trends = null, web
   return {
     name,
     url,
-    calls,
     entry: { type: 'http', name, url, headers: [] },
     close: () => new Promise((resolve) => { server.closeAllConnections && server.closeAllConnections(); server.close(() => resolve()); }),
   };
 }
 
-module.exports = { startResearchMcp, appToolsFor, TOOLS, SERP_TOOL, TREND_TOOL, SERVER_NAME };
+/**
+ * @param {object} o
+ * @param {import('./web-research').Ledger} o.ledger
+ * @param {(e: object) => void} [o.trace]
+ * @param {AbortSignal} [o.signal] run signal (aborts in-flight requests)
+ * @returns {Promise<{url: string, name: string, entry: object, close: () => Promise<void>, calls: object[]}>}
+ */
+async function startResearchMcp({ ledger = null, serp = null, trends = null, webTools = null, trace = () => {}, signal = null, name = SERVER_NAME }) {
+  const web = ledger ? TOOLS.filter((t) => !webTools || webTools.includes(t.name)) : [];
+  const tools = [...web, ...(serp ? [SERP_TOOL] : []), ...(trends ? [TREND_TOOL] : [])];
+  const listed = new Set(tools.map((t) => t.name));
+  const calls = [];
+
+  const handle = async (msg) => {
+    if (msg.method === 'initialize') {
+      return { protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL, capabilities: { tools: { listChanged: false } }, serverInfo: { name, version: '1.0.0' } };
+    }
+    if (msg.method === 'ping') return {};
+    if (msg.method === 'tools/list') return { tools };
+    if (msg.method === 'tools/call') {
+      const p = msg.params || {};
+      const args = p.arguments || {};
+      const started = Date.now();
+      const call = { tool: p.name, at: new Date().toISOString(), args: p.name === 'web_search' ? { query: String(args.query || '').slice(0, 200), limit: args.limit || null } : p.name === 'serp_search' ? { query: String(args.query || '').slice(0, 200), reason: String(args.reason || '').slice(0, 200), gl: args.gl || null, device: args.device || null } : p.name === 'trend_search' ? { query: String(args.query || '').slice(0, 200), reason: String(args.reason || '').slice(0, 200), data_type: args.data_type || null, geo: args.geo || null, date: args.date || null } : { url: String(args.url || '').slice(0, 500), focus: args.focus ? String(args.focus).slice(0, 120) : null } };
+      calls.push(call);
+      try {
+        let out;
+        if (!listed.has(p.name)) throw Object.assign(new Error(`Unknown tool ${p.name}`), { kind: 'unknown_tool' });
+        if (p.name === 'web_search' && ledger) out = await ledger.search({ query: args.query, limit: args.limit }, { signal });
+        else if (p.name === 'web_fetch' && ledger) out = await ledger.fetch({ url: args.url, focus: args.focus }, { signal });
+        else if (p.name === 'serp_search' && serp) out = await serp.search({ query: args.query, reason: args.reason, gl: args.gl, device: args.device }, { signal });
+        else if (p.name === 'trend_search' && trends) out = await trends.search({ query: args.query, reason: args.reason, data_type: args.data_type, geo: args.geo, date: args.date }, { signal });
+        else throw Object.assign(new Error(`Unknown tool ${p.name}`), { kind: 'unknown_tool' });
+        Object.assign(call, { ok: true, ms: Date.now() - started, source_ref: out.source_ref, results: out.results ? out.results.length : undefined, url: out.url || undefined, chars: out.chars, reused: out.reused, searches_left: out.searches_left });
+        trace({ dir: 'call', ...call });
+        return { content: [{ type: 'text', text: JSON.stringify(out) }], structuredContent: out };
+      } catch (e) {
+        Object.assign(call, { ok: false, ms: Date.now() - started, error: e.kind || 'error', message: String(e.message || e).slice(0, 200) });
+        trace({ dir: 'call', ...call });
+        return { content: [{ type: 'text', text: JSON.stringify({ error: e.kind || 'error', message: String(e.message || e).slice(0, 300) }) }], isError: true };
+      }
+    }
+    if (typeof msg.method === 'string' && msg.method.startsWith('notifications/')) return undefined;
+    throw Object.assign(new Error(`Method not found: ${msg.method}`), { rpc: -32601 });
+  };
+
+  return { calls, ...(await serveMcp({ name, handle, trace })) };
+}
+
+module.exports = { startResearchMcp, serveMcp, PROTOCOL, appToolsFor, TOOLS, SERP_TOOL, TREND_TOOL, SERVER_NAME };
