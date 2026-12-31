@@ -1,24 +1,24 @@
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
-import { Badge, Card, LoadState, Stat, day, fmt } from './ui';
+import { Badge, Card, LoadState, day, fmt } from './ui';
 import { Notice } from './industryUi';
 import { errorText } from './industryRun.mjs';
-import { chosen, counts, createFactsRun, handled, live, pick, plain, problem, rowsOf, saveBody, split, websiteChoices } from './factsAssistModel.mjs';
-import { plainError } from './factsModel.mjs';
+import { ROLES, createFactsRun, dropLine, groupsOf, handled, linesOf, newLine, previewOf, problem, putLine, saveBody, setMode, setValue, standard, stateOf, statusOf, waitingGroups, websiteChoices } from './factsAssistModel.mjs';
+import { caseText, plainError, versionDiff } from './factsModel.mjs';
 
 /**
- * Dữ kiện doanh nghiệp, phần phân tích: an agent reads what is already known about the company and proposes; a person
- * looks at the evidence, chooses, edits, confirms or skips. Until then nothing reaches the record or a writer.
+ * Dữ kiện doanh nghiệp, phần phân tích: an agent reads what is already known about the company. A person sets the standard
+ * per group of facts and confirms the whole record once, at the end. Until then nothing reaches the record or a writer.
  */
 
 export const factsRun = createFactsRun({ api, unwrap });
 export const useFactsRun = () => useSyncExternalStore(factsRun.subscribe, factsRun.current);
 export const useProposal = (slot) => useResource(`bf:proposal:${slot}`, async () => (await unwrap(api.industry.factsProposal(slot))).proposal || { none: true });
-export const waiting = (res, business) => (res.data && !res.data.none ? live(res.data, business).items.length : 0);
+export const waiting = (res, business) => (res.data && !res.data.none ? waitingGroups(res.data, business) : 0);
 
 const SOURCE = { official: 'Cài đặt website', draft: 'Site MCP nháp', page: 'Trang trên website', registry: 'Đăng ký doanh nghiệp', article: 'Bài viết' };
 const openArticle = (id) => { unwrap(api.openSeoOps(`/seo/articles/${id}/edit`)).catch(() => {}); };
-// Choices not saved yet, while the person looks at another screen: slot → { proposal time, rows, name }.
+// Choices not saved yet, while the person looks at another screen: slot → { proposal time, decisions per group, name }.
 const kept = new Map();
 
 export function Assist({ ctx, data, business, domain, onSaved, openManual }) {
@@ -30,7 +30,7 @@ export function Assist({ ctx, data, business, domain, onSaved, openManual }) {
   const mine = run && run.slot === slot ? run : null;
   const start = async (req) => { setSetup(false); const r = await factsRun.start({ ...req, slot }); if (r) { kept.delete(slot); store.invalidate('bf:'); } };
   if (!res.data) return <LoadState state={res} what="kết quả phân tích" onRetry={res.reload} testId="bf-proposal" />;
-  const p = res.data.none ? null : live(res.data, business);
+  const p = res.data.none ? null : res.data;
   const running = run && run.status === 'running';
   return (
     <>
@@ -73,7 +73,7 @@ function Setup({ ctx, data, business, domain, last, busy, onStart, onClose, open
   if (!business && !choice) return <LoadState state={web} what="danh sách website" onRetry={web.reload} testId="bf-websites" />;
   return (
     <Card title={business ? 'Phân tích lại' : 'Phân tích và tạo hồ sơ'} testId="bf-setup">
-      <p className="p2-note bfa-lead">{business ? 'AI đọc lại dữ liệu hiện có và chỉ đưa ra những gì khác với hồ sơ đã duyệt.' : 'AI đọc dữ liệu đã có về doanh nghiệp rồi đề xuất từng dữ kiện kèm bằng chứng. Bạn chọn và xác nhận; chưa xác nhận thì không bài viết nào dùng.'}</p>
+      <p className="p2-note bfa-lead">{business ? 'AI đọc lại dữ liệu hiện có và cho biết nhóm nào có giá trị mới so với hồ sơ đang dùng.' : 'AI đọc dữ liệu đã có về doanh nghiệp rồi gom các giá trị tìm thấy theo từng nhóm. Bạn chọn giá trị chuẩn cho mỗi nhóm và xác nhận một lần ở cuối; chưa xác nhận thì không bài viết nào dùng.'}</p>
       <div className="bfa-setup">
         <div>
           <h4>Website của doanh nghiệp</h4>
@@ -109,144 +109,204 @@ function Result({ p, slot, data, business, domain, onAgain, onSaved, openManual 
   const store = useStore();
   const act = useAction();
   const memo = kept.get(slot);
-  const [st, setSt] = useState(memo && memo.at === p.at ? memo : { at: p.at, rows: {}, name: business ? business.name : p.name || '', show: '' });
+  const [st, setSt] = useState(memo && memo.at === p.at ? memo : { at: p.at, states: {}, name: business ? business.name : p.name || '', open: '', review: false });
   const put = (patch) => { const next = { ...st, ...patch }; setSt(next); kept.set(slot, next); act.setError(null); };
-  const setRow = (r) => put({ rows: { ...st.rows, [r.id]: r } });
-  const drop = (r) => { const rows = { ...st.rows }; delete rows[r.id]; put({ rows }); };
   const by = useMemo(() => new Map(p.evidence.map((e) => [e.ref, e])), [p]);
+  const groups = useMemo(() => groupsOf(p, business), [p, business]);
   const label = Object.fromEntries(data.kinds.map((k) => [k.key, k.label]));
-  const rows = rowsOf(p.items, st.rows);
-  const n = counts(p);
-  const on = chosen(rows);
-  const skipped = rows.filter((r) => r.skipped).length;
-  const why = problem(rows, p.items, data.kinds, st.name);
-  const items = p.items.filter((x) => !st.show || x.state === st.show);
-  const single = p.items.filter((x) => plain(x) && !(st.rows[x.id] && (st.rows[x.id].on || st.rows[x.id].skipped)));
+  const of = (kind) => st.states[kind] || stateOf(kind, business);
+  const set = (kind, next) => put({ states: { ...st.states, [kind]: next } });
+  const back = (kind) => { const states = { ...st.states }; delete states[kind]; put({ states }); };
+  const n = Object.keys(st.states).length;
+  const why = problem(st.states, data.kinds, st.name);
+  const body = saveBody({ business, states: st.states, name: st.name, siteIds: p.siteIds, note: 'Xác nhận hồ sơ từ kết quả phân tích' });
   const finish = async () => {
-    const itemIds = handled(rows);
+    const change = previewOf(body, business).changed;
     const r = await act.run('save', async () => {
-      const saved = on.length ? (await unwrap(api.industry.saveFacts(saveBody({ business, rows, items: p.items, kinds: data.kinds, name: st.name, siteIds: p.siteIds, note: 'Xác nhận từ kết quả phân tích' })))).business : null;
-      await unwrap(api.industry.decideFacts({ slot, key: saved ? saved.key : slot, version: saved ? saved.version : null, itemIds }));
+      const saved = change ? (await unwrap(api.industry.saveFacts(body))).business : null;
+      await unwrap(api.industry.decideFacts({ slot, key: saved ? saved.key : slot, version: saved ? saved.version : null, itemIds: handled(p, st.states) }));
       return { saved };
     });
     if (!r) { store.invalidate('bf:facts'); return; }
     kept.delete(slot);
+    setSt({ at: p.at, states: {}, name: st.name, open: '', review: false });
     store.invalidate('bf:');
-    if (r.saved) onSaved(r.saved.key, p.items.length > itemIds.length);
+    if (r.saved) onSaved(r.saved.key);
   };
+  if (st.review) return <Review body={body} business={business} data={data} label={label} domain={domain} busy={!!act.busy} error={act.error} onBack={() => put({ review: false })} onConfirm={finish} />;
+  const open = groups.find((g) => g.kind === st.open);
   const read = p.read;
   return (
     <>
-      <Card testId="bf-proposal">
-        <div className="p2-stats p2-stats-4 bfa-stats">
-          <Stat label="Có nhiều giá trị, cần chọn" value={n.choose} swatch="var(--p2-amber)" onClick={() => put({ show: st.show === 'choose' ? '' : 'choose' })} testId="bfa-choose" />
-          <Stat label="Một giá trị, cần xác nhận" value={n.confirm} swatch="var(--p2-brand)" onClick={() => put({ show: st.show === 'confirm' ? '' : 'confirm' })} testId="bfa-confirm" />
-          <Stat label="Chưa tìm thấy" value={n.missing} testId="bfa-missing" />
-          {business ? <Stat label="Đúng như đã duyệt" value={n.same} swatch="var(--p2-green)" testId="bfa-same" /> : <Stat label="Website" value={p.siteIds.length} testId="bfa-sites" />}
-        </div>
-        <div className="p2-card-foot">
-          <span>Phân tích {day(p.at)} từ {fmt(read.articles)} bài đã kiểm tra, {fmt(read.pages)} trang của website{read.registry === 'ok' ? ', đăng ký doanh nghiệp' : ''}{p.known ? `. ${fmt(p.known)} giá trị bạn đã quyết định trước đó không hỏi lại` : ''}.</span>
-          <button type="button" className="p2-link" onClick={onAgain} data-bfa-again="1">Phân tích lại</button>
-        </div>
-        {read.registry && read.registry !== 'ok' && <div className="p2-note" data-bfa-registry="error">{read.registry} Các phần khác vẫn đầy đủ.</div>}
-      </Card>
-
-      {!business && p.items.length > 0 && (
+      {!business && (
         <Card className="bfa-name">
           <label className="bf-field"><span>Tên doanh nghiệp</span><input value={st.name} maxLength={160} onChange={(e) => put({ name: e.target.value })} placeholder="Tên như trong bài viết" data-bfa-name="1" /></label>
-          <div className="bf-field"><span>Tên đang thấy trong dữ liệu</span>
-            <div className="bfa-names">{p.names.map((x) => <button key={x.value} type="button" className="p2-link" onClick={() => put({ name: x.value })} title={x.refs.map((r) => (by.get(r) || {}).title).join(', ')}>{x.value}</button>)}{!p.names.length && <span className="p2-note">Chưa thấy</span>}</div>
+          {p.names.length > 0 && <details className="bf-field"><summary>{p.names.length} tên đang thấy trong dữ liệu</summary>
+            <div className="bfa-names">{p.names.map((x) => <button key={x.value} type="button" className="p2-link" onClick={() => put({ name: x.value })} title={x.refs.map((r) => (by.get(r) || {}).title).join(', ')}>{x.value}</button>)}</div>
+          </details>}
+        </Card>
+      )}
+      <div className={`bfa-split${open ? ' open' : ''}`}>
+        <Card testId="bfa-groups" className="bfa-groups">
+          {groups.map((g) => {
+            const s = of(g.kind);
+            const v = standard(g.kind, s);
+            const [tone, text] = statusOf(g, s, { touched: !!st.states[g.kind], business });
+            return (
+              <button key={g.kind} type="button" className={`bfa-group${g === open ? ' on' : ''}`} aria-expanded={g === open} onClick={() => put({ open: g === open ? '' : g.kind })} data-bfa-group={g.kind} data-bfa-status={text}>
+                <span className="bfa-gname"><b>{label[g.kind]}</b><em>{g.count ? `${g.count} ${g.type === 'place' ? 'địa chỉ' : 'giá trị'} phát hiện` : 'Không thấy giá trị nào'}</em></span>
+                <span className="bfa-gvalue">{v.text || <i>Chưa có giá trị chuẩn</i>}{v.more > 0 && <em>và {v.more} trường hợp riêng</em>}</span>
+                <Badge tone={tone}>{text}</Badge>
+                <span className="p2-link">Chỉnh sửa</span>
+              </button>
+            );
+          })}
+          <div className="p2-card-foot">
+            <span>Phân tích {day(p.at)} từ {fmt(read.articles)} bài đã kiểm tra, {fmt(read.pages)} trang của website{read.registry === 'ok' ? ' và đăng ký doanh nghiệp' : ''}.{read.registry && read.registry !== 'ok' ? ` ${read.registry}` : ''}</span>
+            <span className="bf-links"><button type="button" className="p2-link" onClick={openManual} data-bfa-manual="1">Nhập thủ công</button><button type="button" className="p2-link" onClick={onAgain} data-bfa-again="1">Phân tích lại</button></span>
           </div>
         </Card>
-      )}
-
-      <Card title={st.show ? (st.show === 'choose' ? 'Có nhiều giá trị' : 'Một giá trị') : business ? 'Khác với hồ sơ đã duyệt' : 'Dữ kiện đề xuất'} count={items.length} testId="bfa-items" className="bfa-list"
-        link={st.show ? { label: 'Xem tất cả', onClick: () => put({ show: '' }) } : single.length > 1 ? { label: `Chọn ${single.length} mục rõ ràng`, testId: 'bfa-all', onClick: () => put({ rows: { ...st.rows, ...Object.fromEntries(rowsOf(single, st.rows).filter((r) => r.value).map((r) => [r.id, { ...r, on: true }])) } }) } : null}>
-        {!items.length && <div className="p2-empty" data-bfa-empty="1">{business ? 'Không có gì khác với hồ sơ đã duyệt. Không cần phiên bản mới.' : 'Không có đề xuất nào cần xem.'}</div>}
-        {items.map((x) => <Item key={x.id} item={x} slot={slot} rows={rows.filter((r) => r.of === x.id)} label={label[x.kind]} by={by} domain={domain} siteIds={p.siteIds} setRow={setRow} drop={drop} onSplit={(o) => setRow(split(x, o, st.rows))} more={x.condition ? 0 : read.more[x.kind] || 0} />)}
-      </Card>
-
-      {(p.missing.length > 0 || p.unread.length > 0 || p.dropped.length > 0) && (
-        <Card title="Chưa tìm thấy" count={n.missing} testId="bfa-missing" link={{ label: 'Nhập thủ công', onClick: openManual, testId: 'bfa-manual' }}>
-          {p.missing.length > 0 && <p data-bfa-missing={p.missing.join(',')}>{p.missing.map((k) => label[k]).join(', ')}: không có bằng chứng nào trong dữ liệu đã đọc.</p>}
-          {p.unread.map((u) => <p key={u.kind}>{label[u.kind]}: có {u.sentences} câu nhắc tới nhưng AI chưa rút ra được dữ kiện rõ ràng.</p>)}
-          {p.dropped.length > 0 && <details className="bfa-dropped" data-bfa-dropped={p.dropped.length}><summary>{p.dropped.length} đề xuất của AI bị loại vì bằng chứng không đỡ được</summary><ul className="p2-gaps">{p.dropped.map((d, i) => <li key={i}>{label[d.kind] || d.kind}: {d.value} ({d.why})</li>)}</ul></details>}
-        </Card>
-      )}
-
-      {p.items.length > 0 && (
-        <div className="p2-stickybar bf-save" data-bfa-chosen={on.length}>
-          {act.error || (on.length > 0 && why) ? <span className="bf-err" role="alert" data-bfa-error="1">{plainError(act.error || why)}</span> : <span>{on.length ? `Đã chọn ${on.length} mục${skipped ? `, bỏ qua ${skipped}` : ''}. Bài viết từ sau khi lưu mới dùng các dữ kiện này.` : skipped ? `Bỏ qua ${skipped} mục. Hồ sơ không thay đổi.` : 'Chưa chọn mục nào. Dữ kiện chưa xác nhận không được dùng khi viết bài.'}</span>}
-          <div className="p2-stickybar-acts"><button type="button" className="p2-btn" disabled={!!act.busy || (!on.length && !skipped) || (on.length > 0 && !!why)} onClick={finish} data-bfa-save="1">{act.busy ? 'Đang lưu…' : on.length ? `Xác nhận ${on.length} mục` : skipped ? `Bỏ qua ${skipped} mục` : 'Xác nhận'}</button></div>
-        </div>
-      )}
+        {open && <Group key={open.kind} g={open} st={of(open.kind)} touched={!!st.states[open.kind]} label={label[open.kind]} business={business} by={by} slot={slot} domain={domain} siteIds={business ? business.site_ids : p.siteIds} more={(read.more || {})[open.kind] || 0} set={(next) => set(open.kind, next)} back={() => back(open.kind)} close={() => put({ open: '' })} />}
+      </div>
+      <div className="p2-stickybar bf-save" data-bfa-chosen={n}>
+        {act.error || (n > 0 && why) ? <span className="bf-err" role="alert" data-bfa-error="1">{plainError(act.error || why.text)}</span> : <span>{n ? `Đã xem ${n} nhóm. Chưa có gì được lưu cho đến khi bạn xác nhận hồ sơ.` : business ? 'Hồ sơ đang dùng không thay đổi.' : 'Nhóm chưa chọn sẽ không được dùng khi viết bài. Không cần chọn đủ mọi nhóm.'}</span>}
+        <div className="p2-stickybar-acts"><button type="button" className="p2-btn" disabled={!n || !!why || (!business && !body.facts.length)} onClick={() => put({ review: true })} data-bfa-review="1">Xem lại và xác nhận</button></div>
+      </div>
     </>
   );
 }
 
-function Item({ item, slot, rows, label, by, domain, siteIds, setRow, drop, onSplit, more }) {
-  const [open, setOpen] = useState(false);
+const NO_LEVEL = { shipping: 'Không có chính sách chung', design_support: 'Không có chính sách chung' };
+const OWN = { experience: 'hơn 20 năm', moq: '100 sản phẩm', sample_time: '3–5 ngày', production_time: '15–20 ngày', warranty: '12 tháng' };
+
+/** One group: its values with their sources, the special cases and the two decisions that are not a value. */
+function Group({ g, st, touched, label, business, by, slot, domain, siteIds, more, set, back, close }) {
+  const box = useRef(null);
   const [all, setAll] = useState(false);
-  const row = rows[0];
-  const extra = rows.slice(1);
-  const many = item.options.length > 1 || item.change === 'different';
-  const shown = all ? item.options : item.options.slice(0, 5);
-  if (row.skipped) return <div className="bfa-item skipped" data-bfa-item={item.id}><span className="bfa-label">{label}</span><span className="p2-note">{item.current ? `Giữ ${item.current.value}` : 'Bỏ qua'}. Lần phân tích sau không hỏi lại các giá trị này.</span><button type="button" className="p2-link" onClick={() => setRow({ ...row, skipped: false })} data-bfa-undo="1">Hoàn tác</button></div>;
+  useEffect(() => { if (box.current) box.current.scrollIntoView({ block: 'nearest' }); }, []);
+  const pickOne = g.type === 'one' || g.type === 'level';
+  const lines = linesOf(g, st);
+  const main = g.type === 'place' ? lines : lines.filter((l) => l.general);
+  const special = g.type === 'place' ? [] : lines.filter((l) => !l.general);
+  const isOn = (o) => st.mode === 'value' && !st.own && (o.value === st.value || o.writings.includes(st.value));
+  const known = [...g.values, ...g.aside].some(isOn);
+  const own = st.mode === 'value' && !known;
+  const values = all ? g.values : g.values.filter((o, i) => i < 6 || isOn(o));
+  const near = [...new Set(g.cases.filter((c) => c.near.length).flatMap((c) => c.options.map((o) => o.value)))];
+  const props = { g, by, slot, domain, siteIds, st, set };
+  const radio = (o) => (
+    <div key={o.key} className="bfa-option" data-bfa-option={o.value}>
+      <label><input type="radio" name={`bfa-${g.kind}`} checked={isOn(o)} onChange={() => set(setValue(st, o.value))} data-bfa-pick="1" /><b>{o.value}</b></label>
+      {o.aside && <p className="p2-note">{o.aside}</p>}
+      <Sources o={o} {...props} />
+    </div>
+  );
+  const exceptions = special.filter((l) => l.on).length;
   return (
-    <div className={`bfa-item${row.on ? ' on' : ''}`} data-bfa-item={item.id} data-bfa-state={item.state}>
-      <input type="checkbox" aria-label={`Chọn ${label}`} checked={row.on} disabled={!row.value.trim()} onChange={(e) => setRow({ ...row, on: e.target.checked })} data-bfa-on="1" />
-      <button type="button" className="bfa-label" aria-expanded={open} onClick={() => setOpen(!open)} data-bfa-open="1">{label}{item.condition && <em>{item.condition}</em>}</button>
-      <span className="bfa-value">
-        {row.value ? <b>{row.value}</b> : <span className="bfa-values">{item.options.slice(0, 3).map((o) => o.value).join(' · ')}{item.options.length > 3 ? ` và ${item.options.length - 3} giá trị khác` : ''}</span>}
-        {item.current && <em>Đang dùng: {item.current.value}</em>}
-        {extra.map((r) => <em key={r.id}>{r.value}{r.condition ? `, khi ${r.condition}` : ', chưa ghi điều kiện'}</em>)}
-      </span>
-      {item.state === 'choose' && !row.value ? <Badge tone="warn">{item.change === 'different' ? 'Khác hồ sơ' : 'Cần chọn'}</Badge> : item.near.length > 0 ? <Badge tone="warn">Gần giống {item.near.length} địa chỉ khác</Badge> : !item.conditionFound ? <Badge tone="warn">Kiểm tra điều kiện</Badge> : row.on ? <Badge tone="ok">Đã chọn</Badge> : <Badge tone="info">Cần xác nhận</Badge>}
-      <span className="bf-links">
-        <button type="button" className="p2-link" onClick={() => setOpen(!open)} data-bfa-more="1">{open ? 'Thu gọn' : many ? 'Chọn giá trị' : 'Bằng chứng'}</button>
-        <button type="button" className="p2-link bf-del" onClick={() => setRow({ ...row, on: false, skipped: true })} data-bfa-skip="1">{item.current ? 'Giữ giá trị cũ' : 'Bỏ qua'}</button>
-      </span>
-      {open && (
-        <div className="bfa-body">
-          {item.note && <p className="p2-note">{item.note}</p>}
-          {item.near.length > 0 && <p className="p2-note">Cùng đường, khác số nhà: {item.near.join('; ')}. Chỉ xác nhận địa chỉ đúng.</p>}
-          {!item.conditionFound && <p className="p2-note">AI ghi điều kiện này nhưng bằng chứng không nói rõ. Sửa hoặc xóa nếu không đúng.</p>}
-          {many && <p className="p2-note">Số nơi chỉ cho biết giá trị được viết ở bao nhiêu chỗ, không cho biết giá trị nào đúng.</p>}
-          {shown.map((o) => (
-            <div key={o.key} className="bfa-option" data-bfa-option={o.value}>
-              {many && <label><input type="radio" name={item.id} checked={row.value === o.value} onChange={() => setRow(pick(row, o))} data-bfa-pick="1" /><b>{o.value}</b></label>}
-              <details open={!many || undefined}>
-                <summary>{[...new Set(o.refs.map((r) => SOURCE[by.get(r).source]))].join(', ')} · {fmt(o.places)} nơi · {o.site_ids.map(domain).join(', ')}</summary>
-                {o.writings.length > 1 && <p className="p2-note">Cũng viết là: {o.writings.slice(1).join('; ')}</p>}
-                {o.refs.map((r) => <Evidence key={r} e={by.get(r)} slot={slot} domain={domain} />)}
-              </details>
-              {o.aside && <span className="p2-note">AI cho rằng không nói về doanh nghiệp: {o.aside}</span>}
-              {many && row.value && row.value !== o.value && <button type="button" className="p2-link" onClick={() => onSplit(o)} data-bfa-split="1">Cũng đúng, trong trường hợp riêng</button>}
-            </div>
-          ))}
-          {item.options.length > 5 && <button type="button" className="p2-link" onClick={() => setAll(!all)} data-bfa-rest="1">{all ? 'Thu gọn' : `Xem thêm ${item.options.length - 5} giá trị`}</button>}
-          {more > 0 && (all || item.options.length <= 5) && <p className="p2-note">Còn {more} cách viết ít gặp hơn không đưa vào đây.</p>}
-          {rows.map((r) => <Edit key={r.id} row={r} item={item} domain={domain} siteIds={siteIds} setRow={setRow} drop={r.extra ? () => drop(r) : null} />)}
+    <section ref={box} className="p2-card bfa-panel" aria-label={label} data-bfa-panel={g.kind}>
+      <div className="p2-card-head"><h3>{label}</h3><button type="button" className="p2-link" onClick={close} data-bfa-close="1">Đóng</button></div>
+      {g.notes.map((t) => <p key={t} className="p2-note">{t}</p>)}
+      {near.length > 1 && <p className="p2-note" data-bfa-near={near.length}>{near.length} địa chỉ cùng đường nhưng khác số nhà. Hệ thống giữ riêng từng địa chỉ, bạn chỉ chọn địa chỉ đúng.</p>}
+      {g.unread > 0 && <p className="p2-note">Có {g.unread} câu nhắc tới nhưng chưa rút ra được giá trị rõ ràng.</p>}
+      <div className="bfa-options">
+        {pickOne && values.map(radio)}
+        {pickOne && g.values.length > 6 && <button type="button" className="p2-link" onClick={() => setAll(!all)} data-bfa-rest="1">{all ? 'Thu gọn' : `Xem thêm ${g.values.length - 6} giá trị`}</button>}
+        {pickOne && (
+          <div className="bfa-option bfa-own">
+            <label><input type="radio" name={`bfa-${g.kind}`} checked={own} onChange={() => set(setValue(st, '', true))} data-bfa-own="1" /><b>Tự nhập</b></label>
+            <input value={own ? st.value : ''} maxLength={300} aria-label={`Giá trị chuẩn của ${label}`} placeholder={`Ví dụ: ${OWN[g.kind]}`} onChange={(e) => set(setValue(st, e.target.value, true))} data-bfa-value="1" />
+          </div>
+        )}
+        {!pickOne && main.map((l) => <Line key={l.id} l={l} {...props} />)}
+        {!pickOne && <button type="button" className="p2-link" onClick={() => set(newLine(st, false))} data-bfa-add="1">{g.type === 'place' ? 'Thêm địa chỉ' : 'Thêm chính sách'}</button>}
+        {(g.type === 'level' || g.type === 'list') && <label className="bfa-choice"><input type="radio" name={`bfa-${g.kind}`} checked={st.mode === 'none'} onChange={() => set(setMode(st, 'none', g.type))} data-bfa-none="1" /><span><b>{NO_LEVEL[g.kind] || 'Không có mức chung'}</b><em>Bài viết nói rằng tùy sản phẩm và đơn hàng, trừ các trường hợp riêng đã chọn.</em></span></label>}
+        <label className="bfa-choice"><input type="radio" name={`bfa-${g.kind}`} checked={st.mode === 'silent'} onChange={() => set(setMode(st, 'silent', g.type))} data-bfa-silent="1" /><span><b>Không đề cập khi viết bài</b><em>Đây là một quyết định, khác với “chưa chọn”: hệ thống sẽ không hỏi lại nhóm này.</em></span></label>
+      </div>
+      {g.type !== 'one' && g.type !== 'place' && st.mode !== 'silent' && (
+        <details className="bfa-more" data-bfa-cases={special.length} open={special.some((l) => l.extra && l.on) || undefined}>
+          <summary>Trường hợp riêng <span>{exceptions ? `đã chọn ${exceptions}` : 'không bắt buộc'}{special.length ? ` · ${special.length} trường hợp` : ''}</span></summary>
+          {special.map((l) => <Line key={l.id} l={l} {...props} />)}
+          <button type="button" className="p2-link" onClick={() => set(newLine(st))} data-bfa-add-case="1">Thêm trường hợp riêng</button>
+        </details>
+      )}
+      {g.type === 'one' && st.lines.length > 0 && <p className="p2-note">Hồ sơ còn {st.lines.length} trường hợp riêng: {st.lines.map((l) => `${l.value}${l.condition ? ` (${l.condition})` : ''}`).join('; ')}. Sửa ở mục “Dữ kiện”.</p>}
+      {pickOne && g.aside.length > 0 && <details className="bfa-more" data-bfa-aside={g.aside.length}><summary>{g.type === 'one' ? 'Câu không nói về doanh nghiệp' : 'Không phải mức chung của doanh nghiệp'} <span>{g.aside.length} giá trị</span></summary>{g.aside.map(radio)}</details>}
+      {g.dropped.length > 0 && <details className="bfa-more" data-bfa-dropped={g.dropped.length}><summary>AI đề xuất nhưng bằng chứng không đỡ được <span>{g.dropped.length}</span></summary><ul className="p2-gaps">{g.dropped.map((d, i) => <li key={i}>{d.value}: {d.why}</li>)}</ul></details>}
+      {more > 0 && <p className="p2-note">Còn {more} cách viết ít gặp hơn không đưa vào đây.</p>}
+      <div className="p2-card-foot">
+        {touched ? <button type="button" className="p2-link bf-del" onClick={back} data-bfa-undo="1">{business ? 'Trở về hồ sơ đang dùng' : 'Bỏ lựa chọn của nhóm này'}</button> : business && g.fresh ? <button type="button" className="p2-link" onClick={() => set(st)} data-bfa-keep="1">Giữ như hồ sơ đang dùng</button> : <span />}
+        <button type="button" className="p2-btn ghost" onClick={close} data-bfa-done="1">Xong</button>
+      </div>
+    </section>
+  );
+}
+
+/** An address, an offer or a special case: ticked when it holds, with where and when it holds. */
+function Line({ l, g, by, slot, domain, siteIds, st, set }) {
+  const put = (patch) => set(putLine(st, l, patch));
+  const place = g.type === 'place';
+  const options = l.options || [];
+  const values = options.length > 1 ? options : [];
+  const about = [l.condition, l.hint && `Dữ liệu ghi: ${l.hint}`, l.role && !l.on && ROLES.find((r) => r[0] === l.role)[1]].filter(Boolean).join(' · ');
+  return (
+    <div className={`bfa-line${l.on ? ' on' : ''}`} data-bfa-line={l.id}>
+      <label><input type="checkbox" checked={l.on} onChange={(e) => (l.extra && !e.target.checked ? set(dropLine(st, l.id)) : put({ on: e.target.checked }))} data-bfa-on="1" /><span><b>{l.value || (values.length ? values.map((o) => o.value).join(' hoặc ') : 'Dòng mới')}</b>{about && !(l.on && !l.hint) && <em>{about}</em>}</span></label>
+      {l.on && (
+        <div className="bf-case">
+          <label className="wide"><span>{place ? 'Địa chỉ sẽ viết trong bài' : 'Giá trị sẽ viết trong bài'}</span><input value={l.value} maxLength={300} onChange={(e) => put({ value: e.target.value })} data-bfa-line-value="1" /></label>
+          {values.length > 0 && <div className="bfa-picks wide">{values.map((o) => <button key={o.key} type="button" className="p2-link" onClick={() => put({ value: o.value })}>{o.value}</button>)}</div>}
+          {place && <label><span>Vai trò</span><select value={l.role} onChange={(e) => put({ role: e.target.value })} data-bfa-role="1">{ROLES.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>}
+          <label className={place ? '' : 'wide'}><span>Chỉ đúng khi</span><input value={l.condition} maxLength={150} onChange={(e) => put({ condition: e.target.value })} placeholder={l.general || place ? 'Để trống nếu luôn đúng' : 'Ví dụ: đơn từ 500 sản phẩm'} data-bfa-condition="1" /></label>
+          <label className="wide"><span>Phạm vi</span><select value={l.some ? '1' : ''} onChange={(e) => put({ some: !!e.target.value, site_ids: [] })} data-bfa-scope="1"><option value="">Mọi website của doanh nghiệp</option><option value="1">Chỉ một số website</option></select></label>
+          {l.some && <div className="bf-sites wide">{siteIds.map((id) => <label key={id}><input type="checkbox" checked={l.site_ids.includes(id)} onChange={() => put({ site_ids: l.site_ids.includes(id) ? l.site_ids.filter((x) => x !== id) : [...l.site_ids, id].sort((a, b) => a - b) })} data-bfa-line-site={id} />{domain(id)}</label>)}</div>}
+          {l.conditionFound === false && <p className="p2-note wide">Bằng chứng không nói rõ điều kiện này. Sửa hoặc xóa nếu không đúng.</p>}
         </div>
       )}
+      {l.note && <p className="p2-note">{l.note}</p>}
+      {options.map((o) => <Sources key={o.key} o={o} by={by} slot={slot} domain={domain} name={values.length ? o.value : ''} />)}
     </div>
   );
 }
 
-function Edit({ row, item, domain, siteIds, setRow, drop }) {
-  const set = (patch) => setRow({ ...row, ...patch });
+function Sources({ o, by, slot, domain, name = '' }) {
+  const list = o.refs.map((r) => by.get(r)).filter(Boolean);
+  if (!list.length) return null;
   return (
-    <div className="bf-case bfa-edit" data-bfa-edit={row.id}>
-      <label><span>{drop ? 'Giá trị cho trường hợp riêng' : 'Giá trị sẽ lưu'}</span><input value={row.value} maxLength={300} onChange={(e) => set({ value: e.target.value, on: e.target.value.trim() ? row.on : false })} placeholder={item.options.length > 1 ? 'Chọn ở trên hoặc tự nhập' : ''} data-bfa-value="1" /></label>
-      <label><span>Chỉ đúng khi</span><input value={row.condition} maxLength={200} onChange={(e) => set({ condition: e.target.value })} placeholder="Để trống nếu luôn đúng" data-bfa-condition="1" /></label>
-      <label><span>Website</span>
-        <select value={row.site_ids[0] ?? ''} onChange={(e) => set({ site_ids: e.target.value ? [Number(e.target.value)] : [] })}>
-          <option value="">Mọi website của doanh nghiệp</option>
-          {siteIds.map((id) => <option key={id} value={id}>{domain(id)}</option>)}
-        </select>
-      </label>
-      {drop && <button type="button" className="p2-link bf-del" onClick={drop}>Bỏ dòng này</button>}
-    </div>
+    <details className="bfa-sources">
+      <summary>{name && `${name}: `}{fmt(o.places)} nơi · {[...new Set(list.map((e) => SOURCE[e.source]))].join(', ')}</summary>
+      <p className="p2-note">{o.site_ids.map(domain).join(', ')}{o.writings.length > 1 ? `. Cũng viết là: ${o.writings.slice(1).join('; ')}` : ''}</p>
+      {list.map((e) => <Evidence key={e.ref} e={e} slot={slot} domain={domain} />)}
+    </details>
+  );
+}
+
+/** The one confirmation. It lists what the request holds, nothing else. */
+function Review({ body, business, data, label, domain, busy, error, onBack, onConfirm }) {
+  const v = previewOf(body, business);
+  const d = business ? versionDiff(body, business) : null;
+  const text = (f) => { const c = caseText(f, domain); return `${f.value}${c ? ` (${c})` : ''}`; };
+  const kinds = data.kinds.filter((k) => v.use.some((f) => f.kind === k.key));
+  return (
+    <>
+      <Card title="Xem lại hồ sơ trước khi xác nhận" testId="bfa-review" className="bfa-review">
+        <p className="p2-note">{body.name} · {body.site_ids.map(domain).join(', ')}{business && business.other_sites ? ` và ${business.other_sites} website khác` : ''}</p>
+        <h4>Bài viết sẽ dùng</h4>
+        {!kinds.length && <p>Không có dữ kiện nào.</p>}
+        <dl>{kinds.map((k) => <React.Fragment key={k.key}><dt>{k.label}</dt><dd>{v.use.filter((f) => f.kind === k.key).map((f, i) => <div key={i} data-bfa-use={f.kind}><b>{f.value}</b>{caseText(f, domain) && <em>{caseText(f, domain)}</em>}</div>)}</dd></React.Fragment>)}</dl>
+        {(v.none.length > 0 || v.silent.length > 0 || v.never.length > 0) && <h4>Bài viết sẽ không nêu</h4>}
+        <dl>
+          {v.none.length > 0 && <><dt>Không có mức chung</dt><dd data-bfa-review-none={v.none.join(',')}>{v.none.map((k) => label[k]).join(', ')}</dd></>}
+          {v.silent.length > 0 && <><dt>Không đề cập</dt><dd data-bfa-review-silent={v.silent.join(',')}>{v.silent.map((k) => label[k]).join(', ')}</dd></>}
+          {v.never.length > 0 && <><dt>Cụm từ bị cấm</dt><dd>{v.never.map((f) => f.value).join('; ')}</dd></>}
+        </dl>
+        {v.open.length > 0 && <><h4>Chưa quyết định</h4><p data-bfa-review-open={v.open.join(',')}>{v.open.map((k) => label[k]).join(', ')}. AI viết bài không có dữ kiện này và được yêu cầu không tự nêu con số. Bạn có thể chọn sau.</p></>}
+        {d && v.changed && <><h4>Khác với phiên bản {business.version}</h4><ul className="p2-gaps" data-bfa-diff={d.added.length + d.removed.length}>{d.added.map((f, i) => <li key={`a${i}`}>Thêm {label[f.kind]}: {text(f)}</li>)}{d.confirmed.map((f, i) => <li key={`c${i}`}>Xác nhận {label[f.kind]}: {text(f)}</li>)}{d.removed.map((f, i) => <li key={`r${i}`} className="p2-diff-old">{label[f.kind]}: {text(f)}</li>)}</ul></>}
+      </Card>
+      <div className="p2-stickybar bf-save">
+        {error ? <span className="bf-err" role="alert" data-bfa-error="1">{plainError(error)}</span> : <span>{v.changed ? 'Bài viết tạo sau khi xác nhận mới dùng hồ sơ này. Các bài cũ không thay đổi.' : 'Hồ sơ không thay đổi nên không tạo phiên bản mới.'}</span>}
+        <div className="p2-stickybar-acts"><button type="button" className="p2-btn ghost" disabled={busy} onClick={onBack} data-bfa-back="1">Quay lại chọn</button><button type="button" className="p2-btn" disabled={busy} onClick={onConfirm} data-bfa-save="1">{busy ? 'Đang lưu…' : v.changed ? 'Xác nhận hồ sơ' : 'Giữ hồ sơ hiện tại'}</button></div>
+      </div>
+    </>
   );
 }
 

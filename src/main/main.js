@@ -873,7 +873,10 @@ app.whenReady().then(() => {
   // module (no network) via DESKTOP_AGENT_FAKE_WEB.
   const fakeWeb = process.env.DESKTOP_AGENT_FAKE_WEB && /\.js$/.test(process.env.DESKTOP_AGENT_FAKE_WEB) && require('node:fs').existsSync(process.env.DESKTOP_AGENT_FAKE_WEB) ? require(process.env.DESKTOP_AGENT_FAKE_WEB).fakeFetch : null;
   const webResearch = new WebResearch(fakeWeb ? { fetcher: fakeWeb } : {});
-  if (manager.industry) manager.industry.factsAgent.web = webResearch;
+  if (manager.industry) {
+    manager.industry.factsAgent.web = webResearch;
+    manager.industry.factsAgent.conversation = (p) => (p.conversationId && service.seo ? service.conversations.get(service.seo.profileId, 0, 'all', p.provider, p.conversationId) : null);
+  }
   // Demo (synthetic skills, deterministic mock porter, no AI): DESKTOP_AGENT_SKILL_DEMO=1 only.
   const skillDemo = process.env.DESKTOP_AGENT_SKILL_DEMO === '1';
   const sendEvent = (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); };

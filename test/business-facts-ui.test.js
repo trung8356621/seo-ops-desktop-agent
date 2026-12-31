@@ -36,7 +36,10 @@ test('numbers: unknown is not zero; what is missing counts as to confirm', async
   const m = await load();
   assert.deepEqual([m.warned({ checked: 0, red: 0, yellow: 0 }), m.warned({ checked: 5, red: 1, yellow: 2 }), m.warned({ checked: 5, red: 0, yellow: 0 })], [null, 3, 0]);
   assert.equal(m.plainError('BUSINESS_FACT_INVALID: Bảo hành: x'), 'Bảo hành: x');
-  assert.equal(m.toConfirm({ confirmed: 3, pending: 1, missing: ['warranty', 'address'] }), 3);
+  assert.equal(m.toConfirm([]), 8, 'staff numbers and promises are nobody’s task');
+  const left = m.markOf('warranty', 'silent');
+  assert.equal(m.toConfirm([...B.facts, { kind: 'address', status: 'pending' }, { kind: 'forbidden', status: 'confirmed', value: left }]), 1 + 5);
+  assert.deepEqual([m.choiceOf([{ kind: 'forbidden', status: 'confirmed', value: left }], 'warranty'), m.choiceOf([{ kind: 'forbidden', status: 'confirmed', value: 'bảo hành' }], 'warranty')], ['silent', '']);
   assert.deepEqual([m.factsReady({ available: false }), m.factsReady({ ready: false }), m.factsReady({ ready: true })], [false, false, true]);
   const v = m.versionDiff({ facts: [{ ...B.facts[0], value: '200' }, { ...B.facts[1] }] }, { facts: [B.facts[0], { ...B.facts[1], status: 'pending' }] });
   assert.deepEqual([v.added.length, v.removed[0].value, v.confirmed[0].value], [1, '300 sản phẩm', '100 sản phẩm']);

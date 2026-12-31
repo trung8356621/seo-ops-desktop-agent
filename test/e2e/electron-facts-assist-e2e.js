@@ -1,6 +1,7 @@
 'use strict';
 /*
- * Assisted business facts in the real Native Manager: setup, one run of the fake agent, choosing, saving, analysing again.
+ * Assisted business facts in the real Native Manager: setup, one run of the fake agent, the standard of
+ * each group, one confirmation, analysing again.
  * industry/facts… runs the real SEO-OPS code on throwaway PostgreSQL databases (business-facts-backend.php); the agent is
  * the mock ACP agent and the web is test/fixtures/facts-web.js. SYNTHETIC data, no AI, no network, no WordPress.
  *
@@ -57,9 +58,9 @@ function php(payload) {
       await page.screenshot({ path: path.join(outDir, `${n}.png`) });
       if (tall) await page.setViewportSize({ width: 1366, height: 768 });
     };
-    const value = (id) => $(`[data-p2-stat="${id}"]`).getAttribute('data-p2-stat-value');
     const settled = async () => { await page.waitForTimeout(300); await page.waitForFunction(() => !document.querySelector('[data-p2-loading]'), null, { timeout: 30000 }).catch(() => {}); };
-    const item = (kind, nth = 0) => $(`[data-bfa-item^="${kind}|"]`).nth(nth);
+    const group = async (kind) => { if (!await $(`[data-bfa-panel="${kind}"]`).count()) await $(`[data-bfa-group="${kind}"]`).click(); const p = $(`[data-bfa-panel="${kind}"]`); await p.waitFor({ timeout: 10000 }); return p; };
+    const statuses = () => $('[data-bfa-group]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.dataset.bfaGroup, e.dataset.bfaStatus])));
     const saves = () => calls.filter((c) => c.action === 'facts-save');
     await $('[data-nav="settings"]').click({ timeout: 30000 });
     await $('.settings input').nth(0).fill(`http://127.0.0.1:${server.address().port}`);
@@ -103,87 +104,99 @@ function php(payload) {
       pass('manual_entry_stays', await $('.p2-body input').count() > 0);
       return;
     }
-    await $('[data-bfa-item]').first().waitFor({ timeout: 90000 });
+    await $('[data-bfa-group]').first().waitFor({ timeout: 90000 });
     await settled();
-    await shot('04-ket-qua', 1300);
+    await shot('04-ket-qua', 1000);
+    const first = await statuses();
     const text = await $('.p2-body').innerText();
-    const exp = item('experience');
-    pass('result_counts_first_nothing_chosen', Number(await value('bfa-choose')) >= 3 && Number(await value('bfa-confirm')) >= 5 && await $('[data-bfa-on]:checked').count() === 0 && await $('[data-bfa-save]').isDisabled() && saves().length === 0 && await exp.getAttribute('data-bfa-state') === 'choose', { choose: await value('bfa-choose'), confirm: await value('bfa-confirm') });
-    await $('[data-bfa-dropped] summary').click();
-    const dropped = await $('[data-bfa-dropped]').innerText();
-    pass('unsupported_proposals_are_refused', /17 năm/.test(dropped) && /1\.000 sản phẩm.*mốc giá/.test(dropped) && /24 tháng/.test(dropped) && !/17 năm/.test(text), { dropped });
+    pass('one_row_per_group_nothing_chosen', JSON.stringify(Object.keys(first)) === JSON.stringify(['experience', 'moq', 'sample_time', 'production_time', 'warranty', 'shipping', 'design_support', 'address']) && !Object.values(first).some((t) => /Đã chọn|Đang dùng/.test(t)) && await $('input:checked').count() === 0 && await $('[data-bfa-review]').isDisabled() && saves().length === 0 && !/\bE\d+\b|Nhân sự|Cam kết/.test(text), { first, text });
 
-    // Contradicting values: both with their sentences; the rarer one can be chosen.
-    await exp.locator('[data-bfa-more]').click();
+    // Contradicting values: radio, both with their sentences; the rarer one can be chosen.
+    const exp = await group('experience');
     const opts = await exp.locator('[data-bfa-option]').evaluateAll((els) => els.map((e) => e.dataset.bfaOption));
     await exp.locator('[data-bfa-option="hơn 20 năm"] summary').click();
     const quote = await exp.locator('[data-bfa-option="hơn 20 năm"]').innerText();
-    await shot('05-chon-gia-tri-mau-thuan', 1100);
     await exp.locator('[data-bfa-option="hơn 20 năm"] [data-bfa-pick]').check();
-    pass('choose_between_contradicting_values', opts.includes('hơn 10 năm') && opts.includes('hơn 20 năm') && /hơn 20 năm kinh nghiệm/.test(quote) && /site\d\.test/.test(quote) && await exp.locator('[data-bfa-on]').isChecked(), { opts, quote });
+    await shot('05-chon-gia-tri-mau-thuan', 1000);
+    pass('choose_between_contradicting_values', opts.includes('hơn 10 năm') && opts.includes('hơn 20 năm') && /hơn 20 năm kinh nghiệm/.test(quote) && /site\d\.test/.test(quote) && (await statuses()).experience === 'Đã chọn' && saves().length === 0, { opts, quote });
 
-    // General minimum and a separate case, each its own line.
-    const moq = item('moq'); const ready = item('moq', 1);
-    await moq.locator('[data-bfa-more]').click();
-    await moq.locator('[data-bfa-option="300 sản phẩm"] [data-bfa-pick]').check();
-    const readyText = await ready.innerText();
-    await ready.locator('[data-bfa-on]').check();
-    // Edit a proposal, add a condition.
-    const time = item('production_time');
-    await time.locator('[data-bfa-more]').click();
+    // No general level, one special case; the others need nothing.
+    const moq = await group('moq');
+    const closed = !(await moq.locator('[data-bfa-cases]').evaluate((e) => e.open));
+    await moq.locator('[data-bfa-none]').check();
+    await moq.locator('[data-bfa-cases] > summary').click();
+    await moq.locator('[data-bfa-cases] [data-bfa-on]').first().check();
+    await shot('06-khong-co-muc-chung', 1000);
+    // Own value, and a group left out on purpose.
+    const time = await group('production_time');
     await time.locator('[data-bfa-value]').fill('20 ngày');
-    await time.locator('[data-bfa-condition]').fill('đơn đến 1.000 sản phẩm');
-    await time.locator('[data-bfa-on]').check();
-    // Skip one, take it back, skip it again.
-    const ship = item('shipping');
-    await ship.locator('[data-bfa-skip]').click();
-    await ship.locator('[data-bfa-undo]').click();
-    await ship.locator('[data-bfa-skip]').click();
-    const address = await $('[data-bfa-item^="address|"]').evaluateAll((els) => els.map((e) => e.textContent));
-    await shot('06-da-chon', 1500);
-    pass('addresses_stay_apart_and_legal_is_named', address.length === 4 && address.some((t) => /đăng ký kinh doanh/.test(t) && /Hoa Mai/.test(t)) && address.some((t) => /xưởng sản xuất/i.test(t) && /48\/3/.test(t)) && /mẫu có sẵn/.test(readyText), { address, readyText });
+    const warranty = await group('warranty');
+    await warranty.locator('[data-bfa-silent]').check();
+    // Several addresses, each with its own role; one only for one website.
+    const adr = await group('address');
+    const address = await adr.locator('[data-bfa-line]').allInnerTexts();
+    await adr.locator('[data-bfa-on]').nth(0).check();
+    await adr.locator('[data-bfa-role]').nth(0).selectOption('xưởng sản xuất');
+    await adr.locator('[data-bfa-on]').nth(1).check();
+    await adr.locator('[data-bfa-role]').nth(1).selectOption('văn phòng');
+    await adr.locator('[data-bfa-scope]').nth(1).selectOption('1');
+    const blocked = await $('[data-bfa-error]').innerText();
+    await adr.locator('[data-bfa-line-site="7"]').check();
+    await shot('07-dia-chi', 1000);
+    pass('cases_folded_addresses_apart_scope_asked', closed && address.length === 4 && /ít nhất một website/.test(blocked) && await $('[data-bfa-review]').isEnabled(), { closed, address, blocked });
 
     // Leaving the screen loses nothing.
     await $('[data-prepare-tab="overview"]').click();
     await $('[data-bf-open="assist"]').waitFor({ timeout: 30000 });
-    const again = await $('[data-bf-open="assist"]').innerText();
     await $('[data-bf-open="assist"]').click();
-    await $('[data-bfa-save]').waitFor({ timeout: 30000 });
+    await $('[data-bfa-review]').waitFor({ timeout: 30000 });
     const chosen = await $('[data-bfa-chosen]').getAttribute('data-bfa-chosen');
     const nameNow = await $('[data-bfa-name]').inputValue();
+    await $('[data-bfa-review]').click();
+    await $('[data-p2-card="bfa-review"]').waitFor({ timeout: 10000 });
+    const review = await $('[data-p2-card="bfa-review"]').innerText();
+    await shot('08-xem-lai', 1000);
+    const before = saves().length;
     await $('[data-bfa-save]').click();
-    await page.waitForFunction(() => document.querySelector('[data-bf-tab="history"]'), null, { timeout: 30000 });
+    await $('[data-bf-tab="history"]').waitFor({ timeout: 30000 });
     await settled();
-    const body = saves()[0].input;
-    await shot('07-con-lai-sau-khi-luu', 1100);
-    const facts = body.facts.map((f) => [f.kind, f.value, f.condition, f.status].join('|')).sort();
-    pass('save_only_what_was_ticked', /đề xuất/.test(again) && chosen === '4' && nameNow === 'Xưởng May Ánh Dương Mẫu' && saves().length === 1 && JSON.stringify(facts) === JSON.stringify(['experience|hơn 20 năm||confirmed', 'moq|100 sản phẩm|mẫu có sẵn của xưởng|confirmed', 'moq|300 sản phẩm||confirmed', 'production_time|20 ngày|đơn đến 1.000 sản phẩm|confirmed']), { again, chosen, nameNow, facts });
-    const left = await $('[data-bfa-item]').evaluateAll((els) => els.map((e) => e.dataset.bfaItem));
-    pass('the_rest_keeps_waiting', left.length > 0 && !left.some((x) => /^(experience|shipping|moq)\|/.test(x)), { left });
+    await shot('09-sau-khi-xac-nhan', 1000);
+    const facts = saves()[0].input.facts.map((f) => [f.kind, f.value, f.condition, f.site_ids.join(), f.status].join('|')).sort();
+    const stored = (await php({ op: 'call', action: 'facts', method: 'GET', input: {} })).body.businesses[0];
+    pass('one_confirmation_saves_exactly_the_review', chosen === '5' && nameNow === 'Xưởng May Ánh Dương Mẫu' && before === 0 && saves().length === 1 && facts.length === 7 && stored.facts.length === 7 && stored.facts.every((f) => f.status === 'confirmed')
+      && ['hơn 20 năm', '20 ngày', 'xưởng sản xuất', 'văn phòng', 'Không đề cập', 'Không có mức chung', 'Chưa quyết định'].every((t) => review.includes(t)) && facts.includes('experience|hơn 20 năm|||confirmed') && facts.includes('production_time|20 ngày|||confirmed') && facts.some((f) => /^address\|.*\|khi nêu địa chỉ văn phòng\|7\|confirmed$/.test(f)), { chosen, nameNow, review, facts });
+    const after = await statuses();
+    pass('groups_show_the_record', ['experience', 'moq', 'production_time', 'warranty', 'address'].every((k) => after[k] === 'Đang dùng') && !/Đang dùng/.test(after.shipping), { after });
 
-    // Again with the record: only differences; decided values are not asked twice; nothing changed → no version.
+    // Again with the record: what was decided is not called new; keeping everything makes no version.
     await $('[data-bfa-again]').click();
     await $('[data-bfa-start]').click();
-    await $('[data-p2-stat="bfa-same"]').waitFor({ timeout: 90000 });
+    await $('[data-ik-notice="facts-run"]').waitFor({ timeout: 10000 });
+    await $('[data-bfa-group]').first().waitFor({ timeout: 90000 });
     await settled();
-    const second = await $('[data-bfa-item]').evaluateAll((els) => els.map((e) => e.dataset.bfaItem));
-    await shot('08-phan-tich-lai', 1100);
-    pass('again_only_differences', !second.some((x) => /^(experience|shipping|moq)\|/.test(x)) && Number(await value('bfa-same')) >= 1 && saves().length === 1, { second, same: await value('bfa-same') });
-    // The rest: one difference of an approved value would replace it only when ticked. Skip everything: no new version.
-    for (let i = 0; i < 40 && await $('[data-bfa-skip]').count(); i++) await $('[data-bfa-skip]').first().click();
+    const second = await statuses();
+    await group('experience');
+    await $('[data-bfa-option="hơn 10 năm"] [data-bfa-pick]').check();
+    await $('[data-bfa-option="hơn 20 năm"] [data-bfa-pick]').check();
+    await $('[data-bfa-review]').click();
     await $('[data-bfa-save]').click();
-    await $('[data-bfa-empty]').waitFor({ timeout: 30000 });
+    await $('[data-bfa-group]').first().waitFor({ timeout: 30000 });
     await settled();
     const now = (await php({ op: 'call', action: 'facts', method: 'GET', input: {} })).body.businesses[0];
-    await shot('09-khong-con-khac-biet');
-    pass('skipping_makes_no_version', now.version === 1 && saves().length === 1 && now.facts.length === 4, { version: now.version, saves: saves().length });
+    await shot('10-phan-tich-lai', 1000);
+    pass('again_only_new_values_no_empty_version', ['experience', 'moq', 'production_time', 'warranty', 'address'].every((k) => second[k] === 'Đang dùng') && now.version === 1 && saves().length === 1, { second, version: now.version });
+
+    // The form by hand: staff and promises are out of the way.
+    await $('[data-bf-tab="facts"]').click();
+    await $('[data-bf-rare="2"]').waitFor({ timeout: 10000 });
+    pass('staff_and_promises_folded', !(await $('[data-bf-rare]').evaluate((e) => e.open)));
 
     await page.setViewportSize({ width: 1920, height: 1080 }).catch(() => {});
     await $('[data-prepare-tab="overview"]').click();
     await $('[data-bf-business]').waitFor({ timeout: 30000 });
     await settled();
     await $('[data-p2-card="business-facts"]').scrollIntoViewIfNeeded();
-    await shot('10-tong-quan-co-ho-so');
+    await shot('11-tong-quan-co-ho-so');
     pass('no_console_errors', errors.filter((e) => !/Failed to load resource|^planning\./.test(e)).length === 0, { errors: errors.slice(0, 5) });
   } catch (e) {
     pass('run', false, { error: String((e && e.stack) || JSON.stringify(e)).slice(0, 1500) });

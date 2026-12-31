@@ -10,7 +10,7 @@
  */
 
 const { taskPrompt } = require('./foundation');
-const { relevantLines, numbered, forAgent, review, against, signature } = require('../../../shared/facts-proposal');
+const { RULES: READING, NOT_ASKED, asked, figures, relevantLines, numbered, forAgent, review, against, signature } = require('../../../shared/facts-proposal');
 
 const STORE = 'facts-agent';
 const REGISTER = 'https://api.vietqr.io/v2/business/';
@@ -27,9 +27,10 @@ const RULES = [
   '`moq` is the smallest order the company accepts. A price step, discount or free-delivery level is not one.',
   '`sample_time` and `production_time` are different things. The experience of one person is not the experience of the company.',
   '`address`: keep different house numbers apart. An address from the business register is not evidence for a workshop.',
-  '`shipping`, `design_support`, `commitment`: one short clear promise per row in Vietnamese, close to the words of the entry; leave out slogans without a checkable promise.',
+  '`shipping`, `design_support`: one short clear offer per row in Vietnamese, close to the words of the entry; leave out slogans.',
+  'Only the kinds in `kinds`. Do not report the number of staff, promises of quality or advertising claims.',
   '`not_company`: entries that are not about this company itself (a person, a customer, another brand, the trade in general, a material), with a short Vietnamese reason.',
-  '`note`: at most one short Vietnamese sentence for the owner when something must be checked, else empty.',
+  '`note`: at most one short Vietnamese sentence for the owner when something must be checked, else empty. Name the page or article, never an entry number like E12; the same in `condition`.',
   '`name`: how the company is called, only if an entry says so. A slogan or a list of products is not a name.',
   'Leave out kinds without evidence. Never fill a gap.',
 ];
@@ -40,14 +41,46 @@ const later = (ms) => new Promise((r) => setTimeout(r, ms));
 const host = (u) => { try { return new URL(u).hostname.replace(/^www\./, '').toLowerCase(); } catch { return ''; } };
 const limited = (e) => e && (e.kind === 'rate_limited' || /\b429\b/.test(String(e.message)));
 
+const KINDS = ['experience', 'moq', 'sample_time', 'production_time', 'warranty', 'shipping', 'design_support', 'address'];
+/** A sentence found for a kind nobody asks for stays only for the figure it has of another kind. */
+const wanted = (rows, kinds) => rows.flatMap((e) => {
+  if (!NOT_ASKED.includes(e.kind)) return [e];
+  return asked(kinds).some((k) => k.figure && figures(k.key, e.text).length && k.key !== 'moq') || /tối thiểu|\bmoq\b|nhận[^.;]{0,40}từ/iu.test(e.text) ? [{ ...e, kind: null, value: null }] : [];
+});
+
 class FactsAgent {
-  constructor({ call, runTask, parse, store, emit = () => {}, web = null, sleep = later, now = () => new Date().toISOString() }) {
-    Object.assign(this, { call, runTask, parse, store, emit, web, sleep, now });
+  constructor({ call, runTask, parse, store, emit = () => {}, web = null, conversation = () => null, sleep = later, now = () => new Date().toISOString() }) {
+    Object.assign(this, { call, runTask, parse, store, emit, web, conversation, sleep, now });
     this.run = null; // { slot, phase, message, startedAt, cancel }
   }
 
   /** The proposal waiting for a person, for a business key or '' (no record yet). */
-  proposal(slot) { return this.all()[slot || ''] || null; }
+  proposal(slot) {
+    const p = this.all()[slot || ''] || null;
+    if (!p || p.reading === READING) return p;
+    const next = this.reread(p);
+    if (next) this.put(slot, next);
+    return next || p;
+  }
+
+  /** The reading got better since: the kept answer is read again. No agent, no network. Null when the answer is gone. */
+  reread(p) {
+    try {
+      let { answer, evidence } = p;
+      if (!answer) {
+        const talk = this.conversation(p);
+        const [asks, says] = ['user', 'assistant'].map((role) => (talk.messages || []).filter((m) => m.role === role).pop());
+        const line = asks.text.split('\n').find((l) => l.startsWith('{"kinds"'));
+        const old = new Map(p.evidence.map((e) => [e.ref, e]));
+        // The prompt has every sentence, the proposal the address and the count of those it used.
+        evidence = JSON.parse(line).evidence.map(({ from, ...e }) => old.get(e.ref) || { kind: null, value: null, article_id: null, url: null, places: 1, ...e, source: from });
+        answer = this.parse(says.text);
+      }
+      const kinds = [...new Set([...p.items.map((x) => x.kind), ...KINDS])].map((key) => ({ key, many: key === 'address' }));
+      const found = review(answer, { evidence, kinds, siteIds: p.siteIds });
+      return found.items.length ? { ...p, ...found, answer, evidence, reading: READING } : null;
+    } catch { return null; }
+  }
 
   all() { try { return this.store().load(STORE) || {}; } catch { return {}; } }
 
@@ -88,7 +121,7 @@ class FactsAgent {
       const got = await this.checked(siteIds);
       const pages = await this.pages(got.sites);
       const registry = tax ? await this.registry(tax, siteIds) : null;
-      const evidence = numbered([...got.evidence, ...pages.evidence, ...(registry && registry.evidence ? registry.evidence : [])]);
+      const evidence = numbered(wanted([...got.evidence, ...pages.evidence, ...(registry && registry.evidence ? registry.evidence : [])], facts.kinds));
       if (!evidence.length) throw tagged('unsupported', 'Chưa có dữ liệu nào về doanh nghiệp để phân tích. Nhập thủ công hoặc điền cài đặt website trước.');
 
       const { prompt, left } = this.prompt(evidence, facts.kinds, got.sites);
@@ -103,13 +136,10 @@ class FactsAgent {
       const before = this.proposal(slot);
       const decided = (before && before.decided) || {};
       const cmp = against(found.items, business, decided);
-      const used = new Set([...found.names.flatMap((n) => n.refs), ...cmp.items.flatMap((x) => x.options.flatMap((o) => o.refs))]);
       const result = {
         at: this.now(), provider, model: out.model || null, conversationId: out.conversationId || null, promptChars: prompt.length,
         siteIds, taxCode: tax, version: business ? business.version : 0,
-        name: found.name, names: found.names, items: cmp.items, same: cmp.same, known: cmp.known,
-        missing: found.missing.filter((k) => !business || !business.facts.some((f) => f.kind === k)), unread: found.unread, dropped: found.dropped,
-        evidence: evidence.filter((e) => used.has(e.ref)),
+        ...found, same: cmp.same, known: cmp.known, evidence, answer: parsed, reading: READING,
         read: { evidence: evidence.length, left, more: got.more || {}, articles: got.sites.reduce((a, s) => a + s.checked, 0), pages: pages.read, failed: pages.failed, registry: tax ? (registry.error || 'ok') : null },
         decided,
       };
@@ -194,7 +224,7 @@ class FactsAgent {
    */
   prompt(evidence, kinds, sites) {
     const build = (list) => taskPrompt('industry.business_facts', {
-      kinds: kinds.filter((k) => k.key !== 'forbidden').map((k) => ({ kind: k.key, label: k.label, needs_figure: k.figure })),
+      kinds: asked(kinds).map((k) => ({ kind: k.key, label: k.label, needs_figure: k.figure })),
       websites: sites.map((s) => ({ site_id: s.site_id, domain: s.domain })),
       evidence: list.map(forAgent), output_template: TEMPLATE,
     }, RULES);
@@ -213,16 +243,16 @@ class FactsAgent {
   }
 
   /**
-   * After a person saved or skipped: what was decided is remembered for the next analysis, the rest keeps waiting.
+   * After a person confirmed: the values seen for these groups are remembered, so the next analysis only calls new ones
+   * new. The proposal itself stays, to look at the values and their sentences again.
    * @param {{ slot?: string, key?: string, version?: number, itemIds: string[] }} req key: the record the decisions belong to now
    */
   decide({ slot = '', key = slot, version = null, itemIds }) {
     const p = this.proposal(slot);
     if (!p) return null;
-    const gone = p.items.filter((x) => itemIds.includes(x.id));
     const decided = { ...((key !== slot && this.proposal(key) || {}).decided || {}), ...p.decided };
-    for (const x of gone) for (const o of x.options) decided[signature(x, o)] = this.now().slice(0, 10);
-    const next = { ...p, decided, version: version == null ? p.version : version, items: p.items.filter((x) => !gone.includes(x)) };
+    for (const x of p.items) if (itemIds.includes(x.id)) for (const o of x.options) decided[signature(x, o)] = this.now().slice(0, 10);
+    const next = { ...p, decided, version: version == null ? p.version : version };
     if (key !== slot) this.put(slot, null);
     this.put(key, next);
     return next;

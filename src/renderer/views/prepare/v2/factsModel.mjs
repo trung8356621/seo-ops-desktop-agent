@@ -53,8 +53,26 @@ export function changed(d, business) {
   return ['name', 'site_ids', 'facts'].some((k) => JSON.stringify(now[k]) !== JSON.stringify(was[k]));
 }
 
-/** What still needs a person: values that wait for a confirmation and kinds without any value. */
-export const toConfirm = (counts) => (counts ? (counts.pending || 0) + (counts.missing || []).length : null);
+/** The groups a person decides about. Staff numbers, promises and forbidden phrases are nobody's task (Owner, 2026-12-31). */
+export const ASKED = ['experience', 'moq', 'sample_time', 'production_time', 'warranty', 'shipping', 'design_support', 'address'];
+export const OPTIONAL = ['workforce', 'commitment'];
+
+const ABOUT = {
+  experience: 'số năm kinh nghiệm của doanh nghiệp', moq: 'số lượng đặt tối thiểu', sample_time: 'thời gian làm mẫu', production_time: 'thời gian sản xuất', warranty: 'thời hạn bảo hành',
+  shipping: 'chính sách giao hàng của doanh nghiệp', design_support: 'chính sách hỗ trợ thiết kế của doanh nghiệp', address: 'địa chỉ của doanh nghiệp',
+};
+/**
+ * Two decisions that are not a value: 'silent' = articles leave the subject out, 'none' = there is no general level.
+ * SEO-OPS keeps them as a line of “Không được viết”, so a writer is told and nobody is asked again. The words in brackets
+ * keep the check of articles, which looks for the whole line, from finding it in an ordinary sentence.
+ */
+export const markOf = (kind, what) => (what === 'silent' ? `${ABOUT[kind]} (chủ doanh nghiệp chọn không đề cập)` : `một mức chung về ${ABOUT[kind]} cho mọi sản phẩm (tùy sản phẩm và đơn hàng)`);
+/** 'silent' | 'none' | '' as the facts of a business say. */
+export const choiceOf = (facts, kind) => ['silent', 'none'].find((w) => facts.some((f) => f.kind === 'forbidden' && f.status === 'confirmed' && f.value === markOf(kind, w))) || '';
+export const isMark = (f, kind) => f.kind === 'forbidden' && ['silent', 'none'].some((w) => f.value === markOf(kind, w));
+
+/** What still needs a person: values that wait for a confirmation and groups without any decision. */
+export const toConfirm = (facts) => facts.filter((f) => f.status !== 'confirmed').length + ASKED.filter((k) => !facts.some((f) => f.kind === k) && !choiceOf(facts, k)).length;
 
 /** Articles with a warning, or null when nothing was checked yet: that is unknown, not zero. */
 export const warned = (check) => (check && check.checked > 0 ? check.red + check.yellow : null);
@@ -65,7 +83,7 @@ export const factsReady = (data) => !!data && data.available !== false && data.r
 export function caseText(f, domain) {
   return [
     f.mode === 'locked' ? 'Khóa' : null,
-    f.condition ? `Chỉ khi: ${f.condition}` : null,
+    f.condition ? `Chỉ khi: ${f.condition.replace(/^khi /, '')}` : null,
     f.site_ids.length ? f.site_ids.map(domain).join(', ') : null,
   ].filter(Boolean).join(' · ');
 }

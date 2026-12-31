@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { Badge, Card, LoadState, Stat, Title, day, fmt } from './ui';
-import { NEW, addFact, caseText, changed, draftOf, factsReady, payloadOf, removeFact, runScan, setFact, toConfirm, plainError, toggleSite, versionDiff, warned } from './factsModel.mjs';
+import { NEW, OPTIONAL, addFact, caseText, changed, draftOf, factsReady, payloadOf, removeFact, runScan, setFact, toConfirm, plainError, toggleSite, versionDiff, warned } from './factsModel.mjs';
 import { Assist, factsRun, useFactsRun, useProposal, waiting } from './FactsAssist';
 import './business-facts.css';
 
@@ -27,13 +27,13 @@ export function BusinessFactsCard({ ctx }) {
     <Card title="Dữ kiện doanh nghiệp" testId="business-facts" link={list.length ? { label: 'Thêm doanh nghiệp', onClick: () => open('assist', NEW), testId: 'business-new' } : null}>
       {!list.length && (
         <div className="bf-none">
-          <span>Chưa có hồ sơ. Bài viết vẫn viết như trước; khi có hồ sơ, bài mới dùng đúng số năm, số lượng, thời gian và cam kết bạn đã xác nhận.</span>
+          <span>Chưa có hồ sơ. Bài viết vẫn viết như trước; khi có hồ sơ, bài mới dùng đúng số năm, số lượng, thời gian và chính sách bạn đã xác nhận.</span>
           <Begin open={open} />
         </div>
       )}
       {list.map((b) => {
         const n = warned(b.check);
-        const wait = toConfirm(b.counts);
+        const wait = toConfirm(b.facts);
         return (
           <div key={b.key} className="bf-biz" data-bf-business={b.key}>
             <div className="bf-biz-name">
@@ -71,7 +71,7 @@ function Begin({ open }) {
   return (
     <span className="bf-links bf-begin">
       <button type="button" className="p2-link" onClick={() => open('facts', NEW)} data-bf-open="new">Nhập thủ công</button>
-      <button type="button" className="p2-btn" onClick={() => open('assist', NEW)} data-bf-open="assist">{on ? 'Đang phân tích, xem tiến trình' : n ? `Xem ${n} đề xuất` : 'Phân tích và tạo hồ sơ'}</button>
+      <button type="button" className="p2-btn" onClick={() => open('assist', NEW)} data-bf-open="assist">{on ? 'Đang phân tích, xem tiến trình' : n ? `Chọn giá trị chuẩn cho ${n} nhóm` : 'Phân tích và tạo hồ sơ'}</button>
     </span>
   );
 }
@@ -97,9 +97,9 @@ export function BusinessFactsScreen({ ctx }) {
   const slot = business ? business.key : NEW;
   const wait = waiting(proposal, business);
   const tabs = [
-    ...(business ? [] : [['assist', 'Phân tích', wait ? `${wait} đề xuất` : null]]),
+    ...(business ? [] : [['assist', 'Phân tích', wait ? `${wait} nhóm chờ chọn` : null]]),
     ['facts', 'Dữ kiện', business ? `${business.counts.confirmed} đã xác nhận` : null],
-    ...(business ? [['assist', 'Phân tích', wait ? `${wait} cần xem` : null], ['articles', 'Bài viết', n == null ? 'chưa kiểm tra' : `${n} cảnh báo`], ['history', 'Lịch sử', `phiên bản ${business.version}`]] : []),
+    ...(business ? [['assist', 'Phân tích', wait ? `${wait} nhóm có giá trị mới` : null], ['articles', 'Bài viết', n == null ? 'chưa kiểm tra' : `${n} cảnh báo`], ['history', 'Lịch sử', `phiên bản ${business.version}`]] : []),
   ];
   const on = tabs.some((t) => t[0] === tab) ? tab : 'facts';
   return (
@@ -113,7 +113,7 @@ export function BusinessFactsScreen({ ctx }) {
       <div className="p2-tabs bf-tabs" role="tablist">
         {tabs.map(([id, label, note]) => <button key={id} type="button" role="tab" aria-selected={on === id} className={`p2-tab${on === id ? ' on' : ''}`} onClick={() => setTab(id)} data-bf-tab={id}>{label}{note && <span className="bf-tabnote">{note}</span>}</button>)}
       </div>
-      {on === 'assist' && <Assist key={`a:${slot}`} ctx={ctx} data={res.data} business={business} domain={(id) => domainOf(ctx, id)} openManual={() => setTab('facts')} onSaved={(k, more) => { factsRun.clear(); setKey(k); setTab(more ? 'assist' : 'facts'); }} />}
+      {on === 'assist' && <Assist key={`a:${slot}`} ctx={ctx} data={res.data} business={business} domain={(id) => domainOf(ctx, id)} openManual={() => setTab('facts')} onSaved={(k) => { factsRun.clear(); setKey(k); setTab('assist'); }} />}
       {on === 'facts' && <Facts key={slot} ctx={ctx} data={res.data} business={business} onSaved={setKey} openArticles={() => setTab('articles')} reload={res.reload} />}
       {on === 'articles' && <Articles key={business.key} ctx={ctx} business={business} kinds={res.data.kinds} />}
       {on === 'history' && <Versions key={business.key} ctx={ctx} business={business} kinds={res.data.kinds} />}
@@ -143,6 +143,8 @@ function Facts({ ctx, data, business, onSaved, openArticles, reload }) {
     onSaved(r.business.key);
   };
   const checkedNone = seen.data && seen.data.checked === 0;
+  const kindRow = (k) => <Kind key={k.key} kind={k} ctx={ctx} draft={draft} setDraft={setDraft} seen={seen.data ? seen.data.seen[k.key] || [] : null} />;
+  const rare = data.kinds.filter((k) => OPTIONAL.includes(k.key) && !(business && business.facts.some((f) => f.kind === k.key)));
   return (
     <>
       <Card className="bf-who">
@@ -161,7 +163,8 @@ function Facts({ ctx, data, business, onSaved, openArticles, reload }) {
         <div className="bf-head"><span>Dữ kiện</span><span>Giá trị được viết trong bài</span><span>Đang thấy trong dữ liệu <em>chỉ để tham khảo</em></span></div>
         {checkedNone && <div className="p2-note" data-bf-unchecked="1">Chưa kiểm tra bài nào của các website này, nên cột bên phải mới chỉ có mô tả website. {business ? <button type="button" className="p2-link" onClick={openArticles}>Kiểm tra bài viết</button> : 'Lưu hồ sơ rồi mở “Bài viết” để kiểm tra.'}</div>}
         {seen.status === 'error' && <LoadState state={seen} what="giá trị đang có trong bài" onRetry={seen.reload} testId="bf-seen" />}
-        {data.kinds.map((k) => <Kind key={k.key} kind={k} ctx={ctx} draft={draft} setDraft={setDraft} seen={seen.data ? seen.data.seen[k.key] || [] : null} />)}
+        {data.kinds.filter((k) => !rare.includes(k)).map(kindRow)}
+        {rare.length > 0 && <details className="bfa-more" data-bf-rare={rare.length}><summary>Nhóm không bắt buộc <span>{rare.map((k) => k.label).join(', ')}</span></summary>{rare.map(kindRow)}</details>}
       </Card>
 
       <div className="p2-stickybar bf-save" data-bf-dirty={dirty ? '1' : '0'}>

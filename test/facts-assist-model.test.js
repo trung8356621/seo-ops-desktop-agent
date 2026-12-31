@@ -6,52 +6,103 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const load = () => import(pathToFileURL(path.join(__dirname, '../src/renderer/views/prepare/v2/factsAssistModel.mjs')).href);
 
-const KINDS = [{ key: 'experience', label: 'Kinh nghiệm' }, { key: 'moq', label: 'Số lượng đặt tối thiểu' }, { key: 'address', label: 'Địa chỉ', many: true }];
-const opt = (value) => ({ key: value, value, writings: [value], refs: ['e1'], site_ids: [1], places: 1 });
-const item = (id, kind, values, more = {}) => ({ id, kind, condition: '', conditionFound: true, near: [], site_ids: [], state: values.length > 1 ? 'choose' : 'confirm', change: 'new', options: values.map(opt), ...more });
-const ITEMS = [item('experience|', 'experience', ['hơn 10 năm', 'hơn 20 năm']), item('moq|', 'moq', ['300 sản phẩm']), item('address|a', 'address', ['46 Đường Số 3'], { near: ['46/1 Đường Số 3'] })];
+const KINDS = [['experience', 'Kinh nghiệm'], ['workforce', 'Nhân sự'], ['moq', 'Số lượng đặt tối thiểu'], ['warranty', 'Bảo hành'], ['shipping', 'Giao hàng'], ['address', 'Địa chỉ'], ['commitment', 'Cam kết được dùng']].map(([key, label]) => ({ key, label }));
+const opt = (value, more = {}) => ({ key: value, value, writings: [value], refs: ['e1'], site_ids: [1], places: 1, aside: null, ...more });
+const item = (kind, condition, options, more = {}) => ({ id: `${kind}|${condition}|${kind === 'address' ? options[0].key : ''}`, kind, condition, conditionFound: true, note: '', near: [], site_ids: [], state: options.length > 1 ? 'choose' : 'confirm', options, ...more });
+const P = { siteIds: [1, 2], decided: {}, dropped: [], unread: [], items: [
+  item('experience', '', [opt('hơn 10 năm'), opt('hơn 20 năm'), opt('12 năm', { aside: 'số năm của một người' })]),
+  item('moq', '', [opt('100 chiếc'), opt('300 sản phẩm'), opt('1000 chiếc', { aside: 'mốc ưu đãi' })]),
+  item('moq', 'túi canvas (E12)', [opt('200 chiếc')]),
+  item('warranty', '', [opt('12 tháng'), opt('trọn đời')]),
+  item('warranty', 'đường may', [opt('6 tháng'), opt('12 tháng')]),
+  item('shipping', '', [opt('Giao hàng toàn quốc'), opt('Miễn phí nội thành')]),
+  item('address', '', [opt('46 Đường Số 3')], { near: ['46/1 Đường Số 3'] }),
+  item('address', '', [opt('46/1 Đường Số 3')], { near: ['46 Đường Số 3'] }),
+  item('address', 'khi nêu địa chỉ đăng ký kinh doanh', [opt('Số 46, Đường Số 3')]),
+  item('commitment', '', [opt('Hoàn tiền 100%')]),
+] };
+const fact = (id, kind, value, more = {}) => ({ id, kind, value, condition: '', site_ids: [], mode: 'default', status: 'confirmed', ...more });
 const B = { key: 'k', version: 2, name: 'X', site_ids: [1, 2], facts: [
-  { id: 'f_1', kind: 'experience', value: 'hơn 10 năm', condition: '', site_ids: [], mode: 'default', status: 'confirmed' },
-  { id: 'f_2', kind: 'moq', value: '100 sản phẩm', condition: '', site_ids: [2], mode: 'default', status: 'confirmed' }] };
+  fact('f_1', 'experience', 'hơn 10 năm', { mode: 'locked' }), fact('f_2', 'workforce', 'hơn 50 thợ'), fact('f_3', 'commitment', 'Hoàn tiền nếu giao trễ'),
+  fact('f_4', 'moq', '100 chiếc', { site_ids: [2] }), fact('f_5', 'shipping', 'Giao hàng toàn quốc; Hỗ trợ phí đi tỉnh'), fact('f_6', 'warranty', '3 tháng', { status: 'pending', condition: 'túi giấy' })] };
+const brief = (facts) => facts.map((f) => [f.kind, f.value, f.condition, f.site_ids.join(), f.status].join('|'));
+const group = (m, kind, business = null) => m.groupsOf(P, business).find((g) => g.kind === kind);
 
-test('nothing is ticked before a person does it; contradicting values are not even filled in', async () => {
+test('one row per group, nothing chosen; staff and promises are not among them; no entry numbers', async () => {
   const m = await load();
-  const rows = m.rowsOf(ITEMS);
-  assert.deepEqual(rows.map((r) => [r.value, r.on]), [['', false], ['300 sản phẩm', false], ['46 Đường Số 3', false]]);
-  assert.equal(m.chosen(rows).length, 0);
-  assert.deepEqual([...ITEMS, item('moq|x', 'moq', ['50 cái'], { condition: 'túi canvas' })].map(m.plain), [false, true, false, false], 'one click never takes a contradiction, a look-alike address or a special case');
+  const groups = m.groupsOf(P, null);
+  assert.deepEqual(groups.map((g) => g.kind), ['experience', 'moq', 'sample_time', 'production_time', 'warranty', 'shipping', 'design_support', 'address']);
+  assert.deepEqual(groups.map((g) => g.count), [2, 3, 0, 0, 3, 2, 0, 3]);
+  assert.deepEqual([...new Set(groups.map((g) => m.statusOf(g, m.stateOf(g.kind, null), { business: null })[1]))], ['Chưa chọn', 'Chưa tìm thấy']);
+  assert.deepEqual(groups.flatMap((g) => m.linesOf(g, m.stateOf(g.kind, null))).filter((l) => l.on), []);
+  assert.equal(group(m, 'moq').cases[0].condition, 'túi canvas');
+  assert.equal(group(m, 'warranty').cases[0].value, '', 'a contradiction inside a case is not filled in');
+  assert.equal(m.waitingGroups(P, null), 5);
 });
 
-test('only ticked lines enter a new record, confirmed; skipped and untouched ones do not', async () => {
+test('one value, several offers, addresses with a role, special cases: exactly these become facts', async () => {
   const m = await load();
-  const rows = m.rowsOf(ITEMS);
-  const kept = { [rows[0].id]: m.pick(rows[0], ITEMS[0].options[1]), [rows[1].id]: { ...rows[1], on: true, skipped: true } };
-  const now = m.rowsOf(ITEMS, kept);
-  const body = m.saveBody({ business: null, rows: now, items: ITEMS, kinds: KINDS, name: 'Xưởng', siteIds: [1, 2] });
-  assert.deepEqual(body.facts.map((f) => [f.kind, f.value, f.status]), [['experience', 'hơn 20 năm', 'confirmed']]);
-  assert.deepEqual([body.name, body.site_ids], ['Xưởng', [1, 2]]);
-  assert.deepEqual(m.handled(now), ['experience|', 'moq|']);
+  const none = (k) => m.stateOf(k, null);
+  const lines = (k) => m.linesOf(group(m, k), none(k));
+  const ship = lines('shipping');
+  let shipping = m.putLine(none('shipping'), ship[0], { on: true });
+  shipping = m.putLine(shipping, ship[1], { on: true });
+  const adr = lines('address');
+  let address = m.putLine(none('address'), adr[0], { on: true, role: 'xưởng sản xuất' });
+  address = m.putLine(address, adr[1], { on: true, role: 'văn phòng', some: true, site_ids: [2] });
+  address = m.putLine(address, adr[2], { on: true });
+  const states = {
+    experience: m.setValue(none('experience'), 'hơn 20 năm'), moq: m.putLine(m.setMode(none('moq'), 'none', 'level'), lines('moq')[0], { on: true }),
+    warranty: m.setMode(none('warranty'), 'silent', 'level'), shipping, address,
+  };
+  assert.equal(m.problem(states, KINDS, 'X'), null);
+  const body = m.saveBody({ business: null, states, name: 'Xưởng', siteIds: [1, 2] });
+  assert.deepEqual(brief(body.facts), [
+    'experience|hơn 20 năm|||confirmed',
+    'forbidden|một mức chung về số lượng đặt tối thiểu cho mọi sản phẩm (tùy sản phẩm và đơn hàng)|||confirmed', 'moq|200 chiếc|túi canvas||confirmed',
+    'forbidden|thời hạn bảo hành (chủ doanh nghiệp chọn không đề cập)|||confirmed',
+    'shipping|Giao hàng toàn quốc; Miễn phí nội thành|||confirmed',
+    'address|46 Đường Số 3|khi nêu địa chỉ xưởng sản xuất||confirmed', 'address|46/1 Đường Số 3|khi nêu địa chỉ văn phòng|2|confirmed', 'address|Số 46, Đường Số 3|khi nêu địa chỉ đăng ký kinh doanh||confirmed',
+  ]);
+  const v = m.previewOf(body, null);
+  assert.deepEqual([v.use.length, v.silent, v.none, v.never.length, v.open, v.changed], [6, ['warranty'], ['moq'], 0, ['sample_time', 'production_time', 'design_support'], true]);
+  // Read back from the record: the same decisions, nothing left to ask in these groups.
+  const saved = { key: 'k', version: 1, name: 'Xưởng', site_ids: [1, 2], facts: body.facts.map((f, i) => ({ ...f, id: `f_${i}00` })) };
+  assert.deepEqual(['experience', 'moq', 'warranty'].map((k) => m.stateOf(k, saved).mode), ['value', 'none', 'silent']);
+  assert.deepEqual(Object.keys(states).map((k) => JSON.stringify(m.factsOf(k, m.stateOf(k, saved))) === JSON.stringify(m.factsOf(k, states[k]))), [true, true, true, true, true]);
+  assert.deepEqual(m.linesOf(group(m, 'shipping', saved), m.stateOf('shipping', saved)).map((l) => [l.value, l.on, !!l.extra]), [['Giao hàng toàn quốc', true, false], ['Miễn phí nội thành', true, false]]);
+  assert.equal(m.previewOf(m.saveBody({ business: saved, states: { shipping: m.stateOf('shipping', saved) }, name: 'Xưởng', siteIds: [1, 2] }), saved).changed, false);
 });
 
-test('in an existing record a ticked line replaces its own case only', async () => {
+test('an existing record: untouched groups, staff, promises and waiting lines stay; a changed one keeps its id', async () => {
   const m = await load();
-  const rows = m.rowsOf(ITEMS);
-  const on = [m.pick(rows[0], ITEMS[0].options[1]), { ...rows[1], on: true }, rows[2]];
-  const body = m.saveBody({ business: B, rows: on, items: ITEMS, kinds: KINDS, name: 'X', siteIds: [1, 2] });
-  assert.deepEqual(body.facts.map((f) => [f.kind, f.value, f.site_ids.join(), f.status]), [['experience', 'hơn 20 năm', '', 'confirmed'], ['moq', '100 sản phẩm', '2', 'confirmed'], ['moq', '300 sản phẩm', '', 'confirmed']]);
-  assert.equal(body.facts[0].id, 'f_1');
+  const states = { experience: m.setValue(m.stateOf('experience', B), 'hơn 20 năm'), warranty: m.setValue(m.stateOf('warranty', B), '12 tháng') };
+  const body = m.saveBody({ business: B, states, name: 'X', siteIds: [1, 2] });
+  assert.deepEqual(brief(body.facts), ['experience|hơn 20 năm|||confirmed', 'workforce|hơn 50 thợ|||confirmed', 'commitment|Hoàn tiền nếu giao trễ|||confirmed', 'moq|100 chiếc||2|confirmed', 'shipping|Giao hàng toàn quốc; Hỗ trợ phí đi tỉnh|||confirmed', 'warranty|12 tháng|||confirmed', 'warranty|3 tháng|túi giấy||pending']);
+  assert.deepEqual([body.facts[0].id, body.facts[0].mode], ['f_1', 'locked']);
+  const silent = m.saveBody({ business: B, states: { experience: m.setMode(m.stateOf('experience', B), 'silent', 'one') }, name: 'X', siteIds: [1, 2] });
+  assert.equal(silent.facts.some((f) => f.kind === 'experience'), false);
+  assert.equal(m.statusOf(group(m, 'experience', B), m.stateOf('experience', B), { business: B })[1], 'Có giá trị mới');
 });
 
-test('a second value needs its own case; a figure needs a number; a new record needs a name', async () => {
+test('left out is a decision, not chosen is none; what cannot be confirmed is said', async () => {
   const m = await load();
-  const rows = m.rowsOf(ITEMS);
-  const first = m.pick(rows[0], ITEMS[0].options[0]);
-  const extra = m.split(ITEMS[0], ITEMS[0].options[1], {});
-  assert.equal(extra.id, 'experience|#2');
-  assert.match(m.problem([first, extra], ITEMS, KINDS, 'X'), /điều kiện hoặc chọn website/);
-  assert.equal(m.problem([first, { ...extra, condition: 'đội thợ chính' }], ITEMS, KINDS, 'X'), null);
-  assert.match(m.problem([{ ...rows[1], on: true, value: 'ít' }], ITEMS, KINDS, 'X'), /ghi số/);
-  assert.match(m.problem([first], ITEMS, KINDS, ' '), /tên doanh nghiệp/);
+  const g = group(m, 'moq');
+  const st = m.stateOf('moq', null);
+  assert.deepEqual([m.decided('moq', st), m.decided('moq', m.setMode(st, 'silent', 'level'))], [false, true]);
+  const half = m.putLine(st, g.cases[0], { on: true });
+  assert.equal(m.statusOf(g, half, { touched: true, business: null })[1], 'Chưa chọn mức chung');
+  const says = (s, kind = 'moq') => (m.problem({ [kind]: s }, KINDS, 'X') || {}).text;
+  assert.equal(says(half), undefined, 'a case alone can be confirmed');
+  assert.match(says(m.setValue(st, 'ít', true)), /số và đơn vị/);
+  assert.match(says(m.setValue(st, '', true)), /nhập giá trị/);
+  assert.match(says(m.putLine(st, g.cases[0], { on: true, condition: '' })), /điều kiện hoặc website/);
+  assert.match(says(m.putLine(m.newLine(half), { ...g.cases[0], id: 'new:1' }, { on: true, value: '50 cái' })), /hai giá trị/);
+  assert.match(says(m.putLine(m.stateOf('address', null), group(m, 'address').cases[0], { on: true, some: true }), 'address'), /ít nhất một website/);
+  assert.match(m.problem({ moq: half }, KINDS, ' ').text, /tên doanh nghiệp/);
+  const back = m.putLine(m.setMode(half, 'silent', 'level'), g.cases[0], { on: true });
+  assert.equal(back.mode, '', 'choosing a value takes back “leave it out”');
+  assert.deepEqual(m.handled(P, { moq: half }).length, 2);
 });
 
 test('websites: only two kinds of match tick a website; a bound one stays with its business', async () => {

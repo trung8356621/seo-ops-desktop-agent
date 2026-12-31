@@ -34,10 +34,10 @@ test('a value the agent leaves out is still shown; the frequent one is not chose
 test('values without a source, invented numbers and a founding year are refused', () => {
   const r = run([page('Công ty thành lập năm 2008, chuyên may balo.'), page('Xưởng bảo hành đường may 12 tháng.'), page('Sản phẩm có bảo hành.')], { facts: [
     { kind: 'experience', value: '18 năm', refs: ['E1'] }, { kind: 'experience', value: '2008 năm', refs: ['E1'] }, { kind: 'moq', value: '300 sản phẩm', refs: [] }, { kind: 'moq', value: '300 sản phẩm', refs: ['E99'] },
-    { kind: 'warranty', value: '24 tháng', refs: ['E2'] }, { kind: 'warranty', value: '12 tháng', refs: ['E2'] }, { kind: 'forbidden', value: 'rẻ nhất', refs: ['E2'] }, { kind: 'commitment', value: 'Hoàn tiền 100% nếu giao trễ', refs: ['E2'] },
+    { kind: 'warranty', value: '24 tháng', refs: ['E2'] }, { kind: 'warranty', value: '12 tháng', refs: ['E2'] }, { kind: 'forbidden', value: 'rẻ nhất', refs: ['E2'] }, { kind: 'shipping', value: 'Hoàn tiền 100% nếu giao trễ', refs: ['E2'] },
   ] });
   assert.deepEqual(r.items.map((x) => [x.kind, x.options[0].value]), [['warranty', '12 tháng']]);
-  assert.equal(r.dropped.length, 7);
+  assert.equal(r.dropped.length, 6, 'a kind nobody asks for is left out without a word');
   assert.match(r.dropped[1].why, /năm thành lập/);
   assert.ok(r.missing.includes('experience') && r.missing.includes('moq') && !r.missing.includes('forbidden'));
 });
@@ -79,10 +79,47 @@ test('a long answer is read to the end; beyond the limit the person is told', ()
   assert.match(run(E, { facts: [...Array(500).fill(moq), last] }).dropped[0].why, /500 dòng đầu/);
 });
 
+test('one sentence holds several facts: each is read from its own part', () => {
+  const r = run([
+    art('warranty', '12 tháng', 'Chúng tôi nhận gia công may theo yêu cầu từ 50 sản phẩm trở lên, cam kết bảo hành đường may 12 tháng.', 69),
+    art('production_time', '10-12 ngày', 'Đơn 100-300 cái mất khoảng 10-12 ngày; đơn 300-1000 cái mất 15-18 ngày; đơn trên 1000 cái mất 18-25 ngày.'),
+    art('sample_time', '12–18 ngày', 'Thời gian này bao gồm: 3–5 ngày may mẫu và duyệt mẫu, 12–18 ngày sản xuất hàng loạt.'),
+    art('workforce', 'hơn 50 thợ', 'Xưởng có hơn 50 thợ, đơn hàng từ 100 đến 50.000 chiếc.'),
+    page('Sản xuất hàng loạt thường từ 7 đến 25 ngày sau khi mẫu được duyệt.'),
+  ], { facts: [
+    { kind: 'moq', value: '50 sản phẩm', condition: 'gia công may theo yêu cầu', refs: ['E1'] }, { kind: 'production_time', value: '15-18 ngày', condition: 'đơn 300-1000 cái', refs: ['E2'] },
+    { kind: 'sample_time', value: '3–5 ngày', refs: ['E3'] }, { kind: 'production_time', value: '12–18 ngày', refs: ['E3'] }, { kind: 'production_time', value: '3–5 ngày', refs: ['E3'] },
+    { kind: 'moq', value: '100 chiếc', refs: ['E4'] }, { kind: 'production_time', value: '7 đến 25 ngày', refs: ['E5'] }, { kind: 'workforce', value: 'hơn 50 thợ', refs: ['E4'] }] });
+  assert.deepEqual(r.dropped.map((d) => [d.kind, d.value]), [['production_time', '3–5 ngày'], ['moq', '100 chiếc']]);
+  assert.deepEqual(item(r, 'sample_time').options.map((o) => o.value), ['3–5 ngày'], 'days the agent read as making time are not offered as sample time');
+  assert.equal(item(r, 'moq').options[0].places, 1, 'the count of another value is not the count of this one');
+  assert.equal(r.items.some((x) => x.kind === 'workforce'), false);
+});
+
+test('days of another step, added days and advice are set aside with the reason, not lost', () => {
+  const r = run([
+    art('sample_time', '10-15 ngày', 'Cụ thể: 5 ngày làm mẫu sample, 10-15 ngày sản xuất đại trà.'), art('sample_time', '3-5 ngày', 'Xưởng làm mẫu trong 3-5 ngày.'),
+    art('production_time', '1–2 ngày', 'Phối nhiều màu mực in thì thời gian sản xuất kéo dài thêm 1–2 ngày.'), art('moq', '1000 túi', 'Với sự kiện lớn, bạn nên đặt tối thiểu 1.000 túi.'),
+  ], { facts: [] });
+  assert.deepEqual(item(r, 'sample_time').options.map((o) => [o.value, o.aside]), [['3-5 ngày', null], ['10-15 ngày', 'Câu này nói về thời gian sản xuất']]);
+  assert.match(item(r, 'production_time').options[0].aside, /cộng thêm/);
+  assert.match(item(r, 'moq').options[0].aside, /không rõ là số lượng tối thiểu/);
+});
+
+test('a level for a better price is named as such; entry numbers never reach a person', () => {
+  const r = run([art('moq', '500 cái', 'Đặt từ 500 cái: chính sách độc quyền, hỗ trợ marketing.', 16), art('moq', '50 sản phẩm', 'Xưởng nhận đơn từ 50 sản phẩm cho túi canvas.'), art('moq', '200 chiếc', 'Túi có bánh xe tối thiểu 200 chiếc.')], { facts: [
+    { kind: 'moq', value: '50 sản phẩm', condition: 'túi canvas (E2)', refs: ['E2'], note: 'E2 ghi khác E3.' }], not_company: [] });
+  const [general, one] = r.items;
+  assert.deepEqual(general.options.map((o) => [o.value, !!o.aside]), [['200 chiếc', false], ['500 cái', true]]);
+  assert.deepEqual([one.condition, one.note], ['túi canvas', '“Bài” ghi khác “Bài”.']);
+  const two = run([art('moq', '200 chiếc', 'Túi canvas in nhiều màu tối thiểu 200 chiếc.'), art('moq', '200 chiếc', 'Túi có bánh xe: số lượng tối thiểu 200 chiếc.')], { facts: [{ kind: 'moq', value: '200 chiếc', condition: 'túi canvas in nhiều màu (E1); túi có bánh xe (E2)', refs: ['E1', 'E2'] }] });
+  assert.deepEqual(two.items.map((x) => [x.condition, x.options[0].refs]), [['túi canvas in nhiều màu', ['E1']], ['túi có bánh xe', ['E2']]]);
+});
+
 test('a broken or hostile answer gives nothing instead of an error', () => {
   for (const reply of [null, [], { facts: 'x' }, { facts: [null, 5, { kind: 'moq' }], not_company: [null], name: 'x' }]) assert.deepEqual(run([page('Xưởng có hơn 20 năm kinh nghiệm.')], reply).items, []);
-  const r = run([page('Xưởng cam kết <b>đổi mới</b> khi lỗi đường may.')], { facts: [{ kind: 'commitment', value: '<img src=x onerror=1>đổi mới khi lỗi đường may', refs: ['E1'] }] });
-  assert.equal(item(r, 'commitment').options[0].value, 'đổi mới khi lỗi đường may');
+  const r = run([page('Xưởng <b>giao hàng</b> toàn quốc.')], { facts: [{ kind: 'shipping', value: '<img src=x onerror=1>giao hàng toàn quốc', refs: ['E1'] }] });
+  assert.equal(item(r, 'shipping').options[0].value, 'giao hàng toàn quốc');
 });
 
 const FACT = { id: 'f1', kind: 'experience', value: 'hơn 20 năm', condition: '', site_ids: [], mode: 'default', status: 'confirmed' };
@@ -153,16 +190,29 @@ test('decisions move with the record and stay for the next analysis', async () =
   const t = agent({ reply: '{"facts":[]}' });
   const r = await t.a.analyze({ siteIds: [5], provider: 'mock' });
   const next = t.a.decide({ slot: '', key: 'xuong', version: 1, itemIds: [r.items[0].id] });
-  assert.deepEqual([next.items, next.version, t.a.proposal('')], [[], 1, null]);
+  assert.deepEqual([next.items.length, next.version, t.a.proposal('')], [r.items.length, 1, null], 'the values stay to look at');
   assert.deepEqual(Object.keys(t.a.proposal('xuong').decided), ['experience||10-10']);
   t.a.call = ((call) => async (a, m, d) => (a === 'facts' ? { kinds: KINDS, businesses: [{ key: 'xuong', version: 1, facts: [{ ...FACT }] }] } : call(a, m, d)))(t.a.call);
   const again = await t.a.analyze({ slot: 'xuong', siteIds: [5], provider: 'mock' });
-  assert.deepEqual([again.items, again.known], [[], 1]);
+  assert.deepEqual([against(again.items, { facts: [{ ...FACT }] }, again.decided).items, again.known], [[], 1]);
+});
+
+test('a proposal read by older rules is read again from the kept answer, without the agent', async () => {
+  const t = agent({ reply: JSON.stringify({ facts: [{ kind: 'experience', value: 'hơn 10 năm', refs: ['E1'] }] }) });
+  const r = await t.a.analyze({ siteIds: [5], provider: 'mock' });
+  const old = { ...r, reading: 1, answer: undefined, items: [{ id: 'commitment||x', kind: 'commitment', condition: '', options: [] }], evidence: [], decided: { a: 'b' } };
+  t.store['facts-agent'] = { '': old };
+  assert.equal(t.a.proposal('').items[0].kind, 'commitment', 'the conversation is gone: the old proposal stays');
+  t.a.conversation = () => ({ messages: [{ role: 'user', text: t.prompts[0].prompt }, { role: 'assistant', text: '{"facts":[{"kind":"experience","value":"hơn 10 năm","refs":["E1"]}]}' }] });
+  const now = t.a.proposal('');
+  assert.deepEqual([now.items.map((x) => x.kind), now.at, now.decided, t.prompts.length], [['experience'], r.at, { a: 'b' }, 1]);
+  t.a.conversation = () => { throw new Error('read twice'); };
+  assert.equal(t.a.proposal('').items.length, 1);
 });
 
 test('evidence beyond one prompt: sentences of articles stay out first and are counted', () => {
   const t = agent({});
-  const many = numbered([page('Bảo hành 12 tháng.'), ...Array.from({ length: 900 }, (_, i) => art('commitment', `cam kết ${i}`, `Cam kết số ${i} ${'x'.repeat(200)}`))]);
+  const many = numbered([page('Bảo hành 12 tháng.'), ...Array.from({ length: 900 }, (_, i) => art('shipping', `giao ${i}`, `Giao hàng số ${i} ${'x'.repeat(200)}`))]);
   const { prompt, left } = t.a.prompt(many, KINDS, [{ site_id: 5, domain: 'a.test' }]);
   assert.ok(prompt.length <= 110000 && left > 0 && prompt.includes('Bảo hành 12 tháng.'));
 });
