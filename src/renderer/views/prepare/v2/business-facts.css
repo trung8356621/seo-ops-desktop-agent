@@ -71,3 +71,54 @@
   .p2 .bf-kind { grid-template-columns: 150px minmax(0, 1fr); }
   .p2 .bf-seen { grid-column: 2; }
 }
+
+/* Assisted: setup and proposals */
+.p2 .bf-links { align-items: center; }
+.p2 .p2-card-foot > .bf-links { flex: none; }
+.p2 .bf-none .bf-begin { flex: none; max-width: none; gap: 18px; }
+.p2 .bfa-lead { max-width: 90ch; margin: 0 0 16px; }
+.p2 .bfa-setup { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(260px, 1fr); gap: 20px 48px; }
+.p2 .bfa-setup h4 { margin: 0 0 6px; font-size: 13px; font-weight: 400; color: var(--p2-muted); }
+.p2 .bfa-setup .p2-note { margin: 10px 0 0; max-width: 72ch; }
+.p2 .bfa-sites { list-style: none; margin: 0; padding: 0; }
+.p2 .bfa-sites li { display: grid; grid-template-columns: minmax(220px, auto) minmax(0, 1fr); gap: 16px; align-items: center; padding: 8px 0; border-top: 1px solid var(--p2-line2); font-size: 14px; }
+.p2 .bfa-sites li:first-child { border-top: 0; }
+.p2 .bfa-sites label { display: inline-flex; align-items: center; gap: 9px; margin: 0; color: inherit; }
+.p2 .bfa-sites label b { font-weight: 600; }
+.p2 .bfa-sites input, .p2 .bfa-item input[type=checkbox], .p2 .bfa-item input[type=radio] { width: auto; margin: 0; flex: none; }
+.p2 .bfa-sites li > span { color: var(--p2-muted); font-size: 13.5px; }
+
+.p2 .bfa-name { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 1.6fr); gap: 12px 40px; }
+.p2 .bfa-names { display: flex; flex-wrap: wrap; gap: 4px 20px; padding-top: 6px; }
+.p2 .bfa-names .p2-link { white-space: normal; text-align: left; font-size: 13.5px; }
+
+.p2 .bfa-item { display: grid; grid-template-columns: 18px 190px minmax(0, 1fr) auto auto; align-items: center; gap: 6px 16px; padding: 12px 0; border-top: 1px solid var(--p2-line2); }
+.p2 .bfa-list > .bfa-item:first-of-type { border-top: 0; }
+.p2 .bfa-item.skipped { grid-template-columns: 190px minmax(0, 1fr) auto; padding-left: 34px; }
+.p2 .bfa-label { border: 0; background: none; padding: 0; text-align: left; font: inherit; font-weight: 600; color: inherit; cursor: pointer; }
+.p2 .bfa-item.skipped .bfa-label { cursor: default; color: var(--p2-muted); font-weight: 400; }
+.p2 .bfa-label em, .p2 .bfa-value em { display: block; font-style: normal; font-weight: 400; font-size: 13px; color: var(--p2-muted); }
+.p2 .bfa-value { min-width: 0; overflow-wrap: anywhere; font-size: 14.5px; }
+.p2 .bfa-values { color: var(--p2-muted); }
+.p2 .bfa-item > .bf-links { justify-content: flex-end; min-width: 176px; }
+.p2 .bfa-body { grid-column: 2 / -1; padding: 4px 0 6px; display: flex; flex-direction: column; gap: 8px; }
+.p2 .bfa-body > p { margin: 0; max-width: 90ch; }
+.p2 .bfa-option { display: grid; grid-template-columns: minmax(170px, auto) minmax(0, 1fr) auto; align-items: baseline; gap: 4px 20px; font-size: 14px; }
+.p2 .bfa-option > details:first-child { grid-column: 1 / -1; }
+.p2 .bfa-option label { display: inline-flex; align-items: baseline; gap: 8px; margin: 0; color: inherit; }
+.p2 .bfa-option summary { cursor: pointer; color: var(--p2-muted); font-size: 13.5px; }
+.p2 .bfa-option > .p2-note { grid-column: 2 / -1; }
+.p2 .bfa-option .p2-note { margin: 4px 0 0 16px; }
+.p2 .bfa-body > .p2-link { align-self: flex-start; }
+.p2 .bfa-edit { width: 100%; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1fr); margin: 4px 0 0; }
+.p2 .bfa-edit > .p2-link { justify-self: start; }
+.p2 .bfa-dropped { font-size: 13.5px; color: var(--p2-muted); margin-top: 8px; }
+.p2 .bfa-dropped summary { cursor: pointer; }
+
+@media (max-width: 1180px) {
+  .p2 .bfa-setup, .p2 .bfa-name { grid-template-columns: minmax(0, 1fr); }
+  .p2 .bfa-item { grid-template-columns: 18px 150px minmax(0, 1fr) auto; }
+  .p2 .bfa-item > .bf-links { grid-column: 2 / -1; justify-content: flex-start; }
+  .p2 .bfa-option { grid-template-columns: minmax(0, 1fr); }
+  .p2 .bfa-edit { grid-template-columns: minmax(0, 1fr); }
+}

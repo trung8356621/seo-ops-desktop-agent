@@ -4,6 +4,7 @@ const { compileGroupDirectionsPayload, prepareGroupDirectionsRuntimePrompt, MAX_
 const { wrapReadOnlyCall, assertNoMutation, previewGroupDirections } = require('./industry-direction-preview');
 const { WEBSITE_STRATEGY_CRITERIA, validateAgentStrategyOutput } = require('../../../shared/website-strategy');
 const { taskPrompt, parseTaskResult } = require('./foundation');
+const { FactsAgent } = require('./facts-agent');
 const {
   isActivePhase,
   isReviewPhase,
@@ -131,6 +132,8 @@ class Industry {
     this._cancelled = false;
     this._live = false;
     this._activity = [];
+    /** Business facts proposed by an agent; nothing it finds is a fact before a person confirms it. */
+    this.factsAgent = new FactsAgent({ call: (...a) => this.call(...a), runTask: (req) => this.runTask(req), parse: parseIndustryResult, store: () => this.store(), emit: (ev) => this.emit(ev) });
   }
 
   setEmitter(fn) { this.emit = typeof fn === 'function' ? fn : () => {}; }
@@ -290,8 +293,11 @@ class Industry {
   /** Impact review outcome "keep": the direction in effect stays, recorded against the current research. */
   keepDirections(key, siteIds) { return this.call('direction-keep', 'POST', { key, site_ids: siteIds }); }
   /** Business facts: what the company confirmed about itself, per business and for its websites. Older SEO-OPS: not available. */
-  async facts() {
-    try { return await this.call('facts', 'GET'); } catch (err) {
+  facts() { return this.ifKnown('facts'); }
+  /** Websites with what ties them together. An older SEO-OPS has no evidence to analyse: the facts are entered by hand. */
+  factsWebsites() { return this.ifKnown('facts-websites'); }
+  async ifKnown(action) {
+    try { return await this.call(action, 'GET'); } catch (err) {
       if (err && (err.code === 'unknown_action' || err.code === 'workflow_unavailable' || err.status === 405)) return { available: false };
       throw err;
     }

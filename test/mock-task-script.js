@@ -87,7 +87,26 @@ function taskReply(text, cwd = null) {
   if (kind === 'industry.group_directions') {
     return groupDirectionsFence(p);
   }
+  if (kind === 'industry.business_facts') return fence(businessFacts(p.evidence));
   return null;
+}
+
+/** Reads the evidence by simple words, and makes the mistakes the app has to catch: an invented figure, a price step, a founding year. */
+function businessFacts(evidence) {
+  const at = (re) => evidence.filter((e) => re.test(e.text));
+  const refs = (re) => at(re).map((e) => e.ref);
+  const facts = [
+    { kind: 'experience', value: 'hơn 10 năm', refs: refs(/hơn 10 năm kinh nghiệm/), note: 'Các website ghi số năm khác nhau.' },
+    { kind: 'experience', value: '17 năm', refs: refs(/thành lập năm/) },
+    { kind: 'moq', value: '100 sản phẩm', condition: 'mẫu có sẵn của xưởng', refs: refs(/mẫu có sẵn/i) },
+    { kind: 'moq', value: '300 sản phẩm', refs: refs(/tối thiểu 300/) },
+    { kind: 'moq', value: '1.000 sản phẩm', refs: refs(/Giá giảm/) },
+    { kind: 'warranty', value: '24 tháng', refs: refs(/bảo hành/i) },
+    { kind: 'shipping', value: 'Giao hàng toàn quốc', refs: refs(/giao hàng toàn quốc/i) },
+    { kind: 'commitment', value: 'Đổi mới khi lỗi đường may', refs: refs(/đổi mới/i) },
+    { kind: 'address', value: '48/3 Đường Số 3, Phường Mẫu', condition: 'Xưởng sản xuất', refs: refs(/^Xưởng sản xuất: 48/) },
+  ];
+  return { name: { value: 'Xưởng May Ánh Dương Mẫu', refs: refs(/^Xưởng May Ánh Dương Mẫu/) }, facts, not_company: at(/Anh Bình/).map((e) => ({ ref: e.ref, why: 'Kinh nghiệm của một người' })) };
 }
 
 /** Mode 1 adds the keyword to the introduction, mode 2 proposes one section. */

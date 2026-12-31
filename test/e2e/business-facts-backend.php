@@ -94,6 +94,20 @@ if (($in['op'] ?? '') === 'seed') {
             }
         }
     }
+    // For the assisted setup: contacts that tie the two websites together, and pages SEO-OPS only has the address of.
+    if (($in['assist'] ?? false) === true) {
+        foreach ([5 => '46 Đường Số 3, Phường Mẫu', 7 => 'Số 46/1, Đường Số 3, Phường Mẫu'] as $site => $address) {
+            app(Omnichannel\Addons\AiPrompt\Services\SiteDomainPromptContextService::class)->saveForSite(App\Models\Site::query()->findOrFail($site), ['company_short_identity' => 'Xưởng May Ánh Dương Mẫu', 'short_description' => 'Xưởng may balo túi xách với hơn 10 năm kinh nghiệm.', 'address' => $address, 'emails' => [['value' => 'xuong@example.test']]]);
+            foreach (['page' => ['gioi-thieu', 'chinh-sach-bao-hanh'], 'product' => ['balo-mau-a']] as $type => $slugs) {
+                foreach ($slugs as $slug) {
+                    $id = $seo->table('articles')->insertGetId(['site_id' => $site, 'user_id' => OWNER, 'title' => ['gioi-thieu' => 'Giới thiệu', 'chinh-sach-bao-hanh' => 'Chính sách bảo hành', 'balo-mau-a' => 'Balo mẫu A'][$slug], 'slug' => $slug, 'status' => 'publish', 'body' => ''] + $at);
+                    foreach (['wp_post_type' => $type, 'wp_permalink' => "https://site{$site}.test/{$slug}/"] as $key => $value) {
+                        $seo->table('article_meta')->insert(['article_id' => $id, 'meta_key' => $key, 'meta_value' => $value] + $at);
+                    }
+                }
+            }
+        }
+    }
     exit(print '{"status":200,"body":{}}');
 }
 $out = app(Omnichannel\Addons\ContentProjects\Services\ContentPlanning\ContentPlanningWorkflowProvider::class)

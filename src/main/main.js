@@ -651,6 +651,18 @@ app.whenReady().then(() => {
     facts: (Array.isArray(b && b.facts) ? b.facts : []).slice(0, 121).map((f) => ({ id: str((f && f.id) || '', 40), kind: str((f && f.kind) || '', 40), value: str((f && f.value) || '', 300), condition: str((f && f.condition) || '', 200), site_ids: ids((f && f.site_ids) || []), mode: f && f.mode === 'locked' ? 'locked' : 'default', status: f && f.status === 'confirmed' ? 'confirmed' : 'pending' })),
   }));
   handle('ind:scanFacts', (b) => I().scanFacts({ site_ids: ids((b && b.site_ids) || []), after: Number(b && b.after) || 0, ...(b && b.month ? { month: str(b.month, 7) } : {}) }));
+  // Business facts proposed by an agent run. The proposal stays on this computer; only ind:saveFacts writes to SEO-OPS.
+  handle('ind:factsWebsites', () => I().factsWebsites());
+  handle('ind:factsProposal', (slot) => ({ proposal: I().factsAgent.proposal(str(slot || '', 80)), run: I().factsAgent.state() }));
+  handle('ind:analyzeFacts', (r) => I().factsAgent.analyze({ slot: str((r && r.slot) || '', 80), siteIds: ids((r && r.siteIds) || []), taxCode: str((r && r.taxCode) || '', 20), provider: str((r && r.provider) || '', 64) }));
+  // Only a page the shown proposal was read from can be opened.
+  handle('ind:openFactsPage', (slot, ref) => {
+    const e = ((I().factsAgent.proposal(str(slot || '', 80)) || {}).evidence || []).find((x) => x.ref === str(ref, 12) && x.source === 'page');
+    if (!e || !/^https?:\/\//i.test(e.url)) throw new Error('unknown page');
+    return shell.openExternal(new URL(e.url).toString());
+  });
+  handle('ind:cancelFactsAnalysis', () => I().factsAgent.cancel());
+  handle('ind:decideFacts', (r) => I().factsAgent.decide({ slot: str((r && r.slot) || '', 80), key: str((r && r.key) || '', 80), version: r && r.version != null ? int(r.version) : null, itemIds: (Array.isArray(r && r.itemIds) ? r.itemIds : []).slice(0, 400).map((x) => str(x, 600)) }));
   handle('ind:directionHistory', (key, siteId) => I().directionHistory(str(key, 120), int(siteId)));
   handle('ind:generateSemanticCatalog', (r) => I().generateSemanticCatalog({
     key: str(r && r.key, 120),
@@ -861,6 +873,7 @@ app.whenReady().then(() => {
   // module (no network) via DESKTOP_AGENT_FAKE_WEB.
   const fakeWeb = process.env.DESKTOP_AGENT_FAKE_WEB && /\.js$/.test(process.env.DESKTOP_AGENT_FAKE_WEB) && require('node:fs').existsSync(process.env.DESKTOP_AGENT_FAKE_WEB) ? require(process.env.DESKTOP_AGENT_FAKE_WEB).fakeFetch : null;
   const webResearch = new WebResearch(fakeWeb ? { fetcher: fakeWeb } : {});
+  if (manager.industry) manager.industry.factsAgent.web = webResearch;
   // Demo (synthetic skills, deterministic mock porter, no AI): DESKTOP_AGENT_SKILL_DEMO=1 only.
   const skillDemo = process.env.DESKTOP_AGENT_SKILL_DEMO === '1';
   const sendEvent = (event) => { if (win && !win.isDestroyed()) win.webContents.send('agent:event', event); };

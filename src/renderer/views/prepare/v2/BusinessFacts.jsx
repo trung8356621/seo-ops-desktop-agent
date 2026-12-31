@@ -2,12 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { Badge, Card, LoadState, Stat, Title, day, fmt } from './ui';
 import { NEW, addFact, caseText, changed, draftOf, factsReady, payloadOf, removeFact, runScan, setFact, toConfirm, plainError, toggleSite, versionDiff, warned } from './factsModel.mjs';
+import { Assist, factsRun, useFactsRun, useProposal, waiting } from './FactsAssist';
 import './business-facts.css';
 
 /**
  * Dữ kiện doanh nghiệp: a block on the Prepare overview and one screen behind it (facts, articles, history).
- * Optional: no step of Prepare waits for it. What articles say today stands next to each field for a person to compare;
- * no value is filled in, chosen or confirmed by the app.
+ * Optional: no step of Prepare waits for it. An agent may propose facts with their evidence (FactsAssist); entering them
+ * by hand stays possible. What articles say today stands next to each field for a person to compare; no value is chosen
+ * or confirmed by the app.
  */
 
 const KEY = 'bf:facts';
@@ -22,11 +24,11 @@ export function BusinessFactsCard({ ctx }) {
   const open = (tab, key) => ctx.go('overview', 'facts', { tab, key });
   const list = res.data.businesses;
   return (
-    <Card title="Dữ kiện doanh nghiệp" testId="business-facts" link={list.length ? { label: 'Thêm doanh nghiệp', onClick: () => open('facts', NEW), testId: 'business-new' } : null}>
+    <Card title="Dữ kiện doanh nghiệp" testId="business-facts" link={list.length ? { label: 'Thêm doanh nghiệp', onClick: () => open('assist', NEW), testId: 'business-new' } : null}>
       {!list.length && (
         <div className="bf-none">
           <span>Chưa có hồ sơ. Bài viết vẫn viết như trước; khi có hồ sơ, bài mới dùng đúng số năm, số lượng, thời gian và cam kết bạn đã xác nhận.</span>
-          <button type="button" className="p2-btn ghost" onClick={() => open('facts', NEW)} data-bf-open="new">Tạo hồ sơ</button>
+          <Begin open={open} />
         </div>
       )}
       {list.map((b) => {
@@ -46,6 +48,7 @@ export function BusinessFactsCard({ ctx }) {
             <div className="p2-card-foot">
               <span>Phiên bản {b.version}{b.confirmed_by_name ? ` · ${b.confirmed_by_name}` : ''}{b.confirmed_at ? ` · ${day(b.confirmed_at)}` : ''}</span>
               <span className="bf-links">
+                <button type="button" className="p2-link" onClick={() => open('assist', b.key)} data-bf-open="assist">Phân tích lại</button>
                 <button type="button" className="p2-link" onClick={() => open('facts', b.key)} data-bf-open="facts">Cập nhật</button>
                 <button type="button" className="p2-link" onClick={() => open('history', b.key)} data-bf-open="history">Lịch sử</button>
                 <button type="button" className="p2-link" onClick={() => open('articles', b.key)} data-bf-open="articles">Kiểm tra bài viết</button>
@@ -56,6 +59,20 @@ export function BusinessFactsCard({ ctx }) {
       })}
       {list.length > 0 && res.data.unbound_site_ids.length > 0 && <div className="p2-note" data-bf-unbound={res.data.unbound_site_ids.length}>Chưa áp dụng cho: {res.data.unbound_site_ids.map((id) => domainOf(ctx, id)).join(', ')}. Các website này viết bài như trước.</div>}
     </Card>
+  );
+}
+
+/** No record yet: let the agent prepare it, or enter it by hand. A proposal that waits is offered first. */
+function Begin({ open }) {
+  const res = useProposal(NEW);
+  const run = useFactsRun();
+  const n = waiting(res, null);
+  const on = run && run.slot === NEW && run.status === 'running';
+  return (
+    <span className="bf-links bf-begin">
+      <button type="button" className="p2-link" onClick={() => open('facts', NEW)} data-bf-open="new">Nhập thủ công</button>
+      <button type="button" className="p2-btn" onClick={() => open('assist', NEW)} data-bf-open="assist">{on ? 'Đang phân tích, xem tiến trình' : n ? `Xem ${n} đề xuất` : 'Phân tích và tạo hồ sơ'}</button>
+    </span>
   );
 }
 
@@ -71,20 +88,24 @@ export function BusinessFactsScreen({ ctx }) {
   const [tab, setTab] = useState(params.tab || 'facts');
   useEffect(() => { if (params.key !== undefined) setKey(params.key); if (params.tab) setTab(params.tab); }, [params]);
   const crumbs = [{ label: 'Tổng quan', onClick: () => ctx.go('overview') }, { label: 'Dữ kiện doanh nghiệp' }];
+  const list = (res.data && res.data.businesses) || [];
+  const business = list.find((b) => b.key === key) || (key === NEW ? null : list[0]) || null;
+  const proposal = useProposal(business ? business.key : NEW);
   if (!res.data) return <><Title crumbs={crumbs} /><LoadState state={res} what="dữ kiện doanh nghiệp" onRetry={res.reload} testId="business-facts" /></>;
   if (!factsReady(res.data)) return <><Title crumbs={crumbs} /><Card><div className="p2-empty">SEO-OPS đang kết nối chưa có dữ kiện doanh nghiệp.</div></Card></>;
-  const list = res.data.businesses;
-  const business = list.find((b) => b.key === key) || (key === NEW ? null : list[0]) || null;
   const n = business ? warned(business.check) : null;
+  const slot = business ? business.key : NEW;
+  const wait = waiting(proposal, business);
   const tabs = [
+    ...(business ? [] : [['assist', 'Phân tích', wait ? `${wait} đề xuất` : null]]),
     ['facts', 'Dữ kiện', business ? `${business.counts.confirmed} đã xác nhận` : null],
-    ...(business ? [['articles', 'Bài viết', n == null ? 'chưa kiểm tra' : `${n} cảnh báo`], ['history', 'Lịch sử', `phiên bản ${business.version}`]] : []),
+    ...(business ? [['assist', 'Phân tích', wait ? `${wait} cần xem` : null], ['articles', 'Bài viết', n == null ? 'chưa kiểm tra' : `${n} cảnh báo`], ['history', 'Lịch sử', `phiên bản ${business.version}`]] : []),
   ];
   const on = tabs.some((t) => t[0] === tab) ? tab : 'facts';
   return (
     <>
       <Title crumbs={crumbs} testId="business-facts" right={list.length > 0 && (
-        <select className="p2-select" aria-label="Doanh nghiệp" value={business ? business.key : NEW} onChange={(e) => { setKey(e.target.value); setTab('facts'); }} data-bf-select="1">
+        <select className="p2-select" aria-label="Doanh nghiệp" value={business ? business.key : NEW} onChange={(e) => { setKey(e.target.value); setTab(e.target.value === NEW ? 'assist' : 'facts'); }} data-bf-select="1">
           {list.map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
           <option value={NEW}>Doanh nghiệp mới…</option>
         </select>
@@ -92,7 +113,8 @@ export function BusinessFactsScreen({ ctx }) {
       <div className="p2-tabs bf-tabs" role="tablist">
         {tabs.map(([id, label, note]) => <button key={id} type="button" role="tab" aria-selected={on === id} className={`p2-tab${on === id ? ' on' : ''}`} onClick={() => setTab(id)} data-bf-tab={id}>{label}{note && <span className="bf-tabnote">{note}</span>}</button>)}
       </div>
-      {on === 'facts' && <Facts key={business ? business.key : NEW} ctx={ctx} data={res.data} business={business} onSaved={setKey} openArticles={() => setTab('articles')} reload={res.reload} />}
+      {on === 'assist' && <Assist key={`a:${slot}`} ctx={ctx} data={res.data} business={business} domain={(id) => domainOf(ctx, id)} openManual={() => setTab('facts')} onSaved={(k, more) => { factsRun.clear(); setKey(k); setTab(more ? 'assist' : 'facts'); }} />}
+      {on === 'facts' && <Facts key={slot} ctx={ctx} data={res.data} business={business} onSaved={setKey} openArticles={() => setTab('articles')} reload={res.reload} />}
       {on === 'articles' && <Articles key={business.key} ctx={ctx} business={business} kinds={res.data.kinds} />}
       {on === 'history' && <Versions key={business.key} ctx={ctx} business={business} kinds={res.data.kinds} />}
     </>

@@ -1,0 +1,162 @@
+'use strict';
+// Business facts proposed by an agent: what is accepted, what is put to a person, what is not asked again. No AI, no network.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { review, against, numbered, relevantLines, figure, keyOf, signature, LEGAL } = require('../src/shared/facts-proposal');
+const { FactsAgent } = require('../src/main/adapters/seo-ops/facts-agent');
+const { Industry } = require('../src/main/adapters/seo-ops/industry');
+
+const KINDS = [['experience', 0, 1], ['workforce', 0, 1], ['moq', 0, 1], ['sample_time', 0, 1], ['production_time', 0, 1], ['warranty', 0, 1], ['shipping', 0, 0], ['design_support', 0, 0], ['address', 1, 0], ['commitment', 1, 0], ['forbidden', 1, 0]]
+  .map(([key, many, figureOf]) => ({ key, label: key, many: !!many, figure: !!figureOf }));
+const art = (kind, value, text, places = 1, site = 5) => ({ source: 'article', title: 'Bài', kind, value, text, places, site_ids: [site], article_id: 9 });
+const page = (text, site = 5) => ({ source: 'page', title: 'Giới thiệu', text, site_ids: [site], url: 'https://a.test/gioi-thieu/' });
+const run = (rows, reply, siteIds = [5, 7]) => { const evidence = numbered(rows); return { evidence, ...review(typeof reply === 'function' ? reply(evidence) : reply, { evidence, kinds: KINDS, siteIds }) }; };
+const item = (r, kind, i = 0) => r.items.filter((x) => x.kind === kind)[i];
+
+test('one reading of figures and addresses', () => {
+  assert.deepEqual([figure('experience', 'hơn 10 năm'), figure('experience', 'hơn một thập kỷ'), figure('warranty', '1 năm'), figure('warranty', 'trọn đời'), figure('moq', '1.000 cái'), figure('sample_time', '1–2 tuần'), figure('warranty', 'có bảo hành')],
+    ['10-10', '10-10', '12-12', '9999-9999', '1000-1000', '7-14', null]);
+  assert.equal(keyOf('address', '46/1 Đường Số 3, Bình Hưng Hoà'), keyOf('address', 'Số 46/1, đường Số 3, Quận X'));
+  assert.notEqual(keyOf('address', '46 Đường Số 3'), keyOf('address', '46/1 Đường Số 3'));
+});
+
+test('a value the agent leaves out is still shown; the frequent one is not chosen', () => {
+  const r = run([art('experience', 'hơn 10 năm', 'Xưởng có hơn 10 năm kinh nghiệm.', 273), art('experience', 'hơn 20 năm', 'Xưởng có hơn 20 năm kinh nghiệm.', 55), art('experience', 'hơn một thập kỷ', 'Hơn một thập kỷ trong nghề.', 17)],
+    { facts: [{ kind: 'experience', value: 'hơn 10 năm', refs: ['E1'] }] });
+  const x = item(r, 'experience');
+  assert.equal(x.state, 'choose');
+  assert.deepEqual(x.options.map((o) => [o.value, o.places]), [['hơn 10 năm', 290], ['hơn 20 năm', 55]]);
+  assert.deepEqual(x.options[0].writings, ['hơn 10 năm', 'hơn một thập kỷ']);
+  assert.ok(!('chosen' in x) && !('value' in x), 'no value is preselected');
+  assert.ok(!JSON.stringify(r.items).includes('confirmed'));
+});
+
+test('values without a source, invented numbers and a founding year are refused', () => {
+  const r = run([page('Công ty thành lập năm 2008, chuyên may balo.'), page('Xưởng bảo hành đường may 12 tháng.'), page('Sản phẩm có bảo hành.')], { facts: [
+    { kind: 'experience', value: '18 năm', refs: ['E1'] }, { kind: 'experience', value: '2008 năm', refs: ['E1'] }, { kind: 'moq', value: '300 sản phẩm', refs: [] }, { kind: 'moq', value: '300 sản phẩm', refs: ['E99'] },
+    { kind: 'warranty', value: '24 tháng', refs: ['E2'] }, { kind: 'warranty', value: '12 tháng', refs: ['E2'] }, { kind: 'forbidden', value: 'rẻ nhất', refs: ['E2'] }, { kind: 'commitment', value: 'Hoàn tiền 100% nếu giao trễ', refs: ['E2'] },
+  ] });
+  assert.deepEqual(r.items.map((x) => [x.kind, x.options[0].value]), [['warranty', '12 tháng']]);
+  assert.equal(r.dropped.length, 7);
+  assert.match(r.dropped[1].why, /năm thành lập/);
+  assert.ok(r.missing.includes('experience') && r.missing.includes('moq') && !r.missing.includes('forbidden'));
+});
+
+test('the register gives a name and the registered address, nothing else', () => {
+  const reg = (kind, text) => ({ source: 'registry', title: 'Đăng ký thuế', kind, ...(kind === 'address' ? { value: text } : {}), text, site_ids: [5] });
+  const r = run([reg('name', 'CÔNG TY TNHH MẪU'), reg('address', '12 Đường Hoa Mai, Phường 1'), { source: 'official', title: 'Địa chỉ', kind: 'address', value: '46 Đường Số 3', text: '46 Đường Số 3', site_ids: [5] }, page('Xưởng sản xuất: 48/3 Đường Số 3.')],
+    { name: { value: 'CÔNG TY TNHH MẪU', refs: ['E1'] }, facts: [{ kind: 'address', value: '12 Đường Hoa Mai, Phường 1', condition: 'xưởng', refs: ['E2'] }, { kind: 'experience', value: '10 năm', refs: ['E1'] }, { kind: 'address', value: '48/3 Đường Số 3', condition: 'Xưởng sản xuất', refs: ['E4'] }] });
+  const a = r.items.filter((x) => x.kind === 'address');
+  assert.deepEqual(a.map((x) => [x.options[0].value, x.condition]), [['46 Đường Số 3', ''], ['48/3 Đường Số 3', 'Xưởng sản xuất'], ['12 Đường Hoa Mai, Phường 1', LEGAL]]);
+  assert.deepEqual([a[0].near, a[1].near, a[2].near], [['48/3 Đường Số 3'], ['46 Đường Số 3'], []]);
+  assert.equal(r.name, 'CÔNG TY TNHH MẪU');
+  assert.equal(r.items.some((x) => x.kind === 'experience'), false);
+});
+
+test('a price step is no minimum order; a condition stays its own case', () => {
+  const r = run([page('Xưởng nhận tối thiểu 300 sản phẩm, giảm giá từ 500 sản phẩm.'), page('Mẫu có sẵn của xưởng: nhận từ 100 sản phẩm.'), page('Giá giảm cho đơn từ 1.000 sản phẩm.')], { facts: [
+    { kind: 'moq', value: '300 sản phẩm', refs: ['E1'] }, { kind: 'moq', value: '500 sản phẩm', refs: ['E1'] }, { kind: 'moq', value: '1.000 sản phẩm', refs: ['E3'] },
+    { kind: 'moq', value: '100 sản phẩm', condition: 'mẫu có sẵn của xưởng', refs: ['E2'] }, { kind: 'moq', value: '100 sản phẩm', condition: 'khách hàng thân thiết miền Tây', refs: ['E2'] },
+  ] });
+  const m = r.items.filter((x) => x.kind === 'moq');
+  assert.deepEqual(m.map((x) => [x.condition, x.conditionFound, x.state, x.options.map((o) => o.value).join()]), [['', true, 'confirm', '300 sản phẩm'], ['mẫu có sẵn của xưởng', true, 'confirm', '100 sản phẩm'], ['khách hàng thân thiết miền Tây', false, 'confirm', '100 sản phẩm']]);
+  assert.ok(r.dropped.every((d) => /mốc giá/.test(d.why)) && r.dropped.length === 2);
+});
+
+test('what the agent sets aside is last, not gone; kinds with sentences but no proposal are named', () => {
+  const r = run([art('experience', 'hơn 80 năm', 'Vải của hãng X có hơn 80 năm kinh nghiệm.', 99), art('experience', 'hơn 20 năm', 'Xưởng có hơn 20 năm kinh nghiệm.'), art('shipping', 'giao hàng toàn quốc', 'Chúng tôi giao hàng toàn quốc.')],
+    { facts: [{ kind: 'experience', value: 'hơn 20 năm', refs: ['E2'] }], not_company: [{ ref: 'E1', why: 'Nói về hãng vải' }] });
+  assert.deepEqual(item(r, 'experience').options.map((o) => [o.value, o.aside]), [['hơn 20 năm', null], ['hơn 80 năm', 'Nói về hãng vải']]);
+  assert.equal(item(r, 'experience').state, 'choose');
+  assert.deepEqual(r.unread, [{ kind: 'shipping', sentences: 1 }]);
+});
+
+test('a broken or hostile answer gives nothing instead of an error', () => {
+  for (const reply of [null, [], { facts: 'x' }, { facts: [null, 5, { kind: 'moq' }], not_company: [null], name: 'x' }]) assert.deepEqual(run([page('Xưởng có hơn 20 năm kinh nghiệm.')], reply).items, []);
+  const r = run([page('Xưởng cam kết <b>đổi mới</b> khi lỗi đường may.')], { facts: [{ kind: 'commitment', value: '<img src=x onerror=1>đổi mới khi lỗi đường may', refs: ['E1'] }] });
+  assert.equal(item(r, 'commitment').options[0].value, 'đổi mới khi lỗi đường may');
+});
+
+const FACT = { id: 'f1', kind: 'experience', value: 'hơn 20 năm', condition: '', site_ids: [], mode: 'default', status: 'confirmed' };
+test('against a record only differences are asked, and a decision is not asked twice', () => {
+  const r = run([art('experience', 'hơn 10 năm', 'Xưởng có hơn 10 năm kinh nghiệm.', 40), art('experience', 'hơn 20 năm', 'Xưởng có hơn 20 năm kinh nghiệm.'), art('warranty', '12 tháng', 'Bảo hành 12 tháng.')], { facts: [] });
+  const b = { facts: [FACT] };
+  const c = against(r.items, b);
+  assert.deepEqual(c.items.map((x) => [x.kind, x.change, x.options.map((o) => o.value).join(), x.current && x.current.value]), [['experience', 'different', 'hơn 10 năm', 'hơn 20 năm'], ['warranty', 'new', '12 tháng', undefined]]);
+  const decided = Object.fromEntries(c.items.flatMap((x) => x.options.map((o) => [signature(x, o), '2026-12-31'])));
+  assert.deepEqual(against(r.items, b, decided), { items: [], same: 1, known: 2 });
+  const same = against(run([art('experience', 'hơn 20 năm', 'Hơn 20 năm kinh nghiệm.')], {}).items, b);
+  assert.deepEqual([same.items, same.same], [[], 1]);
+});
+
+test('lines of a page: only what the record has a field for, each once', () => {
+  assert.deepEqual(relevantLines('Trang chủ\nXưởng có hơn 20 năm kinh nghiệm.\nXưởng có hơn 20 năm kinh nghiệm.\nVải dù 600D chống thấm.\nBảo hành 12 tháng cho đường may.'), ['Xưởng có hơn 20 năm kinh nghiệm.', 'Bảo hành 12 tháng cho đường may.']);
+});
+
+// ── the run ──
+function agent({ reply, sites, web = null, facts = {}, fail = null } = {}) {
+  const calls = []; const store = {}; const prompts = [];
+  let checked = false;
+  const a = new FactsAgent({
+    call: async (action, method, data) => {
+      calls.push(action);
+      if (action === 'facts') return { ready: true, businesses: [], kinds: KINDS, ...facts };
+      if (action === 'facts-evidence') return { sites: (sites || [{ site_id: 5, domain: 'a.test', readable: 150, pages: [{ type: 'about', title: 'Giới thiệu', url: 'https://a.test/gioi-thieu/' }] }]).map((s) => ({ checked: checked ? s.readable : 0, ...s })), evidence: checked ? [art('experience', 'hơn 10 năm', 'Xưởng có hơn 10 năm kinh nghiệm.', 40)] : [], more: {} };
+      if (action === 'facts-scan') { if (fail && calls.filter((x) => x === 'facts-scan').length === 1) throw fail; const last = data.after > 0; if (last) checked = true; return { checked: last ? 50 : 100, unread: 0, total: 150, next: last ? null : 100 }; }
+      throw new Error(action);
+    },
+    runTask: async (req) => { prompts.push(req); if (req.onStart) req.onStart({ conversationId: 'c1', cancel: () => {} }); return { text: typeof reply === 'function' ? reply(req) : reply, conversationId: 'c1', model: 'fake' }; },
+    parse: JSON.parse, store: () => ({ load: (k) => store[k], save: (k, v) => { store[k] = JSON.parse(JSON.stringify(v)); } }), web, sleep: async () => {},
+  });
+  return { a, calls, prompts, store };
+}
+const web = (pages) => ({ newLedger: () => { const recs = {}; return { fetch: async ({ url }) => { if (!pages[url]) throw new Error('HTTP 404'); recs[url] = { text: pages[url], title: 't' }; return { url, source_ref: url }; }, get: (r) => recs[r] }; } });
+
+test('a run: unchecked articles first, pages, register, one agent call, nothing saved to SEO-OPS', async () => {
+  const w = web({ 'https://a.test/gioi-thieu/': 'Xưởng có hơn 20 năm kinh nghiệm.\nMenu', 'https://api.vietqr.io/v2/business/0123456789': '{"code":"00","data":{"name":"CÔNG TY MẪU","address":"12 Đường Hoa Mai, Phường 1"}}' });
+  const t = agent({ web: w, reply: '{"facts":[]}', fail: Object.assign(new Error('HTTP 429'), { kind: 'rejected' }) });
+  const r = await t.a.analyze({ siteIds: [5], taxCode: '0123456789', provider: 'mock' });
+  assert.deepEqual(t.calls, ['facts', 'facts-evidence', 'facts-scan', 'facts-scan', 'facts-scan', 'facts-evidence']);
+  assert.equal(t.prompts.length, 1);
+  const p = t.prompts[0].prompt;
+  assert.ok(p.includes('hơn 20 năm') && p.includes('CÔNG TY MẪU') && !p.includes('0123456789') && !p.includes('"places"') && !p.includes('Menu'));
+  assert.deepEqual(r.items.map((x) => [x.kind, x.options.map((o) => o.value).join('|')]), [['experience', 'hơn 10 năm'], ['address', '12 Đường Hoa Mai, Phường 1']]);
+  assert.deepEqual([r.read.pages, r.read.registry, r.read.articles], [1, 'ok', 150]);
+  assert.equal(t.a.proposal('').at, r.at);
+  assert.equal(t.a.state(), null);
+});
+
+test('an unreadable answer, a wrong tax code and a cancel leave the earlier proposal', async () => {
+  const t = agent({ reply: '{"facts":[]}' });
+  const first = await t.a.analyze({ siteIds: [5], provider: 'mock' });
+  await assert.rejects(t.a.analyze({ siteIds: [5], provider: 'mock', taxCode: '12' }), /10 số/);
+  t.a.runTask = async () => ({ text: 'xin lỗi', conversationId: 'c2' });
+  await assert.rejects(t.a.analyze({ siteIds: [5], provider: 'mock' }), /định dạng/);
+  t.a.runTask = async ({ onStart }) => new Promise((_, reject) => { onStart({ cancel: () => reject(new Error('stopped')) }); setImmediate(() => t.a.cancel()); });
+  await assert.rejects(t.a.analyze({ siteIds: [5], provider: 'mock' }), (e) => e.kind === 'cancelled');
+  assert.equal(t.a.proposal('').at, first.at);
+  assert.equal(t.a.state(), null);
+});
+
+test('decisions move with the record and stay for the next analysis', async () => {
+  const t = agent({ reply: '{"facts":[]}' });
+  const r = await t.a.analyze({ siteIds: [5], provider: 'mock' });
+  const next = t.a.decide({ slot: '', key: 'xuong', version: 1, itemIds: [r.items[0].id] });
+  assert.deepEqual([next.items, next.version, t.a.proposal('')], [[], 1, null]);
+  assert.deepEqual(Object.keys(t.a.proposal('xuong').decided), ['experience||10-10']);
+  t.a.call = ((call) => async (a, m, d) => (a === 'facts' ? { kinds: KINDS, businesses: [{ key: 'xuong', version: 1, facts: [{ ...FACT }] }] } : call(a, m, d)))(t.a.call);
+  const again = await t.a.analyze({ slot: 'xuong', siteIds: [5], provider: 'mock' });
+  assert.deepEqual([again.items, again.known], [[], 1]);
+});
+
+test('evidence beyond one prompt: sentences of articles stay out first and are counted', () => {
+  const t = agent({});
+  const many = numbered([page('Bảo hành 12 tháng.'), ...Array.from({ length: 900 }, (_, i) => art('commitment', `cam kết ${i}`, `Cam kết số ${i} ${'x'.repeat(200)}`))]);
+  const { prompt, left } = t.a.prompt(many, KINDS, [{ site_id: 5, domain: 'a.test' }]);
+  assert.ok(prompt.length <= 110000 && left > 0 && prompt.includes('Bảo hành 12 tháng.'));
+});
+
+test('an older SEO-OPS has no analysis; the facts are entered by hand as before', async () => {
+  const i = new Industry({ call: async () => { throw Object.assign(new Error('x'), { code: 'unknown_action', status: 404 }); }, runTask: async () => {} });
+  assert.deepEqual(await i.factsWebsites(), { available: false });
+});
