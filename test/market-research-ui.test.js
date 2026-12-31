@@ -118,10 +118,75 @@ test('long statements: numbered points become a list without losing a word', asy
 });
 
 test('one level of detail, technical facts on demand, the user\'s own provider guard, no hardcoded counts', () => {
-  const files = ['Research.jsx', 'ResearchFindings.jsx', 'ResearchSources.jsx', 'ResearchReview.jsx', 'ResearchRuns.jsx', 'researchUi.jsx'];
+  const files = ['Research.jsx', 'ResearchFindings.jsx', 'ResearchSources.jsx', 'ResearchReview.jsx', 'ResearchRuns.jsx', 'researchUi.jsx', 'ResearchOpinion.jsx', 'ResearchTools.jsx'];
   for (const f of files) { assert.doesNotMatch(src(f), /\b(49|6 website|302)\b/, f); assert.doesNotMatch(src(f), /ActionPanel|ClaimTabs/, f); }
   assert.match(src('ResearchSources.jsx'), /<DataTab key=\{siteId\}/, 'the existing import is reused');
   assert.match(src('ResearchSources.jsx'), /testId="sources-tech"/);
   assert.match(src('ResearchRuns.jsx'), /disabled=\{!!why \|\| !!act\.busy\} data-p2-primary="research-start"/);
   assert.match(src('researchUi.jsx'), /skipFindings\(st\.ref, uids, \{ seen \}\)/, 'the version the user saw goes with a skip');
+});
+
+test('titles: an existing title wins; otherwise the words of the finding itself, short and never invented', async () => {
+  const { findingTitle, titleOf } = await load('findingTitle.mjs');
+  const { findingsOf } = await load('model.mjs');
+  assert.equal(findingTitle({ title: 'Tiêu đề có sẵn', statement: 'Nội dung khác.' }), 'Tiêu đề có sẵn');
+  const words = (t) => t.toLowerCase().replace(/[….,;:()“”"']/g, ' ').split(/\s+/).filter(Boolean);
+  for (const f of findingsOf(report())) {
+    assert.ok(f.title.length >= 12 && f.title.length <= 90, `${f.uid}: ${f.title}`);
+    const own = new Set(words(f.statement));
+    for (const w of words(f.title)) assert.ok(own.has(w), `${f.uid}: "${w}" is not in the finding`);
+  }
+  assert.equal(titleOf(''), titleOf(null));
+});
+
+test('opinion of a finding: saved objection, running, result waiting, kept, outdated; agreement counts for its version only', async () => {
+  const { opinionOf, opinionGroups, dependentsOn, lockedWay } = await load('researchModel.mjs');
+  const f = { uid: 's/a', revision: 2, refs: [] };
+  const audit = (x = {}) => ({ id: 'au1', finding: 's/a', objection: 'x', verdict: 'revised', at: '2026-12-31T01:00:00Z', base: { revision: 2 }, applied: false, ...x });
+  const q = { finding: 's/a', objection: 'x' };
+  assert.equal(opinionOf(f, { review_decisions: [{ finding: 's/a', decision: 'keep', revision: 1 }] }, null).agreed, null);
+  assert.ok(opinionOf(f, { review_decisions: [{ finding: 's/a', decision: 'keep', revision: 2 }] }, null).agreed);
+  assert.equal(opinionOf(f, {}, { queue: [q], running: { kind: 'audit' }, batches: [{ status: 'running', items: ['s/b'] }] }).running, false, 'another finding is being verified');
+  assert.equal(opinionOf(f, {}, { queue: [q], running: { kind: 'audit' }, batches: [{ status: 'running', items: ['s/a'] }] }).running, true);
+  assert.equal(opinionOf(f, {}, { audits: [audit()] }).open, true);
+  assert.equal(opinionOf(f, {}, { audits: [audit({ base: { revision: 1 } })] }).stale, true);
+  assert.equal(opinionOf(f, {}, { audits: [audit({ applied: true, base: { revision: 1 } })] }).stale, false);
+  assert.equal(opinionOf(f, { review_decisions: [{ finding: 's/a', decision: 'keep', revision: 2, audit_ref: 'au1' }] }, { audits: [audit()] }).kept, true);
+  assert.equal(opinionOf(f, {}, { audits: [audit({ kind: 'quality' })] }).result, null, 'automatic checks are not answers to the user');
+  const g = opinionGroups([f], {}, { queue: [], audits: [audit()] });
+  assert.deepEqual([g.objected.size, g.result.size, g.agreed.size], [0, 1, 0]);
+  assert.deepEqual(dependentsOn(f, [f, { uid: 's/b', refs: ['s/a'] }, { uid: 's/c', refs: ['SRC1'] }]).map((x) => x.uid), ['s/b']);
+  const used = { session: { status: 'approved' }, snapshot: { snapshot_ref: 'S2' } };
+  const way = (r, s = used) => lockedWay(s, { research: r }).kind;
+  assert.equal(way({ current_snapshot: { snapshot_ref: 'S2' } }), 'revise');
+  assert.equal(way({ current_snapshot: { snapshot_ref: 'S2' }, open_session: { status: 'review', session_ref: 'm' } }), 'draft');
+  assert.equal(way({ current_snapshot: { snapshot_ref: 'S2' }, open_session: { status: 'researching' } }), 'busy');
+  assert.equal(way({ current_snapshot: { snapshot_ref: 'S3' } }), 'old');
+});
+
+test('tool tags: a connected tool without data is not evidence; data first, one tag per tool', async () => {
+  const { toolState, toolTags, dataState } = await load('researchModel.mjs');
+  const tool = (id, x = {}) => ({ id, name: id, connection: null, import: null, document: false, capabilities: ['k'], evidence: {}, files: {}, ...x });
+  const on = { configured: true, active: true, tags: {} };
+  assert.equal(toolState(tool('a', { connection: on }), 'k').state, 'connected');
+  assert.equal(toolState(tool('a', { connection: on, evidence: { k: 2 } }), 'k').state, 'data');
+  assert.equal(toolState(tool('a', { connection: { ...on, tags: { k: { state: 'failed' } } } }), 'k').state, 'failed');
+  assert.equal(toolState(tool('a', { connection: { configured: true, active: false } }), 'k').state, 'off');
+  assert.equal(toolState(tool('a', { import: { types: [] }, files: { k: 1 } }), 'k').state, 'files');
+  assert.equal(toolState(tool('a'), 'k').state, 'none');
+  assert.equal(toolState(tool('a'), 'k', true).state, 'unknown', 'an unreadable server is not "not connected"');
+  const src2 = { tools: [tool('x'), tool('y', { evidence: { k: 1 } })], by_capability: { k: ['x', 'y'], j: ['x'] }, unknown: false };
+  assert.deepEqual(toolTags(src2, ['k', 'j']).map((t) => t.id), ['y', 'x']);
+  const f = { uid: 's/a' };
+  assert.equal(dataState(f, {}).ready, false);
+  assert.equal(dataState(f, { sufficiency: { 's/a': { linked_context: 1 } } }).ready, true);
+  assert.equal(dataState(f, { known: false }).known, false);
+});
+
+test('decisions say where they are stored, and withdrawing never claims to delete evidence', () => {
+  const op = src('ResearchOpinion.jsx');
+  assert.match(op, /Phản biện lưu trên máy này/); assert.match(op, /chưa gửi lên SEO-OPS/);
+  assert.match(op, /Nội dung gốc, bằng chứng và lịch sử vẫn được lưu/);
+  assert.match(op, /auditAgain\(st\.ref, \{ providerId: ctx\.provider, findings: \[f\.uid\] \}\)/, 'only the finding on screen');
+  assert.doesNotMatch(src('ResearchTools.jsx'), /Ahrefs|Semrush|Keyword Planner/, 'tools come from the catalogue');
 });

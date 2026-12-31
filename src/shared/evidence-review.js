@@ -92,7 +92,7 @@ function actionOf(row) {
     case 'pending': case 'stale': return { kind: 'reaudit', label, allowed: true };
     case 'unchanged': case 'proposed': case 'updated': return { kind: 'reaudit', label: 'Audit lại', allowed: false, reason: NOT_AGAIN };
     case 'untouched': return { kind: 'reaudit', label, allowed: false, reason: 'Chưa có bằng chứng mới. Thu thập bằng Quick Audit trước.' };
-    default: return { kind: 'reaudit', label, allowed: false, reason: row.needs.some((c) => SEARCH_CAPS.has(c)) ? 'Quick Audit chưa thu được bằng chứng phù hợp cho phát hiện này.' : `Chưa có công cụ hoặc nguồn dữ liệu phù hợp${caps ? ` (${caps})` : ''}.` };
+    default: return { kind: 'reaudit', label, allowed: false, reason: row.needs.some((c) => SEARCH_CAPS.has(c)) ? 'Quick Audit chưa thu được bằng chứng phù hợp cho phát hiện này.' : `Chưa có dữ liệu để đánh giá lại${caps ? ` (${caps})` : ''}.` };
   }
 }
 

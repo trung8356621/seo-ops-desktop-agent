@@ -3,7 +3,8 @@
  * type and the review lifecycle stay in model.mjs; here only what the overview, the list and the approval add.
  */
 
-import { CAPABILITY_ROWS, claimStats, findingsOf } from './model.mjs';
+import { CAPABILITY_ROWS, CLAIM_BY, claimStats, findingsOf } from './model.mjs';
+import { titleOf } from './findingTitle.mjs';
 
 /** The ten parts of a report, in reading order (MarketResearchContract::SECTIONS). */
 export const SECTIONS = Object.freeze([
@@ -67,7 +68,7 @@ export function evidenceOf(finding, session) {
   return finding.refs.map((r) => {
     const ref = String(r);
     const other = byUid.get(ref);
-    if (other) return { ref, type: 'finding', kind: 'Phát hiện khác', title: other.statement, uid: other.uid };
+    if (other) return { ref, type: 'finding', kind: 'Phát hiện khác', title: other.title, uid: other.uid };
     const s = sources.get(ref);
     if (!s) return { ref, type: 'unknown', kind: 'Nguồn không còn trong báo cáo', title: null };
     return { ref, type: s.source_type, kind: sourceKind(s.source_type), title: s.title || s.url || ref, url: s.url || null, host: hostOf(s.url), at: s.published_at || s.retrieved_at || null };
@@ -164,3 +165,118 @@ export function runReason(error) {
 /** A capability in the Owner's words, and the filter "findings that lack it". */
 export const capabilityName = (key) => (CAPABILITY_ROWS.find((c) => c.key === key) || {}).label || key;
 export const missingLabel = (key) => { const n = capabilityName(key); return `Thiếu ${n.charAt(0).toLowerCase()}${n.slice(1)}`; };
+
+// ───────────── What the user thinks of a finding ─────────────
+
+/**
+ * Where one finding stands between the user and the agent, from what is really stored: agreements come from SEO-OPS
+ * (session.review_decisions, for this version only); objections and verification results from this computer's audit
+ * file until one is applied. `result` = the latest verification that answered an objection and still fits the text.
+ */
+export function opinionOf(f, session, state) {
+  const agreed = ((session && session.review_decisions) || []).find((d) => d.decision === 'keep' && d.finding === f.uid && Number(d.revision) === f.revision) || null;
+  const objection = ((state && state.queue) || []).find((q) => q.finding === f.uid) || null;
+  const batch = ((state && state.batches) || [])[0] || null;
+  const running = !!(state && state.running && objection && batch && batch.status === 'running' && (batch.items || []).includes(f.uid));
+  const mine = ((state && state.audits) || []).filter((a) => a.finding === f.uid && a.objection && a.kind !== 'quality' && a.kind !== 'evidence').sort((a, b) => (a.at < b.at ? 1 : -1));
+  const last = mine.find((a) => !a.superseded_by) || null;
+  const stale = !!(last && !last.applied && last.base && last.base.revision != null && Number(last.base.revision) !== f.revision);
+  const kept = !!(last && agreed && agreed.audit_ref === last.id);
+  const open = !!(last && !last.applied && !stale && !kept && !objection);
+  return { agreed, objection, running, result: last, stale, kept, open, earlier: mine.filter((a) => a !== last) };
+}
+
+/** Filter of the list by what was decided; an option is offered only when it has findings. */
+export const OPINIONS = Object.freeze([
+  { key: 'objected', label: 'Có phản biện chưa xác minh' }, { key: 'result', label: 'Có kết quả xác minh chờ quyết định' },
+  { key: 'agreed', label: 'Bạn đã đồng ý' }, { key: 'withdrawn', label: 'Không dùng nữa' },
+]);
+export function opinionGroups(findings, session, state) {
+  const out = { objected: new Set(), result: new Set(), agreed: new Set() };
+  for (const f of findings) { const o = opinionOf(f, session, state); if (o.objection) out.objected.add(f.uid); if (o.open) out.result.add(f.uid); if (o.agreed) out.agreed.add(f.uid); }
+  return out;
+}
+
+/** Findings taken out of the report: kept with their text and history, never counted as findings of the report. */
+export function withdrawnOf(session) {
+  return ((session && session.result && session.result.withdrawn) || []).map((w) => ({
+    uid: `${w.section}/${w.key}`, id: w.id != null ? w.id : null, key: w.key, section: w.section, title: titleOf(w.statement), statement: w.statement || '', claim: CLAIM_BY[w.claim_type] ? w.claim_type : 'assumption',
+    revision: Number(w.revision) || 1, confidence: null, missing: null, capabilities: [], refs: [], siteIds: [], withdrawn: true, withdrawnAt: w.withdrawn_at || null, raw: w,
+  }));
+}
+
+/**
+ * Why the findings of a report that is not waiting for approval cannot be objected to, and the way on that exists:
+ * the draft already open, a new draft from the report in use (it stays in use until the draft is approved), or none.
+ */
+export function lockedWay(session, cluster) {
+  const r = (cluster && cluster.research) || {};
+  const status = session && session.session && session.session.status;
+  if (status === 'rejected') return { kind: 'rejected' };
+  const snap = session && session.snapshot && session.snapshot.snapshot_ref;
+  const current = r.current_snapshot && r.current_snapshot.snapshot_ref;
+  if (!snap || snap !== current) return { kind: 'old' };
+  if (r.open_session) return r.open_session.status === 'review' ? { kind: 'draft', ref: r.open_session.session_ref } : { kind: 'busy' };
+  return { kind: 'revise', snapshot: snap };
+}
+
+/** Findings that cite this one: they stand on it, so they are named before it is taken out. */
+export const dependentsOn = (f, findings) => findings.filter((x) => x.uid !== f.uid && x.refs.map(String).includes(f.uid));
+
+export const VERDICTS = Object.freeze({
+  upheld: { label: 'Agent giữ nguyên nhận định', tone: 'ok' }, revised: { label: 'Agent đề xuất sửa', tone: 'warn' },
+  withdrawn: { label: 'Agent đề xuất không dùng', tone: 'warn' }, needs_evidence: { label: 'Chưa đủ bằng chứng để kết luận', tone: '' },
+});
+
+const EVENT = {
+  created: 'Bản gốc của Agent', agent_submitted: 'Bản gốc của Agent', agent_resubmit: 'Agent viết lại', derived: 'Lấy từ báo cáo đã duyệt', agent_dropped: 'Agent bỏ khỏi báo cáo',
+  review_kept: 'Bạn đồng ý', review_skipped: 'Bỏ qua trong lần duyệt này', review_reopened: 'Mở lại để xem xét',
+};
+/** One entry of a finding's history in the user's words: who changed what and why. */
+export function historyEntry(x) {
+  const a = x.audit || {};
+  const byAgent = !!a.provider;
+  const label = x.event === 'reaudit_withdrawn' ? (byAgent ? 'Không dùng nữa, theo kết quả xác minh' : 'Bạn quyết định không dùng')
+    : x.event === 'reaudit_revised' ? (a.decision_source === 'auto' ? 'Agent tự thu hẹp kết luận' : 'Cập nhật theo kết quả xác minh')
+    : x.event === 'reaudit_upheld' ? 'Giữ nguyên sau khi xác minh' : EVENT[x.event] || 'Cập nhật';
+  return { revision: x.revision, at: x.at || null, label, objection: a.objection || null, reason: a.reasoning || a.reason || null, statement: x.statement || '', claim: x.claim_type || null };
+}
+
+// ───────────── Tools that can supply missing data ─────────────
+
+const TOOL_STATE = {
+  data: ['Đã có dữ liệu trong báo cáo', 'ok'], files: ['Có file đã nhập, chưa vào báo cáo', 'info'], failed: ['Kết nối đang lỗi', 'warn'], connected: ['Đã kết nối, chưa có dữ liệu', 'info'],
+  off: ['Kết nối đang tắt', ''], unknown: ['Chưa đọc được trạng thái', ''], file: ['Chưa có dữ liệu, nhận file', ''], document: ['Chưa có dữ liệu, nhận tài liệu', ''], none: ['Chưa kết nối', ''],
+};
+const TOOL_ORDER = Object.keys(TOOL_STATE);
+
+/** Real state of one tool for one kind of data. A connection is a way to get data, never the data itself. */
+export function toolState(tool, capability, unknown = false) {
+  const c = tool.connection;
+  const tag = c && c.tags && c.tags[capability];
+  const state = tool.evidence[capability] ? 'data' : tool.files[capability] ? 'files' : c && c.active ? (tag && tag.state === 'failed' ? 'failed' : 'connected') : c && c.configured ? 'off'
+    : tool.import ? 'file' : tool.document ? 'document' : unknown ? 'unknown' : 'none';
+  return { state, label: TOOL_STATE[state][0], tone: TOOL_STATE[state][1], count: tool.evidence[capability] || tool.files[capability] || 0 };
+}
+
+/** The tools for the kinds of data a finding lacks: the ones that already have something first. */
+export function toolTags(sources, capabilities) {
+  if (!sources) return [];
+  const byId = new Map(sources.tools.map((t) => [t.id, t]));
+  const out = new Map();
+  for (const cap of capabilities) for (const id of sources.by_capability[cap] || []) {
+    const t = byId.get(id);
+    const s = toolState(t, cap, sources.unknown);
+    if (!out.has(id) || TOOL_ORDER.indexOf(s.state) < TOOL_ORDER.indexOf(out.get(id).state)) out.set(id, { id, name: t.name, capability: cap, ...s });
+  }
+  return [...out.values()].sort((a, b) => TOOL_ORDER.indexOf(a.state) - TOOL_ORDER.indexOf(b.state));
+}
+
+/** Is there data this finding can be judged on? Separate from whether any tool is connected. */
+export function dataState(f, { blocked = {}, sufficiency = {}, known = true } = {}) {
+  if (!known) return { ready: false, known: false, text: 'Chưa đọc được trạng thái dữ liệu.' };
+  const s = sufficiency[f.uid];
+  if (blocked[f.uid] || !s) return { ready: false, known: true, text: 'Chưa có dữ liệu nào trả lời được phát hiện này.' };
+  const parts = [s.queries ? `${s.queries} truy vấn mẫu` : null, s.imports ? `${s.imports} bộ dữ liệu đã nhập` : null, s.linked_context ? `${s.linked_context} tài liệu của bạn` : null].filter(Boolean);
+  return { ready: true, known: true, text: `Có ${parts.join(', ') || 'dữ liệu mẫu'}. Đủ để Agent đánh giá lại, chưa chắc đủ để kết luận.` };
+}

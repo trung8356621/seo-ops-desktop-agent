@@ -103,7 +103,7 @@ test('3 · an applied re-audit replaces the main conclusion, keeps the finding i
   assert.equal(after.revision, 2);
   assert.match(after.statement, /quý 3/);
   assert.equal(claimStats(findingsOf(session({ revised: true }))).total, 6, 'no Q&A rows appended');
-  const ui = src('ResearchFindings.jsx');
+  const ui = src('ResearchOpinion.jsx');
   assert.match(ui, /findingHistory\(st\.ref, f\.id\)/, 'older versions come from the finding history');
   assert.match(ui, /<details className="p2-advanced"[^>]*data-p2-finding-history/, 'history is collapsed');
   assert.match(ui, /p2-diff-old/, 'old conclusion shown as history, not as the main text');

@@ -37,7 +37,7 @@ test('production re-audit (3 × upheld): evaluated, no change, nothing to apply,
   }
   const vol = r.rows.find((x) => x.finding === 'market_demand/missing_external_keyword_search_volume');
   assert.equal(vol.action.allowed, false);
-  assert.match(vol.action.reason, /Chưa có công cụ hoặc nguồn dữ liệu phù hợp \(Volume từ khóa\)/);
+  assert.match(vol.action.reason, /Chưa có dữ liệu để đánh giá lại \(Volume từ khóa\)/);
   assert.equal(vol.action.label, 'Audit');
 });
 

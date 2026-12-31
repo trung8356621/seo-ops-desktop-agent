@@ -16,6 +16,7 @@
  *   - Topic expansion needs the initial strategy confirmed AND Keyword Foundation applied and verified.
  */
 
+import { findingTitle } from './findingTitle.mjs';
 import sharedExpansion from '../../../../shared/strategy-expansion.js';
 import sharedEvidence from '../../../../shared/evidence-review.js';
 import sharedQuality from '../../../../shared/claim-quality.js';
@@ -68,6 +69,7 @@ export function findingsOf(session) {
         id: f.id != null ? f.id : null,
         key,
         section,
+        title: findingTitle(f),
         statement: f.statement || '',
         claim: CLAIM_BY[f.claim_type] ? f.claim_type : 'assumption',
         revision: num(f.revision) || 1,

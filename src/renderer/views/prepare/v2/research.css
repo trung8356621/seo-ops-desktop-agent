@@ -145,3 +145,58 @@
   .p2 .rs-cols, .p2 .rs-two, .p2 .rs-foot, .p2 .rs-compare { grid-template-columns: minmax(0, 1fr); }
   .p2 .rs-side, .p2 .rs-two > section + section, .p2 .rs-foot .ik-next { border-left: 0; padding-left: 0; }
 }
+
+/* Title first, then one decision section and the tools that can supply missing data */
+.p2 .rs-name { font-weight: 600; }
+.p2 .ik-panel .rs-heading { margin: 8px 0 0; }
+.p2 .rs-sub .p2-badge { margin-left: 4px; }
+.p2 .rs-pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.p2 .rs-opinion-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 8px; }
+.p2 .rs-opinion-form { margin-top: 8px; }
+.p2 .rs-opinion-form label b, .p2 .rs-opinion-form label span { display: block; }
+.p2 .rs-opinion-form label span { color: var(--p2-muted); font-size: 13px; margin: 2px 0 4px; }
+.p2 .rs-opinion-form textarea { font-size: 13.5px; line-height: 1.5; border-radius: 8px; resize: vertical; }
+.p2 .rs-opinion-form fieldset { border: 0; margin: 8px 0 0; padding: 0; }
+.p2 .rs-opinion-form legend { font-size: 13px; color: var(--p2-muted); padding: 0; }
+.p2 .rs-opinion-form fieldset label, .rs-guide .rs-doc { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 13px; }
+.p2 .rs-opinion-form fieldset input, .rs-guide .rs-doc input { width: auto; margin: 0; flex: none; }
+.p2 .rs-warn { margin-top: 8px; padding: 8px 12px; background: var(--p2-amber-soft); border-radius: 8px; font-size: 13px; }
+.p2 .rs-objection { background: var(--p2-brand-soft); border-radius: 8px; padding: 8px 12px 10px; }
+.p2 .rs-result dl { margin: 6px 0 0; }
+.p2 .rs-result dt { font-size: 12.5px; color: var(--p2-muted); margin-top: 8px; }
+.p2 .rs-result dd { margin: 1px 0 0; }
+.p2 .rs-result-meta { display: flex; gap: 14px; font-size: 12.5px; color: var(--p2-muted); margin-top: 2px; }
+.p2 .rs-rowacts { margin-top: 10px; }
+
+.p2 .rs-tools { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0 6px; }
+.p2 .rs-tool { display: grid; gap: 0; text-align: left; border: 1px solid var(--p2-line); border-radius: 8px; background: #fff; padding: 5px 10px; color: var(--p2-ink); font-size: 13px; line-height: 1.35; }
+.p2 .rs-tool span { font-size: 12px; color: var(--p2-muted); }
+.p2 .rs-tool:hover:not(:disabled) { background: var(--p2-brand-soft); border-color: var(--p2-brand); }
+.p2 .rs-tool.ok { border-color: #0c7a63; }
+.p2 .rs-tool.ok span { color: #0c7a63; }
+.p2 .rs-tool.warn span { color: var(--p2-red-ink); }
+
+.p2 .rs-guide { width: min(640px, calc(100vw - 80px)); max-height: calc(100vh - 100px); overflow: auto; border: 0; border-radius: 12px; padding: 0; color: var(--p2-ink); font-size: 13.5px; line-height: 1.5; box-shadow: 0 18px 50px rgba(20, 30, 60, .25); }
+.p2 .rs-guide::backdrop { background: rgba(20, 30, 60, .35); }
+.p2 .rs-guide > div { padding: 20px 24px; }
+.p2 .rs-guide h3 { font-size: 17px; margin: 0 0 4px; }
+.p2 .rs-guide h4 { font-size: 13.5px; font-weight: 700; margin: 0 0 2px; }
+.p2 .rs-guide p { margin: 4px 0; }
+.p2 .rs-guide section { border-top: 1px solid var(--p2-line2); padding: 12px 0; margin-top: 12px; }
+.p2 .rs-guide section + section { margin-top: 0; }
+.p2 .rs-guide ol { margin: 4px 0 8px; padding-left: 20px; }
+.p2 .rs-guide .p2-btn { margin-top: 6px; }
+.p2 .rs-guide-facts { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 4px 14px; margin: 10px 0 0; }
+.p2 .rs-guide-facts dt { color: var(--p2-muted); }
+.p2 .rs-guide-facts dd { margin: 0; }
+.p2 .rs-guide-types { list-style: none; margin: 0; padding: 0; }
+.p2 .rs-guide-types li { padding: 5px 0; border-top: 1px solid var(--p2-line2); }
+.p2 .rs-guide-types b, .p2 .rs-guide-types span { display: block; }
+.p2 .rs-guide-types span { color: var(--p2-muted); font-size: 13px; }
+.p2 .rs-guide-foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+.p2 .ik-panel .rs-outside { margin: 0 0 8px; }
+.p2 .rs-panel-top { margin-top: 0; }
+.p2 .ik-tools select[data-rs-filter="opinion"] { max-width: 136px; }
+.p2 .ik-tools [data-ik-total] { white-space: nowrap; }
+.p2 .rs-opinion-acts:empty { display: none; }
+.p2 .ik-panel .p2-diff-old { text-decoration: none; margin-top: 4px; }

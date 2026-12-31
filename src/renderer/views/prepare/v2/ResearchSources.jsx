@@ -123,12 +123,15 @@ export function ImportData({ ctx, open }) {
   const { cluster } = ctx;
   const store = useStore();
   const [siteId, setSiteId] = useState(anchorOf(cluster));
+  const fromList = ctx.nav.params.from === 'list';
+  // A tool's guide opens the import for that tool; closing the wizard leaves the plain import screen.
+  const [vendor, setVendor] = useState(ctx.nav.params.vendor || null);
   return (
     <div className="ik-sheet" data-rs-screen="import">
-      <Back label="Nguồn dữ liệu" onClick={() => open('sources')} />
+      <Back label={fromList ? 'Phát hiện nghiên cứu' : 'Nguồn dữ liệu'} onClick={() => open(fromList ? 'list' : 'sources')} />
       <Head title="Nhập dữ liệu SEO" testId="import" text="Dữ liệu nhập ở đây được dùng cho lần nghiên cứu tiếp theo; báo cáo hiện tại không tự thay đổi." />
       <div className="ik-tools"><label className="rs-site">Website <SiteSelect sites={cluster.sites} value={siteId} onChange={setSiteId} testId="import" /></label></div>
-      <DataTab key={siteId} siteId={siteId} rev={0} onChanged={() => store.invalidate('mr:ov:')} />
+      <DataTab key={siteId} siteId={siteId} rev={0} onChanged={() => store.invalidate('mr:ov:')} initialVendor={vendor} onConsumedVendor={() => setVendor(null)} />
     </div>
   );
 }

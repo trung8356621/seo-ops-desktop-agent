@@ -70,15 +70,15 @@ export function ReviewBadge({ row }) {
 }
 
 /** Per-finding actions, side by side: Audit / Audit lại / Thử lại / Mở lại (label from history) and Bỏ qua. */
-export function FindingActions({ row, ops, testId }) {
+export function FindingActions({ row, ops, testId, skipOnly = false }) {
   if (!row) return null;
   const a = row.action;
   const busy = !!ops.busy;
   return (
     <span className="p2-finding-acts" data-p2-finding-acts={testId || row.finding}>
-      <button type="button" className="p2-btn ghost p2-btn-sm" disabled={!a.allowed || busy} title={a.allowed ? null : a.reason} onClick={() => (a.kind === 'reopen' ? ops.reopen(row.finding) : ops.reaudit([row.finding]))} data-p2-finding-act={a.kind} data-p2-finding-act-label={a.label} data-p2-finding-act-allowed={a.allowed ? '1' : '0'}>{{ Audit: 'Đánh giá', 'Audit lại': 'Đánh giá lại' }[a.label] || a.label}</button>
+      {!skipOnly && <button type="button" className="p2-btn ghost p2-btn-sm" disabled={!a.allowed || busy} title={a.allowed ? null : a.reason} onClick={() => (a.kind === 'reopen' ? ops.reopen(row.finding) : ops.reaudit([row.finding]))} data-p2-finding-act={a.kind} data-p2-finding-act-label={a.label} data-p2-finding-act-allowed={a.allowed ? '1' : '0'}>{{ Audit: 'Đánh giá', 'Audit lại': 'Đánh giá lại' }[a.label] || a.label}</button>}
       {row.can_skip && <button type="button" className="p2-btn ghost p2-btn-sm" disabled={busy} onClick={() => ops.skip([row.finding])} data-p2-finding-skip={row.finding}>Bỏ qua</button>}
-      {testId === 'detail' && !a.allowed && a.reason && <span className="p2-note" data-p2-finding-act-reason="1">{a.reason}</span>}
+      {testId === 'detail' && !skipOnly && !a.allowed && a.reason && <span className="p2-note" data-p2-finding-act-reason="1">{a.reason}</span>}
     </span>
   );
 }

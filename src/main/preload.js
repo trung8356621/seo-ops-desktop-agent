@@ -383,6 +383,8 @@ contextBridge.exposeInMainWorld('agent', {
     qualityRevise: (ref, options) => call('mr:qualityRevise', ref, options || {}),
     qualityResolve: (ref, auditIds, action) => call('mr:qualityResolve', ref, auditIds, action),
     evidenceReaudit: (ref, options) => call('mr:evidenceReaudit', ref, options || {}),
+    agreeFinding: (ref, finding, options) => call('mr:agreeFinding', ref, finding, options || {}),
+    rejectFinding: (ref, finding, options) => call('mr:rejectFinding', ref, finding, options || {}),
     skipFindings: (ref, findings, options) => call('mr:skipFindings', ref, findings, options || {}),
     reopenFinding: (ref, finding) => call('mr:reopenFinding', ref, finding),
     uploadDecisions: (ref) => call('mr:uploadDecisions', ref),

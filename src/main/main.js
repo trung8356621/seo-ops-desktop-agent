@@ -1032,7 +1032,7 @@ app.whenReady().then(() => {
   const { ApiEvidenceClient } = require('./market-research/api-evidence');
   const apiEvidence = new ApiEvidenceClient({ call: (action, method, data) => P().call('api-evidence', action, method, data) });
   const mrReview = new MarketResearchReview({ research: marketResearch, seoData, rootDir: path.join(userData, 'market-research'), emit: sendEvent, apiEvidence });
-  const findingArg = (v) => { const x = str(v, 130); if (!/^[a-z_]{2,40}\/[A-Za-z0-9_.-]{1,80}$/.test(x)) throw new Error('invalid finding'); return x; };
+  const findingArg = (v) => { const x = str(v, 165); if (!/^[a-z_]{2,40}\/[A-Za-z0-9_.-]{1,120}$/.test(x)) throw new Error('invalid finding'); return x; };
   const ctxIdsArg = (v) => (Array.isArray(v) ? v.slice(0, 10).map((x) => { const s = str(x, 40); if (!/^(ctx|ds)_[a-f0-9]{20}$/.test(s)) throw new Error('invalid context id'); return s; }) : []);
   const ctxIdArg = (v) => { const x = str(v, 40); if (!/^ctx_[a-f0-9]{20}$/.test(x)) throw new Error('invalid context id'); return x; };
   const ctxImportArg = (o) => {
@@ -1078,7 +1078,7 @@ app.whenReady().then(() => {
   handle('mr:quickAuditPlan', (ref, o) => mrReview.quickAuditPlan(mrRef(ref), qaOpts(o)));
   handle('mr:quickAudit', (ref, o) => mrReview.quickAudit(mrRef(ref), qaOpts(o)));
   handle('mr:linkEvidence', (ref, finding, ids) => mrReview.linkEvidence(mrRef(ref), str(finding, 130), (Array.isArray(ids) ? ids : []).slice(0, 10).map((x) => str(x, 40))));
-  handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null }));
+  handle('mr:auditRun', (ref, o) => mrReview.auditAgain(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null, findings: o && Array.isArray(o.findings) ? o.findings.slice(0, 40).map((f) => str(f, 200)) : null }));
   handle('mr:auditStop', (ref) => mrReview.stopAudit(mrRef(ref)));
   handle('mr:auditApply', (ref, id) => mrReview.applyAudit(mrRef(ref), str(id, 20)));
   handle('mr:evidenceReaudit', (ref, o) => mrReview.evidenceReaudit(mrRef(ref), { providerId: o && o.providerId != null && o.providerId !== '' ? str(o.providerId, 60) : null, findings: o && Array.isArray(o.findings) ? o.findings.slice(0, 40).map((f) => str(f, 200)) : null }));
@@ -1086,6 +1086,8 @@ app.whenReady().then(() => {
   handle('mr:qualityResolve', (ref, ids, action) => mrReview.resolveQuality(mrRef(ref), (Array.isArray(ids) ? ids : []).slice(0, 100).map((id) => str(id, 20)), str(action, 10)));
   handle('mr:skipFindings', (ref, findings, o) => mrReview.skipFindings(mrRef(ref), (Array.isArray(findings) ? findings : []).slice(0, 200).map((f) => str(f, 200)), { reason: o && typeof o.reason === 'string' ? o.reason.slice(0, 500) : null,
     seen: o && o.seen && typeof o.seen === 'object' ? Object.fromEntries(Object.entries(o.seen).slice(0, 200).map(([k, v]) => [str(k, 200), Number(v)])) : null }));
+  handle('mr:agreeFinding', (ref, finding, o) => mrReview.agreeFinding(mrRef(ref), findingArg(finding), { reason: o && typeof o.reason === 'string' ? o.reason.slice(0, 500) : null, seen: o && o.seen != null ? int(o.seen) : null, auditId: o && o.auditId ? str(o.auditId, 20) : null }));
+  handle('mr:rejectFinding', (ref, finding, o) => mrReview.rejectFinding(mrRef(ref), findingArg(finding), { reason: o && typeof o.reason === 'string' ? o.reason.slice(0, 4000) : '', seen: o && o.seen != null ? int(o.seen) : null }));
   handle('mr:uploadDecisions', (ref) => mrReview.uploadDecisions(mrRef(ref)));
   handle('mr:reopenFinding', (ref, finding) => mrReview.reopenFinding(mrRef(ref), str(finding, 200)));
   handle('mr:auditApplyMany', (ref, ids) => mrReview.applyAudits(mrRef(ref), (Array.isArray(ids) ? ids : []).slice(0, 40).map((id) => str(id, 20))));

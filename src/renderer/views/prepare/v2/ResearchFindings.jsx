@@ -1,20 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { api, unwrap, useStore } from './data';
-import { Advanced, Badge, day, fmt } from './ui';
-import { CLAIMS, CLAIM_BY, QUALITY_BUCKET, claimStats, filterFindings, findingsOf, numberWarnings, sessionState } from './model.mjs';
+import { Badge, day, fmt } from './ui';
+import { CLAIMS, QUALITY_BUCKET, claimStats, filterFindings, findingsOf, numberWarnings, sessionState } from './model.mjs';
 import { pageOf } from './industryModel.mjs';
 import { Back, Head, Notice, setView, useKeepScroll, useView } from './industryUi';
-import { Claim, Failure, FindingActions, ReviewBadge, Statement, anchorOf, useEvidenceReview, useReviewOps } from './researchUi';
-import { CONFIDENCE, SECTIONS, capabilityName, evidenceOf, missingLabel, sectionLabel } from './researchModel.mjs';
+import { Claim, ReviewBadge, Statement, anchorOf, useEvidenceReview, useReviewOps } from './researchUi';
+import { CONFIDENCE, OPINIONS, SECTIONS, evidenceOf, missingLabel, opinionGroups, sectionLabel, withdrawnOf } from './researchModel.mjs';
+import { FindingHistory, Opinion } from './ResearchOpinion';
+import { GuideDialog, MissingEvidence } from './ResearchTools';
 import { useTools, toolActions } from '../../market-research/ToolReadiness';
-import { useAudit, FindingTools, AuditQueue, useContexts } from '../../market-research/ReviewTools';
 
 /**
- * Danh sách phát hiện: one list with search and direct filters, the open finding beside it (statement, evidence,
- * history, actions). Every number elsewhere in the module opens this screen with its filter.
+ * Danh sách phát hiện: one list of titles with search and direct filters, the open finding beside it (title, what it
+ * says, evidence, websites, the user's opinion). Every number elsewhere in the module opens this screen with its filter.
  */
 
-const VIEW = { q: '', section: '', claim: '', siteId: '', capability: null, bucket: null, numbers: false, page: 1, sel: null, scroll: 0 };
+const VIEW = { q: '', section: '', claim: '', siteId: '', opinion: '', capability: null, bucket: null, numbers: false, page: 1, sel: null, acted: null, scroll: 0 };
 const SIZE = 20;
 const FROM = { approve: 'Duyệt báo cáo', sources: 'Nguồn dữ liệu', audit: 'Tìm thêm bằng chứng' };
 const seen = new WeakSet();
@@ -43,43 +43,61 @@ export function Findings({ ctx, session, open }) {
   const findings = useMemo(() => findingsOf(session), [session]);
   const stats = claimStats(findings);
   const warnings = useMemo(() => numberWarnings(session), [session]);
+  const withdrawn = useMemo(() => withdrawnOf(session), [session]);
+  const groups = useMemo(() => opinionGroups(findings, session, ev.state), [findings, session, ev.state]);
+  const opinionCount = (k) => (k === 'withdrawn' ? withdrawn.length : groups[k].size);
+  const out = v.opinion === 'withdrawn';
   const inBucket = v.bucket && ev.quality ? new Set(ev.quality.rows.filter((r) => r.bucket === v.bucket).map((r) => r.finding)) : null;
-  const filtered = filterFindings(findings, { claim: v.claim || null, capability: v.capability, siteId: v.siteId || null }, session)
-    .filter((f) => (!v.section || f.section === v.section) && (!v.bucket || (inBucket && inBucket.has(f.uid))) && (!v.numbers || warnings.has(f.uid)));
+  const filtered = filterFindings(out ? withdrawn : findings, { claim: v.claim || null, capability: v.capability, siteId: v.siteId || null }, session)
+    .filter((f) => (!v.section || f.section === v.section) && (!v.bucket || (inBucket && inBucket.has(f.uid))) && (!v.numbers || warnings.has(f.uid)) && (!v.opinion || out || groups[v.opinion].has(f.uid)));
   const asked = v.page == null ? Math.floor(Math.max(0, filtered.findIndex((f) => f.uid === v.sel)) / SIZE) + 1 : v.page;
-  const pg = pageOf(filtered, { q: v.q, page: asked, size: SIZE, text: (f) => [f.statement, sectionLabel(f.section), f.missing && f.missing.what] });
-  const sel = pg.rows.find((f) => f.uid === v.sel) || pg.rows[0] || null;
+  const pg = pageOf(filtered, { q: v.q, page: asked, size: SIZE, text: (f) => [f.title, f.statement, sectionLabel(f.section), f.missing && f.missing.what] });
+  // A decision can change the type of a finding or take it out: the panel stays on it even when the filter no longer does.
+  const acted = v.acted && v.acted === v.sel ? findings.find((f) => f.uid === v.sel) || withdrawn.find((f) => f.uid === v.sel) : null;
+  const sel = pg.rows.find((f) => f.uid === v.sel) || acted || pg.rows[0] || null;
+  const outside = !!sel && sel === acted && !pg.rows.includes(sel);
+  const filter = (next) => set({ page: 1, acted: null, ...next });
+  // Read once for the screen, only when a finding that lacks evidence is open.
+  const red = !!sel && sel.claim === 'missing_evidence';
+  const tools = useTools(red ? anchorOf(cluster) : null, st.ref, ctx.provider);
+  const [guide, setGuide] = useState(null);
   const panel = useRef(null);
   useEffect(() => { if (panel.current) panel.current.scrollTop = 0; }, [sel && sel.uid]);
   const special = v.capability ? missingLabel(v.capability) : v.bucket ? QUALITY_BUCKET[v.bucket].label : v.numbers ? 'Có số chưa thấy trong nguồn' : null;
-  const filterOn = v.q || v.section || v.claim || v.siteId || special;
+  const filterOn = v.q || v.section || v.claim || v.siteId || v.opinion || special;
   const from = FROM[nav.params.from] ? nav.params.from : null;
   const sites = cluster.sites.filter((s) => findings.some((f) => f.siteIds.includes(Number(s.site_id))));
   const pick = (uid) => set({ ...VIEW, scroll: v.scroll, section: sectionOf(uid), sel: uid, page: null });
-  const gone = v.sel && !findings.some((f) => f.uid === v.sel);
+  const gone = v.sel && !out && !acted && !findings.some((f) => f.uid === v.sel);
+  const left = gone && withdrawn.some((w) => w.uid === v.sel);
+  const ta = toolActions({ tools, onGo: (t) => ctx.go(t), setQa: () => open('audit') });
+  const toDraft = (ref, uid) => { setView(`${cluster.key}:rs-list:${ref}`, { ...VIEW, section: sectionOf(uid), sel: uid, page: null }); go('market-research', 'list', {}); };
+  const actions = { search: () => open('audit'), configure: ta.configure, importFile: (vendor) => open('import', { vendor, from: 'list' }) };
   return (
     <div className="ik-sheet ik-detail" ref={host} data-rs-screen="list">
       <Back label={from ? FROM[from] : 'Tổng quan'} onClick={() => (from ? open(from) : go('market-research', 'main', nav.params.ref ? { ref: nav.params.ref } : {}))} />
       <Head title="Phát hiện nghiên cứu" testId="research-list" meta={[`${fmt(stats.total)} phát hiện`, st.researchDate ? `Báo cáo ngày ${day(st.researchDate)}` : null]} text="Mỗi phát hiện là một điều báo cáo rút ra, kèm loại căn cứ và nguồn. Chọn một dòng để xem bằng chứng." />
       <div className="ik-tools">
-        <input type="search" value={v.q} placeholder="Tìm trong nội dung phát hiện" aria-label="Tìm trong nội dung phát hiện" onChange={(e) => set({ q: e.target.value, page: 1 })} data-rs-search="1" />
-        <select value={v.section} aria-label="Nội dung nghiên cứu" onChange={(e) => set({ section: e.target.value, page: 1 })} data-rs-filter="section"><option value="">Tất cả nội dung</option>{SECTIONS.map((s) => { const n = findings.filter((f) => f.section === s.id).length; return n > 0 && <option key={s.id} value={s.id}>{s.label} ({n})</option>; })}</select>
-        <select value={v.claim} aria-label="Loại phát hiện" onChange={(e) => set({ claim: e.target.value, page: 1 })} data-rs-filter="claim"><option value="">Tất cả loại</option>{CLAIMS.map((c) => <option key={c.key} value={c.key}>{c.label} ({stats.by[c.key]})</option>)}</select>
-        {sites.length > 1 && <select value={v.siteId} aria-label="Website" onChange={(e) => set({ siteId: e.target.value, page: 1 })} data-rs-filter="site"><option value="">Mọi website</option>{sites.map((s) => <option key={s.site_id} value={s.site_id}>{s.domain}</option>)}</select>}
+        <input type="search" value={v.q} placeholder="Tìm theo tiêu đề hoặc nội dung" aria-label="Tìm trong nội dung phát hiện" onChange={(e) => filter({ q: e.target.value })} data-rs-search="1" />
+        <select value={v.section} aria-label="Nội dung nghiên cứu" onChange={(e) => filter({ section: e.target.value })} data-rs-filter="section"><option value="">Tất cả nội dung</option>{SECTIONS.map((s) => { const n = findings.filter((f) => f.section === s.id).length; return n > 0 && <option key={s.id} value={s.id}>{s.label} ({n})</option>; })}</select>
+        <select value={v.claim} aria-label="Loại phát hiện" onChange={(e) => filter({ claim: e.target.value })} data-rs-filter="claim"><option value="">Tất cả loại</option>{CLAIMS.map((c) => <option key={c.key} value={c.key}>{c.label} ({stats.by[c.key]})</option>)}</select>
+        {sites.length > 1 && <select value={v.siteId} aria-label="Website" onChange={(e) => filter({ siteId: e.target.value })} data-rs-filter="site"><option value="">Mọi website</option>{sites.map((s) => <option key={s.site_id} value={s.site_id}>{s.domain}</option>)}</select>}
+        {OPINIONS.some((x) => opinionCount(x.key) > 0) && <select value={v.opinion} aria-label="Ý kiến và quyết định" onChange={(e) => set({ ...VIEW, opinion: e.target.value })} data-rs-filter="opinion"><option value="">Mọi ý kiến</option>{OPINIONS.map((x) => (opinionCount(x.key) > 0 || v.opinion === x.key) && <option key={x.key} value={x.key}>{x.label} ({opinionCount(x.key)})</option>)}</select>}
         <span className="ik-quiet" data-ik-total={pg.total}>{pg.total ? `${fmt(pg.from)} đến ${fmt(pg.to)} trong ${fmt(pg.total)}` : 'Không có kết quả'}</span>
         {filterOn && <button type="button" className="p2-link" onClick={() => set({ ...VIEW })} data-ik-act="clear-filter">Bỏ lọc</button>}
       </div>
       {special && <div className="rs-special" data-rs-special={v.capability || v.bucket || 'numbers'}>Đang lọc: <b>{special}</b></div>}
-      {gone && <Notice testId="gone" title="Phát hiện không còn trong báo cáo này" text="Có thể đã được rút hoặc thay bằng phát hiện khác." />}
-      {pg.total === 0 ? <div className="ik-empty" data-ik-empty="search"><b>Không có phát hiện phù hợp</b><span>Thử từ khác hoặc bỏ lọc.</span></div> : (
+      {gone && <Notice testId="gone" title="Phát hiện không còn trong báo cáo này" text={left ? 'Nội dung gốc, bằng chứng và lịch sử vẫn được lưu.' : 'Có thể đã được rút hoặc thay bằng phát hiện khác.'}>{left && <button type="button" className="p2-link" onClick={() => set({ ...VIEW, opinion: 'withdrawn', sel: v.sel, page: null })} data-rs-act="show-withdrawn">Xem phát hiện này</button>}</Notice>}
+      {!sel ? <div className="ik-empty" data-ik-empty="search"><b>Không có phát hiện phù hợp</b><span>Thử từ khác hoặc bỏ lọc.</span></div> : (
         <div className="ik-split rs-split">
           <div data-p2-rows="findings">
             <div className="ik-row ik-row-head rs-row"><span>Phát hiện</span><span>Loại</span><span>Độ tin cậy</span></div>
+            {pg.total === 0 && <p className="ik-quiet">Không còn phát hiện nào khớp bộ lọc.</p>}
             {pg.rows.map((f) => {
               const row = active ? ev.byFinding.get(f.uid) : null;
               return (
-                <button key={f.uid} type="button" className={`ik-row rs-row${sel === f ? ' on' : ''}`} aria-pressed={sel === f} onClick={() => set({ sel: f.uid, page: pg.page })} data-p2-row={f.uid}>
-                  <span><span className="rs-text">{f.statement}</span><span className="ik-quiet rs-sub">{sectionLabel(f.section)}{row && !['untouched', 'awaiting_evidence'].includes(row.state) && <> <ReviewBadge row={row} /></>}</span></span>
+                <button key={f.uid} type="button" className={`ik-row rs-row${sel === f ? ' on' : ''}`} aria-pressed={sel === f} onClick={() => set({ sel: f.uid, acted: null, page: pg.page })} data-p2-row={f.uid}>
+                  <span><span className="rs-text rs-name" title={f.statement}>{f.title}</span><span className="ik-quiet rs-sub">{sectionLabel(f.section)}{groups.objected.has(f.uid) && <> <Badge tone="info">Có phản biện</Badge></>}{groups.result.has(f.uid) && <> <Badge tone="warn">Có kết quả xác minh</Badge></>}{groups.agreed.has(f.uid) && <> <Badge tone="ok">Đã đồng ý</Badge></>}{row && !['untouched', 'awaiting_evidence'].includes(row.state) && <> <ReviewBadge row={row} /></>}</span></span>
                   <Claim type={f.claim} /><span className="ik-quiet">{f.claim === 'missing_evidence' ? '—' : CONFIDENCE[f.confidence] || '—'}</span>
                 </button>
               );
@@ -93,10 +111,12 @@ export function Findings({ ctx, session, open }) {
             )}
           </div>
           <aside className="ik-panel" ref={panel} data-rs-panel={sel.uid}>
-            <Finding key={sel.uid} f={sel} ctx={ctx} st={st} session={session} row={active ? ev.byFinding.get(sel.uid) : null} ops={ops} unsourced={warnings.get(sel.uid) || []} onPick={pick} open={open} />
+            {outside && <p className="ik-quiet rs-outside" data-rs-outside="1">Phát hiện bạn vừa xử lý không còn khớp bộ lọc của danh sách.</p>}
+            <Finding key={sel.uid} f={sel} ctx={ctx} st={st} session={session} row={active ? ev.byFinding.get(sel.uid) : null} ops={ops} unsourced={warnings.get(sel.uid) || []} onPick={pick} open={open} state={active ? ev.state : null} findings={findings} tools={tools} onGuide={setGuide} onActed={() => { if (v.acted !== sel.uid) set({ sel: sel.uid, acted: sel.uid, page: pg.page }); }} onDraft={toDraft} />
           </aside>
         </div>
       )}
+      {guide && sel && <GuideDialog id={guide} f={sel} ctx={ctx} st={st} state={active ? ev.state : null} tools={tools} findings={findings} actions={actions} onGuide={setGuide} />}
     </div>
   );
 }
@@ -127,53 +147,28 @@ function Evidence({ items, onPick }) {
   );
 }
 
-/** The open finding: what it says, how far to trust it, what it stands on, what the Owner can do. */
-function Finding({ f, ctx, st, session, row, ops, unsourced, onPick, open }) {
-  const [hist, setHist] = useState(null);
-  const loadHist = async () => { if (hist || f.id == null) return; try { const r = await unwrap(api.marketResearch.findingHistory(st.ref, f.id)); setHist(r.revisions || []); } catch (e) { setHist({ error: e.message }); } };
+/** The open finding: title, what it says, what it stands on, where it applies, then the user's opinion. */
+function Finding({ f, ctx, st, session, state, row, ops, unsourced, findings, tools, onPick, onGuide, onActed, onDraft, open }) {
   const items = useMemo(() => evidenceOf(f, session), [f, session]);
   const red = f.claim === 'missing_evidence';
   const sites = ctx.cluster.sites.filter((s) => f.siteIds.includes(Number(s.site_id))).map((s) => s.domain);
-  const older = Array.isArray(hist) ? hist.filter((x) => x.revision < f.revision).slice().reverse() : [];
   return (
     <>
       <div className="rs-panel-top"><Claim type={f.claim} full />{!red && CONFIDENCE[f.confidence] && <span>Độ tin cậy: {CONFIDENCE[f.confidence].toLowerCase()}</span>}</div>
+      <h3 className="rs-heading" data-rs-title="1">{f.title}</h3>
+      <p className="ik-quiet rs-sub">{sectionLabel(f.section)}</p>
+      {red && !f.withdrawn && <h4>Vấn đề cần xác minh</h4>}
       <div className="rs-statement" data-p2-card="finding-current"><Statement text={f.statement} /></div>
-      <p className="ik-quiet">{USE[f.claim]}</p>
+      {f.withdrawn
+        ? <p data-rs-withdrawn="1"><Badge>Không dùng nữa</Badge> Đã rút khỏi báo cáo{f.withdrawnAt ? ` ngày ${day(f.withdrawnAt)}` : ''}. Không đi vào định hướng. Nguồn của báo cáo không bị xóa.</p>
+        : <p className="ik-quiet">{USE[f.claim]}</p>}
       {unsourced.length > 0 && <p data-p2-kv="number-warning"><Badge tone="warn">Cần kiểm tra số</Badge> Chưa thấy trong nguồn đã dẫn: {unsourced.join(', ')}.</p>}
-      {red && f.missing && <section><h4>Cần bổ sung</h4>{f.missing.what && f.missing.what.trim() !== f.statement.trim() && <p>{f.missing.what}</p>}{f.missing.how_to_obtain && <p className="ik-quiet">Cách bổ sung: {f.missing.how_to_obtain}</p>}{f.capabilities.length > 0 && <p>{f.capabilities.map(capabilityName).join(', ')}. <button type="button" className="p2-link" onClick={() => open('sources', { capability: f.capabilities[0] })} data-p2-primary="finding-evidence">Xem cách bổ sung nguồn</button></p>}</section>}
-      {row && (
-        <section data-p2-finding-bar={f.uid}><h4>Xử lý</h4>
-          <p data-p2-kv="finding-review"><ReviewBadge row={row} />{['proposed', 'pending', 'stale', 'failed'].includes(row.state) && <> <button type="button" className="p2-link" onClick={() => open('reaudit')} data-p2-go="finding-reaudit">Xem trong phần duyệt</button></>}</p>
-          <FindingActions row={row} ops={ops} testId="detail" />
-          <Failure act={ops.act} testId="finding-act" />
-          {ops.act.notice && <p className="ik-quiet" data-p2-notice="finding-act">{ops.act.notice}</p>}
-        </section>
-      )}
-      <section><h4>Bằng chứng{items.length ? ` (${items.length})` : ''}</h4><Evidence items={items} onPick={onPick} /></section>
-      <section><h4>Áp dụng cho</h4><p>{sites.length ? sites.join(', ') : 'Toàn nhóm website'}</p></section>
-      {st.ref && f.revision > 1 && (
-        <details className="p2-advanced" data-p2-finding-history={f.uid} onToggle={(e) => { if (e.currentTarget.open) loadHist(); }}>
-          <summary>Các bản trước ({f.revision - 1})</summary>
-          {f.id == null && <div className="p2-note">Máy chủ chưa gửi mã phát hiện nên chưa đọc được lịch sử.</div>}
-          {hist && hist.error && <div className="p2-inline-err">{hist.error}</div>}
-          <div className="p2-history">{older.map((x) => <div key={x.revision} className="p2-history-item" data-p2-history-rev={x.revision}><div className="p2-note">Bản {x.revision}{x.at ? `, ${day(x.at)}` : ''}, {(CLAIM_BY[x.claim_type] || {}).label || x.claim_type}</div><div className="p2-diff-old">{x.statement}</div>{x.audit && x.audit.objection && <div className="p2-note">Phản biện: {x.audit.objection}</div>}</div>)}</div>
-        </details>
-      )}
-      {st.reviewable && <Advanced label="Phản biện phát hiện này" testId="finding-tools">{() => <Objection f={f} ctx={ctx} st={st} session={session} open={open} />}</Advanced>}
+      {red && !f.withdrawn && <MissingEvidence f={f} tools={tools} state={state} onGuide={onGuide} />}
+      {!f.withdrawn && <section><h4>Căn cứ và bằng chứng{items.length ? ` (${items.length})` : ''}</h4><Evidence items={items} onPick={onPick} /></section>}
+      {!f.withdrawn && <section><h4>Website áp dụng</h4><p>{sites.length ? sites.join(', ') : 'Toàn nhóm website'}</p></section>}
+      {!f.withdrawn && <Opinion f={f} ctx={ctx} st={st} session={session} state={state} row={row} ops={ops} findings={findings} blocked={!(tools.sufficiency || {})[f.uid]} open={open} onActed={onActed} onDraft={onDraft} />}
+      <FindingHistory f={f} st={st} session={session} state={state} defaultOpen={!!f.withdrawn} />
       <details className="p2-advanced"><summary>Chi tiết kỹ thuật</summary><p className="ik-quiet rs-tech">Mã: {f.uid}{f.revision > 1 ? `, bản ${f.revision}` : ''}<br />Nguồn: {f.refs.join(', ') || '—'}</p></details>
     </>
   );
-}
-
-/** The existing objection tools (own evidence, prompt copy, queue); their reads start only when opened. */
-function Objection({ f, ctx, st, session, open }) {
-  const anchor = anchorOf(ctx.cluster);
-  const audit = useAudit(st.ref);
-  const tools = useTools(anchor, st.ref, ctx.provider);
-  const contexts = useContexts(anchor);
-  const store = useStore();
-  const actions = { ...toolActions({ tools, onGo: (t) => ctx.go(t), setQa: () => open('audit') }), importData: () => open('import') };
-  const review = { ...audit, blocked: tools.blocked, sufficiency: tools.sufficiency, toolActions: actions, canApply: !!(session.actions && session.actions.can_apply_audit), onApplied: () => { store.invalidate('mr:'); } };
-  return <div className="stack"><FindingTools fkey={f.uid} review={review} contexts={contexts} /><AuditQueue review={review} contexts={contexts} provider={ctx.provider} providers={ctx.providers} /></div>;
 }

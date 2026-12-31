@@ -120,7 +120,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
       sections[k] = { label, summary: raw.summary || null, findings: (raw.findings || []).map((f0) => {
         const rv = singleVersion ? revOf(s, k, f0) : null;
         const f = rv ? { ...f0, statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence || f0.confidence, evidence_refs: rv.evidence_refs || f0.evidence_refs } : f0;
-        if (rv && rv.status === 'withdrawn') { withdrawn.push({ id: rv.id, section: k, key: f.key, revision: rv.revision, statement: f.statement }); return null; }
+        if (rv && rv.status === 'withdrawn') { withdrawn.push({ id: rv.id, section: k, key: f.key, revision: rv.revision, statement: f.statement, claim_type: rv.claim_type || f.claim_type, last_event: 'reaudit_withdrawn', withdrawn_at: (rv.history[rv.history.length - 1] || {}).at || null }); return null; }
         counts[f.claim_type] = (counts[f.claim_type] || 0) + 1;
         const refs = f.evidence_refs || [];
         const known = refs.filter((r) => !r.includes('/') && v.sources.has(r));
@@ -254,6 +254,17 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
         state.sessions.push(x);
         return ok({ reused: false, ...present(x) }, 201);
       }
+      // A new draft from the approved report: the report stays in use until the draft is approved.
+      case 'POST revise': {
+        const snap = state.snapshots.find((x) => x.ref === body.snapshot_ref);
+        if (!snap) return err(404, 'market_research_snapshot_not_found', 'Không tìm thấy snapshot trong phạm vi của bạn.');
+        if (snap.superseded_at) return err(409, 'market_research_snapshot_superseded', 'Chỉ mở bản nháp mới từ snapshot hiện hành.');
+        if (open()) return err(409, 'market_research_session_open', 'Cụm đang có phiên nghiên cứu mở. Hoàn tất hoặc hủy phiên đó trước.');
+        const src = structuredClone(find(snap.session_ref));
+        const x = { ...src, ref: ref('mrs'), status: 'review', trigger: 'revision', snapshot: null, decided_at: null, created_at: now(), decisions: [], exports: [], review_decisions: [] };
+        state.sessions.push(x);
+        return ok(present(x), 201);
+      }
       case 'GET session': return need() || ok(present(s));
       case 'GET agent-input': return need() || ok(agentInput(s));
       case 'POST claim': {
@@ -362,9 +373,9 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
           if (body.verdict === 'revised') Object.assign(rv, { statement: body.revised.statement, claim_type: body.revised.claim_type, confidence: body.revised.confidence || rv.confidence, evidence_refs: body.revised.evidence_refs || rv.evidence_refs });
           else rv.status = 'withdrawn';
           rv.revision += 1; rv.revised_at = at;
-          rv.history.push({ revision: rv.revision, event: body.verdict === 'revised' ? 'reaudit_revised' : 'reaudit_withdrawn', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at, audit: { audit_ref: body.audit_ref || null, objection: body.objection || null, reasoning: body.reasoning || null } });
+          rv.history.push({ revision: rv.revision, event: body.verdict === 'revised' ? 'reaudit_revised' : 'reaudit_withdrawn', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at, actor_id: 1, audit: { audit_ref: body.audit_ref || null, objection: body.objection || null, reasoning: body.reasoning || null, provider: body.provider || null, decision_source: body.decision_source || null } });
           s.draft_revision = (s.draft_revision || 0) + 1;
-        }
+        } else rv.history.push({ revision: rv.revision, event: 'reaudit_upheld', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at: now(), actor_id: 1, audit: { audit_ref: body.audit_ref || null, objection: body.objection || null, reasoning: body.reasoning || null, decision_source: body.decision_source || null } });
         return ok({ applied: { verdict: body.verdict, finding_id: rv.id, revision: rv.revision, status: rv.status }, ...present(s) });
       }
       case 'POST review-decision': {
@@ -377,6 +388,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
           if (!rv || rv.revision !== Number(i.expected_revision)) return { finding: i.finding, ok: false, code: 'market_research_finding_stale', message: 'Phát hiện đã đổi nội dung sau khi bạn xem.' };
           const old = reviewDecisions(s).find((d) => d.finding === i.finding && kindOf(d.decision) === kindOf(body.decision));
           if (!(old && body.source === 'import')) (s.review_log = s.review_log || []).push({ finding: i.finding, decision: body.decision, revision: rv.revision, at: i.decided_at || now(), reason: i.reason || null, reasons: i.reasons || [], evidence_refs: i.evidence_refs || [], audit_ref: i.audit_ref || null, verdict: i.verdict || null, imported: body.source === 'import' });
+          if (!old || old.decision !== body.decision) rv.history.push({ revision: rv.revision, event: { skip: 'review_skipped', reopen: 'review_reopened', keep: 'review_kept' }[body.decision], statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at: now(), actor_id: 1, audit: { reason: i.reason || null, audit_ref: i.audit_ref || null, verdict: i.verdict || null } });
           return { finding: i.finding, ok: true };
         });
         return ok({ decision: body.decision, results, review_decisions: reviewDecisions(s) });

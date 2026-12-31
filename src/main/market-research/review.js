@@ -31,6 +31,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./contract');
 const T = require('./tools');
+const { evidenceSources } = require('./evidence-sources');
 const { startResearchMcp } = require('../research-tools/mcp-server');
 const { tagState } = require('./api-evidence');
 const { RESEARCH_PROVIDERS } = require('./service');
@@ -68,7 +69,7 @@ function isReportRef(r) { return /^RPT-[a-f0-9]{8}$/.test(String(r)); }
 function clip(v, n) { const s = v == null ? '' : String(v); return s.length > n ? `${s.slice(0, n - 1)}…` : s; }
 function dateOf(v) { const s = typeof v === 'string' ? v.trim() : ''; return /^\d{4}-\d{2}-\d{2}/.test(s) && !Number.isNaN(Date.parse(s.slice(0, 10))) ? s.slice(0, 10) : null; }
 function httpUrl(v) { try { const u = new URL(String(v)); return u.protocol === 'http:' || u.protocol === 'https:'; } catch { return false; } }
-function findingKey(v) { const s = String(v || ''); if (!/^[a-z_]{2,40}\/[A-Za-z0-9_.-]{1,80}$/.test(s)) throw tagged('invalid', 'Mã phát hiện không hợp lệ.'); return s; }
+function findingKey(v) { const s = String(v || ''); if (!/^[a-z_]{2,40}\/[A-Za-z0-9_.-]{1,120}$/.test(s)) throw tagged('invalid', 'Mã phát hiện không hợp lệ.'); return s; }
 function sessionRefArg(v) { const s = String(v || ''); if (!/^[A-Za-z0-9_-]{4,64}$/.test(s)) throw tagged('invalid', 'Mã phiên không hợp lệ.'); return s; }
 function parseJson(text) {
   const s = String(text || '');
@@ -1388,25 +1389,30 @@ class MarketResearchReview {
     return { id, label: p.label, mock: !!p.mock };
   }
 
-  /** "Audit again (N)": one background agent turn over the queued findings; returns at once. */
-  async auditAgain(ref, { providerId = null, model = null } = {}) {
+  /**
+   * "Audit again (N)": one background agent turn over the queued findings; returns at once. `findings` = only these
+   * (the finding panel): the rest of the queue is neither sent to the agent nor changed.
+   */
+  async auditAgain(ref, { providerId = null, model = null, findings = null } = {}) {
     const sessionRef = sessionRefArg(ref);
     const provider = this.auditProvider(providerId);
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang audit lại phiên này.');
     if (this.research.active && this.research.active.has(sessionRef)) throw tagged('conflict', 'Agent nghiên cứu đang chạy cho phiên này.');
     const s = this.auditState(sessionRef);
-    if (!s.queue.length) throw tagged('invalid', 'Hàng đợi phản biện trống.');
+    const only = Array.isArray(findings) && findings.length ? new Set(findings.map(String)) : null;
+    const queue = only ? s.queue.filter((q) => only.has(q.finding)) : s.queue;
+    if (!queue.length) throw tagged('invalid', only ? 'Phát hiện này chưa có ý kiến phản biện nào được lưu.' : 'Hàng đợi phản biện trống.');
     const data = await this.sessionData(sessionRef);
     const blocked = this.blockedOf(data.session, s);
-    if (s.queue.every((q) => blocked.has(q.finding))) throw tagged('blocked', `Các phát hiện trong hàng đợi đang chờ bằng chứng (${[...new Set(s.queue.map((q) => blocked.get(q.finding).label))].join(', ')}). Audit lại bằng AI sẽ không có thêm dữ liệu; hàng đợi vẫn giữ nguyên.`);
+    if (queue.every((q) => blocked.has(q.finding))) throw tagged('blocked', `Các phát hiện trong hàng đợi đang chờ bằng chứng (${[...new Set(queue.map((q) => blocked.get(q.finding).label))].join(', ')}). Audit lại bằng AI sẽ không có thêm dữ liệu; hàng đợi vẫn giữ nguyên.`);
     // The model selected for that provider (Provider settings), resolved now: what is shown is what runs.
     provider.model = model || (await Promise.resolve(this.research.model(provider.id)).catch(() => null)) || null;
     const batchId = `aub_${crypto.randomBytes(6).toString('hex')}`;
-    const entry = { batch_id: batchId, items: s.queue.length, provider, controller: new AbortController() };
+    const entry = { batch_id: batchId, items: queue.length, provider, controller: new AbortController() };
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang audit lại phiên này.');
     this.running.set(sessionRef, entry);
     // The final event is sent only after the run is unregistered, so a UI refresh on it never sees "running".
-    const p = this.runAudit(sessionRef, batchId, data, provider, entry).catch((e) => {
+    const p = this.runAudit(sessionRef, batchId, data, provider, entry, { only }).catch((e) => {
       // Defensive: runAudit records its own failures; anything escaping it still ends the batch as failed.
       if (!entry.result) entry.result = { status: 'failed', detail: clip(e && e.message, 300) };
       try {
@@ -1422,7 +1428,7 @@ class MarketResearchReview {
       this.emit({ type: 'marketResearch.audit', sessionRef, batchId, provider: { id: provider.id, label: provider.label, model: provider.model }, ...entry.result });
     });
     entry.promise = p;
-    return { batch_id: batchId, items: s.queue.length, provider: { id: provider.id, label: provider.label, model: provider.model } };
+    return { batch_id: batchId, items: queue.length, provider: { id: provider.id, label: provider.label, model: provider.model } };
   }
 
   /**
@@ -1560,6 +1566,53 @@ class MarketResearchReview {
     }
     this.emit({ type: 'marketResearch.audit', sessionRef, status: 'uploaded' });
     return out;
+  }
+
+  /**
+   * The Owner agrees with a finding as it is written, or keeps it after an agent's verdict (`auditId`). Recorded on
+   * SEO-OPS as the review decision "keep" for the version on screen (`seen`); the finding itself does not change.
+   * A server that keeps no decisions refuses: an agreement only this computer knows would look like a shared one.
+   */
+  async agreeFinding(ref, finding, { reason = null, seen = null, auditId = null } = {}) {
+    const sessionRef = sessionRefArg(ref);
+    const k = findingKey(finding);
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Quyết định sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(sessionRef);
+    this.assertDecidable(session);
+    if (!RD.canRecord(session)) throw tagged('unsupported', 'Máy chủ SEO-OPS hiện tại chưa lưu được quyết định này.');
+    const f = findingsOf(session && session.result).get(k);
+    if (!f) throw tagged('not_found', 'Phát hiện không còn trong báo cáo.');
+    const audit = auditId ? this.auditState(sessionRef).audits.find((a) => a.id === auditId && a.finding === k) : null;
+    const { failed } = await this.recordDecisions(sessionRef, 'keep', [{ finding: k, revision: seen != null ? Number(seen) : Number(f.revision || 1), reason: reason ? clip(String(reason), 500) : null, audit_id: audit ? audit.id : null, verdict: audit ? audit.verdict : null }]);
+    if (failed.length) throw tagged('conflict', failed[0].message);
+    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'kept', findings: [k] });
+    return { kept: k };
+  }
+
+  /**
+   * The Owner stops using a finding, with a reason and without an agent run. SEO-OPS withdraws it from the draft with
+   * the same event an applied re-audit uses (decision_source owner, no provider): its text, versions and every source
+   * stay stored; only reports still waiting for approval can change.
+   */
+  async rejectFinding(ref, finding, { reason = '', seen = null } = {}) {
+    const sessionRef = sessionRefArg(ref);
+    const k = findingKey(finding);
+    const why = String(reason || '').trim();
+    if (why.length < 10) throw tagged('invalid', 'Ghi lý do không dùng phát hiện này (ít nhất 10 ký tự).');
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Quyết định sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(sessionRef);
+    this.assertDraft(session, 'bác bỏ phát hiện');
+    const f = findingsOf(session && session.result).get(k);
+    if (!f) throw tagged('not_found', 'Phát hiện không còn trong báo cáo.');
+    const queued = this.auditState(sessionRef).queue.find((q) => q.finding === k) || null;
+    const res = await this.research.applyAudit(sessionRef, { session_ref: sessionRef, finding: k, ...(f.id != null ? { finding_id: Number(f.id) } : {}), expected_revision: seen != null ? Number(seen) : Number(f.revision || 1),
+      verdict: 'withdrawn', decision_source: 'owner', reasoning: clip(why, 4000), objection: queued ? clip(queued.objection, 4000) : null, audited_at: this.iso() });
+    // Its saved objection went along with the decision; the finding is no longer there to be re-audited.
+    const fresh = this.auditState(sessionRef);
+    fresh.queue = fresh.queue.filter((q) => q.finding !== k);
+    this.saveAudit(sessionRef, fresh);
+    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'rejected', findings: [k] });
+    return { rejected: k, revision: res && res.applied ? res.applied.revision : null };
   }
 
   /** "Mở lại": the Owner reopens a skipped finding (the decision stays in the log). */
@@ -2041,12 +2094,13 @@ class MarketResearchReview {
     const state = this.auditState(sessionRef);
     const evidenceMode = Array.isArray(opts.items); // items given by the caller: the Owner's queue is left alone
     const kind = opts.kind || (evidenceMode ? 'evidence' : 'objection');
-    const list = evidenceMode ? opts.items : state.queue;
+    // The Owner's queue, or the part of it this run was started for; the other queued findings keep their state.
+    const list = evidenceMode ? opts.items : state.queue.filter((q) => !opts.only || opts.only.has(q.finding));
     const provider = selected.id;
     const mdl = selected.model || null;
     const batch = { id: batchId, kind, started_at: this.iso(), status: 'running', provider: { id: provider, label: selected.label, model: mdl, profile: 'skill-porting', tools: 'none', selected_by: 'agent_provider' }, session_attempt: session.session.attempt, items: list.map((q) => q.finding), outcomes: [], budget: null, error: null, issues: [] };
     state.batches.unshift(batch);
-    if (!evidenceMode) for (const q of state.queue) q.status = 'processing';
+    if (!evidenceMode) for (const q of list) q.status = 'processing';
     this.saveAudit(sessionRef, state);
     const emit = (status, detail = null) => this.emit({ type: 'marketResearch.audit', sessionRef, batchId, kind: batch.kind, status, detail, provider: { id: provider, label: selected.label, model: mdl } });
     emit('running', `${list.length} phát hiện`);
@@ -2173,7 +2227,7 @@ class MarketResearchReview {
       const who = `${selected.label}${mdl ? ` / ${mdl}` : ''}`;
       const msg = `${who}: ${e.message}`;
       const fresh = this.auditState(sessionRef);
-      if (!evidenceMode) fresh.queue = fresh.queue.map((q) => ({ ...q, status: 'queued', last_error: /không còn trong kết quả|Đang chờ bằng chứng/.test(q.last_error || '') ? q.last_error : clip(msg, 300) }));
+      if (!evidenceMode) fresh.queue = fresh.queue.map((q) => (opts.only && !opts.only.has(q.finding) ? q : { ...q, status: 'queued', last_error: /không còn trong kết quả|Đang chờ bằng chứng/.test(q.last_error || '') ? q.last_error : clip(msg, 300) }));
       const b = fresh.batches.find((x) => x.id === batchId);
       if (b) Object.assign(b, batch, { status: entry.controller.signal.aborted ? 'cancelled' : 'failed', ended_at: this.iso(), error: { kind: e.kind || 'error', message: clip(msg, 400) } });
       this.saveAudit(sessionRef, fresh);
@@ -2316,6 +2370,8 @@ class MarketResearchReview {
       checked_at: this.iso(), session_ref: ref || null, items, blocked: Object.fromEntries(blocked), sufficiency, requirements_unknown: !!sessionError, session_error: sessionError,
       new_connections: fresh.map((t) => ({ provider: t.provider, label: t.label, quick_audit: !!t.quick_audit, capabilities: t.capabilities })),
       tools_error: tools.error || null, config_path: tools.config_path || '/seo/settings/api',
+      // Which tools can supply each capability (tool catalogue, import profiles, API Connections) and what is really on hand.
+      sources: evidenceSources({ tools, toolsError: tools.error || null, serp: s.serp, trends: s.trends, imports: (session && session.imports) || [], files: (discovery && discovery.datasets) || [] }),
       // Shared API Capability & Evidence layer: unknown/unavailable never mean "no evidence" or "no capability".
       server_evidence: { ...server, sync: sync || null },
       quick_audit: { max_queries: tools.quick_audit_max_queries || 3, suggested: T.suggestQueries(input), defaults: { gl: /^[a-z]{2}$/.test(market) ? market : 'vn', hl: String((input && input.research_language) || 'vi').slice(0, 5), device: 'desktop' }, last: s.quick_audits[0] || null, checks,

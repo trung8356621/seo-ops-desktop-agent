@@ -581,9 +581,9 @@ test('search-result sources are flagged as snippets in the brief', () => {
 // ---- Tool readiness, SERP Quick Audit and evidence-gated re-audit (mock SEO-OPS; no real SerpApi search) ----
 const T = require('../src/main/market-research/tools');
 
-async function serpSetup({ singleVersion = false } = {}) {
+async function serpSetup({ singleVersion = false, decisions = false } = {}) {
   const seoData = new SeoDataService({ rootDir: tmp('mrt-sd-'), accountKey: () => 'p_x' });
-  const fake = createMarketResearchFake({ gsc: true, singleVersion });
+  const fake = createMarketResearchFake({ gsc: true, singleVersion, decisions });
   const call = async (action, method, data) => {
     const r = fake.handle(action, method, JSON.parse(JSON.stringify(data || {})), [5, 7, 9]);
     if (r.status >= 200 && r.status < 300) return r.body;
@@ -1201,3 +1201,69 @@ test('evidence re-audit prompt: no promotion target; keep valuable new informati
   assert.match(turn.prompt, /chỉ liệt kê dữ liệu thực sự còn thiếu/);
 });
 
+// ───────────── Decisions on one finding (2026-12-31) ─────────────
+
+test('verify one finding: only its objection runs, the other stays queued and unchanged; unknown and empty requests are refused', async () => {
+  const { review, ref, calls } = await setup();
+  const { all } = await review.sessionData(ref);
+  const [a, b, c] = [...all.keys()];
+  await review.queueObjection(ref, { finding: a, objection: 'Số liệu này là dự báo, không phải số đo.' });
+  await review.queueObjection(ref, { finding: b, objection: 'Ý kiến này lưu lại, chưa chạy Agent.' });
+  assert.equal(review.auditState(ref).batches.length, 0, 'saving an opinion never runs the agent');
+  await assert.rejects(review.auditAgain(ref, { providerId: 'mock-acp', findings: [c] }), /chưa có ý kiến phản biện/);
+  const content = () => { const { status, ...q } = review.auditState(ref).queue.find((x) => x.finding === b); return JSON.stringify(q); };
+  const other = content();
+  const before = calls.length;
+  const r = await review.auditAgain(ref, { providerId: 'mock-acp', findings: [a] });
+  assert.equal(r.items, 1);
+  const s = await review.waitAudit(ref);
+  assert.deepEqual(s.batches[0].items, [a]);
+  assert.deepEqual(s.audits.map((x) => x.finding), [a]);
+  assert.equal(content(), other, 'the other objection is untouched');
+  assert.equal(s.queue.length, 1);
+  assert.deepEqual([...new Set(calls.slice(before).map((x) => x.method))], ['GET'], 'a verification changes nothing on SEO-OPS');
+});
+
+test('agree and stop using: stored on SEO-OPS for the version seen, original and history kept, no agent run, approved reports refused', async () => {
+  const { review, ref, fake, events } = await serpSetup({ singleVersion: true, decisions: true });
+  const { all } = await review.sessionData(ref);
+  const [a, b] = [...all.values()].filter((f) => f.claim_type !== 'missing_evidence').map((f) => [...all.entries()].find(([, x]) => x === f)[0]);
+  await review.agreeFinding(ref, a, { reason: 'Đúng với thực tế bán hàng.', seen: 1 });
+  let s = await review.research.session(ref);
+  assert.ok(s.review_decisions.some((d) => d.finding === a && d.decision === 'keep' && d.revision === 1 && /thực tế/.test(d.reason)));
+  assert.equal(all.get(a).statement, [...(await review.sessionData(ref)).all.entries()].find(([k]) => k === a)[1].statement);
+
+  await review.queueObjection(ref, { finding: b, objection: 'Nhóm hàng này đã ngừng nhận.' });
+  await assert.rejects(review.rejectFinding(ref, b, { reason: 'ngắn' }), /lý do/i);
+  await assert.rejects(review.rejectFinding(ref, b, { reason: 'Không còn phù hợp với công ty.', seen: 9 }), 'a version the user did not see is refused');
+  assert.equal(review.auditState(ref).queue.length, 1, 'a refused decision keeps the objection');
+  const r = await review.rejectFinding(ref, b, { reason: 'Không còn phù hợp với công ty.', seen: 1 });
+  assert.equal(r.rejected, b);
+  assert.equal(review.auditState(ref).queue.length, 0);
+  assert.equal(review.auditState(ref).batches.length, 0, 'no agent run');
+  s = await review.research.session(ref);
+  const gone = s.result.withdrawn.find((w) => `${w.section}/${w.key}` === b);
+  assert.equal(gone.statement, all.get(b).statement, 'the text stays stored');
+  const last = fake.state.sessions.find((x) => x.ref === ref).revs[b] || Object.values(fake.state.sessions.find((x) => x.ref === ref).revs).find((x) => x.status === 'withdrawn');
+  assert.equal(last.history.length, 2);
+  assert.ok(events.some((e) => e.status === 'rejected') && events.some((e) => e.status === 'kept'));
+  assert.ok(!fake.state.calls.some((c) => c.action === 'approve'));
+
+  fake.state.sessions.find((x) => x.ref === ref).status = 'approved';
+  await assert.rejects(review.rejectFinding(ref, a, { reason: 'Báo cáo đã duyệt thì không sửa.', seen: 1 }));
+});
+
+test('evidence sources come from the catalogue and the import profiles; a connection is never counted as data', () => {
+  const { evidenceSources } = require('../src/main/market-research/evidence-sources');
+  const none = evidenceSources({});
+  const names = (cap, x = none) => x.by_capability[cap];
+  for (const id of ['google.keyword-planner', 'ahrefs', 'semrush', 'moz', 'dataforseo', 'file']) assert.ok(names('keyword_volume_tool').includes(id), id);
+  assert.deepEqual(names('gsc'), [], 'Search Console data only comes through its real connection');
+  const on = evidenceSources({ tools: { tools: [{ provider: 'google_search_console', label: 'Search Console', capabilities: ['gsc'], configured: true, active: true }] } });
+  assert.deepEqual(names('gsc', on), ['google.search-console-api']);
+  assert.equal(on.tools.find((t) => t.id === 'google.search-console-api').evidence.gsc, undefined, 'connected is not data');
+  for (const t of none.tools) assert.equal(Object.values(t.evidence).reduce((n, x) => n + x, 0) + Object.values(t.files).reduce((n, x) => n + x, 0), 0, t.id);
+  assert.ok(none.tools.find((t) => t.id === 'ahrefs').import.types.every((x) => x.required.length && x.label));
+  assert.deepEqual(none.tools.find((t) => t.id === 'google.keyword-planner').import.types.map((x) => x.id), ['keywords'], 'no rankings promised from Keyword Planner');
+  assert.equal(new Set(none.tools.map((t) => t.id)).size, none.tools.length, 'one guide per tool');
+});
