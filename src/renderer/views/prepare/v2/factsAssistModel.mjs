@@ -21,8 +21,8 @@ export const pick = (row, option) => ({ ...row, value: option.value, on: true, s
 /** Another value of the same kind that holds in another case: it needs a condition or a website of its own. */
 export const split = (item, option, kept) => { let n = 2; while (kept[`${item.id}#${n}`]) n += 1; return { id: `${item.id}#${n}`, of: item.id, value: option.value, condition: '', site_ids: [], on: true, skipped: false, extra: true }; };
 
-/** What one click may tick together: one value, its case is in the evidence, and no look-alike address next to it. */
-export const plain = (item) => item.state === 'confirm' && item.conditionFound !== false && !(item.near || []).length;
+/** What one click may tick together: one value that holds in general, and no look-alike address next to it. A special case is ticked one by one. */
+export const plain = (item) => item.state === 'confirm' && !item.condition && !(item.near || []).length;
 
 export const chosen = (rows) => rows.filter((r) => r.on && !r.skipped && r.value.trim());
 

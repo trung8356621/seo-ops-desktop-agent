@@ -121,6 +121,7 @@ function refuses(kind, value, e) {
  * @returns {{ names: object[], name: string, items: object[], missing: string[], unread: object[], dropped: object[] }}
  *   item: { id, kind, condition, conditionFound, site_ids, note, state: 'confirm' | 'choose', options: [{ key, value, writings, refs, site_ids, places, aside }], near }
  */
+const MAX_ROWS = 500;
 function review(parsed, { evidence, kinds, siteIds }) {
   const by = new Map(evidence.map((e) => [e.ref, e]));
   const p = parsed && typeof parsed === 'object' ? parsed : {};
@@ -129,7 +130,10 @@ function review(parsed, { evidence, kinds, siteIds }) {
   const aside = new Map((Array.isArray(p.not_company) ? p.not_company : []).filter((x) => x && by.has(str(x.ref, 12))).map((x) => [str(x.ref, 12), str(x.why, 200) || 'Agent cho rằng câu này không nói về doanh nghiệp']));
   const dropped = [];
   const accepted = [];
-  for (const row of (Array.isArray(p.facts) ? p.facts : []).slice(0, 80)) {
+  const rows = Array.isArray(p.facts) ? p.facts : [];
+  // Never cut in silence: six websites gave 168 rows in the first real run.
+  if (rows.length > MAX_ROWS) dropped.push({ kind: '', value: `${rows.length - MAX_ROWS} đề xuất cuối`, why: `AI trả quá nhiều dòng, chỉ xét ${MAX_ROWS} dòng đầu` });
+  for (const row of rows.slice(0, MAX_ROWS)) {
     const kind = str(row && row.kind, 40);
     const def = kinds.find((k) => k.key === kind);
     const value = str(row && row.value, 300);

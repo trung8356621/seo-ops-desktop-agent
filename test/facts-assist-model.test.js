@@ -19,7 +19,7 @@ test('nothing is ticked before a person does it; contradicting values are not ev
   const rows = m.rowsOf(ITEMS);
   assert.deepEqual(rows.map((r) => [r.value, r.on]), [['', false], ['300 sản phẩm', false], ['46 Đường Số 3', false]]);
   assert.equal(m.chosen(rows).length, 0);
-  assert.deepEqual(ITEMS.map(m.plain), [false, true, false], 'one click never takes a contradiction or a look-alike address');
+  assert.deepEqual([...ITEMS, item('moq|x', 'moq', ['50 cái'], { condition: 'túi canvas' })].map(m.plain), [false, true, false, false], 'one click never takes a contradiction, a look-alike address or a special case');
 });
 
 test('only ticked lines enter a new record, confirmed; skipped and untouched ones do not', async () => {

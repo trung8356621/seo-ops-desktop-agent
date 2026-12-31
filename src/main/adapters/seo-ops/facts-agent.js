@@ -93,7 +93,8 @@ class FactsAgent {
 
       const { prompt, left } = this.prompt(evidence, facts.kinds, got.sites);
       this.step('agent', `AI đang đọc ${evidence.length - left} bằng chứng`);
-      const out = await this.runTask({ siteId: null, dataLanguage: 'all', provider, kind: 'industry.business_facts', title: 'Dữ kiện doanh nghiệp · Phân tích', prompt, onStart: ({ cancel }) => { this.run.cancel = cancel; } });
+      const out = await this.runTask({ siteId: null, dataLanguage: 'all', provider, kind: 'industry.business_facts', title: 'Dữ kiện doanh nghiệp · Phân tích', prompt, workspaceScope: 'facts', // isolated: no instruction files, no tools
+        onStart: ({ cancel }) => { this.run.cancel = cancel; } });
       this.run.cancel = null;
       this.step('checking', 'Đang đối chiếu kết quả với bằng chứng');
       let parsed;

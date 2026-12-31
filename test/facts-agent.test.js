@@ -71,6 +71,14 @@ test('what the agent sets aside is last, not gone; kinds with sentences but no p
   assert.deepEqual(r.unread, [{ kind: 'shipping', sentences: 1 }]);
 });
 
+test('a long answer is read to the end; beyond the limit the person is told', () => {
+  const E = [page('Xưởng bảo hành 6 tháng cho đường may.'), page('Đặt tối thiểu 100 sản phẩm.')];
+  const moq = { kind: 'moq', value: '100 sản phẩm', refs: ['E2'] };
+  const last = { kind: 'warranty', value: '6 tháng', refs: ['E1'] };
+  assert.ok(run(E, { facts: [...Array(200).fill(moq), last] }).items.some((x) => x.kind === 'warranty'));
+  assert.match(run(E, { facts: [...Array(500).fill(moq), last] }).dropped[0].why, /500 dòng đầu/);
+});
+
 test('a broken or hostile answer gives nothing instead of an error', () => {
   for (const reply of [null, [], { facts: 'x' }, { facts: [null, 5, { kind: 'moq' }], not_company: [null], name: 'x' }]) assert.deepEqual(run([page('Xưởng có hơn 20 năm kinh nghiệm.')], reply).items, []);
   const r = run([page('Xưởng cam kết <b>đổi mới</b> khi lỗi đường may.')], { facts: [{ kind: 'commitment', value: '<img src=x onerror=1>đổi mới khi lỗi đường may', refs: ['E1'] }] });
@@ -120,6 +128,7 @@ test('a run: unchecked articles first, pages, register, one agent call, nothing 
   const r = await t.a.analyze({ siteIds: [5], taxCode: '0123456789', provider: 'mock' });
   assert.deepEqual(t.calls, ['facts', 'facts-evidence', 'facts-scan', 'facts-scan', 'facts-scan', 'facts-evidence']);
   assert.equal(t.prompts.length, 1);
+  assert.equal(t.prompts[0].workspaceScope, 'facts', 'isolated: Claude Code and DeepSeek accept nothing else');
   const p = t.prompts[0].prompt;
   assert.ok(p.includes('hơn 20 năm') && p.includes('CÔNG TY MẪU') && !p.includes('0123456789') && !p.includes('"places"') && !p.includes('Menu'));
   assert.deepEqual(r.items.map((x) => [x.kind, x.options.map((o) => o.value).join('|')]), [['experience', 'hơn 10 năm'], ['address', '12 Đường Hoa Mai, Phường 1']]);
