@@ -90,6 +90,9 @@ function extrasNote({ faq, table }) {
   ].join('\n');
 }
 
+/** A statement about the company against the confirmed business facts of the website (SEO-OPS finds it, `fact` says what). */
+const isFact = (p) => String(p.key).startsWith('business_fact:') && !!p.fact && !!p.fact.approved;
+
 /** What the Agent is asked in a round of mode 1. Only the failed checks and the sections they are in. */
 function fixTasks(r, declined = new Set()) {
   return r.problems.filter((p) => p.fix === 'ai' && !declined.has(p.key) && (p.key !== 'image_alt_missing' || (p.images || []).length));
@@ -103,6 +106,7 @@ function fixPrompt(r, tasks, refusals = []) {
   const parts = [];
   if (has('keyword_missing_in_intro')) ask(has('keyword_missing_in_intro').section, `The exact phrase “${kw}” is missing in the introduction. Work it once into one of the first two sentences so that it reads naturally. Change nothing else. If the phrase is a search query that no Vietnamese writer would put into a sentence word for word, do not force it: answer [[NONE INTRO]] instead of this section.`);
   if (has('featured_snippet_missing')) ask(has('featured_snippet_missing').section, 'This section compares things but has no table. If its text really sets at least two things side by side, add one compact <table> (with <thead> and <tbody>, 2 to 4 columns) directly after the paragraph it sums up. Fill the cells only with what the text of this section says. Leave every sentence as it is. If the text does not carry a table, answer [[NONE TABLE]] instead of this section.');
+  for (const t of tasks.filter(isFact)) ask(t.section, `This sentence says something about the company that contradicts the business facts the company has approved: “${t.fact.quote}”. Approved (${t.fact.label}): ${t.fact.approved}. Correct the statement to the approved value and keep the conditions the approved value names. If the sentence does not work with it, leave the statement out. Leave every other sentence as it is.`);
   const maps = new Map();
   for (const [i, notes] of sections) {
     const m = mask(r.sections[i].html);
@@ -117,7 +121,7 @@ function fixPrompt(r, tasks, refusals = []) {
     text: [
       STEP, `Article: ${r.title}`, `Focus keyword: ${kw}`, `Headings: ${r.sections.map((s) => s.heading).filter(Boolean).join(' | ')}`, '',
       'SEO-OPS checked the article and named the points below. Correct exactly these points and nothing else.',
-      '- Add no fact, figure, price, promise or name that the article does not have. Do not lengthen the text.',
+      `- Add no fact, figure, price, promise or name that the article does not have${tasks.some(isFact) ? ', except the approved values named below' : ''}. Do not lengthen the text.`,
       '- Keep the H2 heading, every link with its address, and every [[KEEP n]] mark at its place.',
       '- Vietnamese, in the voice of the article. Output only the parts in the forms asked for, without comments or code fences.', '',
       ...(refusals.length ? ['Your last answer was refused in part. Avoid this:', ...refusals.map((x) => `- ${x}`), ''] : []),
@@ -148,7 +152,7 @@ function readAnswer(text, maps) {
   };
 }
 
-const known = (r) => [r.title, r.keyword, r.meta_description, ...r.sections.map((s) => plain(s.html))].join(' ');
+const known = (r) => [r.title, r.keyword, r.meta_description, ...r.sections.map((s) => plain(s.html)), ...r.problems.filter(isFact).map((p) => p.fact.approved)].join(' ');
 
 const left = (r) => r.problems.map((p) => ({ key: p.key, message: p.message, points: p.points, fix: p.fix }));
 
@@ -172,7 +176,7 @@ class ArticleAudit {
   save(it, r, mode, parts, origin = null) {
     const body = { mode, document_version: r.document_version, ...parts };
     const id = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 20);
-    return this.call('generation', 'audit-apply', 'POST', { site_id: it.siteId, task_id: it.taskId, request_id: `audit-${it.taskId}-${id}`, ...body, ...(origin || {}) });
+    return this.call('generation', 'audit-apply', 'POST', { site_id: it.siteId, task_id: it.taskId, request_id: `audit-${it.taskId}-${id}`, ...body, ...(origin || {}), ...(r.business_facts ? { business_facts: r.business_facts } : {}) });
   }
 
   async ask(it, kind, prompt) {
@@ -210,14 +214,14 @@ class ArticleAudit {
       a.none.forEach((k) => { declined.add(k); if (LEFT[k]) report.notes.push(LEFT[k]); });
       refusals = [];
       const parts = this.checked(r, a, tasks, refusals);
-      const score = r.score;
+      const [score, facts] = [r.score, r.problems.filter(isFact).length];
       if (Object.keys(parts).length) {
         try { take(await this.save(it, r, 'fix', parts, it.origin)); } catch (err) {
           if (!/SECTION_INVALID|AUDIT_NO_GAIN|FAQ|Meta/i.test(err.message)) throw err;
           refusals.push(err.message);
         }
       }
-      if (r.score <= score && !refusals.length) break; // nothing gained: another round would only cost
+      if (r.score <= score && r.problems.filter(isFact).length >= facts && !refusals.length) break; // nothing gained: another round would only cost
     }
     report.notes.push(...refusals);
     return report;

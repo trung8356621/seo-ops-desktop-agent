@@ -85,6 +85,22 @@ test('mode 1: invented figures and refused parts are asked for once more, then i
   assert.equal((await new ArticleAudit({ call: locked.call, runTask: agent([]).runTask }).fix(it)).state, 'locked');
 });
 
+test('mode 1: a statement about the company is corrected to the approved fact; another figure is still refused', async () => {
+  const fact = { key: 'business_fact:ab', points: 0, fix: 'ai', section: 0, message: 'm', fact: { label: 'Kinh nghiệm', value: 'hơn 10 năm', approved: 'hơn 20 năm', quote: 'Xưởng có hơn 10 năm kinh nghiệm.' } };
+  const mk = () => {
+    const s = site([fact, { ...fact, key: 'business_fact:cd', fix: 'human', section: null }]);
+    const call = async (w, action, m, d) => { const r = await s.call(w, action, m, d); if (action === 'audit-apply') s.problems = r.problems = s.problems.filter((p) => p.key !== fact.key); return { ...r, business_facts: 'x@2' }; };
+    return { s, call };
+  };
+  const a = mk(); const ok = agent(['[[SECTION 0]]<p>Xưởng có hơn 20 năm kinh nghiệm.</p>[[/SECTION]]', 'never']);
+  const r = await new ArticleAudit({ call: a.call, runTask: ok.runTask }).fix(it);
+  assert.deepEqual([r.rounds, ok.prompts.length, a.s.applied.length, a.s.applied[0].business_facts, r.left.length], [1, 1, 1, 'x@2', 1]);
+  for (const t of ['“Xưởng có hơn 10 năm kinh nghiệm.”', 'Approved (Kinh nghiệm): hơn 20 năm', 'except the approved values']) assert.ok(ok.prompts[0].includes(t), t);
+  const b = mk(); const bad = agent(['[[SECTION 0]]<p>Xưởng có hơn 25 năm kinh nghiệm.</p>[[/SECTION]]', '']);
+  await new ArticleAudit({ call: b.call, runTask: bad.runTask }).fix(it);
+  assert.deepEqual([b.s.applied.length, /\(25\)/.test(bad.prompts[1])], [0, true]);
+});
+
 test('mode 1: a phrase that does not fit into a sentence is not forced in for the points', async () => {
   const s = site([P.intro, P.meta]);
   const a = agent(['[[NONE INTRO]]\n[[NONE META]]', 'never']);

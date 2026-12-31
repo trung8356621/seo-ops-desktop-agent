@@ -71,8 +71,11 @@ function planNote(p) {
 /** Steps that plan or write the article itself: only they need the existing article. */
 const SOURCE_STEPS = new Set(['outline', 'paid_writing']);
 
-/** The existing article of a rewrite and the reason for writing. The same text for each step, so providers can cache it. */
-function sourceNote(src, note) {
+/**
+ * The existing article of a rewrite and the reason for writing. The same text for each step, so providers can cache it.
+ * `facts`: the website has confirmed business facts (they stand in the task itself), so the old page is no source for them.
+ */
+function sourceNote(src, note, facts = false) {
   const out = [];
   if (src) {
     const perf = src.performance;
@@ -82,6 +85,7 @@ function sourceNote(src, note) {
       '- Keep its topic and search intent. The focus keyword and the URL stay as they are; do not propose others.',
       '- Keep information that is specific and still holds: what the company makes or does, processes, real figures, examples and advice that the old text states clearly.',
       '- Do not carry over a statement only because it is there. Leave out or correct what is wrong, contradicts itself, is out of date (old years, prices, promotions, statistics without a source) or contradicts the role of the website. Never add a fact about the company that is not in the input.',
+      ...(facts ? ['- What the old article says about the company itself (years of experience, minimum order, sample and production time, warranty, workforce, address, delivery, promises) is not a source: the approved business facts in the task below decide. Where the two differ, write the approved value; where they are silent, leave the old statement out. Technical data of products and materials are not affected by this.'] : []),
       '- Keep a link where its page still helps the reader at that point, with exactly the same URL. Drop the others. Do not invent URLs.',
       '- Write new sentences and a better structure; do not paraphrase line by line. The reader sees only the new article: never mention that an old, original or previous article exists.',
       '- Images of the old article are written as ![alt](address). In the article body, put each image that still illustrates your text on its own line right after the paragraph it belongs to, with exactly the same address and a short Vietnamese alt text that says what it shows. Leave out an image that no longer fits. Never invent an image. In an outline, only note in which section an image belongs.',
@@ -391,7 +395,7 @@ class ContentExecution {
     if (job.cancelRequested) throw tagged('cancelled', 'Đã dừng.');
     if (!prompt) throw tagged('rejected', `SEO-OPS không trả prompt cho bước ${step}.`);
     const context = websiteNote(this.website);
-    const notes = SOURCE_STEPS.has(step) ? planNote(it.plan) + sourceNote(this.source, job.note) + productNote(it.contentType, !!this.source, this.design) : '';
+    const notes = SOURCE_STEPS.has(step) ? planNote(it.plan) + sourceNote(this.source, job.note, !!this.facts) + productNote(it.contentType, !!this.source, this.design) : '';
     const task = (step === 'paid_writing' ? linksNote(this.planned) : '') + prompt;
     prompt = context + notes + task;
     it.step = step;
@@ -457,6 +461,7 @@ class ContentExecution {
     this.website = item.website || null;
     it.contentType = item.content_type || null;
     it.plan = { topic: item.topic || null, tags: item.tags || [], skill: item.skill || null };
+    this.facts = item.business_facts || null; // version of the confirmed business facts, null for a website without them
     this.source = item.rewrite_source || null; // not part of the job: status() is copied to the window every few seconds
     this.planned = (item.planned_links || []).filter((l) => l && l.url);
     it.source = this.source ? { chars: (this.source.content || '').length, truncated: !!this.source.content_truncated } : null;
@@ -568,6 +573,7 @@ class ContentExecution {
       outline, vocabulary, article_body: body,
       provider: job.provider, ...writer, steps: this.origins.slice(-20).map(({ provider: __, ...o }) => o),
       ...(this.writingPrompt ? { source_prompt: this.writingPrompt } : {}),
+      ...(w.business_facts ? { business_facts: w.business_facts } : {}),
       ...(job.regenerate ? { regenerate_existing: true } : {}),
       ...(specialized ? { specialized, specialized_features_fingerprint: spec.fingerprint } : {}),
       ...(w.prompt_bundle_sha256 ? { prompt_bundle_sha256: w.prompt_bundle_sha256 } : {}),

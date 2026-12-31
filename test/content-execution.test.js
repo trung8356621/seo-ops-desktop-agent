@@ -187,6 +187,24 @@ test('Rewrite: the existing article reaches Outline and Paid Writing once each; 
   assert.equal(srv.calls.some((c) => 'regenerate_existing' in c.data), false);
 });
 
+test('Rewrite: with confirmed business facts the old article is no source for them; without, every prompt stays as it was', async () => {
+  const src = { title: 'T', url: 'https://w.test/a/', content: 'Xưởng có hơn 10 năm kinh nghiệm.', reason: 'cũ' };
+  const go = async (facts) => {
+    const srv = fakeServer();
+    const call = async (wf, action, m, d) => { const r = await srv.call(wf, action, m, d); return action === 'item' ? { ...r, rewrite_source: src, ...facts } : action === 'step-input' ? { ...r, ...facts } : r; };
+    const seen = {};
+    const cx = new ContentExecution({ call, runTask: async (r) => { seen[r.kind.slice(8)] = r.prompt; return runTask(r); } });
+    cx.start({ siteId: 5, dataLanguage: 'vi', provider: 'agy', taskIds: [31] });
+    await wait(cx);
+    return { seen, submit: srv.calls.find((c) => c.action === 'submit').data };
+  };
+  const [bound, unbound, before] = [await go({ business_facts: 'hop-phat@3' }), await go({ business_facts: null }), await go({})];
+  assert.deepEqual(['outline', 'vocabulary', 'paid_writing'].map((s) => bound.seen[s].includes('the approved business facts in the task below decide')), [true, false, true]);
+  assert.equal(bound.submit.business_facts, 'hop-phat@3', 'the article records which version it was written with');
+  assert.deepEqual(unbound.seen, before.seen);
+  assert.equal('business_facts' in unbound.submit, false);
+});
+
 test('Product (Case Study): Outline and Paid Writing know it is a design on offer, or a page to keep; an article never does', async () => {
   const srv = fakeServer();
   const call = async (wf, action, method, data) => {
