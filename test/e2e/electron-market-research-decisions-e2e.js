@@ -86,20 +86,20 @@ function output(sessionRef) {
     await page.locator('[data-prepare-v2="1"]').waitFor({ timeout: 30000 });
     await page.locator('[data-p2-stat="claim-missing_evidence"]').click({ timeout: 30000 });
     await page.locator('[data-p2-module="market-research"]').waitFor({ timeout: 20000 });
-    const home = async () => { await page.locator('.p2-crumbs button, .p2-title button, .p2 nav button').filter({ hasText: 'Nghiên cứu thị trường' }).first().click(); };
+    const home = async () => { while (!(await page.locator('[data-rs-screen="overview"]').count())) { await page.locator('[data-ik-back]').click(); await page.waitForTimeout(200); } };
     await home();
     const offer = page.locator('[data-p2-action="research-decisions-upload"]');
     await offer.waitFor({ timeout: 20000 });
     pass('D1_offered_not_sent', /1 quyết định chỉ có trên máy này/.test(await offer.innerText()) && session.review_log.length === 1);
-    const warn = page.locator('[data-p2-action="research-number-warnings"]');
-    const warnText = await warn.innerText();
-    await page.screenshot({ path: path.join(outDir, 'D1-offer-and-warning.png') });
+    await page.screenshot({ path: path.join(outDir, 'D1-offer.png') });
 
     await page.locator('[data-p2-primary="decisions-upload"]').click();
     await offer.waitFor({ state: 'detached', timeout: 20000 });
     const up = session.review_log.find((d) => d.finding === mine);
     pass('D2_uploaded_once', !!up && up.imported === true && session.review_log.length === 2, { up });
 
+    await page.locator('[data-p2-primary="research-approve"]').click();
+    const warnText = await page.locator('[data-p2-action="research-number-warnings"]').innerText();
     await page.locator('[data-p2-secondary="number-warnings"]').click();
     const rows = page.locator('[data-p2-rows] [data-p2-row]');
     await rows.first().waitFor({ timeout: 10000 });

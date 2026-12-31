@@ -103,7 +103,7 @@ test('3 · an applied re-audit replaces the main conclusion, keeps the finding i
   assert.equal(after.revision, 2);
   assert.match(after.statement, /quý 3/);
   assert.equal(claimStats(findingsOf(session({ revised: true }))).total, 6, 'no Q&A rows appended');
-  const ui = src('Research.jsx');
+  const ui = src('ResearchFindings.jsx');
   assert.match(ui, /findingHistory\(st\.ref, f\.id\)/, 'older versions come from the finding history');
   assert.match(ui, /<details className="p2-advanced"[^>]*data-p2-finding-history/, 'history is collapsed');
   assert.match(ui, /p2-diff-old/, 'old conclusion shown as history, not as the main text');
@@ -127,7 +127,7 @@ test('5 · one approval on the exact report version, no per-finding acknowledgem
   const st = sessionState(session());
   assert.equal(st.singleVersion, true);
   assert.equal(st.draftHash, 'h1');
-  const ui = src('Research.jsx');
+  const ui = src('ResearchReview.jsx');
   assert.match(ui, /api\.marketResearch\.approve\(st\.ref, \[\], null, st\.draftHash\)/, 'empty ack list + draft hash');
   assert.doesNotMatch(ui, /acknowledgeGaps/);
 });
@@ -153,9 +153,9 @@ test('6 · "Thiếu bằng chứng" counts distinct finding ids per capability (
   const rows = sourceRows(s, null);
   assert.ok(rows[0].missing > 0);
   // The badge: >0 red button (click opens the filtered list), 0 neutral, unknown "—".
-  const ui = src('Research.jsx');
+  const ui = src('ResearchSources.jsx');
   assert.match(ui, /className="p2-miss hot" onClick=\{onClick\}/);
-  assert.match(ui, /open\('list', \{ capability: r\.key \}\)/);
+  assert.match(ui, /open\('list', \{ capability: r\.key[^}]*\}\)/);
   assert.match(src('prepare-v2.css'), /\.p2-miss\.hot \{[^}]*font-weight|\.p2-miss \{[^}]*font-weight: 800/);
 });
 
@@ -374,8 +374,9 @@ test('15 · statistics are clickable and open the matching screen and filter', a
   assert.equal(moduleOf('research'), 'market-research');
   assert.match(ov, /export function moduleOf/);
   const rs = src('Research.jsx');
-  assert.match(rs, /onPick=\{setClaim\}/, 'claim tabs filter the list');
-  assert.match(rs, /open\('finding', \{ uid: f\.uid \}\)/, 'a finding opens its detail');
+  assert.match(rs, /list\(\{ claim: c\.key \}\)/, 'a number opens the findings of that type');
+  assert.match(rs, /onOpen\(\{ section: r\.id, claim: c\.key \}\)/, 'a bar opens exactly its findings');
+  assert.match(rs, /list\(\{ uid: f\.uid \}\)/, 'a conclusion opens its finding');
   assert.match(src('Keywords.jsx'), /go\('foundation', 'queue', \{ siteId \}\)/);
 });
 
@@ -729,7 +730,7 @@ test('Quick Audit run view: phases, completed / partial / failed / cancelled / i
   assert.deepEqual(quickAuditView({ last: { ...base, status: 'failed', error: { kind: 'security_violation' } } }), quickAuditView({ last: { ...base, status: 'failed', error: { kind: 'security_violation' } } }));
   assert.equal(quickAuditView({ last: null, running: null }), null);
   // Screen: the outcome is on the screen itself, not only in the collapsed legacy panel; no "started" notice.
-  const r = src('Research.jsx');
+  const r = src('ResearchSources.jsx');
   const audit = r.slice(r.indexOf('function AuditScreen'), r.indexOf('function QaPhases'));
   assert.match(audit, /quickAuditView\(ag\)/);
   assert.match(audit, /<QaOutcome /);
@@ -867,7 +868,7 @@ test('sources: stored SERP/Trends evidence shows whatever the connection read sa
   for (const [r, connection] of seen) { assert.equal(r.connection, connection); assert.equal(r.stored, 1, connection); assert.equal(r.missing, 1, connection); }
   assert.equal(row(null, { toolsState: 'loading' }, 'trend_tool').stored, 1);
   assert.equal(sourceRows(s, null, { toolsState: 'loading' }).find((r) => r.key === 'serp_snapshot').stored, null, 'evidence not read yet is unknown, not 0');
-  const ui = src('Research.jsx');
+  const ui = src('ResearchSources.jsx');
   assert.match(ui, /r\.connection === 'none' && !r\.stored \? <button[^>]*onClick=\{\(\) => ta\.configure\(\)\}/);
   assert.match(ui, /Thiếu công cụ chỉ là cảnh báo/);
 });
@@ -886,17 +887,20 @@ test('sources: Skip changes the work column only, never the missing-evidence war
   assert.equal(after.missing, before.missing);
   assert.equal(after.stored, before.stored);
   assert.equal(sessionState(s).reviewable, true);
-  const approve = src('Research.jsx').slice(src('Research.jsx').indexOf('function Approve('));
+  const review = src('ResearchReview.jsx');
+  const approve = review.slice(review.indexOf('function Approve('), review.indexOf('function DecisionLink('));
+  assert.match(approve, /marketResearch\.approve/);
   assert.doesNotMatch(approve, /useTools|useEvidenceReview|sourceRows/, 'approval reads no tool or re-audit state');
 });
 
-test('re-audit without proposed changes: continue to the approval is primary, Skip all is secondary and optional', () => {
-  const ui = src('Research.jsx');
-  const screen = ui.slice(ui.indexOf('function ReauditScreen'), ui.indexOf('function Approve('));
-  assert.match(screen, /'Tiếp tục duyệt báo cáo'/);
-  assert.match(screen, /open\(st\.reviewable \? 'approve' : 'main'\)/);
-  assert.match(screen, /skipAll \? 'Bỏ qua tất cả'/);
-  assert.doesNotMatch(screen, /reaudit-skip-all|Bỏ qua tất cả và tiếp tục/);
+test('proposals are optional: the approval button is on the same screen, and skipping all is only offered', () => {
+  const ui = src('ResearchReview.jsx');
+  const screen = ui.slice(ui.indexOf('function Decisions('));
+  assert.match(screen, /Chưa quyết định vẫn duyệt được báo cáo/);
+  assert.match(screen, /'Không có đề xuất nào đang chờ\. Bạn có thể duyệt báo cáo\.'/);
+  assert.match(screen, /Bỏ qua là tùy chọn/);
+  assert.match(screen, /data-p2-sticky-skip="all"/);
+  assert.match(ui, /disabled=\{!canApprove \|\| !!act\.busy\}/, 'nothing about proposals locks the approval');
 });
 
 test('a locked self-review button names its cause, one per condition', async () => {

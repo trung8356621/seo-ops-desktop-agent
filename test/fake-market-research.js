@@ -205,7 +205,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
       exports: s.exports,
       ...(decisions && c ? { review_decisions: reviewDecisions(s), number_warnings: s.number_warnings || [] } : {}),
       ...(singleVersion && c ? { draft: { draft_revision: s.draft_revision || 0, draft_hash: draftHash(s), derived_from_snapshot_ref: null, revised_findings: Object.values(s.revs || {}).filter((r) => r.revision > 1).length, withdrawn_findings: (c.withdrawn || []).length }, unresolved_gaps: unresolvedSummary(g) } : {}),
-      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), ...(decisions ? { can_record_decisions: !!c && ['review', 'rejected'].includes(s.status) } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review', approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status) },
+      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), ...(decisions ? { can_record_decisions: !!c && ['review', 'rejected'].includes(s.status) } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review', approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_reopen: s.status === 'rejected' },
     };
   }
 
@@ -406,6 +406,13 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
         if (!String(body.note || '').trim()) return err(422, 'market_research_note_required', 'Nhập ghi chú.');
         s.status = 'awaiting_agent'; s.review_note = body.note; s.attempt += 1; s.output = null; s.validated = null;
         s.decisions.push({ decision: 'request_changes', actor_id: 1, note: body.note, acknowledged_gaps: null, at: now() });
+        return ok(present(s));
+      }
+      case 'POST reopen': {
+        if (need()) return need();
+        if (s.status !== 'rejected') return err(409, 'market_research_not_reopenable', `Phiên ở trạng thái ${s.status}.`);
+        s.status = 'review'; s.decided_at = null;
+        s.decisions.push({ decision: 'reopen', actor_id: 1, note: body.note || null, acknowledged_gaps: null, at: now() });
         return ok(present(s));
       }
       case 'POST reject':

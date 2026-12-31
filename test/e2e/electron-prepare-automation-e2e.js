@@ -71,6 +71,8 @@ function seed(mr) {
   const go = async (nav) => { await page.evaluate((d) => window.dispatchEvent(new CustomEvent('prepare:go', { detail: d })), nav); await page.waitForTimeout(300); await page.waitForFunction(() => !document.querySelector('[data-p2-loading], [data-p2-source-state="loading"]'), null, { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(200); };
   const shot = (n) => page.screenshot({ path: path.join(outDir, `${n}.png`), fullPage: true });
   const stats = (card) => page.locator(`[data-p2-card="${card}"] [data-p2-stat]`).evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-stat'), Number(e.getAttribute('data-p2-stat-value'))])));
+  const research = () => page.locator('[data-p2-claim]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-claim'), Number(e.getAttribute('data-p2-claim-count'))])));
+  const quality = () => page.locator('[data-rs-quality]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.dataset.rsQuality, Number(e.dataset.rsValue)])));
   const called = (a) => mr.calls.filter((c) => c.action === a).length;
   try {
     page = await app.firstWindow();
@@ -93,13 +95,13 @@ function seed(mr) {
 
     // ── Market Research before the self-review ────────────────────────────────────────────────────────────────
     await go({ module: 'market-research' });
-    await page.locator('[data-p2-card="report-overview"] [data-p2-stat="rq-total"]').waitFor({ timeout: 20000 });
-    const a = await stats('report-overview');
-    const caps = await stats('report-missing');
+    await page.locator('[data-p2-primary="research-approve"]').waitFor({ timeout: 20000 });
+    const a = await research();
+    const bars = await page.locator('[data-rs-bar]').evaluateAll((els) => els.reduce((n, e) => n + Number(e.dataset.rsValue), 0));
     const c0 = start0.counts;
-    const approveFirst = await page.locator('[data-p2-owner-actions] button').allInnerTexts();
     await shot('1-truoc');
-    pass('A1_overview_numbers', a['rq-total'] === 49 && a['rq-auto'] === 0 && a['rq-todo'] === 43 && c0.unread === 49 && a['rq-exception'] === 0 && a['rq-missing'] === 6 && Object.values(caps).every((n) => n > 0 && n <= 6), { a, caps, approveFirst });
+    pass('A1_overview_numbers', Object.values(a).reduce((n, x) => n + x, 0) === 49 && bars === 49 && a.missing_evidence === 6 && c0.unread === 49, { a, bars });
+    await page.locator('[data-p2-primary="research-approve"]').click();
 
     // ── A locked button says why, on screen (cleared in the header: the default is not put back) ─────────────────
     const button = page.locator('[data-p2-primary="quality-run"]');
@@ -110,23 +112,23 @@ function seed(mr) {
     await shot('1b-nut-khoa');
     await pick('opencode');
     await page.locator('[data-p2-blocked]').waitFor({ state: 'detached', timeout: 10000 });
-    const banner = await page.locator('[data-p2-action="research-quality"] b').innerText();
-    pass('A1b_locked_button_says_why_and_counts_agree', locked && /Chưa chọn Agent Provider/.test(lockedText) && await button.isEnabled() && /49 phát hiện Agent chưa đọc lại: 43 có kết luận và 6 thiếu bằng chứng/.test(banner), { lockedText, banner });
+    const banner = await page.locator('[data-p2-action="research-quality"]').innerText();
+    pass('A1b_locked_button_says_why_and_counts_agree', locked && /Chưa chọn Agent Provider/.test(lockedText) && await button.isEnabled() && /49 phát hiện chưa được đọc lại: 43 có kết luận và 6 thiếu bằng chứng/.test(banner), { lockedText, banner });
 
     // ── One action; the Agent settles the rest ────────────────────────────────────────────────────────────────
     await page.locator('[data-p2-primary="quality-run"]').click();
     await page.locator('[data-p2-action="research-exceptions"]').waitFor({ timeout: 60000 });
     await page.locator('[data-p2-action="research-quality-running"]').waitFor({ state: 'detached', timeout: 60000 });
     await page.waitForTimeout(600);
-    const b = await stats('report-overview');
+    const b = await quality();
     await shot('2-sau-khi-agent-ra');
-    pass('A2_agent_settles_and_only_real_exceptions_remain', b['rq-total'] === 49 && !b['rq-todo'] && b['rq-exception'] === 2 && b['rq-missing'] === 6 && b['rq-auto'] === 41 && called('approve') === 0, { b, auto_writes: called('apply-audit') });
+    pass('A2_agent_settles_and_only_real_exceptions_remain', !b.agent_todo && b.exception === 2 && b.missing === 6 && b.auto === 41 && called('approve') === 0, { b, auto_writes: called('apply-audit') });
 
     // ── The Agent's new summary was unusable: the outdated one is hidden, named, and one click tries again ──────────
     const stale = await page.locator('[data-p2-action="research-summary-stale"]').innerText();
     const oldSummary = output.summary ? (await page.locator('.p2').innerText()).includes(output.summary.slice(0, 60)) : false;
     const canRetry = await page.locator('[data-p2-primary="summary-sync"]').isEnabled();
-    pass('A9_outdated_summary_is_hidden_and_can_be_rewritten', /Tóm tắt chưa khớp/.test(stale) && !oldSummary && canRetry, { stale: stale.slice(0, 200) });
+    pass('A9_outdated_summary_is_hidden_and_can_be_rewritten', /Tóm tắt cần viết lại/.test(stale) && !oldSummary && canRetry, { stale: stale.slice(0, 200) });
 
     // ── The approval is open while exceptions wait ────────────────────────────────────────────────────────────
     await go({ module: 'market-research', screen: 'approve' });
@@ -139,10 +141,9 @@ function seed(mr) {
     await shot('3-ngoai-le');
     const w0 = called('apply-audit');
     await page.locator('[data-p2-secondary="exceptions-keep"], [data-p2-action="exceptions"] button').first().click();
-    await page.locator('[data-p2-action="exceptions-none"]').waitFor({ timeout: 20000 });
-    await go({ module: 'market-research' });
-    const d = await stats('report-overview');
-    pass('A4_group_keep_is_remembered', JSON.stringify([...cards].sort()) === JSON.stringify([withdraw, stubborn].sort()) && d['rq-exception'] === 0 && d['rq-decided'] === 2 && !d['rq-todo'] && d['rq-total'] === 49 && (await page.locator('[data-p2-primary="quality-run"]').count()) === 0, { cards, d, writes: called('apply-audit') - w0 });
+    await page.locator('[data-rs-decisions="0"]').waitFor({ timeout: 20000 });
+    const d = await quality();
+    pass('A4_group_keep_is_remembered', JSON.stringify([...cards].sort()) === JSON.stringify([withdraw, stubborn].sort()) && !d.exception && d.decided === 2 && !d.agent_todo && d.auto + d.decided + d.missing === 49 && (await page.locator('[data-p2-primary="quality-run"]').count()) === 0, { cards, d, writes: called('apply-audit') - w0 });
 
     await go({ module: 'market-research', screen: 'approve' });
     await page.locator('[data-p2-primary="approve"]').click();
