@@ -122,6 +122,19 @@ test('older plain statements are cut into paragraphs and lists without losing a 
   for (const f of findingsOf(report())) assert.equal(words(R.readableMarkdown(f.statement)), words(f.statement), f.uid);
 });
 
+test('the Web research tab cuts and shows text like the Desktop app', async (t) => {
+  const file = path.join(__dirname, '..', '..', 'addons', 'content-projects', 'resources', 'js', 'planning', 'readable-text.mjs');
+  if (!fs.existsSync(file)) return t.skip('the addons checkout is not here');
+  const web = await import(pathToFileURL(file).href);
+  const R = require('../src/shared/readable-text');
+  const { findingsOf } = await load('model.mjs');
+  const md = 'Kết luận.\n\n- **a.vn** đạt 5 nhấp.';
+  for (const s of [md, 'Cần chốt: (1) một; (2) hai; và (3) ba.', ...findingsOf(report()).map((f) => f.statement)]) {
+    assert.equal(web.readableMarkdown(s), R.readableMarkdown(s));
+    assert.equal(web.plainText(s), R.plainText(s));
+  }
+});
+
 test('a finding written in Markdown: same title, same claim signals and same numbers as its plain text', async () => {
   const R = require('../src/shared/readable-text');
   const Q = require('../src/shared/claim-quality');
