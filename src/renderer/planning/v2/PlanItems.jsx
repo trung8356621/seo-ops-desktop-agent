@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useLayoutEffect, useMemo, useState } from 'react';
 import { Readable } from '../../RichText';
 import { Head, Notice, useView } from '../../views/prepare/v2/industryUi';
 import { TYPE_LABEL, chunkByPlan, missingTargets } from '../plan-flow.mjs';
@@ -16,8 +16,8 @@ export function ItemsModule({ ctx }) {
   const [picked, setPicked] = useState(() => new Set());
   const [edit, setEdit] = useState(false);
   const [regen, setRegen] = useState(null);
-  // Opened from a number on another screen: exactly the rows that number counts.
-  useEffect(() => { if (Object.keys(nav.params).length) { set({ ...KEEP, ...nav.params }); setPicked(new Set()); } }, [nav.params]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Opened from a number on another screen: exactly the rows that number counts, from the first paint on.
+  useLayoutEffect(() => { if (Object.keys(nav.params).length) { set({ ...KEEP, ...nav.params }); setPicked(new Set()); } }, [nav.params]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => articleRows(plans, workPlan), [plans, workPlan]);
   const shown = useMemo(() => filterArticles(rows, v), [rows, v]);
   if (!session || board.phase === 'analyzing' || !plans) return <NoList ctx={ctx} />;
