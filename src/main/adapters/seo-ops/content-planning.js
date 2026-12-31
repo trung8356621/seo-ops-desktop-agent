@@ -127,7 +127,7 @@ class ContentPlanning {
         other_titles: [...titles].filter(([ref]) => !inBatch.has(ref)).map(([, t]) => t).slice(-200),
         ...(pages.size ? { link_targets: [...pages.values()].map((t) => ({ article_id: t.article_id, title: t.title, keyword: t.focus_keyword || null, topic: t.topic || undefined, anchor_hint: t.anchor_hint || undefined, why: t.why })) } : {}),
         skills: { rewrite: skillView(rewrite), new: skillView(create) },
-        output_template: `{"ideas":[{"ref":"","content_type":"article|product","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip"${pages.size ? ',"internal_links":[{"article_id":0,"anchor":""}]' : ''}}]}`,
+        output_template: `{"ideas":[{"ref":"","content_type":"article|product","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip","skip_code":"","skip_article_id":0${pages.size ? ',"internal_links":[{"article_id":0,"anchor":""}]' : ''}}]}`,
       };
       const rules = [
         'Return one Idea per item ref in `items`; never add, drop or swap refs.',
@@ -228,7 +228,8 @@ class ContentPlanning {
   linkTargets(planRef, siteId, refs, perItem = 6) { return this.call('link-pool', 'targets', 'GET', { plan_ref: planRef, site_id: siteId, refs: refs.join(','), per_item: perItem }); }
   linkNeeds(siteId, planRefs) { return this.call('link-pool', 'needs', 'GET', { site_id: siteId, plan_refs: planRefs.join(',') }); }
   setLinks(planRef, siteId, ref, links) { return this.call('link-pool', 'set-links', 'POST', { plan_ref: planRef, site_id: siteId, ref, links }); }
-  exclude(planRef, refs, excluded = true, siteId = null) { return this.call('content-plans', excluded ? 'exclude' : 'include', 'POST', { plan_ref: planRef, refs, ...(siteId ? { site_id: siteId } : {}) }); }
+  /** reason {code: period|duplicate|off_strategy|junk|block, note?}: decides when a keyword comes back to the store. */
+  exclude(planRef, refs, excluded = true, siteId = null, reason = null) { return this.call('content-plans', excluded ? 'exclude' : 'include', 'POST', { plan_ref: planRef, refs, ...(siteId ? { site_id: siteId } : {}), ...(excluded && reason ? { reason } : {}) }); }
   quarantine(planRef, refs, reason) { return this.call('content-plans', 'quarantine', 'POST', { plan_ref: planRef, refs, reason }); }
   cancel(planRef) { return this.call('content-plans', 'cancel', 'POST', { plan_ref: planRef }); }
   writers(month) { return this.call('content-plans', 'writers', 'GET', { month }); }

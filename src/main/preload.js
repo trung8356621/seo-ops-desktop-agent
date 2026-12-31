@@ -136,7 +136,7 @@ contextBridge.exposeInMainWorld('agent', {
     ideasCancel: (siteId) => call('cp:ideasCancel', siteId),
     ideas: (req) => call('cp:ideas', req),
     edit: (planRef, itemRef, fields, siteId) => call('cp:edit', planRef, itemRef, fields, siteId),
-    exclude: (planRef, refs, excluded, siteId) => call('cp:exclude', planRef, refs, excluded, siteId),
+    exclude: (planRef, refs, excluded, siteId, reason) => call('cp:exclude', planRef, refs, excluded, siteId, reason || null),
     quarantine: (planRef, refs, reason) => call('cp:quarantine', planRef, refs, reason),
     cancel: (planRef) => call('cp:cancel', planRef),
     writers: (month) => call('cp:writers', month),
@@ -328,6 +328,14 @@ contextBridge.exposeInMainWorld('agent', {
     linkPreview: (siteId, linkId, runRef) => call('fnd:linkPreview', siteId, linkId, runRef),
     linkApply: (siteId, req) => call('fnd:linkApply', siteId, req),
     linkSync: (siteId, runRef) => call('fnd:linkSync', siteId, runRef),
+  },
+  keywordStore: {
+    overview: () => call('kws:overview'),
+    site: (siteId) => call('kws:site', siteId),
+    search: (req) => call('kws:search', req),
+    show: (siteId, keywordId) => call('kws:show', siteId, keywordId),
+    block: (siteId, keywordId, note) => call('kws:block', siteId, keywordId, note || null),
+    reopen: (siteId, keywordId) => call('kws:reopen', siteId, keywordId),
   },
   quarantine: {
     list: (siteId, type, page) => call('quarantine:list', siteId, type, page),

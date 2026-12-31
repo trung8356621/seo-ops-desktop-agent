@@ -13,6 +13,7 @@ const { buildProviders } = require('./providers');
 const { registerProviderAuthIpc } = require('./provider-auth/ipc');
 const webSession = require('./seoops/web-session');
 const { createSeoOpsAdapter } = require('./adapters/seo-ops');
+const { KeywordStore } = require('./adapters/seo-ops/keyword-store');
 const { ManagerService } = require('./manager-service');
 const { AgyImageGenerator } = require('./acp/agy-image');
 const { resolveAgyBinary } = require('./runtime/process-manager');
@@ -340,7 +341,7 @@ app.whenReady().then(() => {
   handle('cp:ideasCancel', (siteId) => P().cancelIdeas(int(siteId)));
   handle('cp:ideas', (r) => P().generateIdeas({ ...scopeOf(r), planRef: ref(r.planRef), provider: str(r.provider, 64), refs: r.refs ? refs(r.refs) : null }));
   handle('cp:edit', (planRef, itemRef, fields, siteId) => P().edit(ref(planRef), str(itemRef, 40), obj(fields, 20000), siteId ? int(siteId) : null));
-  handle('cp:exclude', (planRef, list, excluded, siteId) => P().exclude(ref(planRef), refs(list), excluded !== false, siteId ? int(siteId) : null));
+  handle('cp:exclude', (planRef, list, excluded, siteId, reason) => P().exclude(ref(planRef), refs(list), excluded !== false, siteId ? int(siteId) : null, reason ? { code: str(reason.code, 24), ...(reason.note ? { note: str(reason.note, 500) } : {}) } : null));
   handle('cp:quarantine', (planRef, list, reason) => P().quarantine(ref(planRef), refs(list), reason ? str(reason, 1000) : null));
   handle('cp:cancel', (planRef) => P().cancel(ref(planRef)));
   handle('cp:writers', (m) => P().writers(month(m)));
@@ -498,6 +499,18 @@ app.whenReady().then(() => {
     }
     throw Object.assign(new Error('Không tìm thấy mục cách ly.'), { kind: 'unsupported' });
   });
+  // Kho từ khóa: numbers and keywords as Planning sees them.
+  const KS = () => { const p = P(); return new KeywordStore((...a) => p.call(...a)); };
+  handle('kws:overview', () => KS().overview());
+  handle('kws:site', (siteId) => KS().site(int(siteId)));
+  handle('kws:search', (r) => {
+    const x = r || {};
+    const text = (v, n) => (v ? str(v, n) : null);
+    return KS().search({ siteId: x.siteId ? int(x.siteId) : null, topic: text(x.topic, 80), bucket: text(x.bucket, 16), stage: text(x.stage, 32), reason: text(x.reason, 200), state: text(x.state, 24), q: text(x.q, 200), page: x.page ? int(x.page) : 1, ...(x.perPage ? { perPage: int(x.perPage) } : {}) });
+  });
+  handle('kws:show', (siteId, keywordId) => KS().show(int(siteId), int(keywordId)));
+  handle('kws:block', (siteId, keywordId, note) => KS().block(int(siteId), int(keywordId), note ? str(note, 500) : null));
+  handle('kws:reopen', (siteId, keywordId) => KS().reopen(int(siteId), int(keywordId)));
   // --- V0.6 Keyword Foundation / Master Strategy / Growth scope / Quick Fix link -----------------------------
   const F = () => { if (!manager.foundation) throw Object.assign(new Error('Sản phẩm này không có Keyword Foundation.'), { kind: 'unsupported' }); return manager.foundation; };
   const I = () => { if (!manager.industry) throw Object.assign(new Error('Sản phẩm này không có Industry Context Native.'), { kind: 'unsupported' }); return manager.industry; };
@@ -693,7 +706,7 @@ app.whenReady().then(() => {
     return F().run({
       siteId: int(r && r.siteId), dataLanguage: lang(r && r.dataLanguage),
       provider: str(r && r.provider, 64), providerKind: str(r && r.providerKind, 32) || null, repin: !!(r && r.repin === true),
-      restart: !!(r && r.restart === true),
+      restart: !!(r && r.restart === true), pendingOnly: !!(r && r.pendingOnly === true),
       batchSize,
       acceptClassificationMix: !!(r && r.acceptClassificationMix === true),
     }).then(after(int(r.siteId)));

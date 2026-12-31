@@ -7,7 +7,10 @@ import { UNTAGGED, defaultGrouping, filterKeywords, filterTopics, focusLayout, g
  * Topical Map of one website: the web's Structure / Network / Treemap with the same data and rules (share, user Tags,
  * DNA), plus a table of the same Topics. Click a Topic or a Tag to see its keywords next to the chart.
  */
-const VIEWS = [['structure', 'Structure'], ['network', 'Network'], ['treemap', 'Treemap'], ['table', 'Bảng']];
+// Two ways to look at it (Owner, 2026-12-31): the table, and one map that shows every Topic in one frame.
+// Structure and Network have no button any more; their drawing stays until the Owner has accepted the new pages.
+const VIEWS = [['table', 'Bảng'], ['treemap', 'Bản đồ']];
+const DRAWN = ['table', 'treemap', 'structure', 'network'];
 const COVERAGE = { strong: 'Mạnh', medium: 'Trung bình', weak: 'Yếu' };
 const RANGES = {
   share: [['', 'Mọi tỷ trọng', 0, null], ['5', 'Từ 5%', 5, null], ['1', '1% đến dưới 5%', 1, 5], ['0', 'Dưới 1%', 0, 1]],
@@ -30,7 +33,7 @@ export function TopicalMap({ map: source, index, siteLabel, params, onParams, on
     window.addEventListener('keydown', key);
     return () => { window.removeEventListener('resize', size); window.removeEventListener('keydown', key); };
   }, [full]);
-  const view = VIEWS.some(([v]) => v === params.view) ? params.view : 'structure';
+  const view = DRAWN.includes(params.view) ? params.view : 'table';
   const [chosen, setChosen] = useState([]);
   const [rangeId, setRangeId] = useState('');
   const range = RANGES[map.basis].find((r) => r[0] === rangeId) || RANGES[map.basis][0];

@@ -7,16 +7,20 @@ import { FoundationView, SkillMapStructure } from '../../FoundationView';
 import { NodeRows, SkillMapCard } from './SkillMap';
 import { CatalogGrid, HistoryScreen, KeywordSteps, KeywordTabs, KeywordsTable, TagsScreen, TopicsScreen } from './KeywordScreens';
 import { providerProblem } from '../../../providerChoice.mjs';
+import { Back } from './industryUi';
+import { KeywordStoreModule } from './KeywordStore';
 
 /**
- * 5 · Kho từ khóa (per website): survey, classification, review, apply, verify and coverage.
+ * 5 · Kho từ khóa. The pages of the Manager (cluster, website, lookup) are in KeywordStore.jsx.
+ * This file: the tools of the survey per website: classification, review, apply, verify and coverage.
  * 5a · Cần bạn quyết định (grouped exceptions) · 5b · Duyệt theo nhóm · 5c · Áp dụng và xác minh · 5d · Độ phủ.
  * Tabs: the read-only screens (Topical Map, keywords, Canonical Tag, history) are in KeywordScreens.jsx.
  * Only real exceptions reach the Owner: auto-approved proposals are never counted as waiting. Coverage that was
  * not surveyed is "Chưa khảo sát", never 0%.
  */
 
-export function KeywordsModule({ ctx }) {
+/** The tools of the survey, opened from "Nâng cao" of a website. */
+function AdvancedTools({ ctx }) {
   const { nav, cluster, ws } = ctx;
   const rows = cluster ? cluster.sites : ws.rows;
   const siteId = nav.params.siteId ?? ctx.siteId ?? (rows[0] && rows[0].site_id);
@@ -28,7 +32,7 @@ export function KeywordsModule({ ctx }) {
   const sites = rows.map((r) => ({ site_id: r.site_id, domain: r.domain }));
   const pick = (id) => { ctx.selectSite(id); ctx.go('foundation', nav.screen === 'group' ? 'queue' : nav.screen, { siteId: id }); };
   const right = <SiteSelect sites={sites} value={row ? row.site_id : null} onChange={pick} testId="keywords" />;
-  const crumbs = [{ label: 'Kho từ khóa', onClick: nav.screen !== 'main' ? () => ctx.go('foundation', 'main', { siteId }) : null }];
+  const crumbs = [{ label: 'Khảo sát từ khóa', onClick: nav.screen !== 'survey' ? () => ctx.go('foundation', 'survey', { siteId }) : null }];
   if (!row) return <><Title crumbs={crumbs} right={right} /><Card><div className="p2-empty">Chọn website.</div></Card></>;
   if (!st.data) return <><Title crumbs={crumbs} right={right} testId="keywords" /><LoadState state={st.status === 'error' ? st : { status: 'loading' }} what="kho từ khóa" onRetry={st.reload} testId="keywords" /></>;
   const k = kfFromStatus(st.data);
@@ -37,7 +41,12 @@ export function KeywordsModule({ ctx }) {
   const q = oq.state === 'ready' ? kfCounts(st.data, queues.data.queues, queues.data) : null;
   const p = { ctx, row, st, queues, oq, k, q, crumbs, right, siteId: row.site_id, runRef };
   const Screen = { queue: Queue, group: Group, apply: Apply, coverage: Coverage, topics: TopicsScreen, keywords: KeywordsTable, tags: TagsScreen, history: HistoryScreen }[nav.screen] || KeywordsMain;
-  return <><KeywordTabs screen={nav.screen} onGo={(id) => ctx.go('foundation', id, { siteId: row.site_id })} /><Screen key={`${nav.screen}:${row.site_id}`} {...p} /></>;
+  return <><Back label={`kho từ khóa của ${row.domain}`} onClick={() => ctx.go('foundation', 'main', { siteId: row.site_id })} /><KeywordTabs screen={nav.screen} onGo={(id) => ctx.go('foundation', id, { siteId: row.site_id })} /><Screen key={`${nav.screen}:${row.site_id}`} {...p} /></>;
+}
+
+const TOOL_SCREENS = ['survey', 'queue', 'group', 'apply', 'coverage', 'topics', 'keywords', 'tags', 'history'];
+export function KeywordsModule({ ctx }) {
+  return TOOL_SCREENS.includes(ctx.nav.screen) ? <AdvancedTools ctx={ctx} /> : <KeywordStoreModule ctx={ctx} />;
 }
 
 function Legacy({ ctx, siteId, label = 'Công cụ ít dùng (khảo sát lại, xem từng từ khóa, xuất audit, đo tốc độ)', open = false }) {
@@ -207,7 +216,7 @@ function Queue({ ctx, queues: items, oq, crumbs, right, siteId, runRef }) {
       )}
       {ready && <AgentReview plan={plan} review={review} issue={providerProblem({ provider: ctx.provider, providers: ctx.providers })} blocked={!!act.busy} />}
       {ready && (groups.groups.length === 0
-        ? <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text={plan && plan.agent ? 'Phần còn lại đang chờ Agent, không phải việc của bạn.' : 'Các đề xuất hợp lệ đã được agent tự duyệt.'} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="queue-empty" />
+        ? <ActionPanel title="Không có từ khóa nào cần bạn duyệt" text={plan && plan.agent ? 'Phần còn lại đang chờ Agent, không phải việc của bạn.' : 'Các đề xuất hợp lệ đã được agent tự duyệt.'} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'survey', { siteId }) }} testId="queue-empty" />
         : <ActionPanel title={`${fmt(total)} từ khóa được gom thành ${groups.groups.length} nhóm`} tone={partial ? 'warn' : ''} text={partial ? `Mới đọc được ${fmt(groups.total)}/${fmt(total)} từ khóa; các nhóm chưa đủ.` : 'Các đề xuất hợp lệ khác đã được agent tự duyệt.'} secondary={{ label: 'Lịch sử', onClick: () => go('foundation', 'history', { siteId }), testId: 'queue-history' }} primary={{ label: 'Xem nhóm đầu tiên', ghost: !!(plan && plan.handled), onClick: () => go('foundation', 'group', { siteId, group: groups.groups[0].key }), testId: 'queue-first' }} testId="queue" />)}
       {ready && groups.groups.length > 0 && (
         <div className="p2-grid2">
@@ -289,8 +298,8 @@ function Apply({ ctx, st, queues, oq, k, q, crumbs, right, siteId, runRef }) {
     <>
       <Title crumbs={[...crumbs, { label: 'Áp dụng và xác minh' }]} right={right} testId="keywords-apply" />
       {n > 0
-        ? <ActionPanel title={`Sẵn sàng áp dụng ${fmt(n)} từ khóa`} text={pending ? 'Vẫn còn từ khóa chờ bạn quyết định; chúng không được áp dụng lần này.' : null} tone={pending ? 'warn' : ''} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} primary={{ label: act.busy === 'apply' ? `Đang áp dụng ${progress ? `${progress.processed}/${progress.total}` : ''}…` : `Áp dụng ${fmt(n)} từ khóa`, onClick: apply, disabled: !!act.busy || !runRef || !oq.usable, title: oq.usable ? null : 'Chờ tải xong hàng chờ', arrow: false, testId: 'apply' }} testId="apply-ready" />
-        : <ActionPanel title={k.verified ? 'Kho từ khóa đã áp dụng và xác minh' : k.applied ? 'Đã áp dụng, chưa xác minh' : 'Chưa có từ khóa để áp dụng'} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} primary={k.applied && runRef ? { label: act.busy === 'verify' ? 'Đang xác minh…' : 'Chạy xác minh', onClick: verify, disabled: !!act.busy || !oq.usable, testId: 'verify' } : null} testId="apply-none" />}
+        ? <ActionPanel title={`Sẵn sàng áp dụng ${fmt(n)} từ khóa`} text={pending ? 'Vẫn còn từ khóa chờ bạn quyết định; chúng không được áp dụng lần này.' : null} tone={pending ? 'warn' : ''} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'survey', { siteId }) }} primary={{ label: act.busy === 'apply' ? `Đang áp dụng ${progress ? `${progress.processed}/${progress.total}` : ''}…` : `Áp dụng ${fmt(n)} từ khóa`, onClick: apply, disabled: !!act.busy || !runRef || !oq.usable, title: oq.usable ? null : 'Chờ tải xong hàng chờ', arrow: false, testId: 'apply' }} testId="apply-ready" />
+        : <ActionPanel title={k.verified ? 'Kho từ khóa đã áp dụng và xác minh' : k.applied ? 'Đã áp dụng, chưa xác minh' : 'Chưa có từ khóa để áp dụng'} secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'survey', { siteId }) }} primary={k.applied && runRef ? { label: act.busy === 'verify' ? 'Đang xác minh…' : 'Chạy xác minh', onClick: verify, disabled: !!act.busy || !oq.usable, testId: 'verify' } : null} testId="apply-none" />}
       {(oq.state === 'loading' || oq.state === 'error') && <LoadState state={oq.state === 'error' ? queues : { status: 'loading' }} what="hàng chờ xét duyệt" onRetry={queues.reload} testId="apply-queue" />}
       {act.error && <div className="p2-inline-err" data-p2-error="apply">{act.error}</div>}
       {act.notice && <div className="p2-note">{act.notice}</div>}
@@ -325,7 +334,7 @@ function Coverage({ ctx, st, k, crumbs, right, siteId, runRef }) {
   const { metrics, strat, sum } = useCoverage(siteId, st.data);
   const lowest = sum ? sum.nodes.find((r) => r.state === 'actual') || null : null;
   const show = (m) => (m.ratio == null ? m.pendingLabel : `${fmt(m.numerator)}/${fmt(m.denominator)} ${m.unit} · ${pct(m.ratio)}%`);
-  const back = { label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) };
+  const back = { label: 'Quay lại', onClick: () => go('foundation', 'survey', { siteId }) };
   const ql = sum ? sum.quality : {};
   return (
     <>

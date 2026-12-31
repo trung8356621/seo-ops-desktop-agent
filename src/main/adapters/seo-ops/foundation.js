@@ -1516,7 +1516,8 @@ class Foundation {
   }
 
   /** Starts (or resumes) Keyword Audit (Step 2). Backend rejects if Step 1 orientations are not confirmed. */
-  async run({ siteId, dataLanguage, provider, providerKind = null, restart = false, batchSize = BATCH_SIZE, acceptClassificationMix = false, repin = false }) {
+  async run({ siteId, dataLanguage, provider, providerKind = null, restart = false, batchSize = BATCH_SIZE, acceptClassificationMix = false, repin = false, pendingOnly = false }) {
+    if (pendingOnly) restart = true; // a run of its own over the keywords that need one; the verified results stay
     const key = this.key(siteId);
     if (this.loops.has(key)) {
       return this.runnerState(siteId); // duplicate suppression — live loop already owns this site
@@ -1576,7 +1577,7 @@ class Foundation {
       }
     }
     const st = await this.withHttpRetry(
-      () => this.call('start', 'POST', { site_id: siteId, restart: restart === true, survey_prompt: newRunPrompt }),
+      () => this.call('start', 'POST', { site_id: siteId, restart: restart === true, survey_prompt: newRunPrompt, ...(pendingOnly ? { scope: 'pending' } : {}) }),
       { siteId, label: 'start (idempotent)', phase: 'starting' },
     );
     this.forget(siteId);

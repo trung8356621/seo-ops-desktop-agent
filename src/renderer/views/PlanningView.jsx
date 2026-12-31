@@ -76,7 +76,7 @@ export const planningTransport = {
   ideasStatus: () => unwrap(api.contentPlans.ideasStatus()),
   ideasCancel: (site) => unwrap(api.contentPlans.ideasCancel(site)),
   itemEdit: (planRef, itemRef, fields, site) => unwrap(api.contentPlans.edit(planRef, itemRef, fields, site)),
-  itemsExclude: (planRef, refs, excluded, site) => unwrap(api.contentPlans.exclude(planRef, refs, excluded, site)),
+  itemsExclude: (planRef, refs, excluded, site, reason = null) => unwrap(api.contentPlans.exclude(planRef, refs, excluded, site, reason)),
   planInfo: (planRef) => unwrap(api.contentPlans.get(planRef)),
   planCancel: (planRef) => unwrap(api.contentPlans.cancel(planRef)),
   planPublish: (planRef, month, writerIds) => unwrap(api.contentPlans.publish(planRef, month, writerIds)),

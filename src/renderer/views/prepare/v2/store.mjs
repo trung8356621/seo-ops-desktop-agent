@@ -24,7 +24,7 @@ export const errKind = (e) => {
 };
 
 /** Lane by key prefix → how many of its reads run at once. */
-const LANES = { 'fnd:status:': 2, 'fnd:strategy:': 2, 'ind:summary:': 2 };
+const LANES = { 'fnd:status:': 2, 'fnd:strategy:': 2, 'ind:summary:': 2, 'kws:site:': 1 };
 
 export function createStore(onChange = () => {}, { onSiteChanged = () => {}, timeoutMs = READ_TIMEOUT_MS, lanes = LANES } = {}) {
   const entries = new Map();
@@ -71,8 +71,8 @@ export function createStore(onChange = () => {}, { onSiteChanged = () => {}, tim
     load,
     /** Reload every cached read whose key starts with one of the prefixes (only reads already made). */
     invalidate: (...prefixes) => { for (const key of [...entries.keys()]) if (prefixes.some((p) => key.startsWith(p))) refresh(key); if (prefixes.some((p) => p.startsWith('fnd:status'))) onSiteChanged(null); },
-    /** Reload the per-website reads (`fnd:<read>:<siteId>…`) of one website only. */
-    invalidateSite: (siteId) => { for (const key of [...entries.keys()]) if (key.startsWith('fnd:') && key.split(':')[2] === String(siteId)) refresh(key); onSiteChanged(Number(siteId)); },
+    /** Reload the per-website reads (`fnd:<read>:<siteId>…`, `kws:site|show:<siteId>…`) of one website, and the sum they are in. */
+    invalidateSite: (siteId) => { for (const key of [...entries.keys()]) if (key === 'kws:overview' || ((key.startsWith('fnd:') || key.startsWith('kws:site:') || key.startsWith('kws:show:')) && key.split(':')[2] === String(siteId))) refresh(key); onSiteChanged(Number(siteId)); },
     peek: (key) => (entries.get(key) || {}).data || null,
   };
 }

@@ -11,16 +11,16 @@ import './keyword-map.css';
  * and the tabs. All but the history show ONE read (review-structure), so their numbers cannot disagree.
  */
 export const KEYWORD_TABS = [
-  ['main', 'Tổng quan'],
+  ['survey', 'Khảo sát và duyệt'],
   ['topics', 'Topical Map'],
   ['coverage', 'Skill Map và độ phủ'],
-  ['keywords', 'Từ khóa'],
+  ['keywords', 'Bảng phân loại'],
   ['tags', 'Canonical Tag'],
   ['history', 'Lịch sử quyết định'],
 ];
 
 export function KeywordTabs({ screen, onGo }) {
-  const on = KEYWORD_TABS.some(([id]) => id === screen) ? screen : 'main';
+  const on = KEYWORD_TABS.some(([id]) => id === screen) ? screen : 'survey';
   const ref = useRef(null);
   // Another tab starts at its top, not at the scroll position of the last one.
   useEffect(() => { const box = ref.current && ref.current.closest('.content'); if (box) box.scrollTop = 0; }, [on]);
@@ -57,7 +57,7 @@ export function TopicsScreen({ ctx, k, crumbs, right, siteId, runRef, row }) {
     <>
       <Title crumbs={[...crumbs, { label: 'Topical Map' }]} right={right} testId="keywords-topics" />
       {!ready && <LoadState state={s.official.status === 'error' ? s.official : s.rows.status === 'error' ? s.rows : { status: 'loading' }} what="Topical Map" onRetry={() => { s.official.reload(); if (s.mode === 'preview') s.rows.reload(); }} testId="topical-map" />}
-      {ready && !s.map.topics.length && <ActionPanel title="Website chưa có Topic nào" text="Topical Map có dữ liệu khi từ khóa đã được gom vào Topic." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="topics-empty" />}
+      {ready && !s.map.topics.length && <ActionPanel title="Website chưa có Topic nào" text="Topical Map có dữ liệu khi từ khóa đã được gom vào Topic." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'survey', { siteId }) }} testId="topics-empty" />}
       {ready && s.map.topics.length > 0 && <><Preview mode={s.mode} /><TopicalMap key={siteId} map={s.map} index={s.index} siteLabel={row.domain} params={nav.params} onParams={(p) => go('foundation', 'topics', { ...p, siteId })} onKeywords={(f) => go('foundation', 'keywords', { siteId, ...f })} /></>}
     </>
   );
@@ -91,7 +91,7 @@ export function KeywordsTable({ ctx, k, crumbs, right, siteId, runRef }) {
   return (
     <>
       <Title crumbs={[...crumbs, { label: 'Từ khóa' }]} right={right} testId="keywords-table" />
-      {!s.mode && <ActionPanel title="Chưa khảo sát" text="Bảng từ khóa có dữ liệu sau khi khảo sát và phân loại." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'main', { siteId }) }} testId="table-none" />}
+      {!s.mode && <ActionPanel title="Chưa khảo sát" text="Bảng từ khóa có dữ liệu sau khi khảo sát và phân loại." secondary={{ label: 'Quay lại', onClick: () => go('foundation', 'survey', { siteId }) }} testId="table-none" />}
       {s.mode && !s.rows.data && <LoadState state={s.rows.status === 'error' ? s.rows : { status: 'loading' }} what="từ khóa" onRetry={s.rows.reload} testId="keywords-table" />}
       {s.mode && s.rows.data && (
         <Card testId="keywords-table" className="km-card">

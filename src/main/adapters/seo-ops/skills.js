@@ -50,10 +50,10 @@ const SYSTEM_SKILLS = [
       instructions: [
         'Với mỗi từ khóa (ref keyword:<id>), đề xuất bài mới: title, description (góc tiếp cận), writing_direction, reason, urgency 1–5.',
         'primary_keyword mặc định là chính cụm từ; chỉ đổi khi cụm gốc sai chính tả hoặc ý định rõ ràng khác.',
-        'Từ khóa không đáng viết: recommendation "skip" với reason.',
+        'Từ khóa không đáng viết: recommendation "skip" với reason, và skip_code là một trong: "duplicate" (bài đã có trả lời cùng ý định; thêm skip_article_id nếu dữ liệu được giao có ID bài đó, không tự đoán), "off_strategy" (ngoài định hướng hoặc chủ đề của website), "period" (đáng viết nhưng chưa hợp kỳ này). Không rõ thuộc loại nào thì để trống skip_code.',
       ].join('\n'),
       workflow: '1. Kiểm tra history.\n2. Nhóm ý định để tránh hai bài trùng ý định trong cùng kế hoạch.\n3. Trả JSON đúng output_template.',
-      output_template: '{"ideas":[{"ref":"keyword:<id>","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip"}]}',
+      output_template: '{"ideas":[{"ref":"keyword:<id>","title":"","primary_keyword":"","description":"","writing_direction":"","reason":"","urgency":3,"recommendation":"improve|skip","skip_code":"","skip_article_id":0}]}',
       required_capabilities: ['content_plan.ideas.write', 'content_plan.history.read'],
     },
     sources: [{ id: 'sys', kind: 'system', title: 'SEO-OPS V0.3 Content Planning design', ref: 'gdoc:1PQ2Y79GVeqr1Gqq5xWdlsHvdIqqcGTvJtcTaMuOsx94', selected_by: 'system', verified_at: VERIFIED }],

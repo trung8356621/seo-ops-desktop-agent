@@ -5,6 +5,7 @@ import { TYPE_LABEL, chunkByPlan, missingTargets } from '../plan-flow.mjs';
 import { num } from '../shared';
 import { HOLD, KIND, LINK_REJECT, MAX_LINKS, NO_FILTER, STAGE_TEXT, articleRows, canPick, filterArticles, linksOf, originalOf, periodText, rowNote, stageCounts } from './planModel.mjs';
 import { Btn, Empty, Link, Pager, StageBadge } from './parts';
+import { EXCLUDE_REASONS } from '../../views/prepare/v2/keywordStoreModel.mjs';
 
 const SIZE = 20;
 const KEEP = { ...NO_FILTER, page: 1, open: '' };
@@ -16,6 +17,7 @@ export function ItemsModule({ ctx }) {
   const [picked, setPicked] = useState(() => new Set());
   const [edit, setEdit] = useState(false);
   const [regen, setRegen] = useState(null);
+  const [drop, setDrop] = useState(null); // where the reason is asked: 'bulk' or the key of the open article
   // Opened from a number on another screen: exactly the rows that number counts, from the first paint on.
   useLayoutEffect(() => { if (Object.keys(nav.params).length) { set({ ...KEEP, ...nav.params }); setPicked(new Set()); } }, [nav.params]); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = useMemo(() => articleRows(plans, workPlan), [plans, workPlan]);
@@ -53,7 +55,9 @@ export function ItemsModule({ ctx }) {
     const skipped = r.flatMap((x) => x.skipped || []);
     act.setNotice('Đã duyệt ' + num(r.reduce((a, x) => a + Number(x.approved || 0), 0)) + ' Idea' + (skipped.length ? ', bỏ qua ' + num(skipped.length) + ' (' + skipped[0].reason + ')' : '') + '.');
   };
-  const exclude = async (list, on) => { if (await bulk('exclude', list, (p, site) => transport.itemsExclude(p.planRef, p.refs, on, site))) act.setNotice(on ? 'Đã loại ' + num(list.length) + ' bài. Xem lại ở trạng thái Đã loại.' : 'Đã đưa lại ' + num(list.length) + ' bài.'); };
+  // A new article has a keyword: the reason decides when it comes back to the store. A rewrite has none to give back.
+  const askExclude = (from, list) => (list.some((i) => i.kind !== 'rewrite') ? setDrop(from) : exclude(list, true));
+  const exclude = async (list, on, reason = null) => { if (await bulk('exclude', list, (p, site) => transport.itemsExclude(p.planRef, p.refs, on, site, reason))) { setDrop(null); act.setNotice(on ? 'Đã loại ' + num(list.length) + ' bài. Xem lại ở trạng thái Đã loại.' : 'Đã đưa lại ' + num(list.length) + ' bài.'); } };
 
   // The Agent writes for one website at a time.
   const running = jobs.find((j) => j.status === 'running') || null;
@@ -92,13 +96,14 @@ export function ItemsModule({ ctx }) {
           {pageOn && chosen.length < pickable.length && <Link act="pick-all" onClick={() => toggle(pickable.map((r) => r.key), true)}>Chọn cả {num(pickable.length)} bài</Link>}
           <Link onClick={() => { setPicked(new Set()); setRegen(null); }}>Bỏ chọn</Link>
           <span className="pn-grow" />
-          {of('missing', 'review', 'approved').length > 0 && <Link act="ideas-exclude" disabled={off} onClick={() => exclude(of('missing', 'review', 'approved'), true)}>Loại {num(of('missing', 'review', 'approved').length)}</Link>}
+          {of('missing', 'review', 'approved').length > 0 && <Link act="ideas-exclude" disabled={off} onClick={() => askExclude('bulk', of('missing', 'review', 'approved'))}>Loại {num(of('missing', 'review', 'approved').length)}</Link>}
           {of('excluded').length > 0 && <Link act="ideas-include" disabled={off} onClick={() => exclude(of('excluded'), false)}>Đưa lại {num(of('excluded').length)}</Link>}
           {regenList.length > 0 && <Link act="ideas-regen" disabled={off || !!agentWhy || regenSites.length > 1} title={agentWhy || (regenSites.length > 1 ? 'Chọn bài của một website' : '')} onClick={() => setRegen('')}>Agent viết lại {num(regenList.length)} Idea</Link>}
           {board.phase === 'deploying' && giveable.length > 0 && <Btn ghost act="to-handoff" disabled={off} onClick={() => { ctx.setPicked(giveable.map((r) => r.work.key)); ctx.go('handoff'); }}>Giao {num(giveable.length)} bài</Btn>}
           {of('review').length > 0 && <Btn act="ideas-approve" disabled={off} onClick={() => approve(of('review'))}>Duyệt {num(of('review').length)} Idea</Btn>}
         </div>
       )}
+      {drop === 'bulk' && of('missing', 'review', 'approved').length > 0 && <div className="pn-dropbar"><DropForm list={of('missing', 'review', 'approved')} off={off} onDrop={(reason) => exclude(of('missing', 'review', 'approved'), true, reason)} onClose={() => setDrop(null)} /></div>}
       {regen !== null && regenList.length > 0 && (
         <div className="pn-foot" data-form="regen">
           <label className="pn-grow">Yêu cầu cho Agent (không bắt buộc)<input value={regen} data-field="regen-instruction" placeholder="Ví dụ: nhắm khách đặt số lượng lớn, tiêu đề ngắn hơn" onChange={(e) => setRegen(e.target.value)} /></label>
@@ -129,7 +134,7 @@ export function ItemsModule({ ctx }) {
         </div>
         {it && (
           <aside className="ik-panel" data-panel="item">
-            {edit ? <Editor key={it.key} ctx={ctx} it={it} off={off} onClose={() => setEdit(false)} /> : <Reader ctx={ctx} it={it} off={off} onEdit={() => setEdit(true)} onApprove={() => approve([it])} onExclude={(on) => exclude([it], on)} onClose={() => set({ open: '' })} />}
+            {edit ? <Editor key={it.key} ctx={ctx} it={it} off={off} onClose={() => setEdit(false)} /> : <Reader ctx={ctx} it={it} off={off} onEdit={() => setEdit(true)} onApprove={() => approve([it])} onExclude={(on) => (on ? askExclude(it.key, [it]) : exclude([it], false))} drop={drop === it.key && <DropForm list={[it]} off={off} onDrop={(reason) => exclude([it], true, reason)} onClose={() => setDrop(null)} />} onClose={() => set({ open: '' })} />}
           </aside>
         )}
       </div>
@@ -170,7 +175,23 @@ function Jobs({ ctx }) {
 
 const Part = ({ title, text }) => (text ? <><h4>{title}</h4><Readable text={text} /></> : null);
 
-function Reader({ ctx, it, off, onEdit, onApprove, onExclude, onClose }) {
+/** Why an article is left out. The keyword goes back to the store, waits, or is not used again, by this answer. */
+function DropForm({ list, off, onDrop, onClose }) {
+  const [code, setCode] = useState('period');
+  const [note, setNote] = useState('');
+  const mixed = list.some((i) => i.kind === 'rewrite');
+  return (
+    <div className="pn-drop" data-form="exclude">
+      <b>Vì sao loại {list.length > 1 ? num(list.length) + ' bài này' : 'bài này'}?</b>
+      {EXCLUDE_REASONS.map(([k, label, then]) => <label key={k}><input type="radio" name="drop-reason" checked={code === k} onChange={() => setCode(k)} data-reason={k} /><span>{label}<em>{then}</em></span></label>)}
+      <input value={note} maxLength={500} placeholder="Ghi chú (không bắt buộc)" aria-label="Ghi chú" onChange={(e) => setNote(e.target.value)} data-field="drop-note" />
+      {mixed && <p className="ik-quiet">Bài viết lại chỉ được loại khỏi kế hoạch, bài gốc giữ nguyên.</p>}
+      <div className="ik-actions"><Btn act="exclude-confirm" disabled={off} onClick={() => onDrop({ code, ...(note.trim() ? { note: note.trim() } : {}) })}>Loại {list.length > 1 ? num(list.length) + ' bài' : 'bài'}</Btn><Link act="exclude-cancel" disabled={off} onClick={onClose}>Bỏ qua</Link></div>
+    </div>
+  );
+}
+
+function Reader({ ctx, it, off, onEdit, onApprove, onExclude, drop, onClose }) {
   const p = it.proposal || {};
   const links = linksOf(it);
   const editable = !ctx.readOnly && ['missing', 'review', 'approved'].includes(it.stage);
@@ -189,6 +210,7 @@ function Reader({ ctx, it, off, onEdit, onApprove, onExclude, onClose }) {
           {it.stage === 'excluded' && <Btn ghost act="item-include" disabled={off} onClick={() => onExclude(false)}>Đưa lại</Btn>}
         </div>
       )}
+      {drop}
       <dl className="pn-dl">
         <dt>{it.kind === 'rewrite' ? 'Bài gốc' : 'Từ khóa gốc'}</dt><dd>{originalOf(it)}</dd>
         {p.primary_keyword && <><dt>Từ khóa chính</dt><dd>{p.primary_keyword}</dd></>}

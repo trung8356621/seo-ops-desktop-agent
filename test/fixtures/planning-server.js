@@ -173,7 +173,7 @@ function planningServer({ sites, phase = 'deploying', prepareReady = true }) {
     'planning/plan-approve-bulk': (i) => { let approved = 0; for (const r of i.item_refs) { const it = find(i, r); if (it && it.proposal && it.stage === 'review') { it.stage = 'approved'; approved += 1; } } return { approved, skipped: [] }; },
     'planning/plan-save-proposal': (i) => { const it = find(i, i.item_ref); it.proposal = { ...i.proposal }; it.stage = 'review'; return { item: it }; },
     'content-plans/edit': (i) => { const it = find(i, i.ref); const { instruction, content_type: type, ...text } = i.fields || {}; if (instruction !== undefined) it.brief = instruction; if (type) it.content_type = type; it.proposal = { ...(it.proposal || {}), ...text }; if (it.stage === 'approved') it.stage = 'review'; return { item: { ref: it.ref, proposal: it.proposal } }; },
-    'content-plans/exclude': (i) => { i.refs.forEach((r) => { const it = find(i, r); if (it && it.stage !== 'handed') it.stage = 'excluded'; }); return { changed: i.refs.length }; },
+    'content-plans/exclude': (i) => { state.excludeReasons = [...(state.excludeReasons || []), i.reason || null]; i.refs.forEach((r) => { const it = find(i, r); if (it && it.stage !== 'handed') it.stage = 'excluded'; }); return { changed: i.refs.length }; },
     'content-plans/include': (i) => { i.refs.forEach((r) => { const it = find(i, r); if (it && it.stage === 'excluded') it.stage = it.proposal ? 'review' : 'missing'; }); return { changed: i.refs.length }; },
     'link-pool/targets': (i) => ({ status: 'ok', targets: pageTargets(Number(i.site_id)), items: {} }),
     'link-pool/needs': (i) => ({ status: 'ok', need: { pages: 120, without_links: 34, waiting: 0 }, targets: pageTargets(Number(i.site_id)) }),

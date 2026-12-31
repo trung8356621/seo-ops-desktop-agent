@@ -132,6 +132,22 @@ const ROOT = path.join(__dirname, '..', '..');
     const it = p.state.items.find((i) => i.proposal && i.proposal.title === 'Tiêu đề của Manager');
     check('idea_edited_linked_approved', !!it && it.stage === 'approved' && it.links.length === 1 && !('content_type' in last('content-plans/edit').fields), it);
 
+    // Leaving a new article out asks why: the answer decides when its keyword comes back. A rewrite is not asked.
+    use('deploying');
+    await reopen();
+    await page.locator('[data-pn-stat="review"]').click();
+    const kindOf = async (kind) => { const o = await page.locator('[data-filter="kind"] option').evaluateAll((x) => x.map((e) => e.value)); await page.locator('[data-filter="kind"]').selectOption(o.find((v) => v.startsWith(kind + '|'))); await page.waitForTimeout(200); const ref = await row(0).getAttribute('data-item'); return p.state.items.find((i) => i.ref === ref); };
+    const fresh = await kindOf('new');
+    await page.locator(`tr[data-item="${fresh.ref}"] .pn-name`).click(); await act('item-exclude').click(); await page.locator('[data-form="exclude"]').waitFor();
+    check('exclude_asks_first', fresh.stage === 'review' && !p.state.excludeReasons);
+    await page.locator('[data-reason="off_strategy"]').check(); await page.locator('[data-field="drop-note"]').fill('Không hợp website này');
+    await page.locator('[data-form="exclude"]').scrollIntoViewIfNeeded(); await shot('ly-do-loai-1366');
+    await act('exclude-confirm').click(); await note('done', 'Đã loại 1 bài').waitFor();
+    check('exclude_sends_its_reason', fresh.stage === 'excluded' && JSON.stringify(p.state.excludeReasons) === JSON.stringify([{ code: 'off_strategy', note: 'Không hợp website này' }]), p.state.excludeReasons);
+    const old = await kindOf('rewrite');
+    await page.locator(`tr[data-item="${old.ref}"] .pn-name`).click(); await act('item-exclude').click(); await page.waitForTimeout(600);
+    check('rewrite_is_not_asked', old.stage === 'excluded' && p.state.excludeReasons.at(-1) === null, p.state.excludeReasons);
+
     await tab('history');
     await page.locator('tr[data-row="ps_test"] input').click();
     await page.locator('tr[data-row="ps_old"] input').click();
