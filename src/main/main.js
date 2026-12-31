@@ -642,6 +642,15 @@ app.whenReady().then(() => {
   handle('ind:saveDirectionDrafts', (key, items) => I().saveDirectionDrafts(str(key, 120), directionItems(items)));
   handle('ind:confirmDirections', (key, items) => I().confirmDirections(str(key, 120), directionItems(items)));
   handle('ind:keepDirections', (key, siteIds) => I().keepDirections(str(key, 120), Array.isArray(siteIds) ? siteIds.slice(0, 50).map((x) => int(x)) : []));
+  handle('ind:facts', () => I().facts());
+  handle('ind:factsHistory', (key) => I().factsHistory(str(key, 80)));
+  handle('ind:factsSeen', (siteIds) => I().factsSeen(ids(siteIds)));
+  handle('ind:factsArticles', (q) => I().factsArticles({ siteIds: ids((q && q.siteIds) || []), level: str((q && q.level) || '', 10), kind: str((q && q.kind) || '', 40), month: str((q && q.month) || '', 7), page: int((q && q.page) || 1) }));
+  handle('ind:saveFacts', (b) => I().saveFacts({
+    key: str((b && b.key) || '', 80), expected_version: Number(b && b.expected_version) || 0, name: str((b && b.name) || '', 200), note: str((b && b.note) || '', 300), site_ids: ids((b && b.site_ids) || []),
+    facts: (Array.isArray(b && b.facts) ? b.facts : []).slice(0, 121).map((f) => ({ id: str((f && f.id) || '', 40), kind: str((f && f.kind) || '', 40), value: str((f && f.value) || '', 300), condition: str((f && f.condition) || '', 200), site_ids: ids((f && f.site_ids) || []), mode: f && f.mode === 'locked' ? 'locked' : 'default', status: f && f.status === 'confirmed' ? 'confirmed' : 'pending' })),
+  }));
+  handle('ind:scanFacts', (b) => I().scanFacts({ site_ids: ids((b && b.site_ids) || []), after: Number(b && b.after) || 0, ...(b && b.month ? { month: str(b.month, 7) } : {}) }));
   handle('ind:directionHistory', (key, siteId) => I().directionHistory(str(key, 120), int(siteId)));
   handle('ind:generateSemanticCatalog', (r) => I().generateSemanticCatalog({
     key: str(r && r.key, 120),

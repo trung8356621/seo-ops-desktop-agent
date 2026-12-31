@@ -289,6 +289,18 @@ class Industry {
   directionContext(key) { return this.call('direction-context', 'GET', { key }); }
   /** Impact review outcome "keep": the direction in effect stays, recorded against the current research. */
   keepDirections(key, siteIds) { return this.call('direction-keep', 'POST', { key, site_ids: siteIds }); }
+  /** Business facts: what the company confirmed about itself, per business and for its websites. Older SEO-OPS: not available. */
+  async facts() {
+    try { return await this.call('facts', 'GET'); } catch (err) {
+      if (err && (err.code === 'unknown_action' || err.code === 'workflow_unavailable' || err.status === 405)) return { available: false };
+      throw err;
+    }
+  }
+  factsHistory(key) { return this.call('facts-history', 'GET', { key }); }
+  factsSeen(siteIds) { return this.call('facts-seen', 'GET', { site_ids: siteIds.join(',') }); }
+  factsArticles({ siteIds, level, kind, month, page }) { return this.call('facts-articles', 'GET', { site_ids: siteIds.join(','), page, ...(level ? { level } : {}), ...(kind ? { kind } : {}), ...(month ? { month } : {}) }); }
+  saveFacts(body) { return this.call('facts-save', 'POST', body); }
+  scanFacts(body) { return this.call('facts-scan', 'POST', body); }
   directionHistory(key, siteId) { return this.call('direction-history', 'GET', { key, site_id: siteId }); }
   saveDirectionDrafts(key, items) { return this.call('direction-draft-save', 'POST', { key, items }); }
   async confirmDirections(key, items) {

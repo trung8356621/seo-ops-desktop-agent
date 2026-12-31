@@ -5,6 +5,7 @@ import { buildWorkspace } from '../workspaceModel.mjs';
 import prepareSources from '../../../../shared/prepare-sources.js';
 import { LoadState, SourceStrip } from './ui';
 import { Overview } from './Overview';
+import { BusinessFactsCard, BusinessFactsScreen } from './BusinessFacts';
 import { IndustryModule } from './Industry';
 import { industryRuns } from './industryUi';
 import { ResearchModule } from './Research';
@@ -114,7 +115,7 @@ function Inner(props) {
 
   const go = (target, screen = 'main', params = {}) => {
     if (params.siteId != null && onSelectSite) onSelectSite(Number(params.siteId));
-    if (target === 'overview') { onTabChange('overview'); setNav({ module: 'overview', screen: 'main', params: {} }); return; }
+    if (target === 'overview') { onTabChange('overview'); setNav({ module: 'overview', screen, params }); return; }
     if (MODULE_IDS.includes(target)) { onStepChange(target); onTabChange('settings'); setNav({ module: target, screen, params }); return; }
     if (props.onGo) props.onGo(target);
   };
@@ -178,7 +179,7 @@ function Inner(props) {
         {!blocking && module === 'industry' && <IndustryModule ctx={ctx} />}
         {!blocking && module === 'market-research' && <ResearchModule ctx={ctx} />}
         {!blocking && module === 'website-strategy' && <DirectionModule ctx={ctx} />}
-        {module === 'overview' && <Overview ctx={ctx} />}
+        {module === 'overview' && (nav.screen === 'facts' ? <BusinessFactsScreen ctx={ctx} /> : <><Overview ctx={ctx} /><BusinessFactsCard ctx={ctx} /></>)}
         {module === 'master-strategy' && <StrategyModule ctx={ctx} />}
         {module === 'foundation' && <KeywordsModule ctx={ctx} />}
         {module === 'sites' && <SitesModule ctx={ctx} />}
