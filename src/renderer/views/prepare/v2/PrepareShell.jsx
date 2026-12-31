@@ -30,13 +30,15 @@ const { composeWorkspace, clusterList } = prepareSources;
  * source marks only what depends on it; header, module bar and the other modules stay usable.
  */
 
-export const MODULE_GROUPS = [
-  { id: 'foundation', label: 'Nền tảng', modules: [{ id: 'industry', label: 'Kiến thức ngành' }] },
-  { id: 'recurring', label: 'Quyết định định kỳ', modules: [{ id: 'market-research', label: 'Nghiên cứu thị trường' }, { id: 'website-strategy', label: 'Định hướng website' }] },
-  { id: 'assets', label: 'Tài sản chiến lược', modules: [{ id: 'master-strategy', label: 'Chiến lược chủ đề' }, { id: 'foundation', label: 'Kho từ khóa' }] },
-  { id: 'cluster', label: 'Cụm website', modules: [{ id: 'sites', label: 'Tình trạng từng website' }] },
+const MODULES = [
+  { id: 'industry', label: 'Kiến thức ngành' },
+  { id: 'market-research', label: 'Nghiên cứu thị trường' },
+  { id: 'website-strategy', label: 'Định hướng website' },
+  { id: 'master-strategy', label: 'Chiến lược chủ đề' },
+  { id: 'foundation', label: 'Kho từ khóa' },
+  { id: 'sites', label: 'Tình trạng từng website' },
 ];
-export const MODULE_IDS = MODULE_GROUPS.flatMap((g) => g.modules.map((m) => m.id));
+export const MODULE_IDS = MODULES.map((m) => m.id);
 
 /** The research session shown for a cluster: the open one, else the latest closed one (never "no research"). */
 export function researchRef(cluster) {
@@ -163,15 +165,10 @@ function Inner(props) {
       </div>
       {tab !== 'overview' && (
         <nav className="p2-modbar" data-p2-modbar="1">
-          {MODULE_GROUPS.map((g) => (
-            <div key={g.id} className="p2-modgroup" data-p2-group={g.id}>
-              <span>{g.label}</span>
-              {g.modules.map((m) => (
-                <button key={m.id} type="button" className={`p2-mod${module === m.id ? ' on' : ''}`} onClick={() => go(m.id)} data-prepare-step={m.id}>
-                  {m.label}{pendingDot(m.id) && <i className="p2-dot" title="Có việc cần bạn xem" />}
-                </button>
-              ))}
-            </div>
+          {MODULES.map((m) => (
+            <button key={m.id} type="button" className={`p2-mod${module === m.id ? ' on' : ''}`} aria-current={module === m.id ? 'page' : undefined} onClick={() => go(m.id)} data-prepare-step={m.id}>
+              {m.label}{pendingDot(m.id) && <i className="p2-dot" title="Có việc cần bạn xem" />}
+            </button>
           ))}
         </nav>
       )}

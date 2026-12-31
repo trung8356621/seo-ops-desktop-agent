@@ -20,10 +20,12 @@
 .p2-scope { margin-left: auto; padding-bottom: 14px; color: var(--p2-muted); font-size: 13.5px; white-space: nowrap; }
 .p2-scope select { margin-left: 8px; }
 
-/* Module bar (Phân hệ), grouped: Nền tảng · Quyết định định kỳ · Tài sản tích lũy · Cụm website */
-.p2-modbar { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 10px 28px; background: #fff; border-bottom: 1px solid var(--p2-line); }
-.p2-modgroup { display: flex; align-items: center; gap: 4px; }
-.p2-modgroup > span { font-size: 11px; color: var(--p2-muted); text-transform: uppercase; letter-spacing: .3px; margin-right: 4px; }
+/* Module bar (Phân hệ): one row of tabs; a narrow window scrolls it sideways instead of wrapping */
+.p2-modbar { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding: 10px 28px; background: #fff; border-bottom: 1px solid var(--p2-line); }
+/* No fade: while a screen loads it can stall and leave white text on a white tab. */
+.p2-modbar .p2-mod { flex: none; padding: 7px 14px; font-size: 14px; transition: none; }
+.p2 .p2-modbar .p2-mod.on, .p2 .p2-modbar .p2-mod.on:hover:not(:disabled) { background: var(--p2-brand); border-color: var(--p2-brand); color: #fff; }
+.p2 .p2-modbar .p2-mod:focus-visible { outline: 2px solid var(--p2-brand); outline-offset: 2px; }
 .p2-mod { border: 1px solid transparent; background: none; padding: 5px 10px; border-radius: 999px; color: var(--p2-ink); font-size: 13px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
 .p2-mod:hover { background: var(--p2-brand-soft); }
 .p2-mod.on { background: var(--p2-brand-soft); color: var(--p2-brand); font-weight: 600; border-color: #d6dcff; }
@@ -197,6 +199,7 @@
   .p2-header { gap: 16px; padding: 12px 18px 0; }
   .p2-body { padding: 18px 18px 0; }
   .p2-modbar { padding: 8px 18px; }
+  .p2-modbar .p2-mod { padding: 7px 9px; font-size: 13.5px; }
   .p2-donut-wrap { grid-template-columns: 140px minmax(0, 1fr); }
   .p2-donut { width: 140px; height: 140px; }
 }
