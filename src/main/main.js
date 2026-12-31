@@ -428,7 +428,7 @@ app.whenReady().then(() => {
   // Owner-wide automation: short requests only; the backend owns state, the Desktop only polls and runs the Agent step.
   const sref = (v) => (v ? ref(v) : '');
   const pct = (v) => { const n = Number(v); if (!Number.isInteger(n) || n < 0 || n > 100) throw new Error('invalid percent'); return n; };
-  handle('planning:sessionStart', (body) => PV2().call('session-start', 'POST', { duration_months: int(body && body.duration_months), new_percent: pct(body && body.new_percent) }));
+  handle('planning:sessionStart', (body) => PV2().call('session-start', 'POST', { duration_months: int(body && body.duration_months), new_percent: pct(body && body.new_percent), ...(body && body.start_month ? { start_month: month(body.start_month) } : {}) }));
   handle('planning:sessionBoard', (sessionRef) => PV2().call('session-board', 'GET', sessionRef ? { session_ref: ref(sessionRef) } : {}));
   handle('planning:sessionAdvance', (sessionRef) => PV2().call('session-advance', 'POST', { session_ref: sref(sessionRef) }));
   handle('planning:sessionRetry', (sessionRef) => PV2().call('session-retry', 'POST', { session_ref: sref(sessionRef) }));
@@ -438,6 +438,7 @@ app.whenReady().then(() => {
   handle('planning:sessionDeploy', (sessionRef, workPlanHash) => PV2().call('session-deploy', 'POST', { session_ref: sref(sessionRef), work_plan_hash: typeof workPlanHash === 'string' ? workPlanHash.slice(0, 128) : '' }));
   // Draft staff plan (read only) + Owner decisions on exceptions + approval without assigning staff.
   handle('planning:sessionApprovePlan', (sessionRef) => PV2().call('session-approve-plan', 'POST', { session_ref: sref(sessionRef) }));
+  handle('planning:sessionCancel', (sessionRef) => PV2().call('session-cancel', 'POST', { session_ref: sref(sessionRef) }));
   handle('planning:sessionWorkPlan', (sessionRef, m) => PV2().call('session-work-plan', 'GET', { session_ref: sref(sessionRef), ...(m ? { month: month(m) } : {}) }));
   handle('planning:sessionWorkPlanDecide', (sessionRef, m, decisions) => {
     const clean = {};
@@ -452,9 +453,11 @@ app.whenReady().then(() => {
   handle('planning:sessionWorkPlanAssess', (req) => PV2().assessDuplicates({ provider: req && req.provider ? str(req.provider, 64) : '', sessionRef: req && req.sessionRef ? sref(req.sessionRef) : '', month: req && req.month ? month(req.month) : null }));
   // Part of a month: chosen employees and/or websites. The hash is the one of the preview the Owner confirmed.
   const handoffSelection = (sel) => {
+    // Articles picked in the list, by the key of the staff plan: "<site>:<kind>:<id>".
+    const keys = (v) => { const list = Array.isArray(v) ? v : []; if (list.length > 1000 || list.some((k) => !/^\d+:[a-z_]+:\d+$/.test(String(k)))) throw new Error('invalid selection'); return list.map(String); };
     const ids = (v) => { const list = Array.isArray(v) ? v : []; if (list.length > 200) throw new Error('invalid selection'); return list.map(int); };
-    const out = { month: month(sel && sel.month), staff_ids: ids(sel && sel.staff_ids), site_ids: ids(sel && sel.site_ids) };
-    if (!out.staff_ids.length && !out.site_ids.length) throw new Error('invalid selection');
+    const out = { month: month(sel && sel.month), staff_ids: ids(sel && sel.staff_ids), site_ids: ids(sel && sel.site_ids), item_keys: keys(sel && sel.item_keys) };
+    if (!out.staff_ids.length && !out.site_ids.length && !out.item_keys.length) throw new Error('invalid selection');
     return out;
   };
   handle('planning:sessionHandoffPreview', (sessionRef, sel) => PV2().call('session-handoff-preview', 'POST', { session_ref: ref(sessionRef), ...handoffSelection(sel) }));

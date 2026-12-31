@@ -185,7 +185,7 @@ function start(port = 0, { log = [], workflows = true, industry = {}, marketRese
           if (fixture) {
             const r = fixture(input);
             // A fixture may answer later (a Promise) to simulate a slow SEO-OPS read.
-            if (r && typeof r.then === 'function') return r.then((b) => json(200, b), (e) => json((e && e.status) || 500, { message: String((e && e.message) || e) }));
+            if (r && typeof r.then === 'function') return r.then((b) => json(200, b), (e) => json((e && e.status) || 500, (e && e.body) || { message: String((e && e.message) || e) }));
             return json(200, r);
           }
           let out;

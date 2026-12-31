@@ -32,6 +32,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     fx['planning/' + action] = (input) => { calls.push({ action, input }); return body(action); };
   }
   let assessed = false;
+  // The fixture has no plan-show: the plans' articles are taken from the staff plan of the same answer.
+  const rows = body('session-work-plan#ref').items;
+  fx['planning/plan-show'] = (input) => ({ plan_ref: input.plan_ref, items: rows.filter((r) => r.plan_ref === input.plan_ref).map((r) => ({ ref: r.ref, site_id: r.site_id, kind: r.kind, state: 'candidate', original: { phrase: r.keyword, title: r.title } })) });
   fx['planning/session-board'] = (input) => { calls.push({ action: 'session-board', input }); return body(input && input.session_ref ? 'session-board#ref' : 'session-board') || body('session-board#ref'); };
   fx['planning/session-work-plan'] = (input) => { calls.push({ action: 'session-work-plan', input }); return assessed ? body('session-work-plan-assess') : body('session-work-plan#ref'); };
   fx['planning/session-agent-context'] = (input) => { calls.push({ action: 'session-agent-context', input }); return body('session-agent-context#ref'); };
@@ -70,20 +73,18 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     await page.locator('select:has(option[value="mock-acp"])').first().selectOption('mock-acp');
 
     await page.locator('[data-nav="planning"]').click();
-    await page.locator('[data-tab="master"]').waitFor({ timeout: 15000 });
-    await page.locator('[data-tab="master"]').click();
-    const panel = page.locator('[data-section="work-plan"]');
+    await page.locator('[data-tab="handoff"]').click();
+    await page.locator('[data-act="go-decide"]').click({ timeout: 20000 });
+    const panel = page.locator('[data-pn-sheet="decide"]');
     await panel.waitFor({ timeout: 20000 });
-    await sleep(400);
-    await page.locator('[data-section="exceptions"]').scrollIntoViewIfNeeded();
     await page.screenshot({ path: path.join(outDir, '01-before-assess.png') });
-    const openBefore = await panel.locator('[data-section="exceptions"] > [data-exception="cross_site_duplicate"]').count();
+    const openBefore = await panel.locator(':scope > .pn-decide > [data-exception="cross_site_duplicate"]').count();
     pass('A1_two_duplicates_without_basis_wait', openBefore === 2, { open: openBefore });
 
     const btn = page.locator('[data-act="agent-assess"]');
-    pass('A2_assess_button', await btn.count() === 1 && /2 chủ đề trùng/.test(await btn.innerText()));
+    pass('A2_assess_button', await btn.count() === 1 && /đánh giá 2 chủ đề/.test(await btn.innerText()));
     await btn.click();
-    await page.locator('[data-field="assessment"]').waitFor({ timeout: 60000 });
+    await page.locator('[data-ik-notice="done"]', { hasText: 'Agent đã đánh giá' }).waitFor({ timeout: 60000 });
     await sleep(300);
 
     const reads = calls.filter((c) => c.action === 'session-context-read');
@@ -96,16 +97,14 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     pass('A5_keep_site_from_inventory_and_insufficient_where_prepare_incomplete', !!keep && keep.decision === 'keep_site:' + fixture.sites[1] && !!insufficient && /Prepare/.test(insufficient.reason), { posted: post && post.input.assessments.map((a) => a.decision) });
     pass('A6_context_ref_echoed', !!post && post.input.context_ref === body('session-agent-context#ref').context_ref);
 
-    const openAfter = await panel.locator('[data-section="exceptions"] > [data-exception="cross_site_duplicate"]').count();
-    pass('A7_owner_keeps_only_what_lacks_basis', openAfter === 1 && await panel.locator('[data-field="agent-insufficient"]').count() === 1, { open: openAfter });
-    await panel.locator('[data-section="resolved"] summary').click();
-    const resolved = panel.locator('[data-section="resolved"] [data-source="agent"]');
-    const basisText = await resolved.locator('[data-field="agent-basis"]').innerText().catch(() => '');
-    pass('A8_resolved_by_agent_shows_basis_and_stays_overridable', await resolved.count() === 1 && /wd:/.test(basisText) && /kf:/.test(basisText) && /inv:/.test(basisText) && await resolved.locator('select[data-field="decision"]').count() === 1);
-    await page.locator('[data-section="resolved"]').scrollIntoViewIfNeeded();
+    const openAfter = await panel.locator(':scope > .pn-decide > [data-exception="cross_site_duplicate"]').count();
+    pass('A7_owner_keeps_only_what_lacks_basis', openAfter === 1 && /Prepare/.test(await panel.locator(':scope > .pn-decide > li').innerText()), { open: openAfter });
+    const resolved = panel.locator('details.ik-area', { hasText: 'Đã có quyết định' });
+    await resolved.locator(':scope > summary').click();
+    await resolved.locator('li details summary').first().click();
+    const basisText = await resolved.locator('li').first().innerText();
+    pass('A8_resolved_by_agent_shows_basis_and_stays_overridable', /Agent/.test(basisText) && /Keyword Foundation|Kho bài/i.test(basisText) && await resolved.locator('select').first().isEnabled(), { basis: basisText });
     await page.screenshot({ path: path.join(outDir, '02-after-assess.png') });
-    const items = await panel.locator('[data-section="items"] thead').textContent();
-    pass('A9_one_employee_reviews_agent_draft', /Nhân viên duyệt/.test(items) && /Agent soạn xong/.test(items) && !/Người viết/.test(items));
     const writes = calls.filter((c) => !['bootstrap', 'overview', 'settings', 'catalog', 'prepare-readiness', 'history-sessions', 'session-board', 'session-work-plan', 'session-agent-context', 'session-context-read'].includes(c.action)).map((c) => c.action);
     pass('A10_no_assignment_calls', writes.length === 1 && writes[0] === 'session-work-plan-assess', { writes });
   } catch (e) {

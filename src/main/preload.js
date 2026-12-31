@@ -204,6 +204,7 @@ contextBridge.exposeInMainWorld('agent', {
     sessionReanalyze: (sessionRef) => call('planning:sessionReanalyze', sessionRef),
     sessionDeploy: (sessionRef, workPlanHash) => call('planning:sessionDeploy', sessionRef, workPlanHash),
     sessionApprovePlan: (sessionRef) => call('planning:sessionApprovePlan', sessionRef),
+    sessionCancel: (sessionRef) => call('planning:sessionCancel', sessionRef),
     sessionWorkPlan: (sessionRef, month) => call('planning:sessionWorkPlan', sessionRef, month),
     sessionWorkPlanDecide: (sessionRef, month, decisions) => call('planning:sessionWorkPlanDecide', sessionRef, month, decisions),
     sessionWorkPlanAssess: (req) => call('planning:sessionWorkPlanAssess', req),

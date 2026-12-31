@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { api, unwrap } from '../api';
-import { PlanningApp } from '../planning/PlanningApp';
+import { PlanningShell } from '../planning/v2/PlanningShell';
 
 /** Requests of Planning and Kế hoạch lẻ. Everything goes through the preload adapter. */
 export const planningTransport = {
@@ -56,6 +56,7 @@ export const planningTransport = {
   sessionReanalyze: (ref) => unwrap(api.planning.sessionReanalyze(ref)),
   sessionDeploy: (ref, workPlanHash) => unwrap(api.planning.sessionDeploy(ref, workPlanHash)),
   sessionApprovePlan: (ref) => unwrap(api.planning.sessionApprovePlan(ref)),
+  sessionCancel: (ref) => unwrap(api.planning.sessionCancel(ref)),
   sessionWorkPlan: (ref, month) => unwrap(api.planning.sessionWorkPlan(ref, month)),
   sessionWorkPlanDecide: (ref, month, decisions) => unwrap(api.planning.sessionWorkPlanDecide(ref, month, decisions)),
   sessionWorkPlanAssess: (req) => unwrap(api.planning.sessionWorkPlanAssess(req)),
@@ -90,11 +91,8 @@ export const planningTransport = {
 /** Data language of a website, from the connected websites (never from the global selector). */
 export const languageOf = (resources) => (siteId) => { const s = (resources || []).find((r) => Number(r.id) === Number(siteId)); return (s && s.primaryLanguage) || 'all'; };
 
-/** Desktop host: transport goes through preload adapter only. */
-export function PlanningView({ siteId, resources, provider, providers, setProvider, dataLanguage, onOpenProjects, onGoPrepare }) {
-  const transport = planningTransport;
+/** Planning of the Native Manager. Requests go through the preload adapter only. */
+export function PlanningView({ resources, provider, providers, dataLanguage, onOpenProjects, onGoPrepare }) {
   const language = useMemo(() => languageOf(resources), [resources]);
-
-
-  return <PlanningApp transport={transport} language={language} siteId={siteId} provider={provider} providers={providers} setProvider={setProvider} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onGoPrepare={onGoPrepare} />;
+  return <PlanningShell transport={planningTransport} language={language} provider={provider} providers={providers} dataLanguage={dataLanguage} onOpenProjects={onOpenProjects} onGoPrepare={onGoPrepare} />;
 }

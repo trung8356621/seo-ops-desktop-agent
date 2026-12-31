@@ -2,13 +2,13 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { errText, siteLabel, monthLabel, dayLabel, num } from './shared';
 import { cleanText } from './master-dashboard.mjs';
 
-const DECISION_LABEL = {
+export const DECISION_LABEL = {
   recommended: 'Giữ theo đề xuất, tạm giữ website khác',
   keep_all: 'Giữ cả hai (viết theo góc khác nhau)',
   hold_all: 'Tạm giữ tất cả',
 };
 
-const decisionLabel = (v, sites) => (typeof v === 'string' && v.startsWith('keep_site:'))
+export const decisionLabel = (v, sites) => (typeof v === 'string' && v.startsWith('keep_site:'))
   ? 'Website phụ trách: ' + siteLabel(sites, Number(v.slice(10))) + ', tạm giữ website khác'
   : (DECISION_LABEL[v] || v);
 
@@ -17,18 +17,18 @@ const STAFF_REASON = {
   capacity_zero: 'năng lực đặt bằng 0',
   system_user: 'tài khoản hệ thống',
 };
-const staffReason = (r) => STAFF_REASON[r]
+export const staffReason = (r) => STAFF_REASON[r]
   || (String(r).startsWith('role:') ? 'vai trò ' + String(r).slice(5) : String(r).startsWith('status:') ? 'trạng thái ' + String(r).slice(7) : String(r));
 
-const SOURCE_LABEL = {
+export const SOURCE_LABEL = {
   evidence: 'Theo bằng chứng (bài đã có, GSC, Keyword Foundation, Master Strategy)',
   agent: 'Agent đánh giá theo Website Direction, Master Strategy, Keyword Foundation và kho bài',
   owner: 'Owner quyết định',
 };
 /** Name of the source behind an internal reference; the reference itself stays behind "Mã nguồn". */
 const BASIS_LABEL = { wd: 'Website Direction', ms: 'Master Strategy', kf: 'Keyword Foundation', mr: 'Market Research', gsc: 'Google Search Console', inv: 'Kho bài' };
-const basisLabel = (ref) => BASIS_LABEL[String(ref || '').split(':')[0]] || 'Căn cứ';
-const REJECT_LABEL = (r) => {
+export const basisLabel = (ref) => BASIS_LABEL[String(ref || '').split(':')[0]] || 'Căn cứ';
+export const REJECT_LABEL = (r) => {
   const s = String(r || '');
   if (s.startsWith('context_not_read')) return 'Agent chưa đọc ngữ cảnh website';
   if (s.startsWith('prepare_incomplete')) return 'Prepare chưa hoàn tất';
