@@ -182,7 +182,9 @@ export function opinionOf(f, session, state) {
   const last = mine.find((a) => !a.superseded_by) || null;
   const stale = !!(last && !last.applied && last.base && last.base.revision != null && Number(last.base.revision) !== f.revision);
   const kept = !!(last && agreed && agreed.audit_ref === last.id);
-  const open = !!(last && !last.applied && !stale && !kept && !objection);
+  // Nothing to decide when the agent upheld an approved report: it already says so.
+  const settled = !!last && last.verdict === 'upheld' && !!session && !!session.session && session.session.status === 'approved';
+  const open = !!(last && !last.applied && !stale && !kept && !objection && !settled);
   return { agreed, objection, running, result: last, stale, kept, open, earlier: mine.filter((a) => a !== last) };
 }
 
@@ -206,10 +208,11 @@ export function withdrawnOf(session) {
 }
 
 /**
- * Why the findings of a report that is not waiting for approval cannot be objected to, and the way on that exists:
- * the draft already open, a new draft from the report in use (it stays in use until the draft is approved), or none.
+ * A report that is not waiting for approval. The one in use takes opinions and verification like any other; a decision
+ * that changes it goes to a draft: a new one (revise), the one already waiting (draft), none while an agent writes the
+ * next report (busy). Older and rejected reports are only read.
  */
-export function lockedWay(session, cluster) {
+export function approvedWay(session, cluster) {
   const r = (cluster && cluster.research) || {};
   const status = session && session.session && session.session.status;
   if (status === 'rejected') return { kind: 'rejected' };

@@ -4,7 +4,7 @@ import { CLAIMS, QUALITY_BUCKET, claimStats, filterFindings, findingsOf, numberW
 import { pageOf } from './industryModel.mjs';
 import { Back, Head, Notice, setView, useKeepScroll, useView } from './industryUi';
 import { Claim, ReviewBadge, Statement, anchorOf, useEvidenceReview, useReviewOps } from './researchUi';
-import { CONFIDENCE, OPINIONS, SECTIONS, evidenceOf, missingLabel, opinionGroups, sectionLabel, withdrawnOf } from './researchModel.mjs';
+import { CONFIDENCE, OPINIONS, SECTIONS, evidenceOf, approvedWay, missingLabel, opinionGroups, sectionLabel, withdrawnOf } from './researchModel.mjs';
 import { FindingHistory, Opinion } from './ResearchOpinion';
 import { GuideDialog, MissingEvidence } from './ResearchTools';
 import { useTools, toolActions } from '../../market-research/ToolReadiness';
@@ -14,7 +14,7 @@ import { useTools, toolActions } from '../../market-research/ToolReadiness';
  * says, evidence, websites, the user's opinion). Every number elsewhere in the module opens this screen with its filter.
  */
 
-const VIEW = { q: '', section: '', claim: '', siteId: '', opinion: '', capability: null, bucket: null, numbers: false, page: 1, sel: null, acted: null, scroll: 0 };
+const VIEW = { q: '', section: '', claim: '', siteId: '', opinion: '', capability: null, bucket: null, numbers: false, page: 1, sel: null, acted: null, moved: null, scroll: 0 };
 const SIZE = 20;
 const FROM = { approve: 'Duyệt báo cáo', sources: 'Nguồn dữ liệu', audit: 'Tìm thêm bằng chứng' };
 const seen = new WeakSet();
@@ -38,7 +38,10 @@ export function Findings({ ctx, session, open }) {
   const [v, set] = useListView(id, nav.params);
   const host = useKeepScroll(id);
   const active = ['review', 'rejected'].includes(st.status);
-  const ev = useEvidenceReview(active ? st.ref : null, session);
+  // The report in use takes opinions right here; only what changes it goes to a draft.
+  const way = active ? null : approvedWay(session, cluster);
+  const live = active || (!!st.ref && !['old', 'rejected'].includes(way.kind));
+  const ev = useEvidenceReview(live ? st.ref : null, session);
   const ops = useReviewOps(st, ctx, ev, session);
   const findings = useMemo(() => findingsOf(session), [session]);
   const stats = claimStats(findings);
@@ -56,7 +59,7 @@ export function Findings({ ctx, session, open }) {
   const acted = v.acted && v.acted === v.sel ? findings.find((f) => f.uid === v.sel) || withdrawn.find((f) => f.uid === v.sel) : null;
   const sel = pg.rows.find((f) => f.uid === v.sel) || acted || pg.rows[0] || null;
   const outside = !!sel && sel === acted && !pg.rows.includes(sel);
-  const filter = (next) => set({ page: 1, acted: null, ...next });
+  const filter = (next) => set({ page: 1, acted: null, moved: null, ...next });
   // Read once for the screen, only when a finding that lacks evidence is open.
   const red = !!sel && sel.claim === 'missing_evidence';
   const tools = useTools(red ? anchorOf(cluster) : null, st.ref, ctx.provider);
@@ -71,7 +74,8 @@ export function Findings({ ctx, session, open }) {
   const gone = v.sel && !out && !acted && !findings.some((f) => f.uid === v.sel);
   const left = gone && withdrawn.some((w) => w.uid === v.sel);
   const ta = toolActions({ tools, onGo: (t) => ctx.go(t), setQa: () => open('audit') });
-  const toDraft = (ref, uid) => { setView(`${cluster.key}:rs-list:${ref}`, { ...VIEW, section: sectionOf(uid), sel: uid, page: null }); go('market-research', 'list', {}); };
+  // After a decision on the approved report the same list goes on with the draft that holds it.
+  const toDraft = (ref, uid) => { setView(`${cluster.key}:rs-list:${ref}`, { ...v, sel: uid, acted: uid, moved: uid, page: pg.page }); go('market-research', 'list', {}); };
   const actions = { search: () => open('audit'), configure: ta.configure, importFile: (vendor) => open('import', { vendor, from: 'list' }) };
   return (
     <div className="ik-sheet ik-detail" ref={host} data-rs-screen="list">
@@ -96,7 +100,7 @@ export function Findings({ ctx, session, open }) {
             {pg.rows.map((f) => {
               const row = active ? ev.byFinding.get(f.uid) : null;
               return (
-                <button key={f.uid} type="button" className={`ik-row rs-row${sel === f ? ' on' : ''}`} aria-pressed={sel === f} onClick={() => set({ sel: f.uid, acted: null, page: pg.page })} data-p2-row={f.uid}>
+                <button key={f.uid} type="button" className={`ik-row rs-row${sel === f ? ' on' : ''}`} aria-pressed={sel === f} onClick={() => set({ sel: f.uid, acted: null, moved: null, page: pg.page })} data-p2-row={f.uid}>
                   <span><span className="rs-text rs-name" title={f.statement}>{f.title}</span><span className="ik-quiet rs-sub">{sectionLabel(f.section)}{groups.objected.has(f.uid) && <> <Badge tone="info">Có phản biện</Badge></>}{groups.result.has(f.uid) && <> <Badge tone="warn">Có kết quả xác minh</Badge></>}{groups.agreed.has(f.uid) && <> <Badge tone="ok">Đã đồng ý</Badge></>}{row && !['untouched', 'awaiting_evidence'].includes(row.state) && <> <ReviewBadge row={row} /></>}</span></span>
                   <Claim type={f.claim} /><span className="ik-quiet">{f.claim === 'missing_evidence' ? '—' : CONFIDENCE[f.confidence] || '—'}</span>
                 </button>
@@ -111,12 +115,13 @@ export function Findings({ ctx, session, open }) {
             )}
           </div>
           <aside className="ik-panel" ref={panel} data-rs-panel={sel.uid}>
+            {v.moved === sel.uid && st.reviewable && <p className="rs-moved" role="status" data-rs-moved="1">Đã ghi vào báo cáo chờ duyệt. Báo cáo đang dùng chưa đổi. <button type="button" className="p2-link" onClick={() => open('approve')} data-rs-act="to-approve">Xem và duyệt</button></p>}
             {outside && <p className="ik-quiet rs-outside" data-rs-outside="1">Phát hiện bạn vừa xử lý không còn khớp bộ lọc của danh sách.</p>}
-            <Finding key={sel.uid} f={sel} ctx={ctx} st={st} session={session} row={active ? ev.byFinding.get(sel.uid) : null} ops={ops} unsourced={warnings.get(sel.uid) || []} onPick={pick} open={open} state={active ? ev.state : null} findings={findings} tools={tools} onGuide={setGuide} onActed={() => { if (v.acted !== sel.uid) set({ sel: sel.uid, acted: sel.uid, page: pg.page }); }} onDraft={toDraft} />
+            <Finding key={sel.uid} f={sel} ctx={ctx} st={st} session={session} row={active ? ev.byFinding.get(sel.uid) : null} ops={ops} unsourced={warnings.get(sel.uid) || []} onPick={pick} open={open} way={way} state={live ? ev.state : null} findings={findings} tools={tools} onGuide={setGuide} onActed={() => { if (v.acted !== sel.uid) set({ sel: sel.uid, acted: sel.uid, page: pg.page }); }} onDraft={toDraft} />
           </aside>
         </div>
       )}
-      {guide && sel && <GuideDialog id={guide} f={sel} ctx={ctx} st={st} state={active ? ev.state : null} tools={tools} findings={findings} actions={actions} onGuide={setGuide} />}
+      {guide && sel && <GuideDialog id={guide} f={sel} ctx={ctx} st={st} live={live} state={live ? ev.state : null} tools={tools} findings={findings} actions={actions} onGuide={setGuide} />}
     </div>
   );
 }
@@ -148,7 +153,7 @@ function Evidence({ items, onPick }) {
 }
 
 /** The open finding: title, what it says, what it stands on, where it applies, then the user's opinion. */
-function Finding({ f, ctx, st, session, state, row, ops, unsourced, findings, tools, onPick, onGuide, onActed, onDraft, open }) {
+function Finding({ f, ctx, st, session, state, row, ops, unsourced, findings, tools, onPick, onGuide, onActed, onDraft, open, way }) {
   const items = useMemo(() => evidenceOf(f, session), [f, session]);
   const red = f.claim === 'missing_evidence';
   const sites = ctx.cluster.sites.filter((s) => f.siteIds.includes(Number(s.site_id))).map((s) => s.domain);
@@ -166,7 +171,7 @@ function Finding({ f, ctx, st, session, state, row, ops, unsourced, findings, to
       {red && !f.withdrawn && <MissingEvidence f={f} tools={tools} state={state} onGuide={onGuide} />}
       {!f.withdrawn && <section><h4>Căn cứ và bằng chứng{items.length ? ` (${items.length})` : ''}</h4><Evidence items={items} onPick={onPick} /></section>}
       {!f.withdrawn && <section><h4>Website áp dụng</h4><p>{sites.length ? sites.join(', ') : 'Toàn nhóm website'}</p></section>}
-      {!f.withdrawn && <Opinion f={f} ctx={ctx} st={st} session={session} state={state} row={row} ops={ops} findings={findings} blocked={!(tools.sufficiency || {})[f.uid]} open={open} onActed={onActed} onDraft={onDraft} />}
+      {!f.withdrawn && <Opinion f={f} ctx={ctx} st={st} session={session} state={state} row={row} ops={ops} findings={findings} blocked={!(tools.sufficiency || {})[f.uid]} open={open} onActed={onActed} onDraft={onDraft} way={way} />}
       <FindingHistory f={f} st={st} session={session} state={state} defaultOpen={!!f.withdrawn} />
       <details className="p2-advanced"><summary>Chi tiết kỹ thuật</summary><p className="ik-quiet rs-tech">Mã: {f.uid}{f.revision > 1 ? `, bản ${f.revision}` : ''}<br />Nguồn: {f.refs.join(', ') || '—'}</p></details>
     </>

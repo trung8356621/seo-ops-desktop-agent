@@ -37,6 +37,9 @@ export function ResearchModule({ ctx }) {
   // The server named no session (an older one, right after an approval): the approved report itself is on screen.
   const sess = !ref && other ? { ...snap, data: inUse } : live;
   const role = !ref && other ? 'used' : liveRole;
+  // A finding of the report in use is read with its own session: opinions and evidence are kept there.
+  const listing = ['list', 'finding'].includes(nav.screen) && other && (!ref || !!nav.params.used) ? other : null;
+  const own = useResource(listing ? `mr:approved:${listing}` : null, () => unwrap(api.marketResearch.approvedSession(listing, cluster.sites[0].site_id)));
   if (!cluster) return <div className="ik-sheet"><div className="ik-empty"><b>Chưa có nhóm website nào</b><span>Thiết lập ở Kiến thức ngành trước, sau đó quay lại đây.</span></div></div>;
 
   const screen = nav.screen;
@@ -49,7 +52,10 @@ export function ResearchModule({ ctx }) {
   if (!ref && !other) return <NoResearch {...common} />;
   const read = used || (screen === 'main' && other) ? { ...snap, data: inUse } : sess;
   if (!sess.data || !read.data) { const bad = sess.data ? read : sess; return <LoadState state={bad.status === 'error' ? bad : { status: 'loading' }} what="báo cáo nghiên cứu" onRetry={bad.reload} testId="research-session" />; }
-  if (screen === 'list' || screen === 'finding') return <Findings {...common} session={read.data} />;
+  if (screen === 'list' || screen === 'finding') {
+    if (listing && !own.data && own.status === 'loading') return <LoadState state={{ status: 'loading' }} what="báo cáo nghiên cứu" testId="research-session" />;
+    return <Findings {...common} session={(listing && own.data) || read.data} />;
+  }
   if (screen === 'sources') return <Sources {...common} session={read.data} />;
   if (screen === 'audit') return <AuditScreen {...common} />;
   if (['approve', 'reaudit', 'exceptions'].includes(screen)) return <ReviewScreen {...common} focus={screen} />;

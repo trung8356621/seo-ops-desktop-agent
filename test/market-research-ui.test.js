@@ -140,7 +140,7 @@ test('titles: an existing title wins; otherwise the words of the finding itself,
 });
 
 test('opinion of a finding: saved objection, running, result waiting, kept, outdated; agreement counts for its version only', async () => {
-  const { opinionOf, opinionGroups, dependentsOn, lockedWay } = await load('researchModel.mjs');
+  const { opinionOf, opinionGroups, dependentsOn, approvedWay } = await load('researchModel.mjs');
   const f = { uid: 's/a', revision: 2, refs: [] };
   const audit = (x = {}) => ({ id: 'au1', finding: 's/a', objection: 'x', verdict: 'revised', at: '2026-12-31T01:00:00Z', base: { revision: 2 }, applied: false, ...x });
   const q = { finding: 's/a', objection: 'x' };
@@ -157,11 +157,14 @@ test('opinion of a finding: saved objection, running, result waiting, kept, outd
   assert.deepEqual([g.objected.size, g.result.size, g.agreed.size], [0, 1, 0]);
   assert.deepEqual(dependentsOn(f, [f, { uid: 's/b', refs: ['s/a'] }, { uid: 's/c', refs: ['SRC1'] }]).map((x) => x.uid), ['s/b']);
   const used = { session: { status: 'approved' }, snapshot: { snapshot_ref: 'S2' } };
-  const way = (r, s = used) => lockedWay(s, { research: r }).kind;
+  const way = (r, s = used) => approvedWay(s, { research: r }).kind;
   assert.equal(way({ current_snapshot: { snapshot_ref: 'S2' } }), 'revise');
   assert.equal(way({ current_snapshot: { snapshot_ref: 'S2' }, open_session: { status: 'review', session_ref: 'm' } }), 'draft');
   assert.equal(way({ current_snapshot: { snapshot_ref: 'S2' }, open_session: { status: 'researching' } }), 'busy');
   assert.equal(way({ current_snapshot: { snapshot_ref: 'S3' } }), 'old');
+  const up = { audits: [audit({ verdict: 'upheld' })] };
+  assert.equal(opinionOf(f, { session: { status: 'review' } }, up).open, true);
+  assert.equal(opinionOf(f, { session: { status: 'approved' } }, up).open, false, 'an upheld approved finding leaves nothing to decide');
 });
 
 test('tool tags: a connected tool without data is not evidence; data first, one tag per tool', async () => {
@@ -185,6 +188,8 @@ test('tool tags: a connected tool without data is not evidence; data first, one 
 
 test('decisions say where they are stored, and withdrawing never claims to delete evidence', () => {
   const op = src('ResearchOpinion.jsx');
+  assert.doesNotMatch(op, /openRevision|Mở bản nháp để phản biện/, 'no draft to open before objecting');
+  assert.match(op, /Báo cáo đang dùng chưa đổi/);
   assert.match(op, /Phản biện lưu trên máy này/); assert.match(op, /chưa gửi lên SEO-OPS/);
   assert.match(op, /Nội dung gốc, bằng chứng và lịch sử vẫn được lưu/);
   assert.match(op, /auditAgain\(st\.ref, \{ providerId: ctx\.provider, findings: \[f\.uid\] \}\)/, 'only the finding on screen');

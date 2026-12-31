@@ -80,7 +80,7 @@ function ToolGuide({ tool, sources, findings, actions, onClose }) {
 }
 
 /** The user's own documents as evidence for one finding: the existing import of documents, and which ones to link. */
-function Documents({ f, ctx, st, state, onClose, onLinked }) {
+function Documents({ f, ctx, st, live, state, onClose, onLinked }) {
   const act = useAction();
   const contexts = useContexts(anchorOf(ctx.cluster));
   const now = ((state && state.evidence_links) || {})[f.uid] || [];
@@ -91,14 +91,14 @@ function Documents({ f, ctx, st, state, onClose, onLinked }) {
     <>
       <h3>Tài liệu của bạn</h3>
       <p>Báo giá, bảng số liệu hoặc nghiên cứu bạn có sẵn. Agent đọc như ý kiến chưa xác minh, không phải số đo trực tiếp. Tài liệu lưu trên máy này, không gửi lên SEO-OPS.</p>
-      {st.reviewable ? (
+      {live ? (
         <section><h4>Gắn cho: {f.title}</h4>
           {contexts.options.length === 0 && <p className="ik-quiet">Chưa có tài liệu nào. Thêm ở phần dưới.</p>}
           {contexts.options.map((o) => <label key={o.id} className="rs-doc"><input type="checkbox" checked={ids.includes(o.id)} onChange={() => setIds(ids.includes(o.id) ? ids.filter((x) => x !== o.id) : [...ids, o.id])} data-rs-doc={o.id} />{o.label}</label>)}
           {(contexts.options.length > 0 || now.length > 0) && <button type="button" className="p2-btn p2-btn-sm" disabled={same || !!act.busy} onClick={save} data-rs-guide-act="link">Lưu tài liệu đã gắn</button>}
           <Failure act={act} testId="link" />{act.notice && <p className="ik-quiet" role="status">{act.notice}</p>}
         </section>
-      ) : <p className="ik-quiet">Báo cáo này không còn chờ duyệt nên không gắn thêm được. Tài liệu thêm ở đây dùng cho lần sau.</p>}
+      ) : <p className="ik-quiet">Báo cáo này chỉ để xem lại nên không gắn thêm được. Tài liệu thêm ở đây dùng cho lần sau.</p>}
       <ExternalContext siteId={anchorOf(ctx.cluster)} clusterSites={ctx.cluster.sites} contexts={contexts} />
       <div className="rs-guide-foot"><button type="button" className="p2-link" onClick={onClose} data-rs-guide-act="close">Đóng</button></div>
     </>
@@ -106,7 +106,7 @@ function Documents({ f, ctx, st, state, onClose, onLinked }) {
 }
 
 /** The dialog that holds a guide. One at a time; Esc and a click outside close it. */
-export function GuideDialog({ id, f, ctx, st, state, tools, findings, actions, onGuide }) {
+export function GuideDialog({ id, f, ctx, st, live, state, tools, findings, actions, onGuide }) {
   const box = useRef(null);
   const store = useStore();
   useEffect(() => { if (box.current && !box.current.open) box.current.showModal(); }, []);
@@ -118,7 +118,7 @@ export function GuideDialog({ id, f, ctx, st, state, tools, findings, actions, o
   return (
     <dialog ref={box} className="rs-guide" onClose={close} onClick={(e) => { if (e.target === box.current) close(); }} data-rs-guide={id === DOCS ? 'documents' : id}>
       <div>
-        {id === DOCS ? <Documents f={f} ctx={ctx} st={st} state={state} onClose={close} onLinked={() => { store.invalidate(`mr:audit:${st.ref}`); tools.reload(); }} />
+        {id === DOCS ? <Documents f={f} ctx={ctx} st={st} live={live} state={state} onClose={close} onLinked={() => { store.invalidate(`mr:audit:${st.ref}`); tools.reload(); }} />
           : tool ? <ToolGuide tool={tool} sources={src} findings={findings} actions={all} onClose={close} /> : <p>Không đọc được thông tin công cụ này.</p>}
       </div>
     </dialog>

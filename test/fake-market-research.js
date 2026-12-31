@@ -259,7 +259,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
         const snap = state.snapshots.find((x) => x.ref === body.snapshot_ref);
         if (!snap) return err(404, 'market_research_snapshot_not_found', 'Không tìm thấy snapshot trong phạm vi của bạn.');
         if (snap.superseded_at) return err(409, 'market_research_snapshot_superseded', 'Chỉ mở bản nháp mới từ snapshot hiện hành.');
-        if (open()) return err(409, 'market_research_session_open', 'Cụm đang có phiên nghiên cứu mở. Hoàn tất hoặc hủy phiên đó trước.');
+        if (open()) return err(409, 'market_research_session_open', 'Cụm đang có phiên nghiên cứu mở. Hoàn tất hoặc hủy phiên đó trước.', { session_ref: open().ref });
         const src = structuredClone(find(snap.session_ref));
         const x = { ...src, ref: ref('mrs'), status: 'review', trigger: 'revision', snapshot: null, decided_at: null, created_at: now(), decisions: [], exports: [], review_decisions: [] };
         state.sessions.push(x);

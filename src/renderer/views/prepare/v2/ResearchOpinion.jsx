@@ -3,7 +3,7 @@ import { api, unwrap, useAction, useStore } from './data';
 import { Badge, day } from './ui';
 import { CLAIM_BY } from './model.mjs';
 import { Claim, Failure, FindingActions, RESEARCH_READS, ReviewBadge, agentBlock, anchorOf } from './researchUi';
-import { CONFIDENCE, VERDICTS, dependentsOn, historyEntry, lockedWay, opinionOf, runReason } from './researchModel.mjs';
+import { CONFIDENCE, VERDICTS, dependentsOn, historyEntry, opinionOf, runReason } from './researchModel.mjs';
 import { useContexts } from '../../market-research/ReviewTools';
 
 /**
@@ -15,7 +15,7 @@ import { useContexts } from '../../market-research/ReviewTools';
 const MIN = 10;
 
 /** One reason box for the three decisions; it opens in the panel, under the buttons. */
-function Form({ kind, red, initial = '', contexts, picked = [], busy, agentWhy, dependents, onSave, onClose }) {
+function Form({ kind, red, into = null, initial = '', contexts, picked = [], busy, agentWhy, dependents, onSave, onClose }) {
   const [text, setText] = useState(initial);
   const [docs, setDocs] = useState(picked);
   const t = text.trim();
@@ -23,7 +23,7 @@ function Form({ kind, red, initial = '', contexts, picked = [], busy, agentWhy, 
   const COPY = {
     agree: { title: 'Đồng ý với phát hiện', label: 'Ý kiến thêm (không bắt buộc)', hint: 'Nội dung giữ nguyên. Đồng ý chỉ áp dụng cho nội dung đang xem; nếu phát hiện đổi, bạn xem lại.', max: 500 },
     object: { title: red ? 'Yêu cầu đánh giá lại' : 'Phản biện phát hiện', label: red ? 'Dữ liệu mới cho biết điều gì?' : 'Điều gì chưa đúng, và vì sao?', hint: 'Lưu ý kiến không chạy Agent. Khi bạn yêu cầu xác minh, Agent xét lại đúng phát hiện này với bằng chứng hiện có và ý kiến của bạn, và có thể giữ nguyên nhận định.', max: 12000 },
-    reject: { title: 'Không dùng phát hiện này', label: 'Lý do không dùng', hint: 'Phát hiện rời khỏi báo cáo đang chờ duyệt và không đi vào định hướng. Nội dung gốc, bằng chứng và lịch sử vẫn được lưu, nhưng hiện chưa có nút đưa trở lại báo cáo.', max: 4000 },
+    reject: { title: 'Không dùng phát hiện này', label: 'Lý do không dùng', hint: `${into || 'Phát hiện rời khỏi báo cáo đang chờ duyệt và không đi vào định hướng.'} Nội dung gốc, bằng chứng và lịch sử vẫn được lưu, nhưng hiện chưa có nút đưa trở lại báo cáo.`, max: 4000 },
   }[kind];
   return (
     <div className="rs-opinion-form" data-rs-form={kind}>
@@ -49,7 +49,7 @@ function Form({ kind, red, initial = '', contexts, picked = [], busy, agentWhy, 
 }
 
 /** Before and after a verification, side by side in words: what it said, what the agent proposes, why. */
-function Result({ o, act, canApply, onApply, onKeep }) {
+function Result({ o, act, canApply, onApply, onKeep, into = null }) {
   const a = o.result;
   const v = VERDICTS[a.verdict] || { label: a.verdict, tone: '' };
   const next = a.revised;
@@ -74,11 +74,13 @@ function Result({ o, act, canApply, onApply, onKeep }) {
     <div className="rs-result" data-rs-result={a.verdict} data-rs-result-open="1">
       <p><Badge tone={v.tone}>{v.label}</Badge> <span className="ik-quiet">{day(a.at)}, {a.provider_label || a.provider}</span></p>
       {body}
-      {canApply && (
+      {into && !APPLY_IN_DRAFT.includes(a.verdict) && <p className="ik-quiet" data-rs-result-state="unchanged">Báo cáo không đổi. Kết quả lưu trên máy này.</p>}
+      {into && !canApply && APPLY_IN_DRAFT.includes(a.verdict) && <p className="ik-quiet">{into}</p>}
+      {canApply && (!into || APPLY_IN_DRAFT.includes(a.verdict)) && (
         <div className="rs-opinion-acts" data-rs-result-state="open">
           {APPLY[a.verdict] && <button type="button" className="p2-btn p2-btn-sm" disabled={!!act.busy} onClick={onApply} data-rs-act="result-apply">{APPLY[a.verdict]}</button>}
           {onKeep && ['revised', 'withdrawn'].includes(a.verdict) && <button type="button" className="p2-btn ghost p2-btn-sm" disabled={!!act.busy} onClick={onKeep} data-rs-act="result-keep">Giữ bản gốc</button>}
-          <span className="ik-quiet">Kết quả đang lưu trên máy này. Báo cáo chỉ đổi khi bạn chọn.</span>
+          <span className="ik-quiet">{into || 'Kết quả đang lưu trên máy này. Báo cáo chỉ đổi khi bạn chọn.'}</span>
         </div>
       )}
       {a.apply_error && <p className="p2-inline-err">Lần trước chưa ghi được: {a.apply_error.message}</p>}
@@ -86,43 +88,29 @@ function Result({ o, act, canApply, onApply, onKeep }) {
   );
 }
 
+const APPLY_IN_DRAFT = ['revised', 'withdrawn'];
 const APPLY = { revised: 'Dùng kết luận mới', withdrawn: 'Không dùng phát hiện', upheld: 'Chấp nhận kết quả' };
 
-const LOCKED = {
-  revise: 'Báo cáo này đã duyệt nên nội dung được giữ cố định. Để phản biện, mở một bản nháp từ báo cáo. Bản đã duyệt vẫn được dùng cho đến khi bạn duyệt bản nháp.',
-  draft: 'Báo cáo này đã duyệt nên nội dung được giữ cố định. Đang có một bản khác chờ duyệt, bạn phản biện trong bản đó.',
-  busy: 'Báo cáo này đã duyệt nên nội dung được giữ cố định. Agent đang làm một báo cáo mới; bạn phản biện được khi báo cáo đó xong.',
-  old: 'Đây là báo cáo cũ, chỉ để xem lại.',
-  rejected: 'Báo cáo này đã bị từ chối. Mở lại báo cáo để tiếp tục phản biện.',
+const READ_ONLY = {
+  old: 'Đây là báo cáo cũ, chỉ để xem lại.', rejected: 'Báo cáo này đã bị từ chối. Mở lại báo cáo để tiếp tục phản biện.',
+  unread: 'Chưa đọc được dữ liệu của báo cáo này từ SEO-OPS nên chưa ghi được ý kiến. Tải lại trang rồi thử lại.',
 };
 
-/** A report that is not waiting for approval: what was decided, and the way to object that really exists. */
-function Locked({ f, ctx, session, onDraft }) {
-  const store = useStore();
-  const act = useAction();
-  const way = lockedWay(session, ctx.cluster);
-  const agreed = opinionOf(f, session, null).agreed;
-  const revise = () => act.run('revise', async () => {
-    const r = await unwrap(api.marketResearch.openRevision(way.snapshot));
-    store.invalidate(...RESEARCH_READS);
-    onDraft(r.session.session_ref, f.uid);
-  });
-  return (
-    <section data-rs-opinion="locked" data-rs-locked={way.kind}><h4>Ý kiến của bạn</h4>
-      {agreed && <p>Bạn đã đồng ý ngày {day(agreed.at)}.{agreed.reason ? ` ${agreed.reason}` : ''}</p>}
-      <p className="ik-quiet">{LOCKED[way.kind]}</p>
-      {way.kind === 'revise' && <button type="button" className="p2-btn ghost p2-btn-sm" disabled={!!act.busy} onClick={revise} data-rs-act="open-draft">{act.busy ? 'Đang mở…' : 'Mở bản nháp để phản biện'}</button>}
-      {way.kind === 'draft' && <button type="button" className="p2-btn ghost p2-btn-sm" onClick={() => onDraft(way.ref, f.uid)} data-rs-act="to-draft">Xem trong bản chờ duyệt</button>}
-      <Failure act={act} testId="open-draft" />
-    </section>
-  );
-}
+/** Where a decision taken on the approved report is written, said before the user takes it. */
+const INTO = {
+  revise: 'Thay đổi được ghi vào một bản nháp trên SEO-OPS để bạn duyệt sau. Báo cáo đang dùng chưa đổi.',
+  draft: 'Thay đổi được ghi vào báo cáo đang chờ bạn duyệt. Báo cáo đang dùng chưa đổi.',
+  busy: 'Agent đang làm một báo cáo mới. Chờ báo cáo đó xong rồi chọn.',
+};
 
 export function Opinion(props) {
-  return props.st.reviewable ? <Decide {...props} /> : <Locked {...props} />;
+  const { st, way } = props;
+  if (st.reviewable || (way && INTO[way.kind] && st.ref)) return <Decide {...props} />;
+  const kind = way && INTO[way.kind] ? 'unread' : way ? way.kind : 'old';
+  return <section data-rs-opinion="locked" data-rs-locked={kind}><h4>Ý kiến của bạn</h4><p className="ik-quiet">{READ_ONLY[kind]}</p></section>;
 }
 
-function Decide({ f, ctx, st, session, state, row, ops, findings, blocked, open, onActed }) {
+function Decide({ f, ctx, st, session, state, row, ops, findings, blocked, open, onActed, onDraft, way }) {
   const store = useStore();
   const act = useAction();
   const [form, setForm] = useState(null);
@@ -130,7 +118,8 @@ function Decide({ f, ctx, st, session, state, row, ops, findings, blocked, open,
   const red = f.claim === 'missing_evidence';
   const o = opinionOf(f, session, state);
   const canKeep = !!(session.actions && session.actions.can_record_decisions) && Array.isArray(session.review_decisions);
-  const canApply = !!(session.actions && session.actions.can_apply_audit);
+  const into = way ? INTO[way.kind] : null;
+  const canApply = way ? way.kind !== 'busy' : !!(session.actions && session.actions.can_apply_audit);
   const busyElsewhere = !!(state && (state.running || state.serp_running)) && !o.running;
   const why = agentBlock(ctx, state);
   const agentWhy = why ? why.text : null;
@@ -141,13 +130,13 @@ function Decide({ f, ctx, st, session, state, row, ops, findings, blocked, open,
   const verify = () => act.run('verify', async () => { await unwrap(mr.auditAgain(st.ref, { providerId: ctx.provider, findings: [f.uid] })); local(); });
   const save = {
     agree: (reason) => act.run('agree', async () => { await unwrap(mr.agreeFinding(st.ref, f.uid, { reason: reason || null, seen })); setForm(null); report(); }, 'Đã ghi nhận trên SEO-OPS.'),
-    reject: (reason) => act.run('reject', async () => { await unwrap(mr.rejectFinding(st.ref, f.uid, { reason, seen })); setForm(null); report(); }),
+    reject: (reason) => act.run('reject', async () => { const r = await unwrap(mr.rejectFinding(st.ref, f.uid, { reason, seen, draft: !!way })); setForm(null); report(); if (r.draft_ref) onDraft(r.draft_ref, f.uid); }),
     object: async (text, docs, run) => {
       const ok = await act.run('object', async () => { await unwrap(mr.queueObjection(st.ref, { finding: f.uid, objection: text, contextIds: docs })); setForm(null); local(); return true; }, 'Đã lưu ý kiến trên máy này.');
       if (ok && run) await verify();
     },
   };
-  const apply = () => act.run('apply', async () => { await unwrap(mr.applyAudit(st.ref, o.result.id)); report(); });
+  const apply = () => act.run('apply', async () => { const r = await unwrap(mr.applyAudit(st.ref, o.result.id, { draft: !!way })); report(); if (r.draft_ref) onDraft(r.draft_ref, f.uid); });
   const keep = () => act.run('keep', async () => { await unwrap(mr.agreeFinding(st.ref, f.uid, { seen, auditId: o.result.id })); report(); });
   const remove = () => act.run('remove', async () => { await unwrap(mr.removeQueued(st.ref, o.objection.id)); local(); }, 'Đã xóa ý kiến.');
   const stop = () => act.run('stop', async () => { await unwrap(mr.stopAudit(st.ref)); local(); });
@@ -170,7 +159,7 @@ function Decide({ f, ctx, st, session, state, row, ops, findings, blocked, open,
           {!o.running && agentWhy && <p className="ik-quiet" data-rs-agent-why="1">{agentWhy}</p>}
         </div>
       )}
-      {o.result && !o.objection && <Result o={o} act={act} canApply={canApply} onApply={apply} onKeep={canKeep ? keep : null} />}
+      {o.result && !o.objection && <Result o={o} act={act} canApply={canApply} onApply={apply} onKeep={canKeep ? keep : null} into={into} />}
       {!form && !o.running && (
         <div className="rs-opinion-acts" data-rs-choices="1">
           {!red && canKeep && !o.agreed && !o.open && !o.objection && <button type="button" className="p2-btn ghost p2-btn-sm" disabled={!!act.busy || busyElsewhere} onClick={() => setForm('agree')} data-rs-act="agree">Đồng ý</button>}
@@ -180,7 +169,7 @@ function Decide({ f, ctx, st, session, state, row, ops, findings, blocked, open,
           {busyElsewhere && <span className="ik-quiet">Agent đang chạy một việc khác cho báo cáo này. Chờ xong rồi ghi ý kiến.</span>}
         </div>
       )}
-      {form && <Form key={form} kind={form} red={red} initial={form === 'object' && o.objection ? o.objection.objection : ''} picked={form === 'object' && o.objection ? o.objection.context_ids || [] : ((state && state.evidence_links) || {})[f.uid] || []} contexts={contexts} busy={act.busy} agentWhy={agentWhy} dependents={form === 'reject' ? dependentsOn(f, findings) : []} onSave={save[form]} onClose={() => setForm(null)} />}
+      {form && <Form key={form} kind={form} red={red} into={into} initial={form === 'object' && o.objection ? o.objection.objection : ''} picked={form === 'object' && o.objection ? o.objection.context_ids || [] : ((state && state.evidence_links) || {})[f.uid] || []} contexts={contexts} busy={act.busy} agentWhy={agentWhy} dependents={form === 'reject' ? dependentsOn(f, findings) : []} onSave={save[form]} onClose={() => setForm(null)} />}
       <Failure act={act} testId="opinion" />
       {act.notice && <p className="ik-quiet" role="status" data-rs-notice="opinion">{act.notice}</p>}
       {row && (

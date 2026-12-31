@@ -1267,3 +1267,46 @@ test('evidence sources come from the catalogue and the import profiles; a connec
   assert.deepEqual(none.tools.find((t) => t.id === 'google.keyword-planner').import.types.map((x) => x.id), ['keywords'], 'no rankings promised from Keyword Planner');
   assert.equal(new Set(none.tools.map((t) => t.id)).size, none.tools.length, 'one guide per tool');
 });
+
+test('approved report: object and verify in place without touching SEO-OPS; a decision lands in one draft that carries the saved opinions; the report never changes', async () => {
+  const { review, ref, fake } = await serpSetup({ singleVersion: true, decisions: true });
+  const src = await review.research.session(ref);
+  await review.research.call('approve', 'POST', { session_ref: ref, draft_hash: src.actions.draft_hash });
+  const approved = await review.research.session(ref);
+  const snap = JSON.stringify(fake.state.snapshots[0]);
+  const { all } = await review.sessionData(ref);
+  const [a, b, c] = [...all.entries()].filter(([, f]) => f.claim_type !== 'missing_evidence').map(([k]) => k);
+  assert.ok(a && b);
+  const other = c || b;
+  assert.equal((await review.approvedSession(approved.snapshot.snapshot_ref, 7)).session.session_ref, ref);
+  assert.equal(await review.approvedSession('mrsn_unknown', 7), null);
+
+  const writes = () => fake.state.calls.filter((x) => x.method !== 'GET').length;
+  const before = writes();
+  await review.queueObjection(ref, { finding: a, objection: 'Số liệu này là dự báo, không phải số đo.' });
+  await review.queueObjection(ref, { finding: other, objection: 'Ý kiến lưu lại để xem sau.' });
+  await review.auditAgain(ref, { providerId: 'mock-acp', findings: [a] });
+  const s = await review.waitAudit(ref);
+  const audit = s.audits.find((x) => x.finding === a);
+  assert.equal(audit.verdict, 'revised');
+  assert.equal(writes(), before, 'objecting and verifying write nothing');
+  assert.equal(fake.state.sessions.length, 1);
+
+  const r = await review.applyAudit(ref, audit.id, { draft: true });
+  const draft = await review.research.session(r.draft_ref);
+  assert.equal(draft.session.status, 'review');
+  const now = (await review.sessionData(r.draft_ref)).all;
+  assert.equal(now.get(a).statement, audit.revised.statement);
+  assert.equal(JSON.stringify(fake.state.snapshots[0]), snap, 'the approved report is unchanged');
+  assert.equal(review.auditState(r.draft_ref).queue.find((q) => q.finding === other).objection, 'Ý kiến lưu lại để xem sau.', 'other opinions go along');
+  assert.equal(review.auditState(ref).audits.find((x) => x.id === audit.id).applied_in, r.draft_ref);
+  await assert.rejects(review.applyAudit(ref, audit.id, { draft: true }), /đã được dùng/);
+
+  // The next decision reuses the same draft; a finding the draft already changed is refused.
+  const r2 = await review.rejectFinding(ref, b, { reason: 'Công ty không còn làm nhóm này.', draft: true });
+  assert.equal(r2.draft_ref, r.draft_ref);
+  assert.equal(fake.state.sessions.length, 2);
+  assert.ok(!(await review.sessionData(r.draft_ref)).all.has(b));
+  await assert.rejects(review.rejectFinding(ref, a, { reason: 'Công ty không còn làm nhóm này.', draft: true }), /nội dung khác/);
+  assert.equal(JSON.stringify(fake.state.snapshots[0]), snap);
+});

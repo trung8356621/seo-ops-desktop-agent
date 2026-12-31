@@ -1436,7 +1436,8 @@ class MarketResearchReview {
    * (same id, revision+1, history kept). Approved snapshots are never edited; the backend refuses stale or
    * insufficiently evidenced changes. Locally the audit is marked applied; the report shows the current finding.
    */
-  async applyAudit(ref, auditId, { source = 'owner' } = {}) {
+  async applyAudit(ref, auditId, { source = 'owner', draft = false } = {}) {
+    if (draft) return this.applyInDraft(ref, auditId);
     const s = this.auditState(ref);
     const a = s.audits.find((x) => x.id === auditId);
     if (!a) throw tagged('not_found', 'Không tìm thấy kết quả audit này.');
@@ -1476,6 +1477,77 @@ class MarketResearchReview {
     this.saveAudit(ref, fresh);
     this.emit({ type: 'marketResearch.audit', sessionRef: ref, status: 'applied', auditId, revision: x ? x.applied_revision : null });
     return res;
+  }
+
+  // ---- Decisions made on the approved report ------------------------------------------------------
+
+  /**
+   * The approved report never changes. A decision the Owner makes while reading it goes to the draft that waits for
+   * approval: the one already open, or a new one from the report, which also takes along the opinions saved here.
+   * Refused when that draft says something else about the finding: the Owner decided on the text they saw.
+   */
+  async draftFor(ref, finding) {
+    if (this.running.has(ref)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Quyết định sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(ref);
+    const seen = findingsOf(session && session.result).get(finding);
+    if (!seen) throw tagged('not_found', 'Phát hiện không còn trong báo cáo.');
+    if (!session.snapshot || session.session.status !== 'approved') throw tagged('invalid', 'Chỉ dùng cho báo cáo đã duyệt.');
+    let created = true;
+    let draftRef = null;
+    try {
+      draftRef = (await this.research.openRevision(session.snapshot.snapshot_ref)).session.session_ref;
+    } catch (e) {
+      const details = e.body && e.body.error && e.body.error.details;
+      if (e.code !== 'market_research_session_open' || !details || !details.session_ref) throw e;
+      created = false; draftRef = details.session_ref;
+    }
+    const draft = await this.research.session(draftRef);
+    if (draft.session.status !== 'review') throw tagged('conflict', 'Agent đang làm một báo cáo mới cho nhóm website này. Chờ báo cáo đó xong rồi chọn lại.');
+    const now = findingsOf(draft.result);
+    this.carryOpinions(ref, draftRef, now, findingsOf(session.result), created ? null : finding);
+    const same = now.get(finding);
+    if (!same) throw tagged('stale', 'Phát hiện này không còn trong báo cáo đang chờ duyệt.');
+    if (String(same.statement) !== String(seen.statement) || same.claim_type !== seen.claim_type) throw tagged('stale', 'Báo cáo đang chờ duyệt đã có nội dung khác cho phát hiện này. Mở báo cáo đó để quyết định.');
+    return { ref: draftRef, created };
+  }
+
+  /** Copies saved objections, open results and linked documents to the draft, for findings whose text is the same. */
+  carryOpinions(from, to, now, before, only = null) {
+    const a = this.auditState(from);
+    const b = this.auditState(to);
+    const fits = (k) => { const x = now.get(k); const y = before.get(k); return (!only || k === only) && x && y && String(x.statement) === String(y.statement) && x.claim_type === y.claim_type; };
+    for (const q of a.queue) if (fits(q.finding) && !b.queue.some((x) => x.finding === q.finding)) b.queue.push({ ...q });
+    for (const x of a.audits) {
+      if (!fits(x.finding) || !x.objection || ['quality', 'evidence'].includes(x.kind) || x.applied || x.superseded_by || b.audits.some((y) => y.id === x.id)) continue;
+      const f = now.get(x.finding);
+      b.audits.push({ ...x, base: { finding_id: f.id != null ? Number(f.id) : null, revision: Number(f.revision || 1) }, previous_audit_id: null });
+    }
+    for (const [k, r] of Object.entries(a.reports)) if (fits(k) && !b.reports[k]) b.reports[k] = r;
+    for (const [k, ids] of Object.entries(a.evidence_links)) if (fits(k) && !b.evidence_links[k]) b.evidence_links[k] = ids;
+    this.saveAudit(to, b);
+  }
+
+  /** "Dùng kết luận mới" on the approved report: the verified result goes into the draft, the report stays as it is. */
+  async applyInDraft(ref, auditId) {
+    const sessionRef = sessionRefArg(ref);
+    const a = this.auditState(sessionRef).audits.find((x) => x.id === auditId);
+    if (!a) throw tagged('not_found', 'Không tìm thấy kết quả audit này.');
+    if (a.applied || a.superseded_by) throw tagged('invalid', 'Kết quả này đã được dùng hoặc đã có bản mới hơn.');
+    if (!['revised', 'withdrawn'].includes(a.verdict)) throw tagged('invalid', 'Kết quả này không thay đổi phát hiện.');
+    const d = await this.draftFor(sessionRef, a.finding);
+    const res = await this.applyAudit(d.ref, auditId);
+    const s = this.auditState(sessionRef);
+    const x = s.audits.find((y) => y.id === auditId);
+    if (x) { Object.assign(x, { applied: true, applied_at: this.iso(), decision_source: 'owner', applied_in: d.ref }); this.saveAudit(sessionRef, s); }
+    return { ...res, draft_ref: d.ref };
+  }
+
+  /** The session behind an approved report (its evidence and opinions live there); null = not found among the latest. */
+  async approvedSession(snapshotRef, siteId) {
+    const h = await this.research.history(siteId);
+    const list = ((h && h.sessions) || []).filter((x) => x.status === 'approved').sort((x, y) => String(y.decided_at || '').localeCompare(String(x.decided_at || ''))).slice(0, 3);
+    for (const x of list) { const s = await this.research.session(x.session_ref); if (s && s.snapshot && s.snapshot.snapshot_ref === snapshotRef) return s; }
+    return null;
   }
 
   // ---- Quick Audit → re-audit lifecycle ---------------------------------------------------------
@@ -1594,11 +1666,19 @@ class MarketResearchReview {
    * the same event an applied re-audit uses (decision_source owner, no provider): its text, versions and every source
    * stay stored; only reports still waiting for approval can change.
    */
-  async rejectFinding(ref, finding, { reason = '', seen = null } = {}) {
+  async rejectFinding(ref, finding, { reason = '', seen = null, draft = false } = {}) {
     const sessionRef = sessionRefArg(ref);
     const k = findingKey(finding);
     const why = String(reason || '').trim();
     if (why.length < 10) throw tagged('invalid', 'Ghi lý do không dùng phát hiện này (ít nhất 10 ký tự).');
+    if (draft) {
+      const d = await this.draftFor(sessionRef, k);
+      const r = await this.rejectFinding(d.ref, k, { reason: why });
+      const s = this.auditState(sessionRef);
+      s.queue = s.queue.filter((q) => q.finding !== k);
+      this.saveAudit(sessionRef, s);
+      return { ...r, draft_ref: d.ref };
+    }
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Quyết định sau khi lượt chạy kết thúc.');
     const session = await this.research.session(sessionRef);
     this.assertDraft(session, 'bác bỏ phát hiện');
