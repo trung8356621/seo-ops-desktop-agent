@@ -98,6 +98,7 @@
 .p2 .rs-steps { list-style: none; margin: 14px 0 0; padding: 0; font-size: 13.5px; max-width: 560px; }
 .p2 .rs-steps li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-top: 1px solid var(--p2-line2); color: var(--p2-muted); }
 .p2 .rs-steps i { flex: none; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--p2-line); font-style: normal; font-size: 11px; font-weight: 700; }
+.p2 .rs-steps em { display: block; font-style: normal; font-size: 13px; color: var(--p2-amber-ink); }
 .p2 .rs-steps .done i { background: var(--p2-green-soft); border-color: var(--p2-green-soft); color: #0c7a63; }
 .p2 .rs-steps .running { color: var(--p2-ink); font-weight: 600; }
 .p2 .rs-steps .running i { border-color: var(--p2-brand); border-top-color: transparent; animation: rs-spin 1s linear infinite; }

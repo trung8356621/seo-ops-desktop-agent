@@ -17,6 +17,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const C = require('./contract');
+const gscTerms = require('./gsc-terms');
 const Q = require('../../shared/claim-quality');
 const QC = require('./quality');
 const { MARKDOWN_RULE } = require('../../shared/readable-text');
@@ -485,9 +486,9 @@ class MarketResearchService {
     };
     entry.record = rec;
     const save = () => { try { writeJson(path.join(this.runsDir(sessionRef), `${runId}.json`), rec); } catch { /* best effort */ } };
-    const step = (id, status, detail = null) => {
+    const step = (id, status, detail = null, note = null) => {
       const s = rec.steps.find((x) => x.id === id);
-      if (s) Object.assign(s, { status, detail, at: new Date(this.now()).toISOString() });
+      if (s) Object.assign(s, { status, detail, note, at: new Date(this.now()).toISOString() });
       save();
       this.emit({ type: 'marketResearch.progress', sessionRef, runId, step: id, status, detail, run: summary(rec) });
     };
@@ -620,20 +621,27 @@ class MarketResearchService {
 
       // 5. Targeted GSC reads (live backend data) for the strongest imported keywords.
       const gscPackets = [];
+      const gscMissed = [];
       if (verified.includes('gsc')) {
         step('gsc', 'running');
         const terms = keywordTerms(input.imported_data || []);
-        const siteList = ((input.input && input.input.cluster && input.input.cluster.site_ids) || discovery.site_ids).slice(0, 3);
+        const domains = new Map(((input.input && input.input.sites) || []).map((x) => [Number(x.site_id), x.domain || null]));
+        const siteList = [...new Set(((input.input && input.input.cluster && input.input.cluster.site_ids) || discovery.site_ids).map(Number))].map((id) => ({ site_id: id, domain: domains.get(id) || null }));
         if (terms.length) {
-          for (const sid of siteList) {
-            try {
-              const g = await this.call('gsc-queries', 'GET', { session_ref: sessionRef, site_id: sid, terms: terms.join(','), days: 90, limit: 50, sort: 'impressions' });
-              rec.gsc.push({ site_id: sid, terms: terms.length, rows: (g.rows || []).length, source_ref: g.source_ref || null });
-              gscPackets.push({ site_id: sid, ...g });
-            } catch (e) { rec.gsc.push({ site_id: sid, error: errInfo(e) }); }
+          const results = await gscTerms.readSites({
+            sites: siteList,
+            check: aborted,
+            read: (sid) => this.call('gsc-queries', 'GET', { session_ref: sessionRef, site_id: sid, terms: terms.join(','), days: 90, limit: gscTerms.ROWS_PER_SITE, sort: 'impressions' }),
+          });
+          for (const r of results) {
+            const site = { site_id: r.site_id, domain: r.domain };
+            if (r.error) { rec.gsc.push({ ...site, error: errInfo(r.error) }); gscMissed.push(site); continue; }
+            rec.gsc.push({ ...site, terms: terms.length, rows: (r.data.rows || []).length, source_ref: r.data.source_ref || null });
+            gscPackets.push({ ...site, ...r.data });
           }
-        }
-        step('gsc', 'done', terms.length ? `${rec.gsc.filter((g) => !g.error).length} lượt đọc GSC · ${terms.length} từ khóa` : 'Không có từ khóa nhập để đối chiếu; dùng số liệu GSC trong input');
+          const text = gscTerms.resultText(results, terms.length);
+          step('gsc', 'done', text.detail, text.note);
+        } else step('gsc', 'done', 'Không có từ khóa nhập để đối chiếu; dùng số liệu GSC trong input');
       } else {
         step('gsc', 'skipped', 'GSC chưa được backend xác nhận cho cụm này');
       }
@@ -647,7 +655,7 @@ class MarketResearchService {
         } catch (e) { rec.knowledge = { skill_id: skill.id, error: errInfo(e) }; }
       }
       step('research', 'running', skill ? `Kỹ năng: ${skill.name}` : 'Không dùng kỹ năng');
-      const prompt = researchPrompt({ input, verified, knowledge, skill, gscPackets, web: useWeb, evidence, market: opts.market || 'VN' });
+      const prompt = researchPrompt({ input, verified, knowledge, skill, gscPackets, gscMissed, web: useWeb, evidence, market: opts.market || 'VN' });
       rec.prompt = { chars: prompt.length, hash: sha(prompt).slice(0, 16) };
       let r = await turn('research', prompt);
       stopOn(r, 'Lượt nghiên cứu');
@@ -901,15 +909,18 @@ function packets(imported, gsc) {
       lines.push(`${d.source_ref}#${i + 1} ${Object.entries(r || {}).filter(([, v]) => v !== null && v !== '' && typeof v !== 'object').map(([k, v]) => `${k}=${String(v).slice(0, 120)}`).join('; ')}`);
     });
   }
-  for (const g of gsc) {
+  const read = Array.isArray(gsc) ? gsc : [];
+  const empty = read.filter((g) => !(g.rows || []).length);
+  if (empty.length) lines.push(`GSC không có truy vấn nào khớp từ khóa nhập ở: ${gscTerms.names(empty)}.`);
+  for (const g of gscTerms.shareRows(read.filter((x) => (x.rows || []).length)).filter((x) => x.rows.length)) {
     const ref = g.source_ref || `SYS-GSCQ-${g.site_id}`;
     lines.push(`### ${ref} · GSC truy vấn mục tiêu site ${g.site_id} · ${g.window ? `${g.window.start}→${g.window.end}` : '90 ngày'}`);
-    (g.rows || []).slice(0, 40).forEach((r, i) => lines.push(`${ref}#${i + 1} ${Object.entries(r || {}).filter(([, v]) => v !== null && typeof v !== 'object').map(([k, v]) => `${k}=${String(v).slice(0, 120)}`).join('; ')}`));
+    g.rows.forEach((r, i) => lines.push(`${ref}#${i + 1} ${Object.entries(r || {}).filter(([, v]) => v !== null && typeof v !== 'object').map(([k, v]) => `${k}=${String(v).slice(0, 120)}`).join('; ')}`));
   }
   return lines.join('\n');
 }
 
-function researchPrompt({ input, verified, knowledge, skill, gscPackets, web, evidence = [], market = 'VN' }) {
+function researchPrompt({ input, verified, knowledge, skill, gscPackets, gscMissed = [], web, evidence = [], market = 'VN' }) {
   const i = input || {};
   const parts = [];
   parts.push('Bạn là agent nghiên cứu thị trường cho SEO-OPS (Prepare Step 1.5). Kết quả sẽ được Owner duyệt rồi dùng cho Website Direction và Master Strategy.');
@@ -937,6 +948,7 @@ function researchPrompt({ input, verified, knowledge, skill, gscPackets, web, ev
   }
   const pk = packets(i.imported_data || [], gscPackets || []);
   if (pk) parts.push(`## Dữ liệu bằng chứng (dòng tiêu biểu; ref dòng: <ref>#<n>)\n${pk}`);
+  if (gscMissed.length) parts.push(`Chưa đối chiếu được từ khóa nhập với GSC của: ${gscTerms.names(gscMissed)}. Đây là thiếu dữ liệu, không phải website không có truy vấn.`);
   parts.push(`## Input phiên\n<<<MR_INPUT\n${JSON.stringify(compactInput(i))}\nMR_INPUT>>>`);
   parts.push([
     '## Đầu ra',

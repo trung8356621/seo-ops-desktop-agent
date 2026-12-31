@@ -140,10 +140,10 @@ const STEP_TEXT = {
 /** A run as the screen shows it, or null when this computer has no run for the session. */
 export function runView(run) {
   if (!run) return null;
-  const steps = (run.steps || []).map((s) => ({ id: s.id, label: STEP_TEXT[s.id] || s.label, state: s.status === 'retry' ? 'running' : s.status, detail: s.detail || null }));
+  const steps = (run.steps || []).map((s) => ({ id: s.id, label: STEP_TEXT[s.id] || s.label, state: s.status === 'retry' ? 'running' : s.status, detail: s.detail || null, note: s.note || null }));
   const now = steps.find((s) => s.state === 'running') || null;
   const running = !!run.running;
-  return { running, state: running ? 'running' : run.status === 'running' ? 'failed' : run.status, steps, now, done: steps.filter((s) => ['done', 'skipped'].includes(s.state)).length, startedAt: run.started_at || null,
+  return { running, state: running ? 'running' : run.status === 'running' ? 'failed' : run.status, steps, now, done: steps.filter((s) => ['done', 'skipped'].includes(s.state)).length, startedAt: run.started_at || null, notes: steps.map((s) => s.note).filter(Boolean),
     error: running || run.status === 'submitted' ? null : run.status === 'cancelled' ? null : (run.error && run.error.message) || 'Lượt chạy dừng giữa chừng.' };
 }
 

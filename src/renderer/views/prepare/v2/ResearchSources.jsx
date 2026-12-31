@@ -4,7 +4,7 @@ import { Advanced, Badge, KV, LoadState, Rows, SiteSelect, Table, day, fmt } fro
 import { Readable } from '../../../RichText';
 import { QA_PHASES, findingsOf, nextSearchView, quickAuditView, sessionState, sourceRows } from './model.mjs';
 import { Back, Head, Notice, useKeepScroll } from './industryUi';
-import { Failure, ReviewBadge, anchorOf, useEvidenceReview } from './researchUi';
+import { Failure, ReviewBadge, anchorOf, useEvidenceReview, useRun } from './researchUi';
 import { sourceGroups } from './researchModel.mjs';
 import { QuickAudit, toolActions, useTools } from '../../market-research/ToolReadiness';
 import { DataTab } from '../../skill-ecosystem/DataImport';
@@ -42,6 +42,7 @@ export function Sources({ ctx, sess, session, open }) {
   const ta = { ...toolActions({ tools, onGo: (t) => ctx.go(t), setQa: () => open('audit') }), importData: () => open('import') };
   const hi = ctx.nav.params.capability || null;
   const ev = useEvidenceReview(st.ref, sess.data);
+  const run = useRun(st.ref);
   const rv = session === sess.data ? ev.review : null;
   const next = nextSearchView(rv);
   const toolsState = tools.error ? 'error' : tools.loading || !tools.data ? 'loading' : 'ready';
@@ -70,6 +71,7 @@ export function Sources({ ctx, sess, session, open }) {
         : null}
       {(tools.error || (tools.data && tools.data.tools_error)) && <div data-p2-error="tools"><Notice tone="err" testId="tools" title="Không đọc được trạng thái kết nối" text="Bằng chứng đã lưu vẫn dùng được." detail={tools.error || tools.data.tools_error.message}><button type="button" className="p2-btn ghost" disabled={tools.loading} onClick={() => tools.reload({ refresh: true })} data-p2-retry="tools">Thử lại</button></Notice></div>}
       {ev.status === 'error' && !ev.review && <div data-p2-error="sources-evidence"><Notice tone="err" testId="sources-evidence" title="Không đọc được bằng chứng đã lưu trên máy này"><button type="button" className="p2-btn ghost" onClick={ev.reload} data-p2-retry="sources-evidence">Thử lại</button></Notice></div>}
+      {run && run.notes.map((n) => <Notice key={n} tone="warn" testId="sources-gsc-missed" title={n} text="Số liệu Search Console chung của các website này vẫn được dùng." />)}
       <div className="rs-two">
         <section data-p2-card="sources-have">
           <h3>Đã có</h3>

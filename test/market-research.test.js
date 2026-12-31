@@ -10,9 +10,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { SeoDataService } = require('../src/main/seo-data/service');
-const { MarketResearchService } = require('../src/main/market-research/service');
+const { MarketResearchService, packets, researchPrompt } = require('../src/main/market-research/service');
 const { researchAgentFactory } = require('../src/main/market-research/agent');
 const C = require('../src/main/market-research/contract');
+const GT = require('../src/main/market-research/gsc-terms');
 const { createMarketResearchFake } = require('./fake-market-research');
 const { WebResearch } = require('../src/main/research-tools/web-research');
 const { fakeFetch } = require('./fixtures/fake-web');
@@ -30,10 +31,11 @@ function importFixture(seoData, name, siteId = 7) {
 const REAL_SKILL = { id: 'seo-plan', name: 'SEO Plan', description: 'Strategic SEO planning: market, competitors, content strategy', category: 'strategy', version: '1', source: { repository: 'AgriciDaniel/claude-seo', license: 'MIT' }, origin: { kind: 'repository', label: 'Kỹ năng thật' }, lifecycle: 'approved', active: true };
 const FIXTURE_SKILL = { id: 'demo-market', name: 'Demo market', description: 'market research demo', version: '1', source: { repository: null }, origin: { kind: 'fixture', label: 'Mẫu tổng hợp (mock)' }, lifecycle: 'approved', active: true };
 
-function setup({ service = {}, gsc = true, datasets = ['semrush_keyword-magic_balo_2026-12-05.csv', 'generic_competitors.csv', 'ahrefs_site7.test-organic-keywords_2026-12-10.csv'] } = {}) {
+function setup({ service = {}, gsc = true, sites = null, gscFails = [], onGsc = null, datasets = ['semrush_keyword-magic_balo_2026-12-05.csv', 'generic_competitors.csv', 'ahrefs_site7.test-organic-keywords_2026-12-10.csv'] } = {}) {
   const seoData = new SeoDataService({ rootDir: tmp('mr-sd-'), accountKey: () => 'p_x' });
   for (const f of datasets) importFixture(seoData, f);
-  const fake = createMarketResearchFake({ gsc });
+  const fake = createMarketResearchFake({ gsc, sites });
+  const scope = sites ? sites.map((x) => x.site_id) : [5, 7, 9];
   const knowledgeCalls = [];
   const skillEco = {
     async overview() { return { skills: [FIXTURE_SKILL, REAL_SKILL] }; },
@@ -43,7 +45,9 @@ function setup({ service = {}, gsc = true, datasets = ['semrush_keyword-magic_ba
   const calls = [];
   const call = async (action, method, data) => {
     calls.push({ action, method, data });
-    const r = fake.handle(action, method, JSON.parse(JSON.stringify(data || {})), [5, 7, 9]);
+    if (action === 'gsc-queries' && onGsc) await onGsc(data);
+    if (action === 'gsc-queries' && gscFails.includes(data.site_id)) throw Object.assign(new Error('SEO-OPS HTTP 503'), { kind: 'offline' });
+    const r = fake.handle(action, method, JSON.parse(JSON.stringify(data || {})), scope);
     if (r.status >= 200 && r.status < 300) return r.body;
     const e = r.body.error || {};
     throw Object.assign(new Error(e.message || `HTTP ${r.status}`), { kind: 'rejected', code: e.code, status: r.status, body: r.body });
@@ -301,9 +305,7 @@ test('finalizeOutput derives capabilities from cited evidence when the agent omi
   assert.deepEqual(out.capabilities_missing, ['keyword_volume_tool']);
 });
 
-
 test('researchPrompt keeps every site and folds GSC query lists into one deduplicated table', () => {
-  const { researchPrompt } = require('../src/main/market-research/service');
   const row = (q, n) => ({ query: q, clicks: n, impressions: n * 10, ctr: 0.1, position: 5 });
   const lists = { top_impressions: Array.from({ length: 50 }, (_, k) => row(`q${k}`, k)), top_clicks: Array.from({ length: 50 }, (_, k) => row(`q${k}`, k)) };
   const sites = [1, 2, 3].map((id) => ({ site_id: id, domain: `s${id}.test`, gsc: { site_id: id, performance: { days_with_data: 90 }, queries: { distinct_queries: 50, lists } } }));
@@ -327,6 +329,62 @@ test('a run takes the data imported for every website of the cluster, whichever 
   const { session } = await mr.start(5, { providerId: 'mock-acp' });
   await mr.wait(session.session_ref);
   assert.deepEqual(mr.runs(session.session_ref)[0].imports.map((i) => i.dataset_id).sort(), shown, 'the run imports what the screen offered');
+});
+
+// Imported keywords against Search Console (2026-12-31): every website of the session, a few at a time.
+const manySites = (n) => Array.from({ length: n }, (_, i) => ({ site_id: 7 + i, domain: `site${7 + i}.test` }));
+for (const n of [1, 3, 6, 9]) {
+  test(`imported keywords are matched with the GSC of all ${n} websites, at most ${GT.CONCURRENCY} at once`, async () => {
+    let now = 0; let peak = 0;
+    const { mr, calls } = setup({ sites: manySites(n), onGsc: async () => { now += 1; peak = Math.max(peak, now); await new Promise((r) => setTimeout(r, 15)); now -= 1; } });
+    const { session } = await mr.start(7, { providerId: 'mock-acp' });
+    assert.equal((await mr.wait(session.session_ref)).status, 'submitted');
+    const ids = manySites(n).map((s) => s.site_id);
+    assert.deepEqual(calls.filter((c) => c.action === 'gsc-queries').map((c) => c.data.site_id).sort((a, b) => a - b), ids, 'one read per website');
+    assert.equal(peak, Math.min(n, GT.CONCURRENCY));
+    const rec = mr.runs(session.session_ref)[0];
+    assert.deepEqual(rec.gsc.map((g) => g.site_id), ids);
+    const st = rec.steps.find((s) => s.id === 'gsc');
+    assert.match(st.detail, new RegExp(`${n}/${n} website`));
+    assert.equal(st.note, null);
+  });
+}
+
+test('one website that fails keeps the others, and is named to people and to the agent', async () => {
+  const { mr } = setup({ sites: manySites(6), gscFails: [9] });
+  const { session } = await mr.start(7, { providerId: 'mock-acp' });
+  const state = await mr.wait(session.session_ref);
+  assert.equal(state.status, 'submitted', JSON.stringify(state.error));
+  const rec = mr.runs(session.session_ref)[0];
+  assert.deepEqual(rec.gsc.filter((g) => !g.error).map((g) => g.site_id), [7, 8, 10, 11, 12]);
+  assert.equal(rec.gsc.find((g) => g.site_id === 9).error.kind, 'offline');
+  const st = state.steps.find((s) => s.id === 'gsc');
+  assert.match(st.detail, /5\/6 website/);
+  assert.match(st.note, /site9\.test/);
+  const p = researchPrompt({ input: { session_ref: 'mr_x' }, verified: ['gsc'], gscPackets: [], gscMissed: [{ site_id: 9, domain: 'site9.test' }], web: false });
+  assert.match(p, /Chưa đối chiếu được từ khóa nhập với GSC của: site9\.test/);
+});
+
+test('the prompt keeps one size for any number of websites, and every website keeps rows', () => {
+  const pk = (n) => Array.from({ length: n }, (_, i) => ({ site_id: i + 1, domain: `s${i + 1}.test`, source_ref: `SYS-GSCQ-${i + 1}`, rows: Array.from({ length: 50 }, (_x, k) => ({ query: `q${k}`, impressions: 500 - k })) }));
+  const count = (n) => packets([], pk(n)).split('\n').filter((l) => /^SYS-GSCQ-\d+#/.test(l));
+  assert.equal(count(1).length, 50);
+  for (const n of [3, 6, 20]) {
+    const lines = count(n);
+    assert.equal(lines.length, GT.PROMPT_ROWS);
+    for (let i = 1; i <= n; i++) assert.ok(lines.filter((l) => l.startsWith(`SYS-GSCQ-${i}#`)).length >= Math.floor(GT.PROMPT_ROWS / n), `website ${i} of ${n}`);
+  }
+  // rows a website does not need go to the others; a website without matches is said to have none
+  const mixed = pk(4); mixed[0].rows = mixed[0].rows.slice(0, 2); mixed[1].rows = [];
+  const text = packets([], mixed);
+  assert.match(text, /không có truy vấn nào khớp từ khóa nhập ở: s2\.test/);
+  assert.equal(text.split('\n').filter((l) => /^SYS-GSCQ-\d+#/.test(l)).length, 2 + 50 + 50);
+});
+
+test('a stopped run reads no further website', async () => {
+  let stop = false; const read = [];
+  await assert.rejects(GT.readSites({ sites: manySites(9), check: () => { if (stop) throw new Error('stopped'); }, read: async (id) => { read.push(id); stop = true; return { rows: [] }; } }), /stopped/);
+  assert.ok(read.length <= GT.CONCURRENCY);
 });
 
 test('fallback: live web blocked → imported external evidence (EXT-n) cited as dated manual sources', async () => {
