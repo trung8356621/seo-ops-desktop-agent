@@ -1,6 +1,6 @@
 'use strict';
 /*
- * "Tạo nền ban đầu": approving sends the draft that was just saved in "Công cụ đầy đủ". Real Electron against the
+ * "Chủ đề đầu tiên": approving sends the draft that was just saved on the same screen. Real Electron against the
  * local fake SEO-OPS server. SYNTHETIC data; 0 Provider calls, 0 production calls.
  *
  * A1 after a save, "Duyệt" stays locked until the screen has read the saved draft (slow read), then sends it.
@@ -52,15 +52,14 @@ const { start, MANAGER_KEY } = require('../fake-seo-ops-server');
       await page.locator('[data-nav="prepare"]').click();
       await page.locator('[data-prepare-tab="settings"]').click();
       await page.locator('[data-prepare-step="master-strategy"]').click();
-      const go = page.locator('[data-p2-primary="strategy-initial"]');
+      const go = page.locator('[data-st-go="initial"]').first(); // the overview lists every website
       await go.or(approve).first().waitFor({ timeout: 30000 });
       if (await go.count()) await go.click();
       await approve.waitFor({ timeout: 30000 });
-      await page.locator('[data-p2-advanced-toggle="strategy-legacy"]').click();
     };
     const save = async (text) => {
       await page.locator('[data-act="edit-orientation-0"]').click({ timeout: 30000 });
-      await page.locator('[data-orientation="0"] [data-orient="ideas"] input').nth(1).fill(text);
+      await page.locator('[data-st-idea="1"]').fill(text);
       await page.locator('[data-act="save-orientations"]').click();
       for (let i = 0; i < 100 && !JSON.stringify(draft).includes(text); i += 1) await page.waitForTimeout(50);
     };

@@ -11,6 +11,8 @@ export const useIndustryRun = () => useSyncExternalStore(industryRuns.subscribe,
 // What a screen remembers (filters, page, open item, scroll) while the app is open, per industry.
 const views = new Map();
 export const setView = (id, v) => { views.set(id, { ...v }); };
+/** Opened anew (not by Quay lại): it starts at the top, what was typed or filtered stays. */
+export const toTop = (id) => { if (views.has(id)) views.get(id).scroll = 0; };
 export function useView(id, defaults) {
   const [, tick] = useState(0);
   if (!views.has(id)) views.set(id, { ...defaults });

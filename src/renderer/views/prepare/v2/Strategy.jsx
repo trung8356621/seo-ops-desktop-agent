@@ -1,203 +1,120 @@
-import React from 'react';
-import { api, unwrap, useAction, useResource, useStore } from './data';
-import { ActionPanel, Advanced, Badge, Card, KV, LoadState, Rows, SiteSelect, Table, Title, day } from './ui';
-import { clusterDirectionsConfirmed, compareTopics, expansionGate, initialConditions, topicFlow } from './model.mjs';
-import { MasterStrategyView } from '../../MasterStrategyView';
-import { providerProblem } from '../../../providerChoice.mjs';
-import { ExpansionFlow, FlowRunning, FlowSteps, useTopicRun } from './Expansion';
+import React, { useEffect } from 'react';
+import { LoadState } from './ui';
+import { setView, toTop } from './industryUi';
+import './industry.css';
+import './research.css';
+import './strategy.css';
+import { WEBSITE_STRATEGY_CRITERIA } from '../../../../shared/website-strategy.js';
+import { buildMasterStrategyExport, masterStrategyToMarkdown } from '../../../../shared/master-strategy-presentation.js';
+import { StrategyOverview } from './StrategyOverview';
+import { LIST_VIEW, StrategyTopics } from './StrategyTopics';
+import { StrategyEdit, StrategyReview, StrategySite } from './StrategySite';
+import { StrategyExpand, StrategyFirst } from './StrategyFirst';
+import { inUse, topicKey } from './strategyModel.mjs';
+import { agentIssue, svc, useFirstTopics, useGoalProposals, useRedraft, useSiteAction, useSiteContext, useSiteReads, useStrategyCluster, useVersion } from './strategyData';
+import { useExpansion } from './Expansion';
+import { api, unwrap } from './data';
 
 /**
- * 4 · Chiến lược chủ đề (per website): strategy and topics only.
- * 4a · So sánh phiên bản · 4b · Tạo nền ban đầu (Phase A) · 4c · Mở rộng chủ đề (Phase B, gated).
- * Keyword classification, Skill Map, business profile and always-open forms are not here (Keyword Foundation owns
- * classification and coverage; the full older screen stays under "Công cụ đầy đủ").
+ * Chiến lược chủ đề of the whole cluster: Tổng quan → one screen → Quay lại.
+ *   main (overview) · list (topics of all websites) · site (one website: strategy, ratio, versions) · compare (approve a
+ *   draft) · edit (write a draft) · initial (first topics) · expand (more topics).
+ * This file reads, writes and moves between screens; the screens only show what they are given.
  */
 
+const MODULE = 'master-strategy';
+const labels = Object.fromEntries(WEBSITE_STRATEGY_CRITERIA.map((c) => [c.id, c.label]));
+
 export function StrategyModule({ ctx }) {
-  const { nav, cluster, ws } = ctx;
-  const rows = cluster ? cluster.sites : ws.rows;
-  const siteId = nav.params.siteId ?? ctx.siteId ?? (rows[0] && rows[0].site_id);
-  const row = rows.find((r) => r.site_id === Number(siteId)) || null;
-  const st = useResource(siteId != null ? `fnd:status:${siteId}` : null, () => unwrap(api.foundation.status(siteId)));
-  const strat = useResource(siteId != null ? `fnd:strategy:${siteId}` : null, () => unwrap(api.foundation.strategy(siteId)));
-  const sites = rows.map((r) => ({ site_id: r.site_id, domain: r.domain }));
-  const pick = (id) => { ctx.selectSite(id); ctx.go('master-strategy', nav.screen, { siteId: id }); };
-  const right = <SiteSelect sites={sites} value={row ? row.site_id : null} onChange={pick} testId="strategy" />;
-  const crumbs = [{ label: 'Chiến lược chủ đề', onClick: nav.screen !== 'main' ? () => ctx.go('master-strategy', 'main', { siteId }) : null }];
-  if (!row) return <><Title crumbs={crumbs} right={right} /><Card><div className="p2-empty">Chọn website.</div></Card></>;
-  if (!st.data || !strat.data) {
-    const bad = st.status === 'error' ? st : strat.status === 'error' ? strat : { status: 'loading' };
-    return <><Title crumbs={crumbs} right={right} testId="strategy" /><LoadState state={bad} what="chiến lược của website" onRetry={() => { st.reload(); strat.reload(); }} testId="strategy" /></>;
-  }
-  const p = { ctx, row, st, strat, crumbs, right, siteId: row.site_id };
-  if (nav.screen === 'compare') return <Compare {...p} />;
-  if (nav.screen === 'initial') return <Initial {...p} />;
-  if (nav.screen === 'expand') return <Expand {...p} />;
-  return <StrategyMain {...p} />;
-}
+  const { nav, cluster, go } = ctx;
+  const model = useStrategyCluster(ctx);
+  const act = useSiteAction();
+  const scope = cluster ? cluster.key : 'all';
+  const id = (screen) => `${scope}:st-${screen}`;
+  // Links from the rest of the app name a website: "main" with one opens that website, as it always did.
+  const siteId = nav.params.siteId != null ? Number(nav.params.siteId) : null;
+  const screen = nav.screen === 'main' ? (siteId != null ? 'site' : 'main') : nav.screen === 'compare' && nav.params.history ? 'site' : nav.screen;
+  const row = siteId != null ? model.rows.find((r) => r.siteId === siteId) : model.rows.find((r) => r.siteId === Number(ctx.siteId)) || model.rows[0];
 
-const topicsOf = (rev) => ((rev && rev.body && rev.body.directions) || []);
-
-function Legacy({ ctx, siteId, open = false, onBusyChange = null }) {
-  const store = useStore();
-  return (
-    <Advanced label="Công cụ đầy đủ (bản nháp, tỷ lệ bài mới, xuất dữ liệu, lịch sử)" testId="strategy-legacy" open={open}>
-      {() => <MasterStrategyView siteId={siteId} dataLanguage={ctx.dataLanguage} provider={ctx.provider} providers={ctx.providers} siteLabel={ctx.siteLabel} onGo={(t) => ctx.go(t)} onLifecycleChanged={ctx.onLifecycleChanged} onChanged={() => store.invalidateSite(siteId)} onBusyChange={onBusyChange} />}
-    </Advanced>
-  );
-}
-
-function ExportMenu({ rev }) {
-  const [msg, setMsg] = React.useState(null);
-  const copy = async (fmt) => {
-    const dirs = topicsOf(rev);
-    const text = fmt === 'json' ? JSON.stringify(rev, null, 2) : [`# Chiến lược v${rev.version}`, '', ...dirs.map((d) => `- **${d.name}**${d.goal ? `: ${d.goal}` : ''}`)].join('\n');
-    try { await navigator.clipboard.writeText(text); setMsg('Đã chép'); } catch (e) { setMsg(e.message); }
+  const home = (flash = null) => go(MODULE, 'main', flash ? { flash } : {});
+  // Quay lại goes to the screen the user came from. Opening the screen one came from is going back, so the way back
+  // never grows into a chain of screens.
+  const prev = nav.params.prev || null;
+  const back = () => (prev ? go(MODULE, prev.screen, prev.params) : home());
+  const visit = (to, params = {}) => {
+    if (prev && prev.screen === to && (prev.params.siteId ?? null) === (params.siteId ?? null)) { back(); return; }
+    const { flash, ...here } = nav.params;
+    if (params.siteId != null) toTop(id(`${to}:${params.siteId}`));
+    go(MODULE, to, { ...params, prev: { screen: nav.screen, params: here } });
   };
-  return (
-    <details className="p2-more" data-p2-export="strategy">
-      <summary>Xuất dữ liệu ⌄</summary>
-      <div style={{ position: 'absolute', right: 0, background: '#fff', border: '1px solid var(--p2-line)', borderRadius: 10, padding: 10, display: 'grid', gap: 6, zIndex: 5, minWidth: 160 }}>
-        <button type="button" className="p2-link" onClick={() => copy('md')} data-p2-export-md="1">Chép Markdown</button>
-        <button type="button" className="p2-link" onClick={() => copy('json')} data-p2-export-json="1">Chép JSON</button>
-        {msg && <span className="p2-note">{msg}</span>}
-      </div>
-    </details>
-  );
+  const openList = (v = {}) => { setView(id('list'), { ...LIST_VIEW, ...v, siteId: v.siteId || '', page: v.sel ? null : 1 }); visit('list'); };
+  const openSite = (r, to = 'site') => visit(to, { siteId: r.siteId });
+  const domainOf = (x) => (model.rows.find((r) => r.siteId === Number(x)) || {}).domain || 'chiến lược website';
+  const label = !prev || (prev.screen === 'main' && prev.params.siteId == null) ? 'Tổng quan' : { list: 'danh sách chủ đề', compare: 'so sánh', edit: 'bản nháp', initial: 'chủ đề đầu tiên', expand: 'mở rộng chủ đề' }[prev.screen] || domainOf(prev.params.siteId);
+  // A message belongs to the screen it was shown on.
+  useEffect(() => { act.setError(null); act.setNotice(null); }, [screen, siteId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (!model.rows.length) return <div className="ik-sheet" data-st-screen="empty"><div className="ik-empty"><b>Chưa có website nào</b><span>Thêm website vào nhóm ở Kiến thức ngành trước, sau đó quay lại đây.</span></div></div>;
+  if (screen === 'main') return <StrategyOverview ctx={ctx} model={model} viewId={id('main')} flash={nav.params.flash} open={openList} openSite={openSite} onRetry={model.retry} />;
+  if (screen === 'list') {
+    return <StrategyTopics ctx={ctx} model={model} viewId={id('list')} act={act} backLabel={label} onBack={back} openSite={openSite}
+      onSave={(t, d) => act.run('topic', t.siteId, () => svc.topic(t.siteId, 'update', { ...d, id: t.d.id }))}
+      onToggle={(t) => act.run('topic', t.siteId, () => svc.topic(t.siteId, t.kind === 'active' ? 'pause' : 'resume', { id: t.d.id }))}
+      onAdd={async (site, d) => { const r = await act.run('topic', site, () => svc.topic(site, 'add', d)); const t = r && inUse(r.active || r).find((x) => x.name === d.name.trim()); return r ? { uid: t ? `${site}/active/${topicKey(t)}` : null } : null; }} />;
+  }
+  if (!row) return <div className="ik-sheet"><div className="ik-empty"><b>Website này không thuộc nhóm đang xem</b><span>Chọn nhóm website khác ở góc phải trên.</span><div className="ik-actions rs-start"><button type="button" className="p2-btn" onClick={() => home()}>Về tổng quan</button></div></div></div>;
+  if (row.load) return <LoadState state={row.load === 'error' ? { status: 'error', message: row.message, kind: row.kind } : { status: 'loading' }} what={`chiến lược của ${row.domain}`} onRetry={() => model.retry(row.siteId)} testId="strategy" />;
+  return <SiteScreen key={`${row.siteId}:${screen}`} {...{ ctx, model, row, screen, act, id, openList, openSite, home, back, label }} />;
 }
 
-function StrategyMain({ ctx, row, st, strat, crumbs, right, siteId }) {
-  const { go, cluster } = ctx;
-  const s = strat.data;
-  const active = s.active || null;
-  const draft = s.draft || null;
-  const gate = expansionGate(st.data);
-  const si = st.data.strategy_init || {};
-  const proposals = ((si.proposed_additions && si.proposed_additions.new) || []).length;
-  const dirOk = cluster ? clusterDirectionsConfirmed(cluster) : null;
-  const topics = topicsOf(active).filter((d) => d.status !== 'withdrawn');
-  let panel;
-  if (!active) panel = <ActionPanel title="Chưa có chiến lược được duyệt" text="Tạo bộ chủ đề ban đầu khi đủ điều kiện." primary={{ label: 'Tạo nền ban đầu', onClick: () => go('master-strategy', 'initial', { siteId }), testId: 'strategy-initial' }} testId="strategy-none" />;
-  else if (draft && draft.version !== active.version) panel = <ActionPanel title={`Bản nháp v${draft.version} đang chờ xem xét`} text={dirOk === false ? 'Định hướng mới của cụm chưa được xác nhận.' : null} secondary={{ label: 'Lịch sử phiên bản', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} primary={{ label: `So sánh v${active.version} và v${draft.version}`, onClick: () => go('master-strategy', 'compare', { siteId }), testId: 'strategy-compare' }} testId="strategy-draft" />;
-  else if (proposals && gate.allowed) panel = <ActionPanel title={`${proposals} chủ đề mới cần bạn quyết định`} secondary={{ label: 'Lịch sử phiên bản', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} primary={{ label: 'Xem đề xuất', onClick: () => go('master-strategy', 'expand', { siteId }), testId: 'strategy-expand' }} testId="strategy-proposals" />;
-  else panel = <ActionPanel title="Chiến lược đang dùng" text={gate.allowed ? 'Có thể mở rộng chủ đề. Chủ đề đã duyệt giữ nguyên.' : `Mở rộng chủ đề cần: ${gate.missing.join('; ').toLowerCase()}.`} secondary={{ label: 'Lịch sử phiên bản', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} primary={gate.allowed ? { label: 'Mở rộng chủ đề', onClick: () => go('master-strategy', 'expand', { siteId }), testId: 'strategy-expand' } : null} testId="strategy-active" />;
-  return (
-    <>
-      <Title crumbs={crumbs} right={right} sub={[active ? `Phiên bản ${active.version} đang dùng` : 'Chưa có phiên bản được duyệt', active ? `${topics.length} chủ đề` : null, dirOk === false ? 'Định hướng mới chưa xác nhận' : null]} testId="strategy" />
-      {panel}
-      {active && (
-        <Card title={`${topics.length} chủ đề đang dùng`} testId="strategy-topics" link={null}>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -30, marginBottom: 8 }}><ExportMenu rev={active} /></div>
-          <Rows items={topics.map((d) => ({ key: d.id || d.name, main: d.name, side: <>{d.goal || ''}{d.status === 'paused' && <> <Badge>Tạm dừng</Badge></>}</> }))} testId="topics" empty="Chưa có chủ đề." />
-        </Card>
-      )}
-      <Legacy ctx={ctx} siteId={siteId} />
-    </>
-  );
+/** The screens of one website. Its two reads are the ones the overview already made. */
+function SiteScreen({ ctx, model, row, screen, act, id, openList, openSite, home, back, label }) {
+  const { go, nav } = ctx;
+  const { st, strat, fresh } = useSiteReads(row.siteId);
+  const dir = model.dirs.get(row.siteId);
+  const viewId = id(`${screen}:${row.siteId}`);
+  const exporter = (rev, topics = null) => async () => {
+    const site = await svc.siteContext(row.siteId).catch(() => null);
+    const status = st.data;
+    const catalog = (status && ((status.strategy_init && status.strategy_init.skill_catalog) || (status.industry_init && status.industry_init.skill_catalog))) || null;
+    const value = buildMasterStrategyExport({ siteId: row.siteId, siteLabel: row.domain, siteContext: site, status, active: topics ? null : rev, draft: topics ? { directions: topics } : row.draft, directions: topics || (rev.body && rev.body.directions) || [], catalog });
+    return { value, markdown: masterStrategyToMarkdown(value), name: `chien-luoc-${row.domain}${rev ? `-v${rev.version}` : ''}.json` };
+  };
+  const common = { ctx, row, catalog: model.catalog, viewId, onBack: back, backLabel: label };
+  const files = { onCopy: svc.copy, onDownload: svc.download };
+  if (screen === 'compare') {
+    return <StrategyReview {...common} act={act} fresh={fresh} reads={[st, strat]} directionsOk={model.directionsOk} openSite={openSite} go={go}
+      onApprove={async (version) => { if (await act.run('activate', row.siteId, () => svc.activate(row.siteId, version))) home(`${row.domain} đang dùng bản v${version}.`); }} />;
+  }
+  if (screen === 'edit') return <Edit common={common} act={act} fresh={fresh} openSite={openSite} />;
+  if (screen === 'initial') return <First common={common} status={st.data} fresh={fresh} reads={[st, strat]} home={home} exporter={exporter} files={files} />;
+  if (screen === 'expand') return <Expand common={common} status={st.data} st={st} onAddManual={() => { openList({ siteId: row.siteId, mode: 'add' }); }} />;
+  return <StrategySite {...common} {...files} act={act} dir={dir ? { ...dir, labels } : null} issue={agentIssue(ctx)} useVersion={useVersion} useSite={useSiteContext} go={go} openSite={openSite} flash={nav.params.flash}
+    onExport={exporter(row.active)} onTopic={(d) => openList({ siteId: row.siteId, kind: d.status === 'paused' ? 'paused' : 'active', sel: `${row.siteId}/${d.status === 'paused' ? 'paused' : 'active'}/${topicKey(d)}` })}
+    onRatio={(v) => act.run('ratio', row.siteId, () => svc.ratio(row.siteId, v), v == null ? 'Đã bỏ tỷ lệ bài mới.' : `Đã lưu tỷ lệ ${v}% bài mới.`)} />;
 }
 
-function Compare({ ctx, st, strat, crumbs, right, siteId }) {
-  const { go, cluster, nav } = ctx;
-  const act = useAction();
-  const store = useStore();
-  const s = strat.data;
-  const rows = compareTopics(s.active, s.draft);
-  const dirOk = cluster ? clusterDirectionsConfirmed(cluster) : ctx.sources.clusters.data == null ? null : true;
-  const history = (s.history || []);
-  const activate = () => act.run('activate', async () => { await unwrap(api.foundation.strategyActivate(siteId, s.draft.version)); store.invalidateSite(siteId); go('master-strategy', 'main', { siteId }); }, `Đã dùng bản v${s.draft && s.draft.version}.`);
-  return (
-    <>
-      <Title crumbs={[...crumbs, { label: nav.params.history ? 'Lịch sử phiên bản' : 'So sánh phiên bản' }]} right={right} sub={nav.params.history || !s.draft ? [`${history.length} phiên bản`] : [`Đang dùng v${s.active ? s.active.version : '—'}`, `Bản nháp v${s.draft.version}`, `${rows.filter((r) => r.change !== 'same').length} thay đổi`]} testId="strategy-compare" />
-      {s.draft && !nav.params.history && (dirOk
-        ? <ActionPanel title={`Bản nháp v${s.draft.version} sẵn sàng`} text="Chủ đề đã duyệt giữ nguyên ID; liên kết với kho từ khóa và kế hoạch được giữ." secondary={{ label: 'Xem lịch sử', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} primary={{ label: act.busy ? 'Đang áp dụng…' : `Dùng bản v${s.draft.version}`, onClick: activate, disabled: !!act.busy, testId: 'strategy-activate' }} testId="compare-ready" />
-        : dirOk == null ? <ActionPanel title="Chưa biết định hướng cả cụm đã xác nhận chưa" text="Có thể xem thay đổi bên dưới. Nút dùng bản nháp mở khi đọc được định hướng của cụm." secondary={{ label: 'Xem lịch sử', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} testId="compare-direction-unknown" />
-        : <ActionPanel tone="warn" title="Định hướng cả cụm chưa được xác nhận" text="Bạn cần xác nhận định hướng trước khi dùng chiến lược mới." secondary={{ label: 'Xem lịch sử', onClick: () => go('master-strategy', 'compare', { siteId, history: true }) }} primary={{ label: 'Mở định hướng', onClick: () => go('website-strategy'), testId: 'compare-direction' }} testId="compare-blocked" />)}
-      {act.error && <div className="p2-inline-err">{act.error}</div>}
-      {!nav.params.history && s.draft && (
-        <Card title="Thay đổi trong bản nháp" testId="strategy-diff">
-          <Table testId="strategy-diff" rows={rows} columns={[
-            { key: 'name', label: 'Nội dung', strong: true },
-            { key: 'from', label: `Đang dùng · v${s.active ? s.active.version : '—'}`, render: (r) => (r.from == null ? <span className="p2-note">—</span> : r.from) },
-            { key: 'to', label: `Bản nháp · v${s.draft.version}`, render: (r) => (r.to == null ? <span className="p2-note">—</span> : r.to || (r.change === 'added' ? 'Chủ đề mới' : <span className="p2-note">—</span>)) },
-            { key: 'change', label: 'Trạng thái', render: (r) => <Badge tone={r.change === 'same' ? '' : r.change === 'added' ? 'info' : r.change === 'removed' ? 'err' : 'warn'}>{{ same: 'Giữ nguyên', changed: 'Thay đổi', added: 'Thêm', removed: 'Bỏ' }[r.change]}</Badge> },
-          ]} />
-        </Card>
-      )}
-      {(nav.params.history || !s.draft) && (
-        <Card title="Lịch sử phiên bản" testId="strategy-history">
-          <Table testId="strategy-history" rowKey={(r) => r.version} rows={history} columns={[
-            { key: 'version', label: 'Phiên bản', strong: true, render: (r) => `v${r.version}` },
-            { key: 'status', label: 'Trạng thái', render: (r) => <Badge tone={r.status === 'active' ? 'ok' : r.status === 'draft' ? 'warn' : ''}>{{ active: 'Đang dùng', draft: 'Bản nháp', superseded: 'Bản cũ', withdrawn: 'Đã rút' }[r.status] || r.status}</Badge> },
-            { key: 'at', label: 'Duyệt', render: (r) => day(r.approved_at) || '—' },
-            { key: 'note', label: 'Ghi chú', render: (r) => r.change_note || '' },
-          ]} empty="Chưa có lịch sử." />
-        </Card>
-      )}
-    </>
-  );
+function Edit({ common, act, fresh, openSite }) {
+  const { ctx, row } = common;
+  const redraft = useRedraft(ctx, row.siteId);
+  return <StrategyEdit {...common} act={act} fresh={fresh} redraft={redraft} useSite={useSiteContext}
+    onSave={async (body, note) => { const r = await act.run('save', row.siteId, () => svc.saveDraft(row.siteId, body, note)); if (r) openSite(row, 'compare'); return r; }} />;
 }
 
-function Initial({ ctx, st, strat, crumbs, right, siteId }) {
-  const { go, cluster } = ctx;
-  const act = useAction();
-  const store = useStore();
-  // Approving sends the draft shown here: only when it is the saved one (a save or re-read under way is not).
-  const [toolsBusy, setToolsBusy] = React.useState(false);
-  const stale = toolsBusy || st.status !== 'ready';
-  const si = st.data.strategy_init || {};
-  const cond = initialConditions(st.data, cluster);
-  const draft = si.draft || {};
-  const dirs = (draft.directions || []).filter((d) => d && d.name && d.selected !== false);
-  const confirmed = si.state === 'confirmed';
-  const approve = () => act.run('confirm', async () => {
-    await unwrap(api.foundation.orientationConfirm(siteId, { directions: draft.directions, skill_node_ids: draft.skill_node_ids || [], skill_node_reasons: draft.skill_node_reasons || [] }));
-    store.invalidateSite(siteId);
-    go('master-strategy', 'main', { siteId });
-  }, `Đã duyệt ${dirs.length} chủ đề ban đầu.`);
-  const ok = cond.conds.filter((c) => c.ok).length;
-  const issue = providerProblem({ provider: ctx.provider, providers: ctx.providers });
-  const run = useTopicRun(siteId, () => store.invalidateSite(siteId));
-  const flow = topicFlow({ mode: 'initial', ready: cond.canStart, proposals: dirs.length, applied: confirmed, run });
-  const propose = () => act.run('propose', async () => { await unwrap(api.foundation.proposeOrientations({ siteId, dataLanguage: ctx.dataLanguage, provider: ctx.provider })); store.invalidateSite(siteId); }, 'Agent đã đề xuất chủ đề ban đầu. Chưa dùng cho đến khi bạn duyệt.');
-  const openTools = () => { const el = document.querySelector('[data-p2-advanced="strategy-legacy"]'); if (el) { el.open = true; el.scrollIntoView({ block: 'start' }); } };
-  return (
-    <>
-      <Title crumbs={[...crumbs, { label: 'Tạo nền ban đầu' }]} right={right} sub={confirmed ? ['Giai đoạn A đã hoàn tất'] : [`${ok}/${cond.conds.length} điều kiện đã đạt`, dirs.length ? `${dirs.length} chủ đề agent đề xuất` : null]} testId="strategy-initial" />
-      <FlowSteps flow={flow} />
-      {flow.running ? <FlowRunning flow={flow} siteId={siteId} /> : confirmed
-        ? <ActionPanel title="Chiến lược ban đầu đã được duyệt" text="Bổ sung chủ đề nằm ở màn mở rộng." primary={{ label: 'Xem chiến lược', onClick: () => go('master-strategy', 'main', { siteId }) }} testId="initial-done" />
-        : !cond.canStart
-          ? <ActionPanel tone="warn" title="Chưa đủ điều kiện tạo chiến lược mới" text={`${ok}/${cond.conds.length} điều kiện đã đạt.`} primary={cond.conds.find((c) => c.id === 'research' && c.ok === false) ? { label: 'Mở nghiên cứu', onClick: () => go('market-research') } : { label: 'Mở định hướng', onClick: () => go('website-strategy') }} testId="initial-blocked" />
-          : dirs.length
-            ? <ActionPanel title={`Agent đề xuất ${dirs.length} chủ đề ban đầu`} text={(si.idea_warnings || []).length ? `${si.idea_warnings.length} chủ đề thiếu ý tưởng hoặc có ý độn. Xem bên dưới trước khi duyệt.` : 'Xem từng chủ đề bên dưới trước khi duyệt.'} secondary={{ label: 'Chỉnh sửa trước khi duyệt', onClick: openTools }} primary={{ label: act.busy ? 'Đang duyệt…' : stale && st.status !== 'error' ? 'Đang cập nhật bản nháp…' : `Duyệt ${dirs.length} chủ đề`, onClick: approve, disabled: !!act.busy || stale, testId: 'initial-confirm' }} testId="initial-ready" />
-            : <ActionPanel title={flow.failed ? 'Lượt đề xuất chưa xong' : 'Sẵn sàng tạo chủ đề ban đầu'} tone={flow.failed ? 'warn' : ''} text={<>{flow.failed ? flow.error : 'Agent đề xuất 5 chủ đề từ định hướng và kiến thức ngành. Bạn xem rồi mới duyệt.'}{issue && <span className="p2-note" data-p2-blocked={issue.code}> <b>Nút đang khóa:</b> {issue.text}</span>}</>} secondary={{ label: 'Nhập thủ công', onClick: openTools }} primary={{ label: act.busy === 'propose' ? 'Agent đang đề xuất…' : flow.failed ? 'Thử lại' : 'Để Agent đề xuất', onClick: propose, disabled: !!act.busy || !!issue, title: issue ? issue.text : undefined, testId: 'initial-propose' }} testId="initial-empty" />}
-      {act.error && <div className="p2-inline-err">{act.error}</div>}
-      {!confirmed && st.status === 'error' && <div className="p2-inline-err" data-p2-draft-stale="1">Chưa tải được bản nháp mới nhất nên chưa duyệt được. <button type="button" className="p2-link" onClick={() => st.reload()} data-p2-draft-reload="1">Tải lại</button></div>}
-      {!confirmed && <Card title="Điều kiện" testId="initial-conditions">
-        <KV items={cond.conds.map((c) => ({ label: c.label, value: <Badge tone={c.ok ? 'ok' : c.ok === false ? 'err' : ''}>{c.ok ? 'Đạt' : c.ok === false ? 'Chưa đạt' : 'Chưa rõ'}</Badge>, testId: `cond-${c.id}` }))} />
-      </Card>}
-      {dirs.length > 0 && (
-        <Card title="Chủ đề đề xuất" testId="initial-topics">
-          {!confirmed && (si.idea_warnings || []).map((w) => <div key={w.direction} className="p2-inline-err" data-p2-idea-warning={w.direction}><b>{w.direction}:</b> {w.message}</div>)}
-          <Table testId="initial-topics" rowKey={(r) => r.name} rows={dirs} columns={[
-            { key: 'name', label: 'Chủ đề', strong: true },
-            { key: 'goal', label: 'Vai trò', render: (r) => r.goal || r.objective || '' },
-            { key: 'audience', label: 'Đối tượng', render: (r) => r.audience || '' },
-            { key: 'reason', label: 'Căn cứ', render: (r) => r.reason || (r.depends_on_gaps && r.depends_on_gaps.length ? `Dựa trên ${r.depends_on_gaps.length} khoảng trống` : '') },
-          ]} />
-        </Card>
-      )}
-      <Legacy ctx={ctx} siteId={siteId} onBusyChange={setToolsBusy} />
-    </>
-  );
+const stopTopics = (siteId) => unwrap(api.foundation.orientationsCancel(siteId)).catch(() => {});
+
+function First({ common, status, fresh, reads, home, exporter, files }) {
+  const { ctx, row } = common;
+  const x = useFirstTopics(ctx, row.siteId, status);
+  if (!status) return <LoadState state={reads[0].status === 'error' ? reads[0] : { status: 'loading' }} what={`trạng thái của ${row.domain}`} onRetry={reads[0].reload} testId="strategy" />;
+  return <StrategyFirst {...common} {...files} x={x} fresh={fresh} reads={reads} onStop={() => stopTopics(row.siteId)} onExport={(topics) => exporter(null, topics)()}
+    onApprove={async (payload, n) => { if (await x.approve(payload)) home(`${row.domain} đang dùng ${n} chủ đề vừa duyệt.`); }} />;
 }
 
-function Expand({ ctx, st, crumbs, right, siteId }) {
-  const gate = expansionGate(st.data);
-  return (
-    <>
-      <Title crumbs={[...crumbs, { label: 'Mở rộng chủ đề' }]} right={right} sub={[gate.confirmed ? 'Chiến lược nền đã duyệt' : 'Chiến lược nền chưa duyệt', gate.verified ? 'Kho từ khóa đã áp dụng và xác minh' : 'Kho từ khóa chưa xác minh']} testId="strategy-expand" />
-      <ExpansionFlow ctx={ctx} status={st.data} siteId={siteId} />
-    </>
-  );
+function Expand({ common, status, st, onAddManual }) {
+  const { ctx, row } = common;
+  const x = useExpansion(ctx, status, row.siteId);
+  const goal = useGoalProposals(ctx, row.siteId);
+  if (!status) return <LoadState state={st.status === 'error' ? st : { status: 'loading' }} what={`trạng thái của ${row.domain}`} onRetry={st.reload} testId="strategy" />;
+  return <StrategyExpand {...common} x={x} goal={goal} onStop={() => stopTopics(row.siteId)} onAddManual={onAddManual} />;
 }

@@ -31,7 +31,6 @@ test('Prepare has exactly two main tabs and mounts one workflow detail at a time
     assert.match(shell, new RegExp(`module === '${id}' && <`), id);
   }
   // The older full screens stay reachable, lazily, inside their module ("Công cụ đầy đủ").
-  assert.match(read('src/renderer/views/prepare/v2/Strategy.jsx'), /<MasterStrategyView /);
   assert.match(read('src/renderer/views/prepare/v2/Keywords.jsx'), /<FoundationView /);
   assert.match(read('src/renderer/views/prepare/v2/Direction.jsx'), /<WebsiteStrategyView /);
   assert.match(read('src/renderer/views/prepare/v2/Industry.jsx'), /<IndustryView /);

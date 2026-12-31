@@ -24,7 +24,7 @@ export const errKind = (e) => {
 };
 
 /** Lane by key prefix → how many of its reads run at once. */
-const LANES = { 'fnd:status:': 2, 'ind:summary:': 2 };
+const LANES = { 'fnd:status:': 2, 'fnd:strategy:': 2, 'ind:summary:': 2 };
 
 export function createStore(onChange = () => {}, { onSiteChanged = () => {}, timeoutMs = READ_TIMEOUT_MS, lanes = LANES } = {}) {
   const entries = new Map();

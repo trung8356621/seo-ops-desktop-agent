@@ -351,7 +351,7 @@ test('14 · switching website keeps cluster data: one read per key, no duplicate
   await Promise.all([store.load('dup', slow), store.load('dup', slow)]);
   assert.equal(k, 1);
   // Screens key per-website reads by site id and cluster reads by cluster.
-  assert.match(src('Strategy.jsx'), /`fnd:status:\$\{siteId\}`/);
+  assert.match(src('strategyData.js'), /`fnd:status:\$\{siteId\}`/);
   assert.match(src('Keywords.jsx'), /`fnd:status:\$\{siteId\}`/);
   // The shell shares the keys of the module screens: one read serves both.
   for (const k of [/'ws:industry'/, /'ws:research'/, /`ind:summary:\$\{key\}`/, /`fnd:status:\$\{s\.id\}`/]) assert.match(src('PrepareShell.jsx'), k);
