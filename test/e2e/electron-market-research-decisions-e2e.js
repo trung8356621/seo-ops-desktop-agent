@@ -7,6 +7,9 @@
  * D2 one click uploads it, the offer disappears, the server has it
  * D3 a decision another computer made shows here; reopening it reaches the server
  * D4 figures without a source are a warning with their own list; the report can still be approved
+ * E1 an opened revision without changes: no task, no dot, "đang chỉnh sửa", nothing to approve
+ * E2 one finding changes: the task and the notice count that one, not the whole report
+ * E3 a revision is closed only by the user, after a second click; the approved report stays
  *
  * Usage: node test/e2e/electron-market-research-decisions-e2e.js <outDir>
  */
@@ -118,6 +121,52 @@ function output(sessionRef) {
     await reopen.click();
     await page.locator('[data-p2-notice="finding-act"]').waitFor({ timeout: 10000 });
     pass('D3_shared_and_reopened', session.review_log.at(-1).decision === 'reopen' && (await reopen.count()) === 0, { last: session.review_log.at(-1).finding });
+
+    // ---- A revision opened from the approved report --------------------------------------------------------------
+    const waiting = await wf('session', 'GET', { session_ref: ref });
+    const snapRef = (await wf('approve', 'POST', { session_ref: ref, draft_hash: waiting.actions.draft_hash })).snapshot.snapshot_ref;
+    const draftRef = (await wf('revise', 'POST', { snapshot_ref: snapRef })).session.session_ref;
+    const show = async (tab) => {
+      await page.reload();
+      await page.locator('[data-nav="prepare"]').click({ timeout: 30000 });
+      await page.locator('[data-prepare-tab="overview"]').click({ timeout: 30000 });
+      await page.locator('[data-p2-research-state="approved"]').waitFor({ timeout: 30000 });
+      const o = { tasks: await page.locator('[data-p2-task="research-review"]').allInnerTexts(), card: await page.locator('[data-p2-research-state]').innerText() };
+      await page.screenshot({ path: path.join(outDir, `${tab}-overview.png`) });
+      await page.locator('[data-prepare-tab="settings"]').click();
+      await page.locator('[data-prepare-step="market-research"]').click();
+      await page.locator('[data-rs-screen="overview"] [data-ik-notice]').first().waitFor({ timeout: 20000 });
+      o.dot = await page.locator('[data-prepare-step="market-research"] .p2-dot').count();
+      o.notice = await page.locator('[data-rs-screen="overview"] [data-ik-notice]').first().innerText();
+      o.role = await page.locator('[data-rs-role]').getAttribute('data-rs-role');
+      await page.screenshot({ path: path.join(outDir, `${tab}-research.png`) });
+      return o;
+    };
+    const idle = await show('E1');
+    await page.locator('[data-p2-go="research-history"]').first().click();
+    const row = await page.locator(`[data-p2-tr="${draftRef}"]`).innerText({ timeout: 10000 });
+    await page.screenshot({ path: path.join(outDir, 'E1-history.png') });
+    pass('E1_untouched_revision_is_not_a_task', !idle.tasks.length && idle.dot === 0 && /chưa có gì cần duyệt/.test(idle.notice) && /bản sửa đang mở/.test(idle.card) && idle.role === 'used' && /Đang chỉnh sửa/.test(row), { ...idle, row });
+
+    const f = (await wf('session', 'GET', { session_ref: draftRef })).result.sections.customer_segments.findings[0];
+    await wf('apply-audit', 'POST', { session_ref: draftRef, finding: `customer_segments/${f.key}`, finding_id: f.id, expected_revision: f.revision, verdict: 'withdrawn', objection: 'Không đúng.', reasoning: 'Không có căn cứ.' });
+    const one = await show('E2');
+    pass('E2_only_changed_findings_are_counted', one.tasks.length === 1 && /1 phát hiện thay đổi/.test(one.tasks[0]) && one.dot === 1 && /1 phát hiện thay đổi, chờ bạn duyệt/.test(one.notice), one);
+    await page.locator('[data-p2-primary="research-approve"]').click();
+    await page.locator('[data-rs-screen="review"]').waitFor({ timeout: 10000 });
+    await page.screenshot({ path: path.join(outDir, 'E2-approve.png') });
+
+    await wf('cancel', 'POST', { session_ref: draftRef });
+    const next = (await wf('revise', 'POST', { snapshot_ref: snapRef })).session.session_ref;
+    await show('E3');
+    await page.locator('[data-rs-act="draft-close"]').click();
+    const state = () => fake.state.sessions.find((x) => x.ref === next).status;
+    const asked = state();
+    await page.screenshot({ path: path.join(outDir, 'E3-ask.png') });
+    await page.locator('[data-rs-act="draft-close-yes"]').click();
+    await page.locator('[data-ik-notice="editing"]').waitFor({ state: 'detached', timeout: 20000 });
+    await page.screenshot({ path: path.join(outDir, 'E3-closed.png') });
+    pass('E3_closed_only_by_the_user', asked === 'review' && state() === 'cancelled' && fake.state.snapshots.length === 1 && !fake.state.snapshots[0].superseded_at && (await page.locator('[data-rs-role="used"]').count()) === 1, { asked, after: state() });
   } catch (e) {
     R.error = String(e && e.stack || e);
     console.log('ERROR', R.error);

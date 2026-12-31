@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActionPanel, Badge, Card, KV, SiteSelect, Table, Title } from './ui';
-import { CYCLE_STEPS, ownerTasks, siteState, tasksLoad } from './model.mjs';
+import { CYCLE_STEPS, openState, ownerTasks, siteState, tasksLoad } from './model.mjs';
 import { moduleOf } from './Overview';
 
 /**
@@ -67,7 +67,7 @@ function SiteDetail({ ctx }) {
     if (!cyc) return null;
     const step = cyc.steps.find((x) => x.id === id);
     if (id === 'research' && cluster.researchLoad) return <span className="p2-note">{unread[cluster.researchLoad]}</span>;
-    if (id === 'research') return r && r.current_snapshot ? <Badge tone="ok">Đã duyệt</Badge> : r && r.open_session && r.open_session.status === 'review' ? <Badge tone="warn">Chờ duyệt</Badge> : <Badge tone="warn">Chưa có bản được duyệt</Badge>;
+    if (id === 'research') return r && r.current_snapshot ? <Badge tone="ok">Đã duyệt</Badge> : r && openState(r.open_session) === 'waiting' ? <Badge tone="warn">Chờ duyệt</Badge> : <Badge tone="warn">Chưa có bản được duyệt</Badge>;
     if (id === 'direction') return <Badge tone={s.direction.tone}>{s.direction.label}</Badge>;
     const reached = CYCLE_STEPS.findIndex((x) => x.id === id) <= CYCLE_STEPS.findIndex((x) => x.id === (cyc.open || 'keywords'));
     if (!reached) return <span className="p2-note">Chờ bước trước</span>;

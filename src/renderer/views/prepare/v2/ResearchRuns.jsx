@@ -1,9 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { api, unwrap, useAction, useResource, useStore } from './data';
 import { LoadState, day, fmt } from './ui';
-import { CAPABILITY_LABEL, claimStats, findingsOf, sessionState } from './model.mjs';
+import { CAPABILITY_LABEL, claimStats, findingsOf, openState, sessionState } from './model.mjs';
 import { Back, Head, Notice, useKeepScroll } from './industryUi';
-import { Elapsed, Failure, RESEARCH_READS, agentBlock, anchorOf, useRun } from './researchUi';
+import { EditingNotice, Elapsed, Failure, RESEARCH_READS, agentBlock, anchorOf, useEvidenceReview, useRun } from './researchUi';
 import { SECTIONS, runReason } from './researchModel.mjs';
 
 /** Nghiên cứu mới (phạm vi → chạy → tiến độ → kết quả chờ duyệt) and Lịch sử. The run itself lives in the main process. */
@@ -24,7 +24,7 @@ export function NewResearch({ ctx, ref, sess, open }) {
   return (
     <div className="ik-sheet" data-rs-screen="new" data-rs-phase={phase || ''}>
       <Back onClick={() => open('main', { ref: undefined })} />
-      <Head title={phase === 'run' ? (run && run.running ? 'Đang nghiên cứu' : 'Phiên nghiên cứu chưa xong') : phase === 'done' ? 'Kết quả nghiên cứu' : 'Nghiên cứu mới'} testId="new"
+      <Head title={phase === 'run' ? (run && run.running ? 'Đang nghiên cứu' : 'Phiên nghiên cứu chưa xong') : phase === 'done' && !st.editing ? 'Kết quả nghiên cứu' : 'Nghiên cứu mới'} testId="new"
         text={phase === 'form' || !phase ? 'Agent nghiên cứu cho cả nhóm website, viết phát hiện kèm nguồn và gửi báo cáo để bạn duyệt. Báo cáo đang dùng không đổi cho đến khi bạn duyệt bản mới.' : null}
         meta={[cluster.name, `${fmt(cluster.sites.length)} website`]} />
       <LoadState state={o ? null : ov.status === 'error' ? ov : { status: 'loading' }} what="phạm vi nghiên cứu" onRetry={ov.reload} testId="new" />
@@ -117,10 +117,17 @@ function Progress({ ctx, o, ref_, run, note }) {
   );
 }
 
+/** An open revision holds the place of the next research: finish or close it first. */
+function Editing({ session, st, open }) {
+  const ev = useEvidenceReview(st.ref, session);
+  return <><EditingNotice session={session} st={st} ev={ev} open={open} /><p className="ik-quiet">Mỗi nhóm website chỉ có một bản nháp. Muốn chạy nghiên cứu mới, hãy hoàn tất hoặc đóng bản sửa này trước.</p></>;
+}
+
 function Result({ session, st, open }) {
   const findings = findingsOf(session);
   const s = claimStats(findings);
   if (!session || !st.reviewable) return <LoadState state={{ status: 'loading' }} what="kết quả" testId="result" />;
+  if (st.editing) return <Editing session={session} st={st} open={open} />;
   const missing = (session.result && session.result.capabilities_missing) || [];
   return (
     <>
@@ -141,6 +148,8 @@ export function ResearchHistory({ ctx, open, legacy }) {
   const host = useKeepScroll(`${cluster.key}:rs-history`);
   const h = useResource(anchor != null ? `mr:history:${cluster.key}` : null, () => unwrap(api.marketResearch.history(anchor)));
   const rows = (h.data && h.data.sessions) || [];
+  const now = cluster.research && cluster.research.open_session;
+  const editing = (r) => !!now && now.session_ref === r.session_ref && openState(now) === 'editing';
   const snap = h.data && h.data.current_snapshot;
   return (
     <>
@@ -152,7 +161,7 @@ export function ResearchHistory({ ctx, open, legacy }) {
         {rows.length > 0 && (
           <div className="rs-history" data-p2-table="history">
             <div className="ik-row ik-row-head rs-hist"><span>Bắt đầu</span><span>Loại</span><span>Kết quả</span><span>Quyết định</span></div>
-            {rows.map((r) => <button key={r.session_ref} type="button" className="ik-row rs-hist" onClick={() => open('main', { ref: r.session_ref })} data-p2-tr={r.session_ref}><span className="ik-name">{day(r.created_at) || '—'}</span><span>{TRIGGER[r.trigger] || 'Nghiên cứu'}</span><span className={`ik-state ${TONE[r.status] || 'none'}`}>{sessionState({ session: { status: r.status } }).label}</span><span className="ik-quiet">{r.decided_at ? day(r.decided_at) : '—'}</span></button>)}
+            {rows.map((r) => <button key={r.session_ref} type="button" className="ik-row rs-hist" onClick={() => open('main', { ref: r.session_ref })} data-p2-tr={r.session_ref}><span className="ik-name">{day(r.created_at) || '—'}</span><span>{TRIGGER[r.trigger] || 'Nghiên cứu'}</span><span className={`ik-state ${editing(r) ? 'none' : TONE[r.status] || 'none'}`}>{editing(r) ? 'Đang chỉnh sửa' : sessionState({ session: { status: r.status } }).label}</span><span className="ik-quiet">{r.decided_at ? day(r.decided_at) : '—'}</span></button>)}
           </div>
         )}
       </div>

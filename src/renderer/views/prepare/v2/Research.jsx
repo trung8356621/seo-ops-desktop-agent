@@ -5,7 +5,7 @@ import { CLAIMS, assetBars, approvalScope, claimStats, decisionsToUpload, findin
 import { researchRef, useSession } from './PrepareShell';
 import { MarketResearchView } from '../../MarketResearchView';
 import { Back, Head, Notice, useKeepScroll } from './industryUi';
-import { Conclusions, Failure, RESEARCH_READS, anchorOf, useEvidenceReview, useRun } from './researchUi';
+import { Conclusions, EditingNotice, Failure, RESEARCH_READS, anchorOf, useEvidenceReview, useRun } from './researchUi';
 import { keyConclusions, reportRole, sectionBars, snapshotSession } from './researchModel.mjs';
 import { Findings } from './ResearchFindings';
 import { AuditScreen, ImportData, Sources } from './ResearchSources';
@@ -91,7 +91,7 @@ function NoResearch({ ctx, open }) {
 function NextNotice({ ctx, st, role, session, run, open }) {
   const act = useAction();
   const store = useStore();
-  const ev = useEvidenceReview(role === 'waiting' ? st.ref : null, session);
+  const ev = useEvidenceReview(['waiting', 'editing'].includes(role) ? st.ref : null, session);
   const reopen = () => act.run('reopen', async () => {
     await unwrap(api.marketResearch.reopen(st.ref, null));
     store.invalidate(...RESEARCH_READS);
@@ -104,8 +104,9 @@ function NextNotice({ ctx, st, role, session, run, open }) {
     const scope = approvalScope(findingsOf(session));
     const c = ev.quality && ev.quality.counts;
     const fresh = ev.review ? ev.review.counts.pending + ev.review.counts.stale + ev.review.counts.failed : 0;
-    box = <Notice tone="warn" testId="waiting" title={`Báo cáo${when} chờ bạn duyệt`} text={`${scope.downstream} phát hiện sẽ được dùng cho định hướng, ${scope.excluded} mục thiếu bằng chứng được lưu riêng.${c && c.exception ? ` ${c.exception} đề xuất của Agent cần bạn quyết định.` : ''}${fresh ? ` ${fresh} phát hiện có bằng chứng mới, chờ đánh giá lại.` : ''}`}><button type="button" className="p2-btn" onClick={() => open('approve')} data-p2-primary="research-approve">Xem và duyệt</button></Notice>;
-  } else if (role === 'closed' && st.status === 'rejected') box = <Notice testId="rejected" title={`Báo cáo${when} đã bị từ chối`} text="Mở lại để chỉnh sửa và duyệt các phát hiện đã lưu. Agent không chạy lại nghiên cứu.">{st.canReopen && <button type="button" className="p2-btn" onClick={reopen} disabled={!!act.busy} data-p2-primary="research-reopen">{act.busy ? 'Đang mở lại…' : 'Mở lại để xem xét'}</button>}</Notice>;
+    box = <Notice tone="warn" testId="waiting" title={st.draft.revision && st.draft.findings > 0 ? `Bản sửa có ${st.draft.findings} phát hiện thay đổi, chờ bạn duyệt` : st.draft.revision && st.draft.summary ? 'Bản sửa có tóm tắt viết lại, chờ bạn duyệt' : `Báo cáo${when} chờ bạn duyệt`} text={`${scope.downstream} phát hiện sẽ được dùng cho định hướng, ${scope.excluded} mục thiếu bằng chứng được lưu riêng.${c && c.exception ? ` ${c.exception} đề xuất của Agent cần bạn quyết định.` : ''}${fresh ? ` ${fresh} phát hiện có bằng chứng mới, chờ đánh giá lại.` : ''}`}><button type="button" className="p2-btn" onClick={() => open('approve')} data-p2-primary="research-approve">Xem và duyệt</button></Notice>;
+  } else if (role === 'editing') box = <EditingNotice session={session} st={st} ev={ev} open={open} />;
+  else if (role === 'closed' && st.status === 'rejected') box = <Notice testId="rejected" title={`Báo cáo${when} đã bị từ chối`} text="Mở lại để chỉnh sửa và duyệt các phát hiện đã lưu. Agent không chạy lại nghiên cứu.">{st.canReopen && <button type="button" className="p2-btn" onClick={reopen} disabled={!!act.busy} data-p2-primary="research-reopen">{act.busy ? 'Đang mở lại…' : 'Mở lại để xem xét'}</button>}</Notice>;
   return <>{box}<Failure act={act} testId="research-act" />{act.notice && <Notice tone="ok" testId="research-act" title={act.notice} />}</>;
 }
 
@@ -170,7 +171,7 @@ function UsedIn({ ctx, inUse }) {
   );
 }
 
-const ROLE = { used: ['Đang dùng', 'ok'], waiting: ['Chờ duyệt, chưa dùng', 'warn'], old: ['Đã có báo cáo mới hơn', ''], closed: ['Không dùng', ''], running: ['Đang nghiên cứu', 'warn'] };
+const ROLE = { used: ['Đang dùng', 'ok'], waiting: ['Chờ duyệt, chưa dùng', 'warn'], editing: ['Đang chỉnh sửa, chưa có thay đổi', ''], old: ['Đã có báo cáo mới hơn', ''], closed: ['Không dùng', ''], running: ['Đang nghiên cứu', 'warn'] };
 
 function Overview({ ctx, sess, report, fromSnapshot, role, open }) {
   const { cluster, nav, go } = ctx;
@@ -182,7 +183,7 @@ function Overview({ ctx, sess, report, fromSnapshot, role, open }) {
   const keys = useMemo(() => keyConclusions(findings, 5), [findings]);
   const old = !!nav.params.ref;
   // Opened from the history, a report that still waits or was rejected keeps its own action (approve, reopen).
-  const todo = ['waiting', 'running'].includes(role) || st.status === 'rejected';
+  const todo = ['waiting', 'editing', 'running'].includes(role) || st.status === 'rejected';
   const shown = fromSnapshot ? 'used' : role;
   const [label, tone] = ROLE[shown];
   const result = report.result;

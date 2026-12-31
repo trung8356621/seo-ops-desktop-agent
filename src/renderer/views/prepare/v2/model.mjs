@@ -21,10 +21,13 @@ import sharedExpansion from '../../../../shared/strategy-expansion.js';
 import sharedEvidence from '../../../../shared/evidence-review.js';
 import sharedQuality from '../../../../shared/claim-quality.js';
 import sharedDecisions from '../../../../shared/review-decisions.js';
+import sharedDraft from '../../../../shared/research-draft.js';
 import sharedProviders from '../../../../shared/research-providers.js';
 import { providerProblem } from '../../../providerChoice.mjs';
 
 const { expansionGate } = sharedExpansion;
+const { draftOf, openState } = sharedDraft;
+export { openState };
 const num = (v) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
 // ───────────────────────────── Market Research ─────────────────────────────
@@ -203,8 +206,11 @@ export function approvalScope(findings) {
 export function sessionState(session) {
   const s = (session && session.session) || {};
   const a = (session && session.actions) || {};
+  const draft = draftOf(session);
+  // A revision without any change yet: opened to be edited, nothing to approve.
+  const editing = !!draft && !draft.changed;
   const map = {
-    review: 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Đã từ chối', cancelled: 'Đã hủy',
+    review: editing ? 'Đang chỉnh sửa' : 'Chờ duyệt', approved: 'Đã duyệt', rejected: 'Đã từ chối', cancelled: 'Đã hủy',
     researching: 'Agent đang nghiên cứu', queued: 'Chờ agent', changes_requested: 'Đang chỉnh sửa',
   };
   return {
@@ -212,7 +218,9 @@ export function sessionState(session) {
     status: s.status || null,
     label: map[s.status] || s.status || null,
     reviewable: s.status === 'review',
-    canApprove: !!a.can_approve,
+    editing,
+    draft,
+    canApprove: !!a.can_approve && !editing,
     canReopen: s.status === 'rejected' && !!a.can_reopen,
     singleVersion: a.approval_mode === 'single_version',
     draftHash: a.draft_hash || null,
@@ -327,8 +335,9 @@ export function ownerTasks(cluster, extra = {}) {
   const reached = (id) => CYCLE_STEPS.findIndex((s) => s.id === id) <= CYCLE_STEPS.findIndex((s) => s.id === (cyc.open || 'keywords'));
   const findings = extra.findings != null ? extra.findings : (r && r.latest_session ? num(r.latest_session.findings) : null);
   const st = researchLabel(r);
-  if (cluster.researchLoad) { /* research state unknown */ } else if (r && r.open_session && r.open_session.status === 'review') {
-    tasks.push({ id: 'research-review', step: 'research', title: 'Duyệt nghiên cứu thị trường', text: `${findings != null ? `${findings} phát hiện` : 'Kết quả mới'} chờ bạn duyệt một lần cho cả báo cáo.`, action: 'Xem kết quả', go: { module: 'research', screen: 'main' } });
+  if (cluster.researchLoad) { /* research state unknown */ } else if (r && openState(r.open_session) === 'waiting') {
+    const n = r.open_session.changed_findings;
+    tasks.push({ id: 'research-review', step: 'research', title: 'Duyệt nghiên cứu thị trường', text: n > 0 ? `${n} phát hiện thay đổi so với báo cáo đang dùng, chờ bạn duyệt một lần.` : n === 0 ? 'Báo cáo mới chờ bạn duyệt. Các phát hiện không đổi so với báo cáo đang dùng.' : `${findings != null ? `${findings} phát hiện` : 'Kết quả mới'} chờ bạn duyệt một lần cho cả báo cáo.`, action: 'Xem kết quả', go: { module: 'research', screen: 'main' } });
   } else if (!r || (!r.current_snapshot && !r.open_session && !r.latest_session)) {
     tasks.push({ id: 'research-start', step: 'research', title: 'Chạy nghiên cứu thị trường', text: 'Cụm chưa có báo cáo nghiên cứu. Định hướng website cần báo cáo đã duyệt.', action: 'Nghiên cứu mới', go: { module: 'research', screen: 'new' } });
   } else if (!r.current_snapshot && !r.open_session && st === 'rejected') {
@@ -828,7 +837,7 @@ export function directionConfirmGate(cluster, { gateMode = 'advisory', researchA
   else if (!researchAvailable) research = null;
   else research = !!(r && r.current_snapshot);
   const unmet = [];
-  if (research === false) unmet.push(r && r.open_session && r.open_session.status === 'review' ? 'Báo cáo nghiên cứu thị trường đang chờ bạn duyệt' : 'Nghiên cứu thị trường chưa có báo cáo được duyệt');
+  if (research === false) unmet.push(r && openState(r.open_session) === 'waiting' ? 'Báo cáo nghiên cứu thị trường đang chờ bạn duyệt' : 'Nghiên cứu thị trường chưa có báo cáo được duyệt');
   if (research === null) unmet.push('Chưa đọc được trạng thái nghiên cứu thị trường');
   if (valid < total) unmet.push(`${total - valid} website chưa đủ thông tin`);
   return { canConfirm: research === true && total > 0 && valid === total, research, unmet };

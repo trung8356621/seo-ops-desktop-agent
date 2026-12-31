@@ -5,6 +5,9 @@
 
 import { CAPABILITY_ROWS, CLAIM_BY, claimStats, findingsOf } from './model.mjs';
 import { titleOf } from './findingTitle.mjs';
+import sharedDraft from '../../../../shared/research-draft.js';
+
+const { draftOf } = sharedDraft;
 
 /** The ten parts of a report, in reading order (MarketResearchContract::SECTIONS). */
 export const SECTIONS = Object.freeze([
@@ -90,13 +93,14 @@ export function snapshotSession(payload) {
 }
 
 /**
- * Role of a report for the cluster: used (websites work from it), waiting (to approve), old (replaced), closed
+ * Role of a report for the cluster: used (websites work from it), waiting (to approve), editing (a revision without any
+ * change yet), old (replaced), closed
  * (rejected / cancelled) or running (no result yet).
  */
 export function reportRole(session, current = null) {
   const status = session && session.session && session.session.status;
   if (!session || !session.result) return 'running';
-  if (status === 'review') return 'waiting';
+  if (status === 'review') return draftOf(session).changed ? 'waiting' : 'editing';
   if (status === 'approved') {
     const snap = session.snapshot;
     return snap && (snap.current === false || (current && snap.snapshot_ref !== current.snapshot_ref)) ? 'old' : 'used';
@@ -189,6 +193,17 @@ export function opinionGroups(findings, session, state) {
   const out = { objected: new Set(), result: new Set(), agreed: new Set() };
   for (const f of findings) { const o = opinionOf(f, session, state); if (o.objection) out.objected.add(f.uid); if (o.open) out.result.add(f.uid); if (o.agreed) out.agreed.add(f.uid); }
   return out;
+}
+
+/** What a revision without changes already holds, in words; '' when nothing was written in it yet. */
+export function keptInDraft(draft, findings, session, state) {
+  const g = opinionGroups(findings, session, state);
+  const k = (draft && draft.kept) || {};
+  const decided = Math.max(k.decisions || 0, g.agreed.size);
+  return [
+    g.objected.size && `${g.objected.size} phản biện chưa xác minh`, g.result.size && `${g.result.size} kết quả xác minh chờ bạn chọn`,
+    decided && `${decided} quyết định`, k.upheld && `${k.upheld} phản biện đã xác minh`, k.evidence && `${k.evidence} nguồn mới`,
+  ].filter(Boolean).join(', ');
 }
 
 /** Findings taken out of the report: kept with their text and history, never counted as findings of the report. */

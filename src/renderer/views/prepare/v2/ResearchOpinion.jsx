@@ -100,7 +100,7 @@ const READ_ONLY = {
 /** Where a decision taken on the approved report is written, said before the user takes it. */
 const INTO = {
   revise: 'Thay đổi được ghi vào một bản nháp trên SEO-OPS để bạn duyệt sau. Báo cáo đang dùng chưa đổi.',
-  draft: 'Thay đổi được ghi vào báo cáo đang chờ bạn duyệt. Báo cáo đang dùng chưa đổi.',
+  draft: 'Thay đổi được ghi vào bản nháp đang mở trên SEO-OPS để bạn duyệt sau. Báo cáo đang dùng chưa đổi.',
   busy: 'Agent đang làm một báo cáo mới. Chờ báo cáo đó xong rồi chọn.',
 };
 

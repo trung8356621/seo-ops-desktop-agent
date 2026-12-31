@@ -97,7 +97,7 @@ function compactResearchCluster(c) {
     name: c.name || null,
     site_ids: (c.sites || []).map((s) => Number(s.site_id)),
     current_snapshot: c.current_snapshot ? { snapshot_ref: c.current_snapshot.snapshot_ref, version: c.current_snapshot.version ?? null, approved_at: c.current_snapshot.approved_at || null, research_date: c.current_snapshot.research_date || null } : null,
-    open_session: c.open_session ? { session_ref: c.open_session.session_ref, status: c.open_session.status, trigger: c.open_session.trigger || null, attempt: c.open_session.attempt ?? null } : null,
+    open_session: c.open_session ? { session_ref: c.open_session.session_ref, status: c.open_session.status, trigger: c.open_session.trigger || null, attempt: c.open_session.attempt ?? null, has_changes: c.open_session.has_changes ?? null, changed_findings: c.open_session.changed_findings ?? null } : null,
     // "No research yet" differs from "the last research was rejected" (its findings stay readable).
     latest_session: c.latest_session ? { session_ref: c.latest_session.session_ref, status: c.latest_session.status, decided_at: c.latest_session.decided_at || null, findings: c.latest_session.findings ?? null } : null,
     next_action: c.next_action || null,

@@ -13,6 +13,10 @@
  * New research never turns an approved, in-effect decision into "not ready": it only adds a review suggestion.
  */
 
+import sharedDraft from '../../../shared/research-draft.js';
+
+const { openState } = sharedDraft;
+
 export const GROUPS = [
   { id: 'foundation', label: 'Nền tảng', hint: 'Thiết lập một lần, ít thay đổi.' },
   { id: 'research_direction', label: 'Nghiên cứu định kỳ & định hướng', hint: 'Nghiên cứu mới đề xuất thay đổi; định hướng chỉ đổi khi Owner xác nhận.' },
@@ -67,9 +71,9 @@ export function prepareSteps({ life = {}, status = null, site = null, research =
     },
     {
       id: 'market-research', group: 'research_direction', number: '1.5', label: 'Market Research', open: true,
-      approval: snap ? 'approved' : (open ? (open.status === 'review' ? 'awaiting_review' : 'in_progress') : 'not_started'),
+      approval: snap ? 'approved' : (open ? (openState(open) === 'waiting' ? 'awaiting_review' : 'in_progress') : 'not_started'),
       effect: snap ? 'in_effect' : 'none', freshness: researchFreshness(research),
-      review: open && open.status === 'review' ? 'awaiting_review' : 'none',
+      review: openState(open) === 'waiting' ? 'awaiting_review' : 'none',
       detail: snap ? `v${snap.version ?? '?'}${snap.research_date ? ` · ${snap.research_date}` : ''}` : null,
       advisory: !research || research.gate_mode !== 'enforce',
     },

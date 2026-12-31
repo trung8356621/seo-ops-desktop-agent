@@ -4,6 +4,7 @@ import { deriveLifecycle } from '../../../lifecycle';
 import { buildWorkspace } from '../workspaceModel.mjs';
 import prepareSources from '../../../../shared/prepare-sources.js';
 import { LoadState, SourceStrip } from './ui';
+import { openState } from './model.mjs';
 import { Overview } from './Overview';
 import { BusinessFactsCard, BusinessFactsScreen } from './BusinessFacts';
 import { IndustryModule } from './Industry';
@@ -143,7 +144,7 @@ function Inner(props) {
   // Module ids from the V2 bar map to the App's Prepare steps; `sites` is V2 only.
   const pendingDot = (id) => {
     if (!cluster) return false;
-    if (id === 'market-research') return !!(cluster.research && cluster.research.open_session && cluster.research.open_session.status === 'review');
+    if (id === 'market-research') return !!cluster.research && openState(cluster.research.open_session) === 'waiting';
     if (id === 'website-strategy') return cluster.sites.some((r) => r.assets['website-strategy'] && r.assets['website-strategy'].pending);
     return false;
   };

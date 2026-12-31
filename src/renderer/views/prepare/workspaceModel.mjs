@@ -7,6 +7,9 @@
  */
 
 import { strategyAsset, keywordAsset, directionAsset, researchAsset, industryAsset } from './assetModel.mjs';
+import sharedDraft from '../../../shared/research-draft.js';
+
+const { openState } = sharedDraft;
 
 export const STEP_IDS = ['industry', 'market-research', 'website-strategy', 'master-strategy', 'foundation'];
 export const STEP_LABELS = {
@@ -48,6 +51,7 @@ function researchCell(rc, gateMode) {
   if (rc.open_session) {
     const st = rc.open_session.status;
     const prev = rc.current_snapshot ? ` · đang dùng v${rc.current_snapshot.version}` : '';
+    if (openState(rc.open_session) === 'editing') return { state: 'pass', detail: `Bản sửa đang mở, chưa có thay đổi${prev}` };
     if (st === 'review') return { state: rc.current_snapshot ? 'pass' : 'review', detail: `Kết quả chờ Owner duyệt${prev}`, review: true };
     return { state: rc.current_snapshot ? 'pass' : 'running', detail: `${st === 'researching' ? 'Agent đang nghiên cứu' : 'Chờ agent'}${prev}` };
   }
@@ -181,7 +185,7 @@ export function buildWorkspace(raw, derive) {
     };
   }).filter((c) => c.sites.length || c.hiddenSiteIds.length);
   const unassigned = rows.filter((r) => !r.industry_key && r.binding !== 'unknown');
-  const reviewQueue = clusters.filter((c) => c.research && c.research.open_session && c.research.open_session.status === 'review');
+  const reviewQueue = clusters.filter((c) => c.research && openState(c.research.open_session) === 'waiting');
   return {
     gateMode,
     // false when the research read failed: "no approved report" cannot be told apart from "not loaded".
@@ -222,7 +226,7 @@ export function buildWorkspace(raw, derive) {
  */
 export function nextAction(ws) {
   for (const c of ws.clusters) {
-    if (c.research && c.research.open_session && c.research.open_session.status === 'review') return { kind: 'review-research', cluster: c, label: `Duyệt Market Research cụm ${c.name}`, step: 'market-research', siteId: c.sites[0] && c.sites[0].site_id };
+    if (c.research && openState(c.research.open_session) === 'waiting') return { kind: 'review-research', cluster: c, label: `Duyệt Market Research cụm ${c.name}`, step: 'market-research', siteId: c.sites[0] && c.sites[0].site_id };
   }
   for (const c of ws.clusters) {
     const drafts = c.sites.filter((r) => r.assets && r.assets['website-strategy'] && r.assets['website-strategy'].pending);

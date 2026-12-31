@@ -14,6 +14,10 @@
  * A loading or failed read is reported as `load` ('loading' | 'failed'), never as a business state.
  */
 
+import sharedDraft from '../../../shared/research-draft.js';
+
+const { openState } = sharedDraft;
+
 export const MODULES = {
   industry: { label: 'Industry Context', scope: 'cluster', hint: 'Kiến thức ngành và kinh doanh dùng chung cho cả cụm.' },
   'market-research': { label: 'Market Research', scope: 'cluster', hint: 'Nghiên cứu thị trường của cụm, làm mới định kỳ.' },
@@ -177,7 +181,8 @@ export function researchAsset(cluster, notices = null) {
   const open = cluster.open_session || null;
   const latest = !open ? (cluster.latest_session || null) : null;
   const pending = [];
-  if (open) pending.push(open.status === 'review' ? { kind: 'review', label: 'Kết quả mới chờ Owner duyệt' } : { kind: 'running', label: open.status === 'researching' ? 'Agent đang nghiên cứu' : 'Phiên đang chờ agent' });
+  if (openState(open) === 'editing') pending.push({ kind: 'editing', label: 'Bản sửa đang mở, chưa có thay đổi' });
+  else if (open) pending.push(open.status === 'review' ? { kind: 'review', label: 'Kết quả mới chờ Owner duyệt' } : { kind: 'running', label: open.status === 'researching' ? 'Agent đang nghiên cứu' : 'Phiên đang chờ agent' });
   const findings = latest && latest.findings != null ? Number(latest.findings) : null;
   const lastNote = latest && latest.status && latest.status !== 'approved' ? {
     status: latest.status,
@@ -191,7 +196,7 @@ export function researchAsset(cluster, notices = null) {
     review: null,
     freshness: researchFreshness(snap, notices),
     blocked: null,
-    next: open && open.status === 'review' ? 'Duyệt kết quả' : lastNote ? 'Xem phát hiện' : snap ? 'Xem nghiên cứu' : 'Bắt đầu nghiên cứu',
+    next: openState(open) === 'waiting' ? 'Duyệt kết quả' : lastNote ? 'Xem phát hiện' : snap ? 'Xem nghiên cứu' : 'Bắt đầu nghiên cứu',
   };
 }
 

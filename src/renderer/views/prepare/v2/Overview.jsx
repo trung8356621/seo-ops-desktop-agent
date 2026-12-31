@@ -1,6 +1,6 @@
 import React from 'react';
 import { Card, Donut, LoadState, Segments, Stat, day } from './ui';
-import { CLAIMS, assetBars, claimStats, cycleOf, findingsOf, ownerTasks, tasksLoad } from './model.mjs';
+import { CLAIMS, assetBars, claimStats, cycleOf, findingsOf, openState, ownerTasks, tasksLoad } from './model.mjs';
 import { researchRef, useSession } from './PrepareShell';
 
 /**
@@ -86,7 +86,7 @@ export function Overview({ ctx }) {
           )}
           {stats && stats.total === 0 && <div className="p2-empty">Phiên nghiên cứu chưa có phát hiện.</div>}
           <div className="p2-card-foot">
-            <span data-p2-research-state={cluster.researchLoad || (snap ? 'approved' : 'none')}>{cluster.researchLoad ? '' : snap ? `Báo cáo đã duyệt v${snap.version ?? ''}${snap.approved_at ? ` · ${day(snap.approved_at)}` : ''}` : 'Chưa có báo cáo được duyệt'}</span>
+            <span data-p2-research-state={cluster.researchLoad || (snap ? 'approved' : 'none')}>{cluster.researchLoad ? '' : snap ? `Báo cáo đã duyệt v${snap.version ?? ''}${snap.approved_at ? ` · ${day(snap.approved_at)}` : ''}${openState(r.open_session) === 'editing' ? '. Có một bản sửa đang mở, chưa có thay đổi' : ''}` : 'Chưa có báo cáo được duyệt'}</span>
             <button type="button" className="p2-link" onClick={() => go('market-research', 'history')} data-p2-go="research-history">Xem lịch sử ›</button>
           </div>
         </Card>

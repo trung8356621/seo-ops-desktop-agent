@@ -931,3 +931,30 @@ test('unread findings: the banner total is the sum of the two groups shown below
   assert.equal(m.unreadSplit({ rows: rows.slice(0, 43) }).text, '');
   assert.equal(m.unreadSplit(null).total, 0);
 });
+
+test('an open revision without changes is being edited: no task, no dot source, not awaiting; a changed one counts only what changed', async () => {
+  const { ownerTasks, sessionState } = await load('model.mjs');
+  const { reportRole, keptInDraft } = await load('researchModel.mjs');
+  const { nextAction } = await loadPrep('workspaceModel.mjs');
+  const research = (o) => ({ industry_context_key: 'bags', name: 'Balo', current_snapshot: { snapshot_ref: 's1', version: 1 }, latest_session: null, open_session: { session_ref: 'mr_r', status: 'review', trigger: 'revision', ...o } });
+  const at = async (o) => { const ws = await workspace({ dir: confirmedDir, research: research(o) }); return { ws, c: ws.clusters[0], task: ownerTasks(ws.clusters[0], { findings: 49 }).find((t) => t.step === 'research') }; };
+  const idle = await at({ has_changes: false, changed_findings: 0 });
+  assert.equal(idle.task, undefined);
+  assert.equal(idle.ws.owner.researchReview, 0);
+  assert.notEqual((nextAction(idle.ws) || {}).kind, 'review-research');
+  assert.deepEqual(idle.c.assets['market-research'].pending.map((p) => p.kind), ['editing']);
+  const two = await at({ has_changes: true, changed_findings: 2 });
+  assert.match(two.task.text, /^2 phát hiện thay đổi/);
+  assert.equal(two.ws.owner.researchReview, 1);
+  assert.doesNotMatch(two.task.text, /49/);
+
+  const s = session();
+  const rev = (draft) => ({ ...s, session: { ...s.session, trigger: 'revision' }, draft });
+  assert.equal(reportRole(s), 'waiting', 'a report from an Agent');
+  const idleRev = rev({ draft_revision: 0, has_changes: false, changed_findings: 0, kept: { decisions: 1, upheld: 0, evidence: 2 } });
+  assert.equal(reportRole(idleRev), 'editing');
+  assert.deepEqual([sessionState(idleRev).label, sessionState(idleRev).canApprove, sessionState(idleRev).reviewable], ['Đang chỉnh sửa', false, true]);
+  assert.equal(keptInDraft(sessionState(idleRev).draft, [], idleRev, null), '1 quyết định, 2 nguồn mới');
+  assert.equal(reportRole(rev({ draft_revision: 0 })), 'editing', 'a server without the flags: the draft revision tells');
+  assert.equal(reportRole(rev({ draft_revision: 1 })), 'waiting');
+});

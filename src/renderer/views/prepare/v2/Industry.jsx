@@ -5,7 +5,7 @@ import { DETAILS, Explorer } from './IndustryDetails';
 import { Compare, VersionHistory } from './IndustryCompare';
 import { Back, Head, Notice, StaleNotice, RunNotice, StepList, industryRuns, setView, useIndustryRun, useKept, useKeepScroll } from './industryUi';
 import { EXPAND_PARTS, PART_LABEL, STEPS, catalogOutdated, groupBars, industryCounts, industryData, industryFlow, partVersions, slug, updatedAt } from './industryModel.mjs';
-import { assetBars } from './model.mjs';
+import { assetBars, openState } from './model.mjs';
 import { IndustryView } from '../../IndustryView';
 import './industry.css';
 
@@ -145,7 +145,7 @@ function UsedIn({ ctx }) {
   const bars = assetBars(cluster);
   const of = (k) => { const u = bars.unread[k]; return u.loading ? 'Đang tải' : u.failed ? 'Chưa đọc đủ trạng thái' : `${bars[k]}/${bars.total} website`; };
   const research = cluster.researchLoad ? (cluster.researchLoad === 'loading' ? 'Đang tải' : 'Chưa đọc được trạng thái')
-    : r.open_session && r.open_session.status === 'review' ? 'Báo cáo chờ duyệt' : r.open_session ? 'Đang nghiên cứu' : r.current_snapshot ? `Đã duyệt${r.current_snapshot.approved_at ? ` ${day(r.current_snapshot.approved_at)}` : ''}` : 'Chưa có báo cáo được duyệt';
+    : openState(r.open_session) === 'waiting' ? 'Báo cáo chờ duyệt' : openState(r.open_session) === 'running' ? 'Đang nghiên cứu' : r.current_snapshot ? `Đã duyệt${r.current_snapshot.approved_at ? ` ${day(r.current_snapshot.approved_at)}` : ''}` : 'Chưa có báo cáo được duyệt';
   const rows = [
     ['market-research', 'Nghiên cứu thị trường', 'Chọn đúng khách hàng và sản phẩm để nghiên cứu', research],
     ['website-strategy', 'Định hướng website', 'Phân vai cho từng website trong nhóm', of('direction')],

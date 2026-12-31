@@ -13,6 +13,7 @@ const { MarketResearchService } = require('../src/main/market-research/service')
 const { researchAgentFactory } = require('../src/main/market-research/agent');
 const R = require('../src/main/market-research/review');
 const ER = require('../src/shared/evidence-review');
+const D = require('../src/shared/research-draft');
 const { createMarketResearchFake } = require('./fake-market-research');
 const { WebResearch } = require('../src/main/research-tools/web-research');
 const { fakeFetch } = require('./fixtures/fake-web');
@@ -1310,3 +1311,36 @@ test('approved report: object and verify in place without touching SEO-OPS; a de
   await assert.rejects(review.rejectFinding(ref, a, { reason: 'Công ty không còn làm nhóm này.', draft: true }), /nội dung khác/);
   assert.equal(JSON.stringify(fake.state.snapshots[0]), snap);
 });
+
+for (const draftFlags of [true, false]) {
+  test(`an opened revision asks for no approval until the report differs (${draftFlags ? 'server says so' : 'server before the flags'})`, async () => {
+    const { review, ref, fake } = await serpSetup({ singleVersion: true, decisions: true, draftFlags });
+    const mr = review.research;
+    const src = await mr.session(ref);
+    const open = async () => { const c = (await mr.clusters()).clusters[0]; assert.deepEqual((await mr.overview(7)).cluster.open_session, c.open_session, 'both reads agree'); return c.open_session; };
+    assert.equal(D.openState(await open()), 'waiting', 'a report the agent wrote always waits');
+    await mr.call('approve', 'POST', { session_ref: ref, draft_hash: src.actions.draft_hash });
+    const { all } = await review.sessionData(ref);
+    const a = [...all.entries()].filter(([, f]) => f.claim_type !== 'missing_evidence').map(([k]) => k)[0];
+
+    // What an older build did: open the draft, decide nothing.
+    const draftRef = (await mr.openRevision((await mr.session(ref)).snapshot.snapshot_ref)).session.session_ref;
+    assert.equal(D.openState(await open()), 'editing');
+    assert.equal(D.draftOf(await mr.session(draftRef)).changed, false);
+    // An objection and a decision are kept in it and still ask for no approval.
+    await review.queueObjection(draftRef, { finding: a, objection: 'Cần xem lại số liệu.' });
+    await review.agreeFinding(draftRef, a, { reason: 'Đúng với thực tế.' });
+    assert.equal(D.openState(await open()), 'editing');
+    assert.equal(review.auditState(draftRef).queue.length, 1);
+    assert.equal((await mr.session(draftRef)).review_decisions.length, 1);
+    if (draftFlags) await assert.rejects(mr.approve(draftRef, [], null, (await mr.session(draftRef)).actions.draft_hash), /chưa có thay đổi/);
+    assert.equal(fake.state.snapshots.length, 1, 'no new version');
+    assert.equal((await mr.session(draftRef)).session.status, 'review', 'nothing closes it');
+
+    await review.rejectFinding(ref, a, { reason: 'Công ty không còn làm nhóm này.', draft: true });
+    const now = await open();
+    assert.equal(now.session_ref, draftRef);
+    assert.equal(D.openState(now), 'waiting');
+    if (draftFlags) assert.equal(now.changed_findings, 1, 'only what changed is counted');
+  });
+}

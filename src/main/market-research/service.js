@@ -21,6 +21,7 @@ const Q = require('../../shared/claim-quality');
 const QC = require('./quality');
 const { MARKDOWN_RULE } = require('../../shared/readable-text');
 const { resolveCluster, latestClosedFromHistory } = require('./cluster-scope');
+const { needsSession, withDraft } = require('../../shared/research-draft');
 const { startResearchMcp } = require('../research-tools/mcp-server');
 
 // maxToolCalls covers Desktop web tools (research-tools DEFAULT_LIMITS: 5 searches + 6 pages) plus headroom for
@@ -103,7 +104,7 @@ class MarketResearchService {
    * (rejected / cancelled research stays visible; older backends: read from history).
    */
   async overview(siteId, { providerId = null, selected = false, clusterKey = null } = {}) {
-    const ov = await this.call('overview', 'GET', {});
+    const ov = await this.overviewRead();
     let cluster = resolveCluster(ov.clusters, { siteId, clusterKey });
     const unbound = !cluster && siteId != null && (ov.unbound_sites || []).some((s) => Number(s.site_id) === Number(siteId));
     const anchor = cluster && cluster.sites && cluster.sites[0] ? Number(cluster.sites[0].site_id) : (siteId != null ? Number(siteId) : null);
@@ -130,9 +131,19 @@ class MarketResearchService {
     };
   }
 
+  /** The overview, where every open revision says whether it changes the report (an older server: read its session). */
+  async overviewRead() {
+    const ov = await this.call('overview', 'GET', {});
+    const clusters = await Promise.all((ov.clusters || []).map(async (c) => {
+      if (!needsSession(c.open_session)) return c;
+      try { return { ...c, open_session: withDraft(c.open_session, await this.session(c.open_session.session_ref)) }; } catch { return c; }
+    }));
+    return { ...ov, clusters };
+  }
+
   /** Step 1.5 state of every cluster the Owner can access (one read; used by the Prepare Owner workspace). */
   async clusters() {
-    const ov = await this.call('overview', 'GET', {});
+    const ov = await this.overviewRead();
     return { gate_mode: ov.gate_mode || 'advisory', clusters: ov.clusters || [], unbound_sites: ov.unbound_sites || [] };
   }
 

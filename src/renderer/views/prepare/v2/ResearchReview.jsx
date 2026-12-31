@@ -44,12 +44,12 @@ function Approve({ ctx, session, st, open, jump, side, children }) {
   const changes = () => act.run('changes', async () => { await unwrap(api.marketResearch.requestChanges(st.ref, note.trim())); leave('Đã gửi yêu cầu chỉnh sửa.'); });
   const reject = () => act.run('reject', async () => { await unwrap(api.marketResearch.reject(st.ref, note.trim())); leave('Đã từ chối báo cáo. Phát hiện vẫn được lưu và có thể mở lại.'); });
   const canApprove = st.reviewable && st.canApprove && st.singleVersion;
-  const closed = st.status === 'approved' ? 'Báo cáo đã duyệt là bản cố định.' : st.status === 'rejected' ? 'Báo cáo đã bị từ chối. Mở lại báo cáo ở Tổng quan để tiếp tục.' : !st.reviewable ? 'Báo cáo chưa ở trạng thái chờ duyệt.' : !st.singleVersion ? 'Máy chủ này yêu cầu xác nhận từng mục. Dùng công cụ nghiên cứu đầy đủ trong Lịch sử.' : null;
+  const closed = st.status === 'approved' ? 'Báo cáo đã duyệt là bản cố định.' : st.status === 'rejected' ? 'Báo cáo đã bị từ chối. Mở lại báo cáo ở Tổng quan để tiếp tục.' : !st.reviewable ? 'Báo cáo chưa ở trạng thái chờ duyệt.' : st.editing ? 'Bản sửa chưa có thay đổi nào so với báo cáo đang dùng nên chưa cần duyệt.' : !st.singleVersion ? 'Máy chủ này yêu cầu xác nhận từng mục. Dùng công cụ nghiên cứu đầy đủ trong Lịch sử.' : null;
   return (
     <div className="ik-sheet" ref={host} data-rs-screen="review">
       <Back onClick={() => open('main')} />
-      <Head title="Duyệt báo cáo" testId="approve" meta={[<span key="s" className={`ik-state ${st.status === 'approved' ? 'ok' : ''}`}>{st.label}</span>, st.researchDate ? `Nghiên cứu ngày ${day(st.researchDate)}` : null, `${fmt(scope.total)} phát hiện`, jump]}
-        text="Duyệt cả báo cáo một lần. Bạn không cần xác nhận từng phát hiện."
+      <Head title={st.editing ? 'Bản sửa đang mở' : 'Duyệt báo cáo'} testId="approve" meta={[<span key="s" className={`ik-state ${st.status === 'approved' ? 'ok' : ''}`}>{st.label}</span>, st.researchDate ? `Nghiên cứu ngày ${day(st.researchDate)}` : null, `${fmt(scope.total)} phát hiện`, jump]}
+        text={st.editing ? null : 'Duyệt cả báo cáo một lần. Bạn không cần xác nhận từng phát hiện.'}
         actions={<><button type="button" className="p2-link" onClick={() => open('list', { claim: null, from: 'approve' })} data-p2-go="approve-findings">Xem {fmt(scope.total)} phát hiện</button>{!closed && <button type="button" className="p2-btn" onClick={approve} disabled={!canApprove || !!act.busy} data-p2-primary="approve">{act.busy === 'approve' ? 'Đang duyệt…' : 'Duyệt báo cáo'}</button>}</>} />
       {closed && <Notice testId="approve-closed" title={closed} />}
       <Failure act={act} testId="approve" />
@@ -67,13 +67,13 @@ function Approve({ ctx, session, st, open, jump, side, children }) {
           </section>
           {side}
           {st.reviewable && (
-            <Advanced label="Yêu cầu chỉnh sửa hoặc từ chối" testId="approve-other">
+            <Advanced label={st.editing ? 'Yêu cầu Agent chỉnh sửa' : 'Yêu cầu chỉnh sửa hoặc từ chối'} testId="approve-other">
               <div className="rs-reject">
                 <label htmlFor="rs-reason">Lý do (bắt buộc)</label>
                 <textarea id="rs-reason" className="p2-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} data-p2-note="approve" />
                 <div>
                   <button type="button" className="p2-btn ghost" disabled={!note.trim() || !!act.busy} onClick={changes} data-p2-act="request-changes">Yêu cầu chỉnh sửa</button>
-                  <button type="button" className="p2-btn ghost" disabled={!note.trim() || !!act.busy} onClick={reject} data-p2-act="reject">Từ chối</button>
+                  {!st.editing && <button type="button" className="p2-btn ghost" disabled={!note.trim() || !!act.busy} onClick={reject} data-p2-act="reject">Từ chối</button>}
                 </div>
               </div>
             </Advanced>

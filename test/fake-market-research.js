@@ -12,8 +12,9 @@ const C = require('../src/main/market-research/contract');
 
 const API = 'market-research.api.v1';
 
-function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false, sites = null, decisions = false } = {}) {
+function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false, sites = null, decisions = false, draftFlags = true } = {}) {
   // decisions: the server also keeps skip / reopen / keep decisions with the finding version (review-decision).
+  // draftFlags off = a server before 2026-12-31: an open revision does not say whether it changes the report.
   // singleVersion: mirrors the deployed MarketResearchService (9a69ffd5) — draft revisions, apply-audit, finding history,
   // one approval of a specific draft (draft_hash, no per-gap acknowledgement) and the analysis compact that keeps
   // missing_evidence and withdrawn findings out of the analytical input. Off = the older acknowledge-then-approve server.
@@ -156,6 +157,17 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
     return s.revs[k];
   }
   const summaryBasis = (s, section, first = false) => Object.entries(s.revs || {}).filter(([k]) => k.startsWith(`${section}/`)).map(([k, r]) => (first ? `${k}:1:active` : `${k}:${r.revision}:${r.status}`)).sort().join(',');
+  // Backend draftChange(): a revision counts as changed once a finding or a summary differs from the approved report.
+  const draftChange = (s, c) => {
+    if (!singleVersion || !draftFlags || !c || s.status !== 'review') return null;
+    const cur = current();
+    if (!cur) return { has_changes: true, changed_findings: null, summary_changed: false, kept: { decisions: 0, upheld: 0, evidence: 0 } };
+    const text = (doc) => new Map(Object.entries(doc.sections).flatMap(([k, x]) => (x.findings || []).map((f) => [`${k}/${f.key}`, JSON.stringify([f.statement, f.claim_type, f.confidence, f.evidence_refs])])));
+    const a = text(cur.content); const b = text(c);
+    const n = [...b].filter(([k, v]) => a.get(k) !== v).length + [...a.keys()].filter((k) => !b.has(k)).length;
+    const revision = s.trigger === 'revision';
+    return { has_changes: !revision || n > 0, changed_findings: n, summary_changed: false, kept: { decisions: revision ? reviewDecisions(s).filter((d) => d.decision !== 'reopen').length : 0, upheld: 0, evidence: 0 } };
+  };
   const draftHash = (s) => crypto.createHash('sha256').update(`${s.ref}:${s.attempt}:${s.draft_revision || 0}`).digest('hex').slice(0, 40);
   function unresolvedSummary(g) {
     const bySection = {};
@@ -193,6 +205,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
     const acked = s.ack_attempt === s.attempt ? (s.acked || []).filter((x) => ids.includes(x)) : [];
     const snap = s.snapshot ? state.snapshots.find((x) => x.ref === s.snapshot) : null;
     const cur = current();
+    const change = draftChange(s, c);
     return {
       session: { session_ref: s.ref, status: s.status, trigger: s.trigger, attempt: s.attempt, cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id) }, industry_core_revision_id: 3, parent_snapshot_ref: s.parent ? s.parent.ref : null, research_language: s.language, research_market: s.market, capabilities: s.capabilities, lease_expires_at: s.lease_expires_at || null, review_note: s.review_note, collected_at: s.created_at, submitted_at: s.submitted_at || null, decided_at: s.decided_at || null, created_at: s.created_at },
       result: c ? { research_date: c.research_date, summary: c.summary, ...(c.summary_state ? { summary_state: c.summary_state } : {}), claim_counts: c.claim_counts, sections: c.sections, sources: c.sources, capabilities_used: c.capabilities_used, capabilities_missing: c.capabilities_missing, ...(singleVersion ? { withdrawn: c.withdrawn } : {}) } : null,
@@ -204,8 +217,8 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
       decisions: s.decisions,
       exports: s.exports,
       ...(decisions && c ? { review_decisions: reviewDecisions(s), number_warnings: s.number_warnings || [] } : {}),
-      ...(singleVersion && c ? { draft: { draft_revision: s.draft_revision || 0, draft_hash: draftHash(s), derived_from_snapshot_ref: null, revised_findings: Object.values(s.revs || {}).filter((r) => r.revision > 1).length, withdrawn_findings: (c.withdrawn || []).length }, unresolved_gaps: unresolvedSummary(g) } : {}),
-      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), ...(decisions ? { can_record_decisions: !!c && ['review', 'rejected'].includes(s.status) } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review', approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_reopen: s.status === 'rejected' },
+      ...(singleVersion && c ? { draft: { draft_revision: s.draft_revision || 0, draft_hash: draftHash(s), derived_from_snapshot_ref: null, revised_findings: Object.values(s.revs || {}).filter((r) => r.revision > 1).length, withdrawn_findings: (c.withdrawn || []).length, ...(change || {}) }, unresolved_gaps: unresolvedSummary(g) } : {}),
+      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), ...(decisions ? { can_record_decisions: !!c && ['review', 'rejected'].includes(s.status) } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review' && (!change || change.has_changes), approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_reopen: s.status === 'rejected' },
     };
   }
 
@@ -227,7 +240,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
     return {
       gate_mode: 'advisory',
       clusters: [{ industry_context_key: KEY, name: 'Balo túi xách', sites: SITES.filter((s) => scope.includes(s.site_id)).map((s) => ({ ...s, industry_ready: true, readiness: { ready: !!cur, state: cur ? 'approved' : (o ? o.status : 'not_started'), reasons: cur ? [] : ['market_research_not_approved'], version: cur ? cur.ref : null } })),
-        current_snapshot: cur ? presentSnapshot(cur) : null, open_session: o ? { session_ref: o.ref, status: o.status, trigger: o.trigger } : null,
+        current_snapshot: cur ? presentSnapshot(cur) : null, open_session: o ? { session_ref: o.ref, status: o.status, trigger: o.trigger, ...(singleVersion && draftFlags ? { has_changes: (draftChange(o, content(o)) || {}).has_changes ?? null, changed_findings: (draftChange(o, content(o)) || {}).changed_findings ?? null } : {}) } : null,
         next_action: o ? (o.status === 'review' ? 'review' : 'wait_agent') : (cur ? 'refresh_optional' : 'start') }],
       unbound_sites: scope.includes(9) ? [{ site_id: 9, domain: 'site9.test' }] : [],
     };
@@ -346,6 +359,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
         const missing = ids.filter((x) => !acked.has(x));
         if (singleVersion) {
           // One approval of the draft the Owner saw; unresolved gaps stay listed and need no acknowledgement.
+          if (draftChange(s, c) && !draftChange(s, c).has_changes) return err(409, 'market_research_no_changes', 'Bản sửa chưa có thay đổi nào so với báo cáo đang dùng nên không tạo phiên bản mới.');
           if (!body.draft_hash) return err(422, 'market_research_draft_hash_required', 'Cần draft_hash của phiên bản đang xem để duyệt. Tải lại phiên.', { draft_hash: draftHash(s) });
           if (body.draft_hash !== draftHash(s)) return err(409, 'market_research_draft_changed', 'Bản nháp đã thay đổi sau khi bạn xem.', { draft_hash: draftHash(s), draft_revision: s.draft_revision || 0 });
         } else if (missing.length) return err(422, 'market_research_gaps_unacknowledged', 'Cần xác nhận các mục thiếu bằng chứng trước khi duyệt.', { gaps: missing });

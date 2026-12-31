@@ -4,7 +4,7 @@ import { ReviewViews } from './market-research/ReviewViews';
 import { AuditQueue, ExternalContext, useAudit, useContexts } from './market-research/ReviewTools';
 import { QuickAudit, ToolPanel, toolActions, useTools } from './market-research/ToolReadiness';
 import { researchAsset } from './prepare/assetModel.mjs';
-import { withCurrentSummaries } from './prepare/v2/model.mjs';
+import { sessionState, withCurrentSummaries } from './prepare/v2/model.mjs';
 import { researchPresence } from './market-research/presence.mjs';
 
 /**
@@ -166,7 +166,7 @@ export function MarketResearchView({ siteId = null, clusterKey: clusterKeyProp =
               {canStart && <button className="primary" disabled={busy === 'start' || !!runBlocked} onClick={() => start(!!current)} data-mr-act={current ? 'refresh' : 'start'}>{busy === 'start' ? 'Đang bắt đầu…' : current ? 'Làm mới nghiên cứu' : 'Bắt đầu nghiên cứu'}</button>}
               {canResume && <button className="primary" disabled={busy === 'resume' || !!runBlocked} onClick={resume} data-mr-act="resume">Chạy agent cho phiên này</button>}
               {running && <button onClick={stop} disabled={busy === 'stop'} data-mr-act="stop">Dừng</button>}
-              {status === 'review' && <button onClick={() => setTab('review')} data-mr-act="open-review">Mở phần duyệt →</button>}
+              {status === 'review' && <button onClick={() => setTab('review')} data-mr-act="open-review">{sessionState(session).editing ? 'Mở bản sửa →' : 'Mở phần duyệt →'}</button>}
               <span className="muted small">Dữ liệu nhập là snapshot, không thay cho API trực tiếp. Không có công cụ nào thì agent ghi "thiếu bằng chứng", không bịa số.</span>
             </div>
             {run && <Progress run={run} runs={runs} />}
@@ -195,7 +195,7 @@ function SessionStatus({ asset, session, status, onView, viewing }) {
     asset.effective ? `Đang dùng: ${asset.effective.label}` : 'Chưa có nghiên cứu đã duyệt cho cụm',
     asset.freshness && asset.freshness.tone === 'warn' ? asset.freshness.label : null,
   ].filter(Boolean).join(' · ');
-  const shown = s ? `${s.status === 'rejected' ? 'Phiên gần nhất bị từ chối' : s.status === 'cancelled' ? 'Phiên gần nhất đã hủy' : s.status === 'approved' ? 'Phiên gần nhất đã duyệt' : SESSION_STATUS[s.status] || s.status}${r && r.research_date ? ` · nghiên cứu ngày ${r.research_date}` : ''}` : (asset.pending ? asset.pending[0].label : null);
+  const shown = s ? `${s.status === 'rejected' ? 'Phiên gần nhất bị từ chối' : s.status === 'cancelled' ? 'Phiên gần nhất đã hủy' : s.status === 'approved' ? 'Phiên gần nhất đã duyệt' : sessionState(session).editing ? 'Bản sửa đang mở, chưa có thay đổi' : SESSION_STATUS[s.status] || s.status}${r && r.research_date ? ` · nghiên cứu ngày ${r.research_date}` : ''}` : (asset.pending ? asset.pending[0].label : null);
   return (
     <div className="mr-status row between wrap" data-mr-status={status || 'none'}>
       <div className="stack" style={{ gap: 2 }}>
@@ -317,6 +317,7 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
   const lastReject = [...(session.decisions || [])].reverse().find((d) => d.decision === 'rejected') || null;
   const cancel = () => act('cancel', async () => { const res = await unwrap(api.marketResearch.cancel(s.session_ref, note || null)); setSession(res); onDone(); }, 'Đã hủy phiên.');
   const reviewable = s.status === 'review';
+  const editing = sessionState(session).editing;
   const audit = useAudit(s.session_ref);
   const shown = useMemo(() => withCurrentSummaries(session, audit.state), [session, audit.state]);
   // Blocked findings (missing a tool's data) and the actions to configure / import / Quick Audit travel with the review.
@@ -373,7 +374,8 @@ function Review({ session, runs, busy, act, setSession, onDone, onGo, clusterSit
           <textarea rows={2} placeholder="Ghi chú (bắt buộc khi yêu cầu chỉnh sửa hoặc từ chối)" value={note} onChange={(e) => setNote(e.target.value)} data-mr-note="1" />
           <div className="row wrap">
             {single && <label className="row small mr-check" data-mr-approve-confirm="1"><input type="checkbox" checked={seen} onChange={() => setSeen((v) => !v)} />Tôi duyệt phiên bản này{session.draft ? ` (bản nháp ${session.draft.draft_revision})` : ''}; {unresolved.count} khoảng trống vẫn được ghi lại.</label>}
-            <button className="primary" disabled={!a.can_approve || busy === 'approve' || (single ? !seen : pending.some((g) => !ack.has(g.id)))} onClick={approve} data-mr-act="approve">Duyệt phiên bản này</button>
+            {editing && <span className="muted small" data-mr-editing="1">Bản sửa chưa có thay đổi nào nên chưa cần duyệt.</span>}
+            <button className="primary" disabled={!a.can_approve || editing || busy === 'approve' || (single ? !seen : pending.some((g) => !ack.has(g.id)))} onClick={approve} data-mr-act="approve">Duyệt phiên bản này</button>
             <button disabled={busy === 'changes' || !note.trim()} onClick={changes} data-mr-act="request-changes">Yêu cầu chỉnh sửa</button>
             {!confirmReject && <button disabled={busy === 'reject'} onClick={() => setConfirmReject(true)} data-mr-act="reject">Từ chối…</button>}
             {!single && pending.some((g) => !ack.has(g.id)) && <span className="muted small">Chọn và xác nhận hết các mục thiếu bằng chứng để duyệt.</span>}

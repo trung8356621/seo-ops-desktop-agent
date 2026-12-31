@@ -4,7 +4,7 @@ import { Badge } from './ui';
 import { CLAIM_BY, REVIEW_STATE, agentRunBlock, findingsOf, reportQuality, researchReview, reviewByFinding } from './model.mjs';
 import { Notice } from './industryUi';
 import { Readable, plainText } from '../../../RichText';
-import { runView, sectionLabel } from './researchModel.mjs';
+import { keptInDraft, runView, sectionLabel } from './researchModel.mjs';
 
 /** Shared pieces of Nghiên cứu thị trường: reads that follow the app's events, decisions, and small display parts. */
 
@@ -105,6 +105,35 @@ export function Elapsed({ since }) {
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, []);
   const t = Date.parse(since || '');
   return Number.isNaN(t) ? null : <span data-rs-elapsed="1">{span(Date.now() - t)}</span>;
+}
+
+/**
+ * A revision that is open but does not change the report yet: nothing to approve. It stays open until the user closes
+ * it here; what was written in it is named first.
+ */
+export function EditingNotice({ session, st, ev, open }) {
+  const act = useAction();
+  const store = useStore();
+  const [ask, setAsk] = useState(false);
+  const kept = keptInDraft(st.draft, findingsOf(session), session, ev.state);
+  const proposals = ev.quality ? ev.quality.counts.exception : 0;
+  const close = () => act.run('close', async () => { await unwrap(api.marketResearch.cancel(st.ref, null)); store.invalidate(...RESEARCH_READS); });
+  return (
+    <>
+      <Notice testId="editing" title={ask ? 'Đóng bản sửa này?' : 'Bạn đang có một bản sửa, chưa có gì cần duyệt'}
+        text={ask ? `Báo cáo đang dùng giữ nguyên.${kept ? ` Bản sửa đang có ${kept}. Các mục này được lưu cùng bản đã đóng, không chuyển sang bản sửa sau.` : ' Bản sửa chưa có nội dung nào được ghi.'}`
+          : `Chưa có phát hiện nào khác báo cáo đang dùng.${kept ? ` Đã lưu trong bản sửa: ${kept}.` : ''}`}>
+        {ask
+          ? <><button type="button" className="p2-btn" onClick={close} disabled={!!act.busy} data-rs-act="draft-close-yes">{act.busy ? 'Đang đóng…' : 'Đóng bản sửa'}</button><button type="button" className="p2-link" onClick={() => setAsk(false)} disabled={!!act.busy}>Giữ lại</button></>
+          : <>
+            {proposals > 0 && <button type="button" className="p2-link" onClick={() => open('exceptions')} data-rs-act="draft-proposals">{proposals} đề xuất của Agent</button>}
+            <button type="button" className="p2-link" onClick={() => setAsk(true)} data-rs-act="draft-close">Đóng bản sửa</button>
+            <button type="button" className="p2-btn ghost" onClick={() => open('list', { claim: null })} data-p2-primary="research-edit">Tiếp tục chỉnh sửa</button>
+          </>}
+      </Notice>
+      <Failure act={act} testId="draft-close" />
+    </>
+  );
 }
 
 export const Failure = ({ act, testId }) => (act.error ? <Notice tone="err" testId={testId} title="Chưa thực hiện được" text={act.error} /> : null);
