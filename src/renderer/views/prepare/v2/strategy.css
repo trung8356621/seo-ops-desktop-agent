@@ -147,3 +147,4 @@
   .p2 .st-two, .p2 .st-diff dd { grid-template-columns: minmax(0, 1fr); }
   .p2 .st-legend-note { margin-left: 0; }
 }
+.st-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 4px 16px; }

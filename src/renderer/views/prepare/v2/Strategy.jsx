@@ -36,6 +36,7 @@ export function StrategyModule({ ctx }) {
   const screen = nav.screen === 'main' ? (siteId != null ? 'site' : 'main') : nav.screen === 'compare' && nav.params.history ? 'site' : nav.screen;
   const row = siteId != null ? model.rows.find((r) => r.siteId === siteId) : model.rows.find((r) => r.siteId === Number(ctx.siteId)) || model.rows[0];
 
+  const closeDraft = (r) => act.run('close', r.siteId, () => svc.closeDraft(r.siteId, r.draft.version), `Đã đóng bản nháp v${r.draft.version} của ${r.domain}. Bản đang dùng không đổi.`);
   const home = (flash = null) => go(MODULE, 'main', flash ? { flash } : {});
   // Quay lại goes to the screen the user came from. Opening the screen one came from is going back, so the way back
   // never grows into a chain of screens.
@@ -55,7 +56,7 @@ export function StrategyModule({ ctx }) {
   useEffect(() => { act.setError(null); act.setNotice(null); }, [screen, siteId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!model.rows.length) return <div className="ik-sheet" data-st-screen="empty"><div className="ik-empty"><b>Chưa có website nào</b><span>Thêm website vào nhóm ở Kiến thức ngành trước, sau đó quay lại đây.</span></div></div>;
-  if (screen === 'main') return <StrategyOverview ctx={ctx} model={model} viewId={id('main')} flash={nav.params.flash} open={openList} openSite={openSite} onRetry={model.retry} />;
+  if (screen === 'main') return <StrategyOverview ctx={ctx} model={model} viewId={id('main')} flash={nav.params.flash} open={openList} openSite={openSite} onRetry={model.retry} act={act} onCloseDraft={closeDraft} />;
   if (screen === 'list') {
     return <StrategyTopics ctx={ctx} model={model} viewId={id('list')} act={act} backLabel={label} onBack={back} openSite={openSite}
       onSave={(t, d) => act.run('topic', t.siteId, () => svc.topic(t.siteId, 'update', { ...d, id: t.d.id }))}
@@ -64,11 +65,11 @@ export function StrategyModule({ ctx }) {
   }
   if (!row) return <div className="ik-sheet"><div className="ik-empty"><b>Website này không thuộc nhóm đang xem</b><span>Chọn nhóm website khác ở góc phải trên.</span><div className="ik-actions rs-start"><button type="button" className="p2-btn" onClick={() => home()}>Về tổng quan</button></div></div></div>;
   if (row.load) return <LoadState state={row.load === 'error' ? { status: 'error', message: row.message, kind: row.kind } : { status: 'loading' }} what={`chiến lược của ${row.domain}`} onRetry={() => model.retry(row.siteId)} testId="strategy" />;
-  return <SiteScreen key={`${row.siteId}:${screen}`} {...{ ctx, model, row, screen, act, id, openList, openSite, home, back, label }} />;
+  return <SiteScreen key={`${row.siteId}:${screen}`} {...{ ctx, model, row, screen, act, id, openList, openSite, home, back, label, closeDraft }} />;
 }
 
 /** The screens of one website. Its two reads are the ones the overview already made. */
-function SiteScreen({ ctx, model, row, screen, act, id, openList, openSite, home, back, label }) {
+function SiteScreen({ ctx, model, row, screen, act, id, openList, openSite, home, back, label, closeDraft }) {
   const { go, nav } = ctx;
   const { st, strat, fresh } = useSiteReads(row.siteId);
   const dir = model.dirs.get(row.siteId);
@@ -84,12 +85,13 @@ function SiteScreen({ ctx, model, row, screen, act, id, openList, openSite, home
   const files = { onCopy: svc.copy, onDownload: svc.download };
   if (screen === 'compare') {
     return <StrategyReview {...common} act={act} fresh={fresh} reads={[st, strat]} directionsOk={model.directionsOk} openSite={openSite} go={go}
+      onCloseDraft={async (r) => { if (await closeDraft(r)) home(`Đã đóng bản nháp v${r.draft.version} của ${r.domain}. Bản đang dùng không đổi.`); }}
       onApprove={async (version) => { if (await act.run('activate', row.siteId, () => svc.activate(row.siteId, version))) home(`${row.domain} đang dùng bản v${version}.`); }} />;
   }
   if (screen === 'edit') return <Edit common={common} act={act} fresh={fresh} openSite={openSite} />;
   if (screen === 'initial') return <First common={common} status={st.data} fresh={fresh} reads={[st, strat]} home={home} exporter={exporter} files={files} />;
   if (screen === 'expand') return <Expand common={common} status={st.data} st={st} onAddManual={() => { openList({ siteId: row.siteId, mode: 'add' }); }} />;
-  return <StrategySite {...common} {...files} act={act} dir={dir ? { ...dir, labels } : null} issue={agentIssue(ctx)} useVersion={useVersion} useSite={useSiteContext} go={go} openSite={openSite} flash={nav.params.flash}
+  return <StrategySite {...common} {...files} act={act} dir={dir ? { ...dir, labels } : null} issue={agentIssue(ctx)} useVersion={useVersion} useSite={useSiteContext} go={go} openSite={openSite} flash={nav.params.flash} onCloseDraft={closeDraft}
     onExport={exporter(row.active)} onTopic={(d) => openList({ siteId: row.siteId, kind: d.status === 'paused' ? 'paused' : 'active', sel: `${row.siteId}/${d.status === 'paused' ? 'paused' : 'active'}/${topicKey(d)}` })}
     onRatio={(v) => act.run('ratio', row.siteId, () => svc.ratio(row.siteId, v), v == null ? 'Đã bỏ tỷ lệ bài mới.' : `Đã lưu tỷ lệ ${v}% bài mới.`)} />;
 }
@@ -98,7 +100,7 @@ function Edit({ common, act, fresh, openSite }) {
   const { ctx, row } = common;
   const redraft = useRedraft(ctx, row.siteId);
   return <StrategyEdit {...common} act={act} fresh={fresh} redraft={redraft} useSite={useSiteContext}
-    onSave={async (body, note) => { const r = await act.run('save', row.siteId, () => svc.saveDraft(row.siteId, body, note)); if (r) openSite(row, 'compare'); return r; }} />;
+    onSave={async (body, note) => { const r = await act.run('save', row.siteId, () => svc.saveDraft(row.siteId, body, note)); if (r && r.unchanged && !r.draft) act.setNotice('Không có thay đổi nào nên không tạo bản nháp.'); else if (r) openSite(row, 'compare'); return r; }} />;
 }
 
 const stopTopics = (siteId) => unwrap(api.foundation.orientationsCancel(siteId)).catch(() => {});

@@ -1381,6 +1381,8 @@ class Foundation {
   strategySave(siteId, { body, newArticleRatio, changeNote = '', provenance = null }) {
     return this.call('strategy-save', 'POST', { site_id: siteId, body, change_note: changeNote, ...(newArticleRatio !== undefined ? { new_article_ratio: newArticleRatio } : {}), ...(provenance ? { provenance } : {}) });
   }
+  /** Closes a draft without changes (SEO-OPS refuses one that has any); the version in effect is not touched. */
+  strategyCloseDraft(siteId, version) { return this.call('strategy-close-draft', 'POST', { site_id: siteId, version }); }
   async strategyActivate(siteId, version) {
     // A draft that brings topics the version in effect does not have is an expansion of a confirmed registry.
     const st = await this.status(siteId, { fresh: true }).catch(() => null);
@@ -2037,18 +2039,17 @@ class Foundation {
     }
 
     // 5) Synthesize only after full inventory evaluated + synced — then Manager Review.
+    // The report stays with the survey (seo_site_foundations.synthesis_report). It never writes a strategy draft: the
+    // survey does not change topics, so there is nothing for the Manager to approve.
     this.surveyProgress(siteId, 'synthesize', 'Synthesize — tổng hợp bằng chứng sau full survey…');
-    let synthesis = null;
     try {
-      synthesis = await this.withHttpRetry(
+      await this.withHttpRetry(
         () => this.synthesize(siteId, runRef),
         { siteId, label: 'POST foundation/synthesize', phase: 'synthesize' },
       );
     } catch (err) {
       if (err.kind !== 'capability_required' && err.status !== 404) throw err;
     }
-    this.surveyProgress(siteId, 'strategy', 'Persisting — bổ sung foundation summary (draft only)…');
-    await this.appendAuditFindings({ siteId, synthesis });
     const after = await this.withHttpRetry(
       () => this.status(siteId, { fresh: true }),
       { siteId, label: 'GET foundation/status (post-survey)', phase: 'strategy' },
@@ -2362,32 +2363,6 @@ class Foundation {
       fs.copyFileSync(inventoryPath, path.join(cwd, CTX_FILES.inventory));
     }
     return pack;
-  }
-
-  /**
-   * After Keyword Audit: draft-only append of foundation summary.
-   * Never auto-activate (would bump Strategy revision and trip audit_strategy_version mismatch).
-   * Directions from Step 1 stay untouched on the active revision; growth_opportunities live on foundation row.
-   */
-  async appendAuditFindings({ siteId, synthesis }) {
-    const strat = await this.strategy(siteId);
-    const active = strat.active;
-    if (!active) return null;
-    const summaryBits = [];
-    if (synthesis && synthesis.foundation_summary) summaryBits.push(String(synthesis.foundation_summary));
-    if (synthesis && synthesis.growth_opportunities && synthesis.growth_opportunities.length) {
-      summaryBits.push(`Growth opportunities: ${synthesis.growth_opportunities.length} nhóm Topic.`);
-    }
-    if (synthesis && synthesis.topic_proposal_groups) summaryBits.push(`Topic mới đề xuất: ${synthesis.topic_proposal_groups.length} nhóm.`);
-    const foundation_summary = summaryBits.join(' ') || (active.body.foundation_summary || '');
-    if (foundation_summary === (active.body.foundation_summary || '')) return null;
-    const body = { ...active.body, foundation_summary, directions: active.body.directions };
-    const saved = await this.strategySave(siteId, {
-      body,
-      changeNote: 'Step 2 — bản nháp bổ sung foundation summary (Directions giữ nguyên; Manager duyệt nếu muốn áp dụng)',
-      provenance: { source: 'agent_post_audit_twostage' },
-    });
-    return saved.draft || saved;
   }
 
   async withRetry(fn, shouldRetry = () => true) {
@@ -3263,6 +3238,14 @@ class Foundation {
     return body;
   }
 
+  /** Knowledge groups of the industry a topic can belong to; [] when SEO-OPS has no confirmed catalog. */
+  async knowledgeGroups(siteId) {
+    const st = await this.status(siteId).catch(() => null);
+    const catalog = (st && ((st.strategy_init && st.strategy_init.skill_catalog) || (st.industry_init && st.industry_init.skill_catalog))) || null;
+    const nodes = (catalog && ((catalog.active && catalog.active.nodes) || catalog.nodes)) || [];
+    return nodes.filter((n) => n && n.id).map((n) => ({ id: String(n.id), name: n.name || '', description: n.description || '' }));
+  }
+
   /** Master Strategy draft after survey + synthesis (saved as draft; never activated without the Manager). */
   async draftStrategy({ siteId, dataLanguage, provider, overview, siteContext = null, synthesis = null, note = '' }) {
     const sc = this.normalizeSiteContext(siteContext || (overview && overview.site_context) || null);
@@ -3270,9 +3253,11 @@ class Foundation {
     const indCtx = (sc && sc.industry_context) || null;
     const topicsFull = (agentCtx && agentCtx.topics && agentCtx.topics.items) || (overview.topics || []);
     const marketResearch = await this.marketResearchFor(siteId);
+    const groups = await this.knowledgeGroups(siteId);
     const payload = {
       website: `site:${siteId}`,
       data_language: dataLanguage,
+      ...(groups.length ? { skill_catalog: { nodes: groups } } : {}),
       site_context: agentCtx,
       confirmed_group_direction: (indCtx && indCtx.confirmed_group_direction) || null,
       confirmed_website_strategy: (indCtx && indCtx.confirmed_website_strategy) || null,
@@ -3289,7 +3274,7 @@ class Foundation {
       },
       manager_note: note || null,
       ...(marketResearch ? { market_research: marketResearch } : {}),
-      output_template: '{"audiences":"","goals":"","focus":"","content_scope":"","restrictions":"","core_topics":[""],"support_topics":[""],"directions":[{"name":"","goal":"","audience":"","content_scope":"","limits":"","keywords_hint":[""],"focus":""}],"foundation_summary":""}',
+      output_template: '{"audiences":"","goals":"","focus":"","content_scope":"","restrictions":"","core_topics":[""],"support_topics":[""],"directions":[{"name":"","goal":"","objective":"GEO|Traffic|Conversion|Other","audience":"","content_scope":"","limits":"","reason":"","keywords_hint":[""],"focus":"","supports_product":false,"content_ideas":["","","","",""],"skill_node_ids":["node_id"]}],"foundation_summary":""}',
     };
     const rules = [
       'Official Site Configuration in `site_context` is SSOT for company, industry and products. Do NOT regenerate or rewrite those fields; leave them out of the JSON output.',
@@ -3298,6 +3283,8 @@ class Foundation {
       'important_pages are roots only. Ground strategy in full domain_link_list, verified_product_cats hierarchy, and topics — do not treat the site as empty SEO just because Topic coverage is incomplete.',
       'Author only strategy fields: audiences, goals, focus, content_scope, restrictions, core_topics, support_topics, directions, foundation_summary — from survey evidence (`synthesis`) and site_context. Unknown facts stay empty; never invent products, prices or volumes.',
       'Propose as many growth Directions as the evidence supports (no fixed number); each Direction is a distinct growth line, not a topic copy.',
+      ...(groups.length ? ['Each Direction MUST list in skill_node_ids one or more ids of skill_catalog.nodes it belongs to. Use only ids from that list; never invent one.'] : []),
+      'Each Direction states its objective, its reason (the evidence it stands on) and up to 5 concrete, distinct content_ideas. When fewer are justified, return only those.',
       'core_topics / support_topics prefer existing topic names and major product_cat / Domain Link themes that survey evidence supports. Write in Vietnamese.',
     ];
     if (marketResearch) rules.push(...marketResearchRules(marketResearch));
@@ -3306,7 +3293,11 @@ class Foundation {
     const body = { ...this.officialProfileFromContext(sc) };
     for (const f of ['audiences', 'goals', 'focus', 'content_scope', 'restrictions', 'foundation_summary']) if (typeof p[f] === 'string' && p[f].trim()) body[f] = p[f];
     for (const f of ['core_topics', 'support_topics']) if (Array.isArray(p[f])) body[f] = p[f].map(String);
-    body.directions = (Array.isArray(p.directions) ? p.directions : []).filter((d) => d && d.name).map((d) => ({ ...d, origin: 'initialization', status: 'active' }));
+    const known = new Set(groups.map((g) => g.id));
+    body.directions = (Array.isArray(p.directions) ? p.directions : []).filter((d) => d && d.name).map((d) => ({
+      ...d, origin: 'initialization', status: 'active',
+      skill_node_ids: [...new Set((Array.isArray(d.skill_node_ids) ? d.skill_node_ids : []).map((x) => String(x).trim()))].filter((x) => known.has(x)),
+    }));
     Object.assign(body, this.officialProfileFromContext(sc));
     if (synthesis && synthesis.foundation_summary && !body.foundation_summary) body.foundation_summary = String(synthesis.foundation_summary);
     const changeNote = synthesis ? 'Bản nháp sau khảo sát và tổng hợp bằng chứng từ khóa' : 'Bản nháp do Agent tạo sau khảo sát';

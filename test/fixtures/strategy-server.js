@@ -56,7 +56,8 @@ function strategyServer({ sites, firstDraft = false, confirmed = true, unverifie
   ], { change_note: 'Thêm mảng sự kiện, tạm dừng nhóm chi phí', new_article_ratio: 80, idea_warnings: [{ direction: 'Balo sự kiện và hội nghị', message: 'Chủ đề này chưa có ý tưởng nội dung.' }] });
   s1.draft.body.audiences = s1.active.body.audiences;
   s1.draft.body.goals = 'Tăng yêu cầu báo giá từ khách doanh nghiệp và công ty sự kiện.';
-  if (state.sites[2]) state.sites[2].draft = rev(3, 'draft', clone(TOPICS[2]));
+  // What a keyword survey used to leave behind: the version in effect + a summary that says nothing.
+  if (state.sites[2]) { state.sites[2].draft = rev(3, 'draft', clone(TOPICS[2]), { provenance: { source: 'agent_post_audit_twostage' } }); state.sites[2].draft.body.foundation_summary = 'Topic mới đề xuất: 0 nhóm.'; }
   if (state.sites[3]) state.sites[3].proposals = [T('', 'Túi giữ nhiệt quảng cáo', [9, 3], { focus: 'Mảng mới' }), T('', 'Túi vải đựng quà Tết', [4, 8], { focus: 'Theo mùa' })].map(({ id, status, ...d }) => ({ ...d, content_ideas: ['Chọn kích thước theo quà', 'So sánh ba kiểu in', 'Thời gian đặt trước Tết', 'Chi phí theo số lượng', 'Mẫu đã làm'] }));
   const five = ['Balo đồng phục trường học', 'Chọn balo theo cấp học', 'Balo chống gù lưng', 'In tên trường lên balo', 'Bảo quản balo học sinh'].map((name, i) => ({ ...T('', name, [5, i + 1]), selected: true, content_ideas: ['Hướng dẫn chọn', 'So sánh mẫu', 'Câu hỏi thường gặp', 'Bảng quy cách', 'Kinh nghiệm đặt hàng'] })).map(({ id, status, ...d }) => d);
   if (firstDraft && state.sites[5]) { state.sites[5].first = clone(five); state.sites[5].first_state = 'draft'; }
@@ -74,12 +75,15 @@ function strategyServer({ sites, firstDraft = false, confirmed = true, unverifie
         state: x.first_state, confirmed_version: x.active ? x.active.version : null, can_start_orientations: state.confirmed, cluster_direction_ready: state.confirmed, cluster_direction_pending_sites: pending(), idea_warnings: [], skill_catalog: catalog,
         ...(x.first.length ? { draft: { directions: clone(x.first), skill_node_ids: ['n5'], skill_node_reasons: [] } } : {}), ...(x.proposals.length ? { proposed_additions: { new: clone(x.proposals), already_in_registry: [], idea_warnings: [] } } : {}),
       },
-      strategy: { active_version: x.active ? x.active.version : null, draft_version: x.draft ? x.draft.version : null, topics_summary: { total: topics.length, active: topics.filter((d) => d.status === 'active').length, paused: topics.filter((d) => d.status === 'paused').length } },
+      strategy: { active_version: x.active ? x.active.version : null, draft_version: x.draft ? x.draft.version : null, draft_has_changes: x.draft ? changes(x) : null, topics_summary: { total: topics.length, active: topics.filter((d) => d.status === 'active').length, paused: topics.filter((d) => d.status === 'paused').length } },
       coverage: { inventory_total: 200, evaluated: 200 }, applied: x.verified ? 200 : 0, reasons: [],
     };
   };
+  const content = (r) => JSON.stringify([r.new_article_ratio, r.body.goals || '', r.body.audiences || '', r.body.directions.map((d) => [d.id, d.name, d.status, d.goal, d.audience, d.content_scope, d.skill_node_ids])]);
+  const changes = (x) => !x.active || content(x.draft) !== content(x.active);
   const strategy = (i) => {
     const x = of(i);
+    if (x.draft) x.draft.has_changes = changes(x);
     const all = [x.draft, x.active, ...x.old].filter(Boolean);
     return clone({ active: x.active, draft: x.draft, version: i.version ? all.find((r) => r.version === Number(i.version)) || null : null, history: all.map(({ body, ...h }) => h) });
   };
@@ -102,7 +106,14 @@ function strategyServer({ sites, firstDraft = false, confirmed = true, unverifie
     'foundation/status': (i) => status(i),
     'foundation/strategy': (i) => (state.broken.has(Number(i.site_id)) ? fail(500, 'Máy chủ không trả lời.') : strategy(i)),
     'foundation/overview': (i) => ({ site_context: { company: 'Công ty May Thử Nghiệm', short_description: 'Xưởng may balo, túi xách theo yêu cầu.', website_type_label: 'Giới thiệu sản phẩm', identity: { domain: (sites.find((s) => s.site_id === Number(i.site_id)) || {}).domain }, verified_product_cats: { total: 14 }, important_pages: { total: 22 }, domain_link_list: { total: 310 } } }),
-    'foundation/strategy-save': (i) => { const x = of(i); const v = x.draft ? x.draft.version : top(x) + 1; x.draft = rev(v, 'draft', withIds(i.body.directions), { change_note: i.change_note || null, new_article_ratio: x.active ? x.active.new_article_ratio : null }); x.draft.body = { ...i.body, directions: x.draft.body.directions }; return strategy(i); },
+    'foundation/strategy-save': (i) => { const x = of(i); if (!x.draft && x.active && content({ new_article_ratio: x.active.new_article_ratio, body: i.body }) === content(x.active)) return { draft: null, unchanged: true }; const v = x.draft ? x.draft.version : top(x) + 1; x.draft = rev(v, 'draft', withIds(i.body.directions), { change_note: i.change_note || null, new_article_ratio: x.active ? x.active.new_article_ratio : null }); x.draft.body = { ...i.body, directions: x.draft.body.directions }; return { draft: strategy(i).draft, unchanged: false }; },
+    'foundation/strategy-close-draft': (i) => {
+      const x = of(i);
+      if (!x.draft || x.draft.version !== Number(i.version)) return fail(422, 'Phiên bản này không còn là bản nháp.');
+      if (changes(x)) return fail(422, 'Bản nháp có thay đổi thật, cần xem và duyệt, không đóng được.');
+      const closed = { ...x.draft, status: 'withdrawn' }; x.old.unshift(closed); x.draft = null;
+      return { closed: clone(closed) };
+    },
     'foundation/strategy-activate': (i) => {
       const x = of(i);
       if (!state.confirmed) return fail(422, 'Định hướng của nhóm website chưa được xác nhận.');

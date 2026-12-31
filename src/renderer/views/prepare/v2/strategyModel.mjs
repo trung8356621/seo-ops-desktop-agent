@@ -37,23 +37,31 @@ export const TOPIC_FIELDS = [
 ];
 export const TEXT_FIELDS = [
   ['audiences', 'Khách hàng ưu tiên'], ['goals', 'Mục tiêu SEO'], ['focus', 'Trọng tâm nội dung'], ['content_scope', 'Phạm vi nội dung'],
-  ['restrictions', 'Giới hạn, không làm'], ['foundation_summary', 'Tóm tắt khởi tạo'],
+  ['restrictions', 'Giới hạn, không làm'],
 ];
+// foundation_summary (a note of the run that wrote the version) is not content: it is shown apart and never asks for approval.
+const GROUPS = [['skill_node_ids', 'Nhóm kiến thức của chiến lược'], ['skill_node_reasons', 'Lý do chọn nhóm kiến thức']];
 const LISTS = [['core_topics', 'Chủ đề cốt lõi'], ['support_topics', 'Chủ đề hỗ trợ']];
 const OFFICIAL = [['business_profile', 'Hồ sơ doanh nghiệp'], ['industry', 'Ngành'], ['products_services', 'Sản phẩm, dịch vụ']];
 
 const shown = (field, v, groupName) => {
   if (field === 'supports_product') return v === true ? 'Có' : v === false ? 'Không' : '';
   if (field === 'objective') return objectiveLabel(v) || '';
+  if (field === 'skill_node_reasons') return list(v).map((r) => `${groupName(r.node_id) || 'Nhóm chưa rõ tên'}: ${text(r.reason)}`).join('\n\n');
   if (field === 'skill_node_ids') return list(v).map((id) => groupName(id) || 'Nhóm chưa rõ tên').join(', ');
   return Array.isArray(v) ? v.map(text).filter(Boolean).join('; ') : text(v);
 };
-const same = (a, b) => JSON.stringify(Array.isArray(a) ? a.map(text) : text(a)) === JSON.stringify(Array.isArray(b) ? b.map(text) : text(b));
+const plain = (v, field) => {
+  if (field === 'skill_node_reasons') return list(v).map((r) => `${text(r.node_id)}:${text(r.reason)}`).sort();
+  if (!Array.isArray(v)) return text(v);
+  return field === 'skill_node_ids' ? v.map(text).sort() : v.map(text); // the order of groups means nothing
+};
+const same = (a, b, field) => JSON.stringify(plain(a, field)) === JSON.stringify(plain(b, field));
 const blank = (v) => v == null || (Array.isArray(v) ? !v.length : text(v) === '');
 
 /** Fields of one topic (or of the strategy text) that differ, as readable old → new. */
 function fieldChanges(fields, a, b, groupName) {
-  return fields.filter(([f]) => !(blank(a[f]) && blank(b[f])) && !same(a[f], b[f]))
+  return fields.filter(([f]) => !(blank(a[f]) && blank(b[f])) && !same(a[f], b[f], f))
     .map(([f, label]) => ({ field: f, label, from: shown(f, a[f], groupName), to: shown(f, b[f], groupName) }));
 }
 
@@ -77,7 +85,7 @@ export function compareStrategy(active, draft, groupName = () => null) {
   for (const [key, b] of dm) if (!am.has(key)) rows.push({ key, topic: b, kind: 'added', fields: [] });
   const ab = (active && active.body) || {};
   const db = (draft && draft.body) || {};
-  const texts = active && draft ? fieldChanges([...TEXT_FIELDS, ...LISTS, ...OFFICIAL], ab, db, groupName) : [];
+  const texts = active && draft ? fieldChanges([...TEXT_FIELDS, ...LISTS, ...GROUPS, ...OFFICIAL], ab, db, groupName) : [];
   const ratio = active && draft && (active.new_article_ratio ?? null) !== (draft.new_article_ratio ?? null)
     ? [{ field: 'ratio', label: 'Tỷ lệ bài mới', from: ratioText(active.new_article_ratio), to: ratioText(draft.new_article_ratio) }] : [];
   const count = { same: 0, added: 0, changed: 0, removed: 0, resumed: 0 };
@@ -128,13 +136,15 @@ export function siteRows({ sites, strategies, statuses, directions = {} }) {
     const raw = (e && e.data && e.data.draft) || null;
     const legacy = !!raw && (isLegacyDraft(raw) || !!(status && status.strategy && status.strategy.draft_legacy));
     const draft = raw && (!active || raw.version !== active.version) ? raw : null;
-    const diff = active && draft && !legacy ? compareStrategy(active, draft, name) : null;
+    // SEO-OPS says a draft is empty also when topics were added after it was made: it must not read as "removes them".
+    const closable = !!(active && draft && draft.has_changes === false);
+    const diff = active && draft && !legacy ? compareStrategy(active, closable ? active : draft, name) : null;
     const proposals = list(si.proposed_additions && si.proposed_additions.new).filter((d) => d && d.name);
     const first = !active && si.state !== 'confirmed' ? list(si.draft && si.draft.directions).filter((d) => d && d.name && d.selected !== false) : [];
     const row = {
       siteId: id, domain: s.domain, load, message: e && e.message, kind: e && e.kind,
       stale: !load && e.status === 'error' ? e.message || 'Lỗi tải' : null,
-      statusLoad: loadOf(st), status, active, draft, legacy, diff, history: list(e && e.data && e.data.history),
+      statusLoad: loadOf(st), status, active, draft, legacy, diff, closable, history: list(e && e.data && e.data.history),
       topics: inUse(active), pausedTopics: paused(active), proposals, first,
       direction: dir ? text(dir.confirmed_direction) : null, directionKnown: !!dir,
       gate: status ? expansionGate(status) : null,
@@ -163,7 +173,7 @@ export function siteTask(r) {
     case 'none': return { text: r.legacy ? 'Chỉ có bản nháp theo cách làm cũ' : 'Chưa có chiến lược', tone: 'none', label: 'Tạo chủ đề đầu tiên', screen: 'initial', primary: true };
     case 'review': return { text: `Bản nháp v${v} chờ duyệt${r.diff ? `: ${changeText(r.diff)}` : ''}`, tone: '', label: 'Xem và duyệt', screen: 'compare', primary: true };
     case 'proposals': return { text: `${r.proposals.length} chủ đề Agent đề xuất thêm`, tone: '', label: 'Xem đề xuất', screen: 'expand', primary: true };
-    case 'draft_same': return { text: `Bản nháp v${v} giống bản đang dùng`, tone: 'none', label: 'Xem chiến lược', screen: 'site' };
+    case 'draft_same': return { text: `Bản nháp v${v} không có thay đổi`, tone: 'none', label: 'Xem chiến lược', screen: 'site' };
     default: return { text: r.legacy ? 'Có bản nháp theo cách làm cũ' : 'Không có bản nháp', tone: 'none', label: 'Xem chiến lược', screen: 'site' };
   }
 }
@@ -307,6 +317,7 @@ export function draftBody(form, base, site = null) {
   return {
     ...officialFields(site, b),
     ...Object.fromEntries(TEXT_FIELDS.map(([k]) => [k, form[k]])),
+    foundation_summary: b.foundation_summary || '',
     core_topics: toList(form.core_topics), support_topics: toList(form.support_topics),
     directions: form.directions.filter((d) => text(d.name)),
     skill_node_ids: b.skill_node_ids || [],

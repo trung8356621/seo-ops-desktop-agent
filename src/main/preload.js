@@ -302,6 +302,7 @@ contextBridge.exposeInMainWorld('agent', {
     remediation: (siteId, dataLanguage, page, linksPage) => call('fnd:remediation', siteId, dataLanguage, page, linksPage),
     strategy: (siteId, version) => call('fnd:strategy', siteId, version),
     strategySave: (siteId, req) => call('fnd:strategySave', siteId, req),
+    strategyCloseDraft: (siteId, version) => call('fnd:strategyCloseDraft', siteId, version),
     strategyActivate: (siteId, version) => call('fnd:strategyActivate', siteId, version),
     redraftStrategy: (req) => call('fnd:redraftStrategy', req),
     direction: (siteId, op, direction) => call('fnd:direction', siteId, op, direction),

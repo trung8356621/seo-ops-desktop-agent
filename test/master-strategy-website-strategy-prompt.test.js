@@ -276,4 +276,24 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     assert.equal(saved[0].provenance.source, 'agent_strategy_redraft');
     assert.ok(!['agent_initialization', 'agent_post_survey_rc2', 'reopen_review'].includes(saved[0].provenance.source));
   });
+
+  // 2026-12-31: a redraft replaced the topics of two websites without groups, objective or reason, because nobody asked for them.
+  it('a redraft offers the knowledge groups and keeps only group ids that exist', async () => {
+    const captured = [];
+    const f = makeFoundation(captured);
+    const saved = [];
+    f.strategySave = async (siteId, req) => { saved.push(req); return { draft: { version: 2 } }; };
+    const groups = await f.knowledgeGroups(3);
+    assert.ok(groups.length > 0);
+    const run = f.runTask;
+    f.runTask = async (req) => {
+      await run(req);
+      return { conversationId: 'c1', text: `\`\`\`manager-task\n${JSON.stringify({ directions: [{ name: 'Balo', goal: 'g', objective: 'GEO', reason: 'r', skill_node_ids: [groups[0].id, 'made-up', groups[0].id] }, { name: 'Túi', goal: 'g' }] })}\n\`\`\`` };
+    };
+    await f.draftStrategy({ siteId: 3, dataLanguage: 'vi', provider: 'mock-acp', overview: { inventory_total: 1, keywords_in_topic: 0, topics_total: 0, topics: [] }, siteContext: { company: 'Hợp Phát' } });
+    const { prompt } = captured[0];
+    for (const needed of [groups[0].id, 'skill_node_ids', 'GEO|Traffic|Conversion|Other', 'its reason', 'content_ideas', 'supports_product']) assert.ok(prompt.includes(needed), needed);
+    assert.deepEqual(saved[0].body.directions.map((d) => d.skill_node_ids), [[groups[0].id], []]);
+    assert.deepEqual([saved[0].body.directions[0].objective, saved[0].body.directions[0].reason], ['GEO', 'r']);
+  });
 });

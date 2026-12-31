@@ -49,7 +49,7 @@ const DIST = process.env.ST_DIST || path.join(ROOT, 'dist', 'renderer', 'index.h
   const settle = async () => { await page.waitForFunction(() => !document.querySelector('[data-p2-loading], [data-st-site-state="loading"]'), null, { timeout: 20000 }); await page.waitForTimeout(250); };
   const go = async (to, params = {}) => { await page.evaluate((d) => window.dispatchEvent(new CustomEvent('prepare:go', { detail: d })), { module: 'master-strategy', screen: to, params }); await page.waitForTimeout(250); await settle(); };
   const back = async () => { await page.locator('[data-ik-back]').click(); await page.waitForTimeout(250); };
-  const writes = () => p.calls.filter((c) => /save|activate|direction$|ratio|orientation/.test(c.action)).map((c) => c.action.split('/')[1]);
+  const writes = () => p.calls.filter((c) => /save|activate|close|direction$|ratio|orientation/.test(c.action)).map((c) => c.action.split('/')[1]);
   const reopen = async (opt) => {
     p = strategyServer({ sites, ...opt }); server.workflowFixtures = p.handlers;
     await app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows()[0].loadFile(f).catch(() => {}), DIST);
@@ -139,7 +139,18 @@ const DIST = process.env.ST_DIST || path.join(ROOT, 'dist', 'renderer', 'index.h
     check('approved_version_in_use', p.state.sites[1].active.version === 3 && p.calls.filter((c) => c.action === 'foundation/strategy-activate').length === 1); await shot('11-sau-khi-duyet');
 
     // --- no change, not allowed, failed approval
-    await go('compare', { siteId: 2 }); check('no_change_asks_for_nothing', (await note('compare-none').count()) === 1 && /ghost/.test(await page.locator('[data-p2-primary="strategy-activate"]').getAttribute('class'))); await shot('12-ban-nhap-khong-doi');
+    await go('compare', { siteId: 2 }); check('no_change_asks_for_nothing', (await note('compare-none').count()) === 1 && (await page.locator('[data-p2-primary="strategy-activate"]').count()) === 0); await shot('12-ban-nhap-khong-doi');
+    const kept = JSON.stringify(p.state.sites[2].active); await act('close-draft').click(); await note('flash', 'Đã đóng bản nháp v3').waitFor({ timeout: 15000 }); await settle();
+    check('closing_keeps_the_version_in_use', JSON.stringify(p.state.sites[2].active) === kept && !p.state.sites[2].draft && p.calls.filter((c) => c.action === 'foundation/strategy-close-draft').length === 1); await shot('12b-sau-khi-dong');
+    await reopen(); await go('main'); check('empty_draft_is_not_waiting', (await stat('waiting')) === 1 && (await act('close-2').count()) === 1); await shot('12c-tong-quan-ban-nhap-rong');
+    await act('close-2').click(); await note('flash', 'Đã đóng bản nháp v3').waitFor({ timeout: 15000 }); check('closed_from_the_overview', !p.state.sites[2].draft && (await screen('overview').count()) === 1);
+    // --- a group is attached in place; saving nothing makes no draft
+    await go('edit', { siteId: 4 }); check('save_waits_for_an_edit', await act('draft-save').isDisabled());
+    const pick = page.locator('[data-st-draft-topic="4"] [data-st-group-pick="n7"]'); await act('draft-open-4').click(); await pick.check(); await pick.uncheck();
+    if (!(await act('draft-save').isDisabled())) { await act('draft-save').click(); await note('save', 'không tạo bản nháp').waitFor({ timeout: 15000 }); }
+    check('nothing_changed_makes_no_draft', !p.state.sites[4].draft);
+    if (!(await pick.count())) await act('draft-open-4').click(); await pick.check(); await shot('12d-gan-nhom'); await act('draft-save').click(); await screen('compare').waitFor(); await page.locator('[data-st-diff="changed"][data-value="1"]').waitFor({ timeout: 15000 });
+    check('group_waits_for_approval', p.state.sites[4].draft.body.directions[4].skill_node_ids[0] === 'n7' && !p.state.sites[4].active.body.directions[4].skill_node_ids.length); await shot('12e-duyet-nhom');
     await reopen({ unverified: 1 }); await go('compare', { siteId: 1 });
     check('new_topics_wait_for_keywords', (await note('compare-gate').count()) === 1 && await page.locator('[data-p2-primary="strategy-activate"]').isDisabled()); await shot('13-chua-du-dieu-kien');
     await act('edit-draft').click(); await act('draft-remove-5').click(); await act('draft-save').click(); await page.locator('[data-st-diff="added"][data-value="0"]').waitFor({ timeout: 15000 }); await page.waitForTimeout(300);

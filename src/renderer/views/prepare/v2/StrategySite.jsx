@@ -73,11 +73,12 @@ function VersionBody({ rev, catalog, old = false, onTopic = null, open, onOpen }
           {TEXT_FIELDS.map(([k, l]) => <Text key={k} title={l} text={b[k]} testId={k} />)}
           <Text title="Chủ đề cốt lõi" text={listText(b.core_topics)} /><Text title="Chủ đề hỗ trợ" text={listText(b.support_topics)} /></section>
       ) : <p className="ik-quiet" data-st-empty="general">Phiên bản này chỉ có danh sách chủ đề, chưa ghi khách hàng, mục tiêu và giới hạn chung.</p>}
+      {b.foundation_summary && <details className="p2-advanced" data-st-summary="1"><summary>Ghi chú của lượt tạo phiên bản</summary><Readable text={b.foundation_summary} /></details>}
     </>
   );
 }
 
-export function StrategySite({ row, dir, catalog, viewId, act, issue = null, useVersion, useSite, onRatio, onExport, onCopy, onDownload, onTopic, openSite, go, backLabel, onBack, flash }) {
+export function StrategySite({ row, dir, catalog, viewId, act, issue = null, useVersion, useSite, onRatio, onCloseDraft, onExport, onCopy, onDownload, onTopic, openSite, go, backLabel, onBack, flash }) {
   const [v, set] = useView(viewId, { version: null, open: null, scroll: 0 });
   const host = useKeepScroll(viewId);
   const old = v.version && (!row.active || v.version !== row.active.version) ? v.version : null;
@@ -93,7 +94,7 @@ export function StrategySite({ row, dir, catalog, viewId, act, issue = null, use
         actions={row.active && <><ExportMenu make={onExport} onCopy={onCopy} onDownload={onDownload} /><Btn ghost onClick={() => openSite(row, 'edit')} act="edit-strategy">{row.draft && !row.legacy ? 'Sửa bản nháp' : 'Soạn bản mới'}</Btn></>} />
       {flash && <Notice tone="ok" testId="flash" title={flash} />}
       {['review', 'first_review', 'none', 'proposals'].includes(row.state) && <Notice tone="warn" testId="site-task" title={task.text}><Btn onClick={() => openSite(row, task.screen)} data-p2-primary={row.state === 'none' ? 'strategy-initial' : `strategy-${task.screen}`}>{task.label}</Btn></Notice>}
-      {row.state === 'draft_same' && <Notice testId="draft-same" title={task.text} text="Không có gì để duyệt. Bản nháp vẫn được giữ nếu bạn muốn sửa tiếp." />}
+      {(row.closable || row.state === 'draft_same') && <Notice testId="draft-same" title={`Bản nháp v${row.draft.version} không có thay đổi`} text="Không có gì để duyệt. Bản đang dùng và kế hoạch nội dung không bị ảnh hưởng."><CloseDraft row={row} act={act} onClose={onCloseDraft} /></Notice>}
       {act.error && <Notice tone="err" testId="site-act" title="Chưa thực hiện được" text={act.error} />}{act.notice && <Notice tone="ok" testId="site-act" title={act.notice} />}
       <div className="ik-cols">
         <div className="rs-main">
@@ -119,6 +120,9 @@ export function StrategySite({ row, dir, catalog, viewId, act, issue = null, use
   );
 }
 
+/** Only offered when SEO-OPS says the draft is empty; it keeps the version in the history as withdrawn. */
+export const CloseDraft = ({ row, act, onClose }) => (row.closable ? <Btn ghost disabled={!!act.busy} onClick={() => onClose(row)} act="close-draft">{act.busy === 'close' ? 'Đang đóng…' : 'Đóng bản nháp'}</Btn> : null);
+
 // ───────────── Duyệt và so sánh ─────────────
 
 function Change({ r, catalog, open, onOpen }) {
@@ -135,7 +139,7 @@ function Change({ r, catalog, open, onOpen }) {
   );
 }
 
-export function StrategyReview({ row, catalog, viewId, act, fresh, reads, directionsOk, onApprove, openSite, go, backLabel, onBack }) {
+export function StrategyReview({ row, catalog, viewId, act, fresh, reads, directionsOk, onApprove, onCloseDraft, openSite, go, backLabel, onBack }) {
   const [v, set] = useView(viewId, { all: false, only: null, open: null, scroll: 0 });
   const host = useKeepScroll(viewId);
   const { draft, active, diff } = row;
@@ -151,21 +155,23 @@ export function StrategyReview({ row, catalog, viewId, act, fresh, reads, direct
   const blocked = row.legacy ? 'Bản nháp theo cách làm cũ chỉ để tham khảo.' : !fresh ? 'Đang đọc bản nháp mới nhất.' : directionsOk === false ? 'Định hướng của nhóm website chưa được xác nhận hết.' : directionsOk == null ? 'Chưa biết định hướng của nhóm website đã được xác nhận chưa.' : early ? 'Bản nháp thêm chủ đề mới nhưng kho từ khóa chưa xong.' : null;
   const bad = reads.find((x) => x.status === 'error');
   const warnings = draft.idea_warnings || [];
+  const loose = catalog.size ? inUse(draft).filter((d) => !groupsOf(d, catalog).length) : [];
   const tiles = [['added', c.added, 'Thêm'], ['changed', c.changed, 'Sửa'], ['removed', c.removed, 'Loại'], ...(c.resumed ? [['resumed', c.resumed, 'Dùng lại']] : []), ['same', c.same, 'Giữ nguyên']];
   return (
     <div className="ik-sheet ik-detail" ref={host} data-st-screen="compare">
       <Back label={backLabel} onClick={onBack} />
       <Head title={none ? `Bản nháp v${draft.version} không có thay đổi` : `Duyệt bản nháp v${draft.version}`} testId="strategy-compare" meta={[row.domain, active ? `Đang dùng v${active.version}` : 'Chưa có bản đang dùng', draft.created_at ? `Bản nháp ngày ${day(draft.created_at)}` : null]} text={draft.change_note ? `Ghi chú của bản nháp: ${draft.change_note}` : null}
-        actions={!row.legacy && <><Btn ghost onClick={() => openSite(row, 'edit')} act="edit-draft">Sửa bản nháp</Btn><Btn ghost={none} disabled={!!act.busy || !!blocked} title={blocked || undefined} onClick={() => onApprove(draft.version)} data-p2-primary="strategy-activate">{act.busy === 'activate' ? 'Đang duyệt…' : none ? `Chuyển sang v${draft.version}` : `Duyệt và dùng v${draft.version}`}</Btn></>} />
-      {act.error && <Notice tone="err" testId="activate" title="Chưa duyệt được" text={act.error} />}
+        actions={!row.legacy && <><Btn ghost onClick={() => openSite(row, 'edit')} act="edit-draft">Sửa bản nháp</Btn>{none ? <CloseDraft row={row} act={act} onClose={onCloseDraft} /> : <Btn disabled={!!act.busy || !!blocked} title={blocked || undefined} onClick={() => onApprove(draft.version)} data-p2-primary="strategy-activate">{act.busy === 'activate' ? 'Đang duyệt…' : `Duyệt và dùng v${draft.version}`}</Btn>}</>} />
+      {act.error && <Notice tone="err" testId="activate" title={none ? 'Chưa thực hiện được' : 'Chưa duyệt được'} text={act.error} />}
       {bad ? <Notice tone="err" testId="compare-stale" title="Chưa đọc được bản nháp mới nhất" text="Nút duyệt mở lại sau khi đọc được."><Btn ghost onClick={() => reads.forEach((x) => x.status === 'error' && x.reload())} data-p2-draft-reload="1">Tải lại</Btn></Notice>
         : row.legacy ? <Notice testId="compare-legacy" title="Bản nháp theo cách làm cũ" text="Chỉ để tham khảo, không duyệt được." />
           : directionsOk === false ? <Notice tone="warn" testId="compare-direction" title="Chưa duyệt được" text="Định hướng của nhóm website cần được xác nhận trước khi dùng chiến lược mới."><Btn onClick={() => go('website-strategy')} data-p2-primary="compare-direction">Mở định hướng website</Btn></Notice>
             : directionsOk == null ? <Notice testId="compare-direction-unknown" title="Chưa biết định hướng đã xác nhận chưa" text="Bạn xem được thay đổi bên dưới. Nút duyệt mở khi đọc được định hướng của nhóm website." />
               : early ? <Notice tone="warn" testId="compare-gate" title="Chưa duyệt được bản nháp có chủ đề mới" text={`${row.gate.missing.join('. ')}. Bạn cũng có thể sửa bản nháp để bỏ chủ đề mới.`}><Btn onClick={() => go('foundation', 'main', { siteId: row.siteId })} act="open-keywords">Mở kho từ khóa</Btn></Notice>
-                : none ? <Notice testId="compare-none" title="Bản nháp giống hệt bản đang dùng" text="Bạn không cần làm gì. Các chủ đề được liệt kê bên dưới để đối chiếu." /> : null}
+                : none ? <Notice testId="compare-none" title="Không có gì để duyệt" text="Chủ đề, mục tiêu, phạm vi và cấu hình đều giống bản đang dùng. Các chủ đề được liệt kê bên dưới để đối chiếu." /> : null}
       {older && !none && <Notice tone="warn" testId="compare-older" title={`Bản nháp được soạn trước bản v${active.version} đang dùng`} text="Duyệt bản nháp sẽ thay các sửa đổi làm sau đó. Xem kỹ phần Sửa và Loại." />}
       {warnings.length > 0 && !none && <Notice tone="warn" testId="compare-ideas" title={`${warnings.length} chủ đề thiếu ý tưởng nội dung`} text={warnings.map((w) => w.direction).join(', ')} />}
+      {loose.length > 0 && !none && !row.legacy && <Notice tone="warn" testId="compare-groups" title={`${loose.length} chủ đề chưa gắn nhóm kiến thức`} text="Chọn nhóm trong Sửa bản nháp để các chủ đề này có mặt trong bảng phân bổ." />}
       <div className="ik-strip st-tiles" style={{ gridTemplateColumns: `repeat(${tiles.length}, minmax(0, 1fr))` }}>{tiles.map(([id, n, l]) => <button key={id} type="button" disabled={!n} aria-pressed={v.only === id} className={v.only === id ? 'on' : ''} onClick={() => set({ only: v.only === id ? null : id })} data-st-diff={id} data-value={n}><strong>{n}</strong><span>{l}</span></button>)}</div>
       <section className="ik-part"><div className="ik-part-head"><h3>{v.only ? `${shown.length} chủ đề: ${CHANGE[v.only][0].toLowerCase()}` : none || v.all ? `Tất cả ${rows.length} chủ đề` : diff ? `${rows.length - c.same} chủ đề thay đổi` : `${rows.length} chủ đề trong bản nháp`}</h3>{(v.only || (!none && c.same > 0)) && <Link onClick={() => set(v.only ? { only: null } : { all: !v.all })} act="show-all">{v.only ? 'Bỏ lọc' : v.all ? 'Chỉ xem thay đổi' : `Xem cả ${c.same} chủ đề giữ nguyên`}</Link>}</div>
         <ul className="st-changes" data-st-changes={shown.length}>{shown.map((r) => <Change key={r.key} r={r} catalog={catalog} open={v.open === r.key} onOpen={() => set({ open: v.open === r.key ? null : r.key })} />)}</ul>
@@ -178,7 +184,7 @@ export function StrategyReview({ row, catalog, viewId, act, fresh, reads, direct
 // ───────────── Soạn bản nháp ─────────────
 
 /** What the user typed is kept while they look at other screens; a newer draft on SEO-OPS is never overwritten silently. */
-export function StrategyEdit({ row, viewId, act, fresh, redraft, useSite, onSave, backLabel, onBack }) {
+export function StrategyEdit({ row, catalog, viewId, act, fresh, redraft, useSite, onSave, backLabel, onBack }) {
   const base = row.draft && !row.legacy ? row.draft : row.active;
   const site = useSite(row.siteId);
   const key = base ? `${base.version}:${JSON.stringify(base.body)}` : '';
@@ -205,7 +211,7 @@ export function StrategyEdit({ row, viewId, act, fresh, redraft, useSite, onSave
     <div className="ik-sheet ik-detail" ref={host} data-st-screen="edit">
       <Back label={backLabel} onClick={onBack} />
       <Head title={row.draft && !row.legacy ? `Sửa bản nháp v${row.draft.version}` : 'Soạn bản mới'} testId="strategy-edit" meta={[row.domain, row.draft && !row.legacy ? null : `Bắt đầu từ bản v${base.version} đang dùng`]} text="Lưu chỉ tạo bản nháp. Bản đang dùng không đổi cho đến khi bạn duyệt." />
-      {act.error && <Notice tone="err" testId="save" title="Chưa lưu được" text={act.error} />}
+      {act.error && <Notice tone="err" testId="save" title="Chưa lưu được" text={act.error} />}{act.notice && <Notice testId="save" title={act.notice} />}
       {moved && v.dirty && <Notice tone="warn" testId="edit-moved" title="Bản nháp trên SEO-OPS vừa thay đổi" text="Phần bạn đang sửa vẫn còn trên màn hình nhưng chưa lưu được để không ghi đè."><Btn ghost onClick={() => set(start())} act="edit-reload">Dùng bản mới, bỏ phần đang sửa</Btn></Notice>}
       <section className="ik-part st-first"><div className="ik-part-head"><h3>Chủ đề ({f.directions.length})</h3><Link onClick={() => edit({ directions: [...f.directions, emptyTopic()] }) || set({ open: f.directions.length })} act="draft-add">Thêm chủ đề</Link></div>
         <ul className="st-edit">{f.directions.map((d, i) => (
@@ -213,7 +219,7 @@ export function StrategyEdit({ row, viewId, act, fresh, redraft, useSite, onSave
             <div><button type="button" className="st-name" aria-expanded={v.open === i} onClick={() => set({ open: v.open === i ? null : i })}>{d.name || 'Chủ đề mới'}</button>{d.status === 'paused' && <Badge>Tạm dừng</Badge>}<span />
               <Link onClick={() => set({ open: v.open === i ? null : i })} act={`draft-open-${i}`}>{v.open === i ? 'Đóng' : 'Sửa'}</Link>
               {d.id && used.has(topicKey(d)) ? <Link onClick={() => topic(i, { status: d.status === 'paused' ? 'active' : 'paused' })} act={`draft-pause-${i}`}>{d.status === 'paused' ? 'Dùng lại' : 'Tạm dừng'}</Link> : <Link onClick={() => { edit({ directions: f.directions.filter((_, j) => j !== i) }); set({ open: null }); }} act={`draft-remove-${i}`}>Bỏ</Link>}</div>
-            {v.open === i && <TopicFields d={d} onChange={(p) => topic(i, p)} />}
+            {v.open === i && <TopicFields d={d} catalog={catalog} onChange={(p) => topic(i, p)} />}
           </li>
         ))}</ul></section>
       <section className="ik-part"><h3>Nội dung chung</h3><p className="ik-quiet">Hồ sơ doanh nghiệp lấy từ cấu hình website, không nhập lại ở đây.</p>

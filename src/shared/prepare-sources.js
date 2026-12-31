@@ -41,7 +41,7 @@ function compactStatus(s) {
     owner_pending: num(s.owner_pending),
     // Effective / draft versions read like the Master Strategy detail does (strategy.active_version, draft_version).
     strategy: s.strategy ? {
-      active_version: num(s.strategy.active_version), draft_version: num(s.strategy.draft_version), active_legacy: !!s.strategy.active_legacy, draft_legacy: !!s.strategy.draft_legacy,
+      active_version: num(s.strategy.active_version), draft_version: num(s.strategy.draft_version), active_legacy: !!s.strategy.active_legacy, draft_legacy: !!s.strategy.draft_legacy, draft_has_changes: s.strategy.draft_has_changes ?? null,
       topics_summary: s.strategy.topics_summary ? { total: num(s.strategy.topics_summary.total), paused: num(s.strategy.topics_summary.paused), proposed_pending: num(s.strategy.topics_summary.proposed_pending) } : null,
     } : null,
     industry_init: {

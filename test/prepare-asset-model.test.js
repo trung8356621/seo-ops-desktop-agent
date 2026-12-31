@@ -65,6 +65,15 @@ test('legacy drafts are pending reference material, never an effective strategy'
   assert.equal(strategyAsset(STATUS[5]).pending, null);
 });
 
+test('a strategy draft without a business change is not something to review', async () => {
+  const { strategyAsset } = await load('assetModel.mjs');
+  const { compactStatus } = require('../src/shared/prepare-sources');
+  const pending = (over) => strategyAsset(compactStatus({ strategy: { active_version: 1, draft_version: 2, ...over }, strategy_init: { state: 'confirmed', confirmed_version: 1 } })).pending;
+  assert.equal(pending({ draft_has_changes: false }), null);
+  assert.equal(pending({ draft_has_changes: true })[0].kind, 'draft');
+  assert.equal(pending({})[0].kind, 'draft', 'an older server does not say: keep showing it');
+});
+
 test('missing Website Direction never hides or deactivates the effective strategy or applied keywords', async () => {
   const { buildWorkspace } = await load('workspaceModel.mjs');
   const ws = buildWorkspace(raw(), deriveLifecycle);

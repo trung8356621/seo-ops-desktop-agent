@@ -83,7 +83,7 @@ function Groups({ rows, catalog, view, set, open, ctx }) {
   );
 }
 
-function SiteTable({ rows, all, view, set, openSite, open, onRetry, host }) {
+function SiteTable({ rows, all, view, set, openSite, open, onRetry, host, act, onCloseDraft }) {
   const f = SITE_FILTERS[view.sites];
   const list = f ? rows.filter(f.test) : rows;
   return (
@@ -100,8 +100,8 @@ function SiteTable({ rows, all, view, set, openSite, open, onRetry, host }) {
                 <td className="dir"><span className="rs-text" title={r.direction ? plainText(r.direction) : undefined}>{r.direction ? plainText(r.direction) : <em>{r.directionKnown ? 'Chưa duyệt' : 'Chưa đọc được'}</em>}</span></td>
                 <td className="num">{r.active ? <button type="button" className="p2-link" onClick={() => open({ siteId: r.siteId })} data-st-count={r.siteId}>{r.topics.length}</button> : '–'}</td>
                 <td>{r.active ? <>v{r.active.version}{r.active.approved_at && <em>{day(r.active.approved_at)}</em>}</> : '–'}</td>
-                <td><State tone={t.tone || ''} id={r.state}>{t.text}</State>{r.state === 'review' && r.proposals.length > 0 && <em>và {r.proposals.length} chủ đề Agent đề xuất thêm</em>}{r.state === 'error' && <em>{r.kind === 'rate_limited' ? 'Máy chủ đang giới hạn lượt gọi.' : r.message}</em>}{r.stale && <em>Lần đọc mới nhất bị lỗi, đang hiện dữ liệu trước đó.</em>}{!r.load && r.statusLoad === 'error' && <em>Chưa đọc được đề xuất của Agent.</em>}</td>
-                <td className="act">{r.state === 'error' || r.stale || r.statusLoad === 'error' ? <Btn ghost small onClick={() => onRetry(r.siteId)} data-p2-retry={`strategy-${r.siteId}`}>Tải lại</Btn> : t.label && <Btn small ghost={!t.primary} onClick={() => openSite(r, t.screen)} data-st-go={t.screen}>{t.label}</Btn>}</td>
+                <td><State tone={t.tone || ''} id={r.state}>{t.text}</State>{r.state === 'review' && r.proposals.length > 0 && <em>và {r.proposals.length} chủ đề Agent đề xuất thêm</em>}{r.closable && r.state !== 'draft_same' && <em>Bản nháp v{r.draft.version} không có thay đổi. <Link disabled={!!act.busy} onClick={() => onCloseDraft(r)} act={`close-${r.siteId}`}>Đóng bản nháp</Link></em>}{r.state === 'error' && <em>{r.kind === 'rate_limited' ? 'Máy chủ đang giới hạn lượt gọi.' : r.message}</em>}{r.stale && <em>Lần đọc mới nhất bị lỗi, đang hiện dữ liệu trước đó.</em>}{!r.load && r.statusLoad === 'error' && <em>Chưa đọc được đề xuất của Agent.</em>}</td>
+                <td className="act">{r.state === 'error' || r.stale || r.statusLoad === 'error' ? <Btn ghost small onClick={() => onRetry(r.siteId)} data-p2-retry={`strategy-${r.siteId}`}>Tải lại</Btn> : r.closable && r.state === 'draft_same' ? <Btn small ghost disabled={!!act.busy} onClick={() => onCloseDraft(r)} act={`close-${r.siteId}`}>Đóng bản nháp</Btn> : t.label && <Btn small ghost={!t.primary} onClick={() => openSite(r, t.screen)} data-st-go={t.screen}>{t.label}</Btn>}</td>
               </tr>
             );
           })}
@@ -112,7 +112,7 @@ function SiteTable({ rows, all, view, set, openSite, open, onRetry, host }) {
   );
 }
 
-export function StrategyOverview({ ctx, model, viewId, flash = null, open, openSite, onRetry }) {
+export function StrategyOverview({ ctx, model, viewId, flash = null, open, openSite, onRetry, act, onCloseDraft }) {
   const [view, set] = useView(viewId, MAIN_VIEW);
   const host = useKeepScroll(viewId);
   const table = useRef(null);
@@ -137,7 +137,7 @@ export function StrategyOverview({ ctx, model, viewId, flash = null, open, openS
     <div className="ik-sheet" ref={host} data-st-screen="overview">
       <Head title="Chiến lược chủ đề" testId="strategy" text="Quyết định mỗi website viết về mảng nào, cho ai và nhằm mục tiêu gì. Kho từ khóa và kế hoạch nội dung chỉ dùng chủ đề đã duyệt ở đây."
         actions={all.length > 1 && <select className="p2-select st-site" value={view.siteId} aria-label="Website" onChange={(e) => set({ siteId: e.target.value, sites: '', shared: false })} data-st-filter="site"><option value="">Tất cả {all.length} website</option>{all.map((r) => <option key={r.siteId} value={r.siteId}>{r.domain}</option>)}</select>} />
-      {flash && <Notice tone="ok" testId="flash" title={flash} />}
+      {(flash || act.notice) && <Notice tone="ok" testId="flash" title={act.notice || flash} />}{act.error && <Notice tone="err" testId="site-act" title="Chưa đóng được bản nháp" text={act.error} />}
       {next && !view.siteId && <Notice tone={next.id === 'done' ? 'ok' : 'warn'} testId="next" title={next.title} text={next.text}>
         {next.id === 'review' && next.count > 1 && <Link onClick={() => sites('waiting')} act="next-list">Xem cả {next.count} website</Link>}
         <Btn ghost={next.id === 'done'} onClick={() => (next.module ? ctx.go(next.module) : openSite({ siteId: next.siteId }, next.screen))} data-p2-primary={`strategy-next-${next.id}`}>{next.label}</Btn></Notice>}
@@ -150,7 +150,7 @@ export function StrategyOverview({ ctx, model, viewId, flash = null, open, openS
         {s.none > 0 && <Link onClick={() => sites('none')} act="none">{s.none} website chưa có chiến lược</Link>}
       </div>
       <Groups rows={rows} catalog={catalog} view={view} set={set} open={list} ctx={ctx} />
-      <SiteTable rows={rows} all={rows} view={view} set={set} openSite={openSite} open={open} onRetry={onRetry} host={table} />
+      <SiteTable rows={rows} all={rows} view={view} set={set} openSite={openSite} open={open} onRetry={onRetry} host={table} act={act} onCloseDraft={onCloseDraft} />
       {!topics.length && !wait && <p className="ik-quiet">Chưa có chủ đề nào trong nhóm website này.</p>}
     </div>
   );

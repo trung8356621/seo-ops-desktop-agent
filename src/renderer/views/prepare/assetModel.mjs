@@ -74,7 +74,8 @@ export function strategyAsset(status, direction = null) {
     since: day(si.confirmed_at),
   } : null;
   const pending = [];
-  if (draftV != null && draftV !== activeV) pending.push(s.draft_legacy ? { kind: 'legacy_draft', label: `Bản nháp cũ v${draftV} (phương pháp trước, chỉ để tham khảo)` } : { kind: 'draft', label: `Bản nháp v${draftV} chờ xem xét` });
+  // draft_has_changes false: only technical notes differ, so the Manager has nothing to look at.
+  if (draftV != null && draftV !== activeV && s.draft_has_changes !== false) pending.push(s.draft_legacy ? { kind: 'legacy_draft', label: `Bản nháp cũ v${draftV} (phương pháp trước, chỉ để tham khảo)` } : { kind: 'draft', label: `Bản nháp v${draftV} chờ xem xét` });
   if (proposals > 0) pending.push({ kind: 'proposal', label: `${proposals} chủ đề mới được đề xuất` });
   const block = strategyGenerateBlock(si, direction);
   return {

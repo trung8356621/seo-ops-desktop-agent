@@ -60,7 +60,8 @@ const FIELDS = [['goal', 'Mục tiêu', 3], ['audience', 'Khách hàng', 2], ['c
 const FIRST_FIELDS = [['goal', 'Mục tiêu', 3], ['audience', 'Khách hàng', 2], ['content_scope', 'Phạm vi nội dung', 2], ['reason', 'Căn cứ', 2]];
 
 /** Fields of one topic. first: the ones the first proposal has (reason and ideas instead of limits and keywords). */
-export function TopicFields({ d, onChange, first = false }) {
+export function TopicFields({ d, onChange, first = false, catalog = null }) {
+  const inGroup = (d.skill_node_ids || []).map(String);
   const known = OBJECTIVES.some((o) => o.toLowerCase() === String(d.objective || '').toLowerCase());
   return (
     <div className="st-fields">
@@ -69,13 +70,14 @@ export function TopicFields({ d, onChange, first = false }) {
       <label>Loại mục tiêu<select value={d.objective || ''} onChange={(e) => onChange({ objective: e.target.value })} data-st-field="objective"><option value="">Chưa chọn</option>{!known && d.objective && <option value={d.objective}>{d.objective}</option>}{OBJECTIVES.map((o) => <option key={o} value={o}>{objectiveLabel(o)}</option>)}</select></label>
       {!first && <label>Từ khóa gợi ý, cách nhau bằng dấu phẩy<input value={listText(d.keywords_hint)} onChange={(e) => onChange({ keywords_hint: e.target.value })} data-st-field="keywords_hint" /></label>}
       {first && <fieldset><legend>Ý tưởng nội dung</legend>{Array.from({ length: 5 }, (_, k) => <input key={k} aria-label={`Ý tưởng ${k + 1}`} value={(d.content_ideas || [])[k] || ''} onChange={(e) => { const ideas = Array.from({ length: Math.max(5, (d.content_ideas || []).length) }, (_x, n) => (d.content_ideas || [])[n] || ''); ideas[k] = e.target.value; onChange({ content_ideas: ideas }); }} data-st-idea={k} />)}</fieldset>}
+      {catalog && catalog.size > 0 && <fieldset data-st-field="groups"><legend>Nhóm kiến thức</legend><div className="st-groups">{[...catalog].filter(([, name]) => name).map(([id, name]) => <label key={id} className="st-check"><input type="checkbox" checked={inGroup.includes(id)} onChange={(e) => onChange({ skill_node_ids: e.target.checked ? [...inGroup, id] : inGroup.filter((x) => x !== id) })} data-st-group-pick={id} /> {name}</label>)}</div></fieldset>}
       <label className="st-check"><input type="checkbox" checked={d.supports_product === true} onChange={(e) => onChange({ supports_product: e.target.checked })} data-st-field="supports_product" /> Có hỗ trợ sản phẩm</label>
     </div>
   );
 }
 
 /** Add or edit one topic in its panel. sites: choose the website first (adding only). */
-export function TopicForm({ d = null, sites = null, busy, error = null, onSave, onClose }) {
+export function TopicForm({ d = null, sites = null, catalog = null, busy, error = null, onSave, onClose }) {
   const [x, setX] = useState(() => ({ ...emptyTopic(), ...(d || {}) }));
   const [siteId, setSiteId] = useState(sites && sites.length === 1 ? sites[0].siteId : '');
   const ready = x.name.trim() && (!sites || siteId);
@@ -84,7 +86,7 @@ export function TopicForm({ d = null, sites = null, busy, error = null, onSave, 
       <h3>{d ? 'Sửa chủ đề' : 'Thêm chủ đề'}</h3>
       <p className="ik-quiet">Lưu xong sẽ có một phiên bản mới, được dùng ngay. Phiên bản trước nằm trong lịch sử.</p>
       {sites && <div className="st-fields"><label>Website<select value={siteId} onChange={(e) => setSiteId(Number(e.target.value) || '')} data-st-field="site"><option value="">Chọn website</option>{sites.map((s) => <option key={s.siteId} value={s.siteId}>{s.domain}</option>)}</select></label></div>}
-      <TopicFields d={x} onChange={(p) => setX({ ...x, ...p })} />
+      <TopicFields d={x} catalog={catalog} onChange={(p) => setX({ ...x, ...p })} />
       {error && <p className="st-warn" role="alert">{error}</p>}
       <div className="st-acts"><Btn small disabled={!!busy || !ready} onClick={() => onSave({ ...x, keywords_hint: toList(x.keywords_hint) }, siteId)} act="topic-save">{busy ? 'Đang lưu…' : 'Lưu chủ đề'}</Btn><Link onClick={onClose} act="topic-close">Đóng</Link></div>
     </div>

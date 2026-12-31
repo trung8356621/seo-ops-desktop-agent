@@ -108,3 +108,20 @@ test('the screens do not touch Electron, technical names stay in the raw data, t
   assert.match(read('StrategySite.jsx'), /<Readable text=\{row\.direction\}/);
   assert.doesNotMatch(read('Strategy.jsx'), /MasterStrategyView/, 'the older screen is not shown a second time');
 });
+
+test('a draft without a business change never waits for the Manager, whoever says so', async () => {
+  const m = await load();
+  const build = (draft, active = rev(1, [topic('a', 'Balo', ['n1', 'n2'])], { body: { goals: 'GEO', skill_node_ids: ['n1', 'n2'], skill_node_reasons: [{ node_id: 'n1', reason: 'x' }] } })) => m.siteRows({ sites: [sites[0]], strategies: { 1: ready({ active, draft, history: [] }) }, statuses: { 1: status() }, directions: {} })[0];
+  const body = { goals: 'GEO', skill_node_ids: ['n2', 'n1'], skill_node_reasons: [{ node_id: 'n1', reason: 'x' }] };
+  // The survey note and the order of groups, also against a server that does not send has_changes yet.
+  const note = build(rev(2, [topic('a', 'Balo', ['n2', 'n1'])], { body: { ...body, foundation_summary: 'Topic mới đề xuất: 0 nhóm.' } }));
+  assert.deepEqual([note.state, m.waiting(note), note.closable], ['draft_same', false, false]);
+  // The server's word wins after topics were added: the old draft must not read as "removes them".
+  const later = build(rev(2, [topic('a', 'Balo', ['n1', 'n2'])], { has_changes: false }), rev(3, [topic('a', 'Balo', ['n1', 'n2']), topic('b', 'Mới')]));
+  assert.deepEqual([later.state, m.waiting(later), later.closable], ['draft_same', false, true]);
+  // Real changes still wait, including the groups of the strategy itself.
+  for (const over of [{ goals: 'Traffic' }, { skill_node_ids: ['n1'] }, { skill_node_reasons: [{ node_id: 'n1', reason: 'y' }] }]) {
+    const row = build(rev(2, [topic('a', 'Balo', ['n1', 'n2'])], { has_changes: true, body: { ...body, ...over } }));
+    assert.deepEqual([row.state, m.waiting(row), row.closable], ['review', true, false], JSON.stringify(over));
+  }
+});

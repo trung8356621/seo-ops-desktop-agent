@@ -70,8 +70,8 @@ export function StrategyTopics({ ctx, model, viewId, act, onSave, onAdd, onToggl
             {pg.pages > 1 && <div className="ik-pager" data-ik-pages={pg.pages}><Link disabled={pg.page <= 1} onClick={() => set({ page: pg.page - 1, sel: null })} act="prev">← Trang trước</Link><span>Trang {pg.page}/{pg.pages}</span><Link disabled={pg.page >= pg.pages} onClick={() => set({ page: pg.page + 1, sel: null })} act="next">Trang sau →</Link></div>}
           </div>
           <aside className="ik-panel" ref={panel} data-st-panel={v.mode === 'add' ? 'add' : sel.uid}>
-            {v.mode === 'add' ? <TopicForm key="add" sites={v.siteId && can.some((r) => r.siteId === Number(v.siteId)) ? can.filter((r) => r.siteId === Number(v.siteId)) : can} busy={act.busy} error={act.error} onSave={add} onClose={() => { act.setError(null); set({ mode: null }); }} />
-              : v.mode === 'edit' && sel.kind !== 'proposal' ? <TopicForm key={sel.uid} d={sel.d} busy={act.busy} error={act.error} onSave={save} onClose={() => { act.setError(null); set({ mode: null }); }} />
+            {v.mode === 'add' ? <TopicForm catalog={model.catalog} key="add" sites={v.siteId && can.some((r) => r.siteId === Number(v.siteId)) ? can.filter((r) => r.siteId === Number(v.siteId)) : can} busy={act.busy} error={act.error} onSave={add} onClose={() => { act.setError(null); set({ mode: null }); }} />
+              : v.mode === 'edit' && sel.kind !== 'proposal' ? <TopicForm catalog={model.catalog} key={sel.uid} d={sel.d} busy={act.busy} error={act.error} onSave={save} onClose={() => { act.setError(null); set({ mode: null }); }} />
                 : (
                   <>
                     {notice && <p className="rs-moved" role="status" data-st-done="1">{notice}</p>}

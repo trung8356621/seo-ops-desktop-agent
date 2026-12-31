@@ -753,6 +753,7 @@ app.whenReady().then(() => {
   const ratioArg = (v) => (v === null || v === undefined || v === '' ? null : Math.max(0, Math.min(100, Math.round(Number(v)))));
   handle('fnd:strategySave', (siteId, req) => F().strategySave(int(siteId), { body: obj(req && req.body, 200000), changeNote: req && req.changeNote ? str(req.changeNote, 500) : '', ...(req && 'newArticleRatio' in req ? { newArticleRatio: ratioArg(req.newArticleRatio) } : {}) }).then(after(int(siteId))));
   handle('fnd:strategyActivate', (siteId, version) => F().strategyActivate(int(siteId), int(version)).then(after(int(siteId))));
+  handle('fnd:strategyCloseDraft', (siteId, version) => F().strategyCloseDraft(int(siteId), int(version)).then(after(int(siteId))));
   handle('fnd:direction', (siteId, op, direction) => {
     if (!['add', 'update', 'pause', 'resume'].includes(op)) throw new Error('invalid op');
     return F().direction(int(siteId), op, obj(direction, 20000), { source: 'manual' }).then(after(int(siteId)));

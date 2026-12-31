@@ -260,7 +260,7 @@ test('V0.6 two-stage: Keyword Audit blocked until Step 1 orientations confirmed'
   assert.equal(be.state.started, 0);
 });
 
-test('V0.6 two-stage: after survey, appendAuditFindings drafts summary without auto-activate', async () => {
+test('after a survey nothing is written to the strategy: it changes no topic, so there is no draft to approve', async () => {
   const be = fakeBackend({ keywords: 10 });
   const tasks = fakeTasks();
   const store = new JsonStore(fs.mkdtempSync(path.join(os.tmpdir(), 'fnd-')));
@@ -268,9 +268,7 @@ test('V0.6 two-stage: after survey, appendAuditFindings drafts summary without a
   await f.run({ siteId: 5, dataLanguage: 'vi', provider: 'mock' });
   await wait(() => f.runnerState(5).status === 'done');
   assert.ok(tasks.calls.every((c) => c.kind !== 'foundation.strategy'));
-  assert.equal(be.state.saved.length, 1);
-  assert.equal(be.state.saved[0].provenance.source, 'agent_post_audit_twostage');
-  assert.equal(be.state.strategy.status, 'draft', 'summary draft only — Directions revision not auto-activated');
+  assert.equal(be.state.saved.length, 0);
   assert.equal(f.runnerState(5).phase, 'review');
 });
 
