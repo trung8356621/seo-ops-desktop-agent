@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Readable } from '../../RichText';
 import { api, unwrap } from '../../api';
 import { LEVEL, REQ_STATE, MODE, lbl } from './labels';
 import { freshnessText } from './DataImport';
@@ -269,12 +270,12 @@ export function AiRunView({ run }) {
             <div className="se-kpi"><b>{v.totals.untraced_numbers}</b><span>số liệu không truy được</span></div>
             <div className="se-kpi"><b>{v.missing_data.covered.length}/{v.missing_data.expected.length}</b><span>dữ liệu thiếu được báo</span></div>
           </div>
-          {run.result && run.result.summary && <div className="small">{run.result.summary}</div>}
+          {run.result && run.result.summary && <div className="small"><Readable text={run.result.summary} /></div>}
           {v.findings.map((f) => (
             <div key={f.index} className="se-finding" data-ai-finding={f.status}>
               <div><B t={FIND[f.status][0]}>{FIND[f.status][1]}</B> <b>{f.title}</b>{f.priority ? <span className="muted"> · ưu tiên {f.priority}</span> : null}</div>
-              {f.action && <div className="small">Hành động: {f.action}</div>}
-              {f.rationale && <div className="muted small">{f.rationale}</div>}
+              {f.action && <div className="small"><Readable text={`Hành động: ${f.action}`} /></div>}
+              {f.rationale && <div className="muted small"><Readable text={f.rationale} /></div>}
               <ul className="compact-list small">{f.citations.map((c, i) => <li key={i}><B t={(CITE[c.status] || ['muted'])[0]}>{(CITE[c.status] || [c.status])[1]}</B> {c.ref} · {c.field} = {String(c.value)}{c.status === 'mismatch' ? ` (dữ liệu: ${c.actual})` : ''}</li>)}</ul>
               {f.untraced.length > 0 && <div className="se-limit small">Số liệu không có trong dữ liệu: {f.untraced.join(', ')}</div>}
             </div>

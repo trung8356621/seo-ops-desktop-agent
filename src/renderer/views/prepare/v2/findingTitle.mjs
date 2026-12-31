@@ -4,6 +4,8 @@
  * title sent with the finding always wins. Pure.
  */
 
+import readable from '../../../../shared/readable-text.js';
+
 const MAX = 88;
 const MIN = 18;
 const GOOD = 50;
@@ -40,7 +42,7 @@ function shorten(text) {
 }
 
 export function titleOf(statement) {
-  let t = noBrackets(clean(statement)).replace(LABEL, '');
+  let t = noBrackets(clean(readable.plainText(statement))).replace(LABEL, '');
   if (TOPIC.test(t)) {
     const rest = t.replace(TOPIC, '');
     const colon = rest.search(/:\s/);
@@ -62,4 +64,4 @@ export function titleOf(statement) {
 }
 
 /** The title a finding carries, or the one read out of its statement. */
-export const findingTitle = (f) => clean(f && f.title) || titleOf(f && f.statement) || (f && f.key) || '';
+export const findingTitle = (f) => clean(readable.plainText(f && f.title)) || titleOf(f && f.statement) || (f && f.key) || '';

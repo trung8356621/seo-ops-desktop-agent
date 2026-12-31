@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { LoadState, fmt } from './ui';
+import { Readable } from '../../../RichText';
 import { Back, Head, useKeepScroll, useView } from './industryUi';
 import { AUDIENCE_TYPE, LEVEL, audiencesOf, bridgesOf, byLevel, clean, namesOf, pageOf, productsOf, sourcesOf, topicsFrom } from './industryModel.mjs';
 
@@ -33,7 +34,7 @@ function Links({ title, items, to, open, side = null, none = null }) {
     </section>
   );
 }
-const Text = ({ children }) => (clean(children) ? <p>{clean(children)}</p> : null);
+const Text = ({ children }) => (clean(children) ? <Readable text={String(children).split('\n').map(clean).join('\n')} /> : null);
 function Sources({ d, x }) {
   const xs = sourcesOf(d, x);
   return <Texts title="Dựa trên" items={xs.map((s) => `${s.label}: ${s.name}`)} max={5} />;

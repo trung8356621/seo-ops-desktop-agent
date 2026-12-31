@@ -3,7 +3,8 @@ import { Badge, day, fmt } from './ui';
 import { CLAIMS, QUALITY_BUCKET, claimStats, filterFindings, findingsOf, numberWarnings, sessionState } from './model.mjs';
 import { pageOf } from './industryModel.mjs';
 import { Back, Head, Notice, setView, useKeepScroll, useView } from './industryUi';
-import { Claim, ReviewBadge, Statement, anchorOf, useEvidenceReview, useReviewOps } from './researchUi';
+import { Readable, plainText } from '../../../RichText';
+import { Claim, ReviewBadge, anchorOf, useEvidenceReview, useReviewOps } from './researchUi';
 import { CONFIDENCE, OPINIONS, SECTIONS, evidenceOf, approvedWay, missingLabel, opinionGroups, sectionLabel, withdrawnOf } from './researchModel.mjs';
 import { FindingHistory, Opinion } from './ResearchOpinion';
 import { GuideDialog, MissingEvidence } from './ResearchTools';
@@ -101,7 +102,7 @@ export function Findings({ ctx, session, open }) {
               const row = active ? ev.byFinding.get(f.uid) : null;
               return (
                 <button key={f.uid} type="button" className={`ik-row rs-row${sel === f ? ' on' : ''}`} aria-pressed={sel === f} onClick={() => set({ sel: f.uid, acted: null, moved: null, page: pg.page })} data-p2-row={f.uid}>
-                  <span><span className="rs-text rs-name" title={f.statement}>{f.title}</span><span className="ik-quiet rs-sub">{sectionLabel(f.section)}{groups.objected.has(f.uid) && <> <Badge tone="info">Có phản biện</Badge></>}{groups.result.has(f.uid) && <> <Badge tone="warn">Có kết quả xác minh</Badge></>}{groups.agreed.has(f.uid) && <> <Badge tone="ok">Đã đồng ý</Badge></>}{row && !['untouched', 'awaiting_evidence'].includes(row.state) && <> <ReviewBadge row={row} /></>}</span></span>
+                  <span><span className="rs-text rs-name" title={plainText(f.statement)}>{f.title}</span><span className="ik-quiet rs-sub">{sectionLabel(f.section)}{groups.objected.has(f.uid) && <> <Badge tone="info">Có phản biện</Badge></>}{groups.result.has(f.uid) && <> <Badge tone="warn">Có kết quả xác minh</Badge></>}{groups.agreed.has(f.uid) && <> <Badge tone="ok">Đã đồng ý</Badge></>}{row && !['untouched', 'awaiting_evidence'].includes(row.state) && <> <ReviewBadge row={row} /></>}</span></span>
                   <Claim type={f.claim} /><span className="ik-quiet">{f.claim === 'missing_evidence' ? '—' : CONFIDENCE[f.confidence] || '—'}</span>
                 </button>
               );
@@ -163,7 +164,7 @@ function Finding({ f, ctx, st, session, state, row, ops, unsourced, findings, to
       <h3 className="rs-heading" data-rs-title="1">{f.title}</h3>
       <p className="ik-quiet rs-sub">{sectionLabel(f.section)}</p>
       {red && !f.withdrawn && <h4>Vấn đề cần xác minh</h4>}
-      <div className="rs-statement" data-p2-card="finding-current"><Statement text={f.statement} /></div>
+      <div className="rs-statement" data-p2-card="finding-current"><Readable text={f.statement} /></div>
       {f.withdrawn
         ? <p data-rs-withdrawn="1"><Badge>Không dùng nữa</Badge> Đã rút khỏi báo cáo{f.withdrawnAt ? ` ngày ${day(f.withdrawnAt)}` : ''}. Không đi vào định hướng. Nguồn của báo cáo không bị xóa.</p>
         : <p className="ik-quiet">{USE[f.claim]}</p>}

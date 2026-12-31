@@ -40,6 +40,7 @@ const Q = require('../../shared/claim-quality');
 const N = require('../../shared/claim-numbers');
 const RD = require('../../shared/review-decisions');
 const QC = require('./quality');
+const { MARKDOWN_RULE } = require('../../shared/readable-text');
 
 const AUDIT_CONTRACT = 'seo-ops.market-research-audit.v1';
 const PACKET_CONTRACT = 'seo-ops.market-research-evidence-packet.v1';
@@ -759,6 +760,7 @@ function auditRules() {
     '- verified_fact chỉ khi có evidence_refs trỏ tới nguồn/dòng chứa nguyên văn số hoặc sự kiện; suy luận là inference; chưa có bằng chứng là missing_evidence.',
     '- Mọi số trong revised_statement phải có trong bằng chứng đã cho. Nêu ngày thu thập khi dùng dữ liệu nhập hoặc bối cảnh ngoài.',
     '- affects: chỉ liệt kê phát hiện khác (section/key) mà kết luận mới làm thay đổi.',
+    `- revised_statement và reasoning là chữ cho Owner đọc. ${MARKDOWN_RULE}`,
     '- Ref RPT-… là báo cáo điều tra do Owner dán từ nguồn hoặc AI bên ngoài, CHƯA được xác minh. Có thể trích dẫn để đặt câu hỏi, hạ mức hoặc sửa kết luận. Nhưng RPT không đủ để nâng hay giữ một khẳng định ở mức verified_fact: cần nguồn trong snapshot hoặc bối cảnh ngoài. Số liệu chỉ có trong RPT phải ghi rõ "theo báo cáo bên ngoài, chưa xác minh".',
   ].join('\n');
 }

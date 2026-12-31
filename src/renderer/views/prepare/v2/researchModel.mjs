@@ -43,14 +43,6 @@ export function keyConclusions(findings, n = 5) {
   return [...picked, ...rest].slice(0, n);
 }
 
-/** "Mở đầu: (1) … ; (2) …" as an opening line and its points, so a long conclusion can be read. The wording stays. */
-export function statementParts(text) {
-  const parts = String(text || '').split(/\s*(?=\(\d{1,2}\)\s)/).map((x) => x.trim()).filter(Boolean);
-  if (parts.length < 3) return { lead: String(text || ''), points: [] };
-  const first = /^\(\d{1,2}\)\s/.test(parts[0]) ? '' : parts.shift();
-  return { lead: first, points: parts.map((p) => p.replace(/^\(\d{1,2}\)\s*/, '').replace(/[;,]\s*(và)?\s*$/i, '')) };
-}
-
 // ───────────── Sources and evidence ─────────────
 
 const SOURCE_KIND = {

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Readable } from '../../RichText';
 import { api, unwrap } from '../../api';
 
 /**
@@ -217,11 +218,11 @@ function AuditHistory({ list, block = null, review = null }) {
       {unresolved.length > 0 && <div className="small mr-audit-open" data-mr-audit-unresolved={unresolved.length}><span className="muted">Chưa giải quyết:</span> {unresolved.join(' · ')}</div>}
       {a.dependents && a.dependents.length > 0 && <div className="small muted" data-mr-audit-dependents={a.dependents.length}>Phát hiện phụ thuộc cần xem lại: {a.dependents.map((d) => `${d.finding}${d.via === 'agent' ? ' (agent đề xuất)' : ''}`).join(', ')}</div>}
       <div className="mr-audit-more small">
-        {long && <details data-mr-audit-full="latest"><summary>Kết luận sau audit (đầy đủ)</summary><div data-mr-audit-revised="1">{latest}</div></details>}
+        {long && <details data-mr-audit-full="latest"><summary>Kết luận sau audit (đầy đủ)</summary><div data-mr-audit-revised="1"><Readable text={latest} /></div></details>}
         {!long && <span hidden data-mr-audit-revised="1">{rev ? rev.statement : ''}</span>}
-        <details data-mr-audit-full="original"><summary>Kết luận gốc</summary><div data-mr-audit-original="1">{a.original.statement} <span className="muted">({CLAIM_SHORT[a.original.claim_type] || a.original.claim_type}{a.original.confidence ? ` · tin cậy ${CONF[a.original.confidence] || a.original.confidence}` : ''})</span></div></details>
+        <details data-mr-audit-full="original"><summary>Kết luận gốc</summary><div data-mr-audit-original="1"><Readable text={a.original.statement} /> <span className="muted">({CLAIM_SHORT[a.original.claim_type] || a.original.claim_type}{a.original.confidence ? ` · tin cậy ${CONF[a.original.confidence] || a.original.confidence}` : ''})</span></div></details>
         <details data-mr-audit-full="objection"><summary>Phản biện đầy đủ{a.report ? ` (${a.report.ref} bản ${a.report.rev})` : ''}</summary><div className="mr-prewrap" data-mr-audit-objection="1">{a.objection}</div></details>
-        <details data-mr-audit-full="reasoning"><summary>Lý do</summary><div className="mr-prewrap">{a.reasoning || '—'}</div></details>
+        <details data-mr-audit-full="reasoning"><summary>Lý do</summary><Readable text={a.reasoning || '—'} /></details>
         <details data-mr-audit-full="citations"><summary>Trích dẫn ({a.evidence.length})</summary>
           <div data-mr-audit-evidence={a.evidence.length}>{a.evidence.length ? a.evidence.map((e) => <div key={e.ref} className="mr-cite"><b>{e.ref}</b>{e.unverified ? <span className="se-badge se-warn">chưa xác minh</span> : null} {e.title || ''}{e.date ? <span className="muted"> · {when(e.date)}</span> : null}{e.url ? <div className="mr-url">{e.url}</div> : null}{e.excerpt ? <div className="muted">{e.excerpt}</div> : null}</div>) : '—'}
             {a.context && a.context.length > 0 && <div className="muted">Bối cảnh đã kèm: {[...new Set(a.context.map((c) => c.doc_name))].join(', ')}</div>}</div>

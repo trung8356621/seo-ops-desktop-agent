@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Readable } from '../../RichText';
 import { api, unwrap } from '../../api';
 import { classifyFindings, scopeCounts, findingsForSite, sourcesForSite, compareSites, SCOPE_LABELS } from '../prepare/workspaceModel.mjs';
 import '../prepare/workspace.css';
@@ -38,7 +39,7 @@ function FindingHistory({ sessionRef, findingId, revision, CLAIM }) {
       {(rows || []).filter((x) => x.revision < revision || !x.changed).slice().reverse().map((x, i) => (
         <div key={`${x.revision}-${i}`} className="mr-fhistory-row" data-mr-fhistory-rev={x.revision}>
           <span className="muted">bản {x.revision} · {x.event}{x.at ? ` · ${String(x.at).slice(0, 16)}` : ''}</span> <span className={`se-badge ${CLAIM[x.claim_type]?.tone || ''}`}>{CLAIM[x.claim_type]?.label || x.claim_type}</span>{x.confidence ? <span className="muted"> · tin cậy {x.confidence}</span> : null}
-          <div>{x.statement}</div>
+          <Readable text={x.statement} />
           {x.audit && x.audit.objection ? <div className="muted mr-prewrap">Phản biện: {x.audit.objection}</div> : null}
         </div>
       ))}
@@ -60,7 +61,7 @@ export function FindingRow({ item, sectionKey, CLAIM, BASIS, domainOf, sourceBy,
         {flagged.has(`${sectionKey}/${f.key}`) && <span className="se-badge se-err" data-mr-untraced="1">số {flagged.get(`${sectionKey}/${f.key}`)} chưa truy được</span>}
         {Number(f.revision) > 1 && <span className="se-badge se-info" data-mr-revision={f.revision} title={f.revised_at ? `Cập nhật ${f.revised_at}` : undefined}>Đã cập nhật · bản {f.revision}</span>}
       </div>
-      <div>{f.statement}</div>
+      <Readable text={f.statement} />
       {Number(f.revision) > 1 && f.id != null && review && <FindingHistory sessionRef={review.sessionRef} findingId={f.id} revision={f.revision} CLAIM={CLAIM} />}
       {f.missing && <div className="muted small">Thiếu: {f.missing.what}{f.missing.capability ? ` · cần ${f.missing.capability}` : ''}{f.missing.how_to_obtain ? ` · cách lấy: ${f.missing.how_to_obtain}` : ''}</div>}
       {f.evidence_refs?.length > 0 && <div className="small mr-refs">Bằng chứng: {f.evidence_refs.map((x) => { const src = sourceBy.get(x); return <span key={x} className="mr-ref" title={src ? `${src.title || ''} ${src.url || ''}` : x}>{x}{src ? ` (${src.source_type})` : ''}</span>; })}</div>}
@@ -194,7 +195,7 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
       </div>
 
       {view === 'cluster' && <>
-        {summary && <details className="small mr-report-summary" data-mr-summary="1"><summary><b>Tóm tắt báo cáo</b> <span className="muted">{String(summary).slice(0, 140)}{String(summary).length > 140 ? '…' : ''}</span></summary><div className="mr-summary">{summary}</div></details>}
+        {summary && <details className="small mr-report-summary" data-mr-summary="1"><summary><b>Tóm tắt báo cáo</b> <span className="muted">{String(summary).slice(0, 140)}{String(summary).length > 140 ? '…' : ''}</span></summary><div className="mr-summary"><Readable text={summary} /></div></details>}
         <div className="card stack mr-filters" data-mr-filters={`${siteFilter ?? ''}|${scopeFilter || ''}|${claimFilter || ''}`} data-mr-filtered={filtered.length}>
           <div className="row wrap small">
             <label className="row">Website <select value={siteFilter ?? ''} onChange={(e) => setSiteFilter(e.target.value === '' ? null : Number(e.target.value))} data-mr-site-filter="1"><option value="">Tất cả website</option>{clusterIds.map((id) => <option key={id} value={id}>{domainOf(id)} ({perSite.get(Number(id)) || 0})</option>)}</select></label>
@@ -219,7 +220,7 @@ export function ReviewViews({ session, clusterSites, CLAIM, BASIS, SECTION_LABEL
                   <span className="row">{list.map((x) => <button key={x.finding.key} type="button" className={`mr-dot mr-dot-btn ${CLAIM[x.finding.claim_type]?.tone || ''}${claimFilter === x.finding.claim_type ? ' on' : ''}`} title={`${CLAIM[x.finding.claim_type]?.label} · bấm để lọc`} aria-label={CLAIM[x.finding.claim_type]?.label} onClick={() => pickClaim(x.finding.claim_type)} data-mr-dot={x.finding.claim_type} />)}<button type="button" className="linklike muted small" onClick={() => toggle(key)}>{list.length} phát hiện</button></span>
                 </div>
                 {(open.has(key) || filtering) && <div className="mr-sec-body">
-                  {sec.summary && !filtering && <div className="muted small">{sec.summary}</div>}
+                  {sec.summary && !filtering && <div className="muted small"><Readable text={sec.summary} /></div>}
                   {!sec.summary && !filtering && ((r.summary_state || {}).stale || []).includes(key) && <div className="muted small" data-mr-summary-stale={key}>Tóm tắt mục này chưa viết lại theo các phát hiện đã sửa.</div>}
                   {list.map((it) => <FindingRow key={it.finding.key} item={it} sectionKey={key} {...rowProps} />)}
                 </div>}

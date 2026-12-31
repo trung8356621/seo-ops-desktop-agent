@@ -63,7 +63,7 @@ function reader(statement, sites) {
   }
   const groupOf = (i) => groups.filter(([a, b]) => a < i && i < b).sort((x, y) => y[0] - x[0])[0] || null;
   /** Start of the sentence (or list item) a position is in; a dot inside a domain or a number is no end. */
-  const startOf = (i) => { const re = /[.;\n](?=\s)/g; let at = 0; let m; while ((m = re.exec(text)) && m.index < i) if (!groupOf(m.index)) at = m.index + 1; return at; };
+  const startOf = (i) => { const re = /[.;\n](?=\s|- )/g; let at = 0; let m; while ((m = re.exec(text)) && m.index < i) if (!groupOf(m.index)) at = m.index + 1; return at; };
   /** Text of a range without bracketed parts. */
   const flat = (a, b) => { let s = ''; for (let i = a; i < b; i += 1) { const g = groups.find(([x]) => x === i); if (g) { i = Math.min(g[1], b); s += ' '; } else s += text[i]; } return s; };
 

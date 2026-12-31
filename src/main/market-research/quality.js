@@ -12,6 +12,7 @@
 const C = require('./contract');
 const Q = require('../../shared/claim-quality');
 const N = require('../../shared/claim-numbers');
+const { MARKDOWN_RULE, plainText } = require('../../shared/readable-text');
 
 const REVIEW_CHUNK = 12;
 
@@ -25,6 +26,7 @@ function selfCheckPrompt(output, flagged, sessionRef) {
     'Dấu hiệu do quy tắc tự động phát hiện, có thể nhầm. Nếu kết luận đã đúng mức thì bỏ qua finding đó (không trả về).',
     `<<<MR_QUALITY_ITEMS\n${JSON.stringify([...flagged].map(([k, codes]) => { const f = findings.get(k); return { finding: k, statement: f.statement, claim_type: f.claim_type, confidence: f.confidence || null, evidence_refs: f.evidence_refs || [], signals: Q.labelsOf(codes), how_to_fix: Q.fixesOf(codes) }; }))}\nMR_QUALITY_ITEMS>>>`,
     'Chỉ được: viết lại hẹp hơn, hạ claim_type hoặc hạ confidence, bớt evidence_refs. Không thêm số, không thêm nguồn, không nâng mức, không xóa finding, không đổi cơ hội SEO thành missing_evidence.',
+    `Cách viết statement: ${MARKDOWN_RULE}`,
     'Trả lời DUY NHẤT một JSON, chỉ gồm finding cần sửa: {"revisions":[{"finding":"section/key","statement":"...","claim_type":"verified_fact|inference|assumption","confidence":"high|medium|low","evidence_refs":["..."]}]}',
   ].join('\n\n');
 }
@@ -177,6 +179,7 @@ const REVIEW_RULES = [
   '- withdrawn chỉ khi trùng hoàn toàn với phát hiện khác hoặc không còn phần nào có giá trị; nêu rõ phát hiện trùng. Cơ hội SEO hợp lý phải được giữ.',
   '- missing_evidence: chỉ đọc và giữ (upheld). Phát hiện chỉ đòi thêm dữ liệu: viết thành ghi chú tùy chọn, giữ assumption, confidence low.',
   '- Không trả needs_evidence.',
+  `- Cách viết revised_statement: ${MARKDOWN_RULE}`,
 ].join('\n');
 const REVIEW_SHAPE = '{"contract":"seo-ops.market-research-audit.v1","audits":[{"finding":"<section/key>","verdict":"upheld|revised|withdrawn","revised_statement":"<chỉ khi revised>","revised_claim_type":"verified_fact|inference|assumption","revised_confidence":"high|medium|low","reasoning":"<một câu ngắn>","evidence_refs":["<chỉ khi khác refs của phát hiện>"],"rejected_numbers":["<nếu có>"]}]}';
 
@@ -250,13 +253,13 @@ function hedged(text, from) {
 }
 /** What the current findings do not carry in one sentence: numbers none of them states, and why else it cannot stand. */
 function sentenceProblems(line, findings, sites) {
-  const stated = findings.map((f) => String(f.statement).normalize('NFC'));
+  const stated = findings.map((f) => plainText(f.statement).normalize('NFC'));
   const numbers = (line.match(/\d+(?:[.,]\d+)*/g) || []).filter((n) => !stated.some((s) => new RegExp(`(?<![\\d.,])${n.replace(/[.]/g, '\\.')}(?![\\d]|[.,]\\d)`, 'u').test(s)));
   const why = Q.labelsOf(Q.checkClaim({ section: 'summary', key: 'summary', statement: line, claim_type: 'inference', confidence: 'medium', evidence_refs: [] }, { sources: new Map(), findings: new Map() }));
   const wrong = sites ? N.checkArithmetic(line, sites).issues.filter((x) => Q.HARD_NUMBER.has(x.code)).map(N.describe) : [];
   return { numbers, why: [...why, ...wrong, ...N.costShares(line, stated).map(N.describe)] };
 }
-const split = (text) => String(text || '').normalize('NFC').split(/(?<=[.!?])\s+/u).map((x) => x.trim()).filter(Boolean);
+const split = (text) => plainText(text).normalize('NFC').split(/(?<=[.!?])\s+/u).map((x) => x.trim()).filter(Boolean);
 /** Sentences the findings carry; an example in brackets with an unknown number is left out instead of the whole sentence. */
 function unsupportedSentences(text, findings, sites = null) {
   const keep = [];

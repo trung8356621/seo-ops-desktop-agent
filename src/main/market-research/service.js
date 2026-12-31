@@ -19,6 +19,7 @@ const path = require('node:path');
 const C = require('./contract');
 const Q = require('../../shared/claim-quality');
 const QC = require('./quality');
+const { MARKDOWN_RULE } = require('../../shared/readable-text');
 const { resolveCluster, latestClosedFromHistory } = require('./cluster-scope');
 const { startResearchMcp } = require('../research-tools/mcp-server');
 
@@ -925,6 +926,7 @@ function researchPrompt({ input, verified, knowledge, skill, gscPackets, web, ev
     `Trả lời DUY NHẤT một JSON theo ${C.CONTRACTS.output}:`,
     `{"contract":"${C.CONTRACTS.output}","session_ref":"${i.session_ref}","research_date":"${i.research_date}","language":"vi","summary":"...","sections":{<đủ 10 mục: ${Object.keys(C.SECTIONS).join(', ')}>:{"summary":"...","findings":[{"key":"a-z0-9_.-","statement":"...","claim_type":"verified_fact|inference|assumption|missing_evidence","confidence":"high|medium|low","evidence_refs":["IMP-…","SYS-…","W1","section/key"],"site_ids":[],"missing":{"what":"","why":"","how_to_obtain":"","capability":""},"data":{}}]}},"sources":[{"ref":"W1","source_type":"web","capability":"web_search","url":"https://…","title":"","publisher":"","retrieved_at":"ISO-8601","published_at":"YYYY-MM-DD","market":"VN","excerpt":""}],"capabilities_used":[],"capabilities_missing":[]}`,
     '- Mỗi mục ít nhất một finding. Không bịa số, giá, đối thủ: số trong statement phải lấy từ dòng dữ liệu hoặc excerpt của nguồn đã trích.',
+    `- statement và summary (chung, từng mục) là chữ cho Owner đọc. ${MARKDOWN_RULE}`,
     '- Số liệu GSC/website chỉ nói về website của Owner: finding dùng chúng làm verified_fact phải có site_ids.',
     '- capabilities_missing: liệt kê các chức năng chưa kiểm chứng mà lẽ ra cần cho mục bị thiếu.',
   ].join('\n'));

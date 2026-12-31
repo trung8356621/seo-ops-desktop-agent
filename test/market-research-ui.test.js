@@ -107,14 +107,44 @@ test('a run: named steps, retry counts as running, a run cut off by closing the 
   assert.equal(runReason('lỗi lạ'), null, 'an unknown cause is never explained by a guess');
 });
 
-test('long statements: numbered points become a list without losing a word', async () => {
-  const { statementParts } = await load('researchModel.mjs');
+test('older plain statements are cut into paragraphs and lists without losing a word; Markdown stays as written', async () => {
+  const R = require('../src/shared/readable-text');
   const { findingsOf } = await load('model.mjs');
-  const p = statementParts('Cần chốt: (1) một; (2) hai; và (3) ba.');
-  assert.deepEqual(p, { lead: 'Cần chốt:', points: ['một', 'hai', 'ba.'] });
-  assert.deepEqual(statementParts('Một câu (1) thôi.').points, []);
-  const words = (t) => t.replace(/\(\d+\)|[;,]|(^|\s)và(?=\s|$)/g, ' ').split(/\s+/).filter(Boolean).join(' ');
-  for (const f of findingsOf(report())) { const s = statementParts(f.statement); assert.equal(words([s.lead, ...s.points].join(' ')), words(f.statement), f.uid); }
+  assert.equal(R.readableMarkdown('Cần chốt: (1) một; (2) hai; và (3) ba.'), 'Cần chốt:\n\n1. một\n2. hai\n3. ba.');
+  assert.equal(R.readableMarkdown('Một câu (1) thôi.'), 'Một câu (1) thôi.');
+  assert.equal(R.readableMarkdown('Tập trung rất lệch: a.vn chiếm 91,8% (50.889) và 92,4% (2.823), theo sau là b.vn (2.291 nhấp; 69 hiển thị), c.vn (913) và d.vn (58).'),
+    'Tập trung rất lệch:\n\n- a.vn chiếm 91,8% (50.889) và 92,4% (2.823)\n- theo sau là b.vn (2.291 nhấp; 69 hiển thị)\n- c.vn (913)\n- d.vn (58).');
+  assert.equal(R.readableMarkdown('Giá tại TP. HCM là 5.585đ. Chưa gồm thuế.'), 'Giá tại TP. HCM là 5.585đ. Chưa gồm thuế.');
+  const md = 'Kết luận.\n\n- **a.vn** đạt 5 nhấp.\n- **b.vn** đạt 3 nhấp.';
+  assert.equal(R.readableMarkdown(md), md);
+  assert.equal(R.plainText(md), 'Kết luận.\n\na.vn đạt 5 nhấp.\nb.vn đạt 3 nhấp.');
+  const words = (t) => (t.replace(/^\d+\. /gm, '').replace(/\(\d\)\s/g, '').match(/[\p{L}\d]+/gu) || []).filter((w) => w !== 'và').join(' ');
+  for (const f of findingsOf(report())) assert.equal(words(R.readableMarkdown(f.statement)), words(f.statement), f.uid);
+});
+
+test('a finding written in Markdown: same title, same claim signals and same numbers as its plain text', async () => {
+  const R = require('../src/shared/readable-text');
+  const Q = require('../src/shared/claim-quality');
+  const C = require('../src/main/market-research/contract');
+  const { findingsOf } = await load('model.mjs');
+  const { titleOf } = await load('findingTitle.mjs');
+  assert.equal(titleOf('**a.vn** dẫn đầu nhóm.\n\n- **a.vn** đạt 5 nhấp.'), titleOf('a.vn dẫn đầu nhóm. a.vn đạt 5 nhấp.'));
+  for (const f of findingsOf(report())) {
+    const md = R.readableMarkdown(f.statement).replace(/\b((?:[a-z0-9-]+\.)+test)\b/g, '**$1**');
+    const flags = (statement) => Q.checkClaim({ section: f.section, statement, claim_type: f.claim, confidence: f.confidence, evidence_refs: [] }, Q.contextOf(null));
+    assert.deepEqual(flags(md), flags(f.statement), f.uid);
+    assert.deepEqual(C.metricNumbers(md.replace(/^\d+\. /gm, '')), C.metricNumbers(f.statement), f.uid);
+  }
+});
+
+test('text for people: every prompt that asks for it carries the Markdown rule, and the screens show Markdown', () => {
+  const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
+  for (const p of ['src/main/market-research/service.js', 'src/main/market-research/quality.js', 'src/main/market-research/review.js', 'src/main/skill-runtime/ai-run.js']) assert.match(read(p), /\$\{MARKDOWN_RULE\}/, p);
+  for (const p of ['ResearchFindings', 'ResearchOpinion', 'ResearchReview']) {
+    const src = read(`src/renderer/views/prepare/v2/${p}.jsx`);
+    assert.match(src, /<Readable text=/, p);
+    assert.doesNotMatch(src, />\{(?:\w+\.)*(?:statement|reasoning|objection)\}<\/(?:p|div|dd|span|li)>/, `${p} shows agent text as one block`);
+  }
 });
 
 test('one level of detail, technical facts on demand, the user\'s own provider guard, no hardcoded counts', () => {

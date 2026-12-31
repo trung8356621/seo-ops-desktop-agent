@@ -3,7 +3,8 @@ import { api, unwrap, useAction, useResource, useStore } from './data';
 import { Badge } from './ui';
 import { CLAIM_BY, REVIEW_STATE, agentRunBlock, findingsOf, reportQuality, researchReview, reviewByFinding } from './model.mjs';
 import { Notice } from './industryUi';
-import { runView, sectionLabel, statementParts } from './researchModel.mjs';
+import { Readable, plainText } from '../../../RichText';
+import { runView, sectionLabel } from './researchModel.mjs';
 
 /** Shared pieces of Nghiên cứu thị trường: reads that follow the app's events, decisions, and small display parts. */
 
@@ -83,12 +84,6 @@ export function FindingActions({ row, ops, testId, skipOnly = false }) {
   );
 }
 
-/** A statement as written; enumerated points become a list. */
-export function Statement({ text }) {
-  const { lead, points } = statementParts(text);
-  return <>{lead && <p>{lead}</p>}{points.length > 0 && <ol className="rs-points">{points.map((p, i) => <li key={i}>{p}</li>)}</ol>}</>;
-}
-
 /** The conclusions to read first; each opens its finding. */
 export function Conclusions({ items, onOpen, clamp = 3 }) {
   if (!items.length) return <div className="ik-quiet">Báo cáo chưa có kết luận nào có căn cứ.</div>;
@@ -96,7 +91,7 @@ export function Conclusions({ items, onOpen, clamp = 3 }) {
     <ol className="rs-keys" data-rs-keys={items.length}>
       {items.map((f) => (
         <li key={f.uid}><button type="button" onClick={() => onOpen(f)} data-rs-key={f.uid}>
-          <span className="rs-text" style={{ WebkitLineClamp: clamp }}>{f.statement}</span>
+          <span className="rs-text" style={{ WebkitLineClamp: clamp }}>{plainText(f.statement)}</span>
           <span className="rs-key-meta"><Claim type={f.claim} /><em>{sectionLabel(f.section)}</em></span>
         </button></li>
       ))}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api, unwrap, useAction, useStore } from './data';
 import { Badge, day } from './ui';
+import { Readable } from '../../../RichText';
 import { CLAIM_BY } from './model.mjs';
 import { Claim, Failure, FindingActions, RESEARCH_READS, ReviewBadge, agentBlock, anchorOf } from './researchUi';
 import { CONFIDENCE, VERDICTS, dependentsOn, historyEntry, opinionOf, runReason } from './researchModel.mjs';
@@ -59,10 +60,10 @@ function Result({ o, act, canApply, onApply, onKeep, into = null }) {
   const body = (
     <>
       <dl>
-        <dt>Bạn phản biện</dt><dd className="rs-pre">{a.objection}</dd>
-        <dt>Trước khi xác minh</dt><dd data-rs-before="1">{a.original.statement}{meta(a.original)}</dd>
-        <dt>Sau khi xác minh</dt><dd data-rs-after="1">{next ? next.statement : a.verdict === 'withdrawn' ? 'Không còn đủ căn cứ để dùng phát hiện này.' : 'Không đổi.'}{next && meta(next)}</dd>
-        <dt>Lý do của Agent</dt><dd className="rs-pre">{a.reasoning || 'Agent không ghi lý do.'}</dd>
+        <dt>Bạn phản biện</dt><dd><Readable text={a.objection} /></dd>
+        <dt>Trước khi xác minh</dt><dd data-rs-before="1"><Readable text={a.original.statement} />{meta(a.original)}</dd>
+        <dt>Sau khi xác minh</dt><dd data-rs-after="1">{next ? <Readable text={next.statement} /> : a.verdict === 'withdrawn' ? 'Không còn đủ căn cứ để dùng phát hiện này.' : 'Không đổi.'}{next && meta(next)}</dd>
+        <dt>Lý do của Agent</dt><dd><Readable text={a.reasoning || 'Agent không ghi lý do.'} /></dd>
         {gaps.length > 0 && <><dt>Còn thiếu</dt><dd>{gaps.join('. ')}</dd></>}
       </dl>
       {(a.evidence || []).length > 0 && <details className="p2-advanced"><summary>Nguồn Agent đã xét ({a.evidence.length})</summary><ul className="rs-evidence">{a.evidence.map((e) => <li key={e.ref}><span>{e.title || e.ref}</span>{e.unverified && <span className="ik-quiet">Ý kiến của bạn, chưa xác minh</span>}{e.url && <code className="rs-url">{e.url}</code>}</li>)}</ul></details>}
@@ -147,7 +148,7 @@ function Decide({ f, ctx, st, session, state, row, ops, findings, blocked, open,
       {o.agreed && !o.kept && <p data-rs-agreed="1"><Badge tone="ok">Đã đồng ý</Badge> <span className="ik-quiet">{day(o.agreed.at)}.</span>{o.agreed.reason ? ` ${o.agreed.reason}` : ''}</p>}
       {o.objection && form !== 'object' && (
         <div className="rs-objection" data-rs-objection={o.running ? 'running' : 'saved'}>
-          <p className="rs-pre">{o.objection.objection}</p>
+          <Readable text={o.objection.objection} />
           <p className="ik-quiet">{o.running ? 'Agent đang xác minh phát hiện này. Bạn có thể xem phần khác trong lúc chờ.' : `Phản biện lưu trên máy này ngày ${day(o.objection.updated_at || o.objection.created_at)}, chưa gửi lên SEO-OPS nên máy khác chưa thấy.`}</p>
           {!o.running && o.objection.last_error && <p className="p2-inline-err" data-rs-verify-error="1">Lần xác minh trước chưa xong. {runReason(o.objection.last_error) || o.objection.last_error}</p>}
           <div className="rs-opinion-acts">
@@ -200,12 +201,12 @@ export function FindingHistory({ f, st, session, state, defaultOpen = false }) {
         {list.map((x) => (
           <div key={x.i} className="p2-history-item" data-p2-history-rev={x.revision}>
             <div><b>{x.label}</b> <span className="p2-note">{x.at ? day(x.at) : ''}, bản {x.revision}{x.claim ? `, ${((CLAIM_BY[x.claim] || {}).label || x.claim).toLowerCase()}` : ''}</span></div>
-            {x.objection && <div className="p2-note rs-pre">Phản biện: {x.objection}</div>}
-            {x.reason && <div className="p2-note rs-pre">Lý do: {x.reason}</div>}
-            {x.statement && x.statement !== f.statement && <div className="p2-diff-old">{x.statement}</div>}
+            {x.objection && <div className="p2-note"><Readable text={`Phản biện: ${x.objection}`} /></div>}
+            {x.reason && <div className="p2-note"><Readable text={`Lý do: ${x.reason}`} /></div>}
+            {x.statement && x.statement !== f.statement && <div className="p2-diff-old"><Readable text={x.statement} /></div>}
           </div>
         ))}
-        {earlier.map((a) => <div key={a.id} className="p2-history-item"><div><b>Lần xác minh trước</b> <span className="p2-note">{day(a.at)}, {(VERDICTS[a.verdict] || {}).label || a.verdict}. {a.applied ? 'Đã dùng.' : 'Chỉ lưu trên máy này.'}</span></div><div className="p2-note rs-pre">Phản biện: {a.objection}</div>{a.reasoning && <div className="p2-note rs-pre">Lý do: {a.reasoning}</div>}</div>)}
+        {earlier.map((a) => <div key={a.id} className="p2-history-item"><div><b>Lần xác minh trước</b> <span className="p2-note">{day(a.at)}, {(VERDICTS[a.verdict] || {}).label || a.verdict}. {a.applied ? 'Đã dùng.' : 'Chỉ lưu trên máy này.'}</span></div><div className="p2-note"><Readable text={`Phản biện: ${a.objection}`} /></div>{a.reasoning && <div className="p2-note"><Readable text={`Lý do: ${a.reasoning}`} /></div>}</div>)}
       </div>
     </details>
   );

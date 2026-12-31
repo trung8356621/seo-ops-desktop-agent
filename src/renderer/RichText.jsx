@@ -1,8 +1,9 @@
 import React from 'react';
+import { plainText, readableMarkdown } from '../shared/readable-text.js';
 
 /**
  * Safe presentation of assistant output: Output Layer blocks when present, else a small Markdown subset
- * (pipe tables, bold lines, bullet lists, warnings, paragraphs). React elements only, never innerHTML.
+ * (pipe tables, headings, bold, bullet and numbered lists, warnings, paragraphs). React elements only, never innerHTML.
  */
 
 function inline(text, keyBase) {
@@ -46,6 +47,10 @@ function Table({ columns, rows, keyBase }) {
   );
 }
 
+const BULLET = /^\s*[-*•] /;
+const NUMBER = /^\s*\d{1,2}[.)] /;
+const HEADING = /^\s*#{1,4} /;
+
 /** Markdown subset -> React elements. */
 export function MarkdownView({ text }) {
   const lines = String(text || '').replace(/\r\n/g, '\n').split('\n');
@@ -63,16 +68,20 @@ export function MarkdownView({ text }) {
       k += 1;
       continue;
     }
-    if (/^\s*[-*] /.test(line)) {
+    if (HEADING.test(line)) { out.push(<p key={k} className="rt-heading"><b>{inline(line.replace(HEADING, ''), `h${k}`)}</b></p>); k += 1; i += 1; continue; }
+    if (BULLET.test(line) || NUMBER.test(line)) {
+      const mark = BULLET.test(line) ? BULLET : NUMBER;
+      const List = mark === BULLET ? 'ul' : 'ol';
+      const start = mark === NUMBER ? Number(/\d+/.exec(line)[0]) : null;
       const items = [];
-      while (i < lines.length && /^\s*[-*] /.test(lines[i])) { items.push(lines[i].replace(/^\s*[-*] /, '')); i += 1; }
-      out.push(<ul key={k} className="rt-list">{items.map((t, j) => <li key={j}>{inline(t, `l${k}-${j}`)}</li>)}</ul>);
+      while (i < lines.length && mark.test(lines[i])) { items.push(lines[i].replace(mark, '')); i += 1; }
+      out.push(<List key={k} className="rt-list" {...(start != null && start !== 1 ? { start } : {})}>{items.map((t, j) => <li key={j}>{inline(t, `l${k}-${j}`)}</li>)}</List>);
       k += 1;
       continue;
     }
     if (line.trim() === '') { i += 1; continue; }
     const para = [];
-    while (i < lines.length && lines[i].trim() !== '' && !/^\s*[-*] /.test(lines[i]) && !/^\s*\|.*\|\s*$/.test(lines[i])) { para.push(lines[i]); i += 1; }
+    while (i < lines.length && lines[i].trim() !== '' && !BULLET.test(lines[i]) && !NUMBER.test(lines[i]) && !HEADING.test(lines[i]) && !/^\s*\|.*\|\s*$/.test(lines[i])) { para.push(lines[i]); i += 1; }
     const joined = para.join('\n');
     const cls = joined.startsWith('⚠') ? 'rt-warning' : /^\*\*[^*]+\*\*$/.test(joined.trim()) ? 'rt-heading' : 'rt-p';
     out.push(<p key={k} className={cls}>{inline(joined, `p${k}`)}</p>);
@@ -80,6 +89,11 @@ export function MarkdownView({ text }) {
   }
   return <div className="rt">{out}</div>;
 }
+
+/** Any text an agent or a person wrote, for reading: Markdown as written, older plain text cut into paragraphs and lists. */
+export function Readable({ text }) { return <MarkdownView text={readableMarkdown(text)} />; }
+/** The same words without marks, for one-line and clamped places. */
+export { plainText };
 
 /** Output Layer blocks -> React elements. */
 export function BlocksView({ blocks }) {

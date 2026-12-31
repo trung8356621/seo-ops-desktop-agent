@@ -4,6 +4,7 @@ import { Advanced, Badge, LoadState, day, fmt } from './ui';
 import { CLAIM_BY, REVIEW_STATE, VERDICT_LABEL, approvalScope, findingsOf, numberWarnings, qualityFlags, qualityReasons, sessionState, unreadSplit } from './model.mjs';
 import { Back, Head, Notice, useKeepScroll } from './industryUi';
 import { Claim, Conclusions, Failure, FindingActions, RESEARCH_READS, agentBlock, useEvidenceReview, useReviewOps } from './researchUi';
+import { Readable, plainText } from '../../../RichText';
 import { keyConclusions, reportChanges, sectionLabel } from './researchModel.mjs';
 
 /**
@@ -117,8 +118,8 @@ function ChangeList({ title, items, open = null }) {
           <div>
             <span className="ik-quiet">{sectionLabel(x.section)}{x.from && x.from.claim !== x.to.claim ? `, ${(CLAIM_BY[x.from.claim] || {}).label} → ${(CLAIM_BY[x.to.claim] || {}).label}` : ''}</span>
             {x.from && x.from.statement !== x.to.statement
-              ? <div className="rs-compare"><div><em>Báo cáo đang dùng</em><p className={all ? '' : 'rs-text rs-long'}>{x.from.statement}</p></div><div><em>Báo cáo mới</em><p className={all ? '' : 'rs-text rs-long'}>{x.to.statement}</p></div></div>
-              : <p className={all ? '' : 'rs-text'}>{x.from ? x.to.statement : x.statement}</p>}
+              ? <div className="rs-compare"><div><em>Báo cáo đang dùng</em><Text all={all} long>{x.from.statement}</Text></div><div><em>Báo cáo mới</em><Text all={all} long>{x.to.statement}</Text></div></div>
+              : <Text all={all}>{x.from ? x.to.statement : x.statement}</Text>}
             {open && <button type="button" className="p2-link" onClick={() => open('list', { uid: x.uid, from: 'approve' })}>Xem bằng chứng</button>}
           </div>
         </div>
@@ -173,16 +174,19 @@ function SelfReview({ ctx, session, st, open }) {
 const claimName = (k) => (CLAIM_BY[k] || {}).label || k;
 
 /** One proposal: what the report says now, what the Agent proposes, why. Evidence ids and gaps only on demand. */
+/** A finding's text: whole and formatted, or its first lines. */
+const Text = ({ all, long = false, children }) => (all ? <Readable text={children} /> : <p className={`rs-text${long ? ' rs-long' : ''}`}>{plainText(children)}</p>);
+
 function Proposal({ head, now, next, nowClaim, nextClaim, why, more = [], pick = null, attrs = {}, children }) {
   const details = more.filter((x) => x && x[1]);
   return (
     <div className="rs-proposal" {...attrs}>
       <div className="rs-proposal-head">{pick}<b>{head}</b>{children}</div>
       <div className="rs-compare">
-        <div data-p2-kv="current"><em>Hiện tại{nowClaim ? `, ${claimName(nowClaim).toLowerCase()}` : ''}</em><p>{now}</p></div>
-        {next && <div data-p2-kv="proposed"><em>Đề xuất{nextClaim ? `, ${claimName(nextClaim).toLowerCase()}` : ''}</em><p>{next}</p></div>}
+        <div data-p2-kv="current"><em>Hiện tại{nowClaim ? `, ${claimName(nowClaim).toLowerCase()}` : ''}</em><Readable text={now} /></div>
+        {next && <div data-p2-kv="proposed"><em>Đề xuất{nextClaim ? `, ${claimName(nextClaim).toLowerCase()}` : ''}</em><Readable text={next} /></div>}
       </div>
-      {why && <p className="ik-quiet" data-p2-kv="reasoning">Lý do: {why}</p>}
+      {why && <div className="ik-quiet" data-p2-kv="reasoning"><Readable text={`Lý do: ${why}`} /></div>}
       {details.length > 0 && <details className="p2-advanced"><summary>Xem thêm</summary><ul className="rs-more">{details.map(([k, v]) => <li key={k}>{k}: {v}</li>)}</ul></details>}
     </div>
   );
@@ -324,7 +328,7 @@ function Settled({ title, rows, ops, session, testId, skipAll = false }) {
             <div>
               <Badge tone={REVIEW_STATE[r.state].tone} testId={`review-${r.state}`}>{REVIEW_STATE[r.state].label}</Badge>
               <p>{names.get(r.finding) || r.finding}</p>
-              {a.reasoning && <p className="ik-quiet" data-p2-kv="reasoning">Agent nhận xét: {a.reasoning}</p>}
+              {a.reasoning && <div className="ik-quiet" data-p2-kv="reasoning"><Readable text={`Agent nhận xét: ${a.reasoning}`} /></div>}
               {(a.remaining_gaps || []).length > 0 && <p className="ik-quiet" data-p2-kv="gaps">Vẫn thiếu: {a.remaining_gaps.join('; ')}</p>}
               {r.failed_run && <p className="p2-inline-err" data-p2-kv="failed">{(r.failed_run.error && r.failed_run.error.message) || r.failed_run.status}</p>}
               {r.skip && <p className="ik-quiet" data-p2-kv="skip">Bỏ qua ngày {day(r.skip.at)}{r.skip.reason ? `. ${r.skip.reason}` : ''}</p>}

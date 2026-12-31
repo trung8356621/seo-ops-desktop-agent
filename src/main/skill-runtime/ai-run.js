@@ -14,6 +14,8 @@
  * be traced to the supplied data. Nothing is written anywhere; paid APIs are never called.
  */
 
+const { MARKDOWN_RULE } = require('../../shared/readable-text');
+
 const ROWS_PER_PACKET = 12;
 const MAX_REQUEST = 6;
 // maxToolCalls: Core refuses to START a turn once toolCalls >= max, so 0 would block the first turn. The
@@ -90,6 +92,7 @@ function analysisPrompt({ packets }) {
     '\nViết tối đa 5 phát hiện SEO có thể hành động cho nhiệm vụ, bằng tiếng Việt.',
     'Quy tắc: mỗi phát hiện phải trích ít nhất một bằng chứng {"ref":"E1#3","field":"<tên cột>","value":<giá trị đúng như trong dữ liệu>}.',
     'Không dùng số liệu không có trong dữ liệu trên. Chức năng KHÔNG CÓ phải nằm trong missing_data, không được ước đoán.',
+    `summary, action và rationale là chữ cho người dùng đọc. ${MARKDOWN_RULE}`,
     'Chỉ trả về đúng một khối JSON:',
     '{"summary":"...","findings":[{"title":"...","priority":"cao|trung bình|thấp","action":"...","rationale":"...","evidence":[{"ref":"E1#1","field":"...","value":"..."}]}],"missing_data":[{"capability":"...","impact":"..."}],"capabilities_used":["..."]}',
   ].join('\n');

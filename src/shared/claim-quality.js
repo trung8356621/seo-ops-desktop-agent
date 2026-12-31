@@ -17,6 +17,7 @@
  */
 
 const DATA = require('./claim-rules.json');
+const { plainText } = require('./readable-text');
 
 const RULES = DATA.rules.map((r) => ({ ...r, all: (r.all || []).map((p) => new RegExp(p, 'iu')), unless: r.unless ? new RegExp(r.unless, 'iu') : null }));
 const RULE_BY = Object.fromEntries(RULES.map((r) => [r.code, r]));
@@ -75,7 +76,7 @@ function contextOf(result) {
 /** Rule codes a finding triggers. missing_evidence states a gap: it is never an over-claim. */
 function checkClaim(finding, ctx) {
   if (!finding || finding.claim_type === 'missing_evidence') return [];
-  const text = String(finding.statement || '').normalize('NFC');
+  const text = plainText(finding.statement).normalize('NFC');
   const shape = evidenceShape(finding, ctx);
   const limited = LIMITER.test(text);
   const out = [];

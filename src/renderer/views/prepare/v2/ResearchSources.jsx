@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { api, unwrap, useAction, useStore } from './data';
 import { Advanced, Badge, KV, LoadState, Rows, SiteSelect, Table, day, fmt } from './ui';
+import { Readable } from '../../../RichText';
 import { QA_PHASES, findingsOf, nextSearchView, quickAuditView, sessionState, sourceRows } from './model.mjs';
 import { Back, Head, Notice, useKeepScroll } from './industryUi';
 import { Failure, ReviewBadge, anchorOf, useEvidenceReview } from './researchUi';
@@ -234,7 +235,7 @@ function QaOutcome({ view: v, statements, byFinding = new Map(), onFinding, onRe
       </section>
       {(v.summary || v.improved.length > 0) && (
         <section className="ik-part" data-p2-card="qa-summary"><h3>Phát hiện có thêm bằng chứng</h3>
-          {v.summary && <div className="p2-note" data-p2-qa-notes="1">{v.summary}</div>}
+          {v.summary && <div className="p2-note" data-p2-qa-notes="1"><Readable text={v.summary} /></div>}
           <Rows items={v.improved.map((f) => ({ key: f.finding, main: name(f.finding), side: <>{f.observations.length} nhận xét<ReviewBadge row={byFinding.get(f.finding)} /></>, onClick: () => onFinding(f.finding) }))} testId="qa-improved" empty="Chưa phát hiện nào có thêm bằng chứng." />
           {v.improved.length > 0 && <div className="p2-note">Bằng chứng mới không tự sửa phát hiện. <button type="button" className="p2-link" onClick={onReaudit} data-p2-go="qa-reaudit">Đánh giá lại các phát hiện này</button></div>}
         </section>

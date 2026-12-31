@@ -375,7 +375,7 @@ async function load(file) {
   if (!server) {
     const { createServer } = await import('vite');
     globalThis.window = globalThis.window || {};
-    server = await createServer({ configFile: false, root: path.join(__dirname, '..', 'src', 'renderer'), logLevel: 'silent', server: { middlewareMode: true, hmr: false }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] } });
+    server = await createServer({ configFile: false, root: path.join(__dirname, '..', 'src', 'renderer'), logLevel: 'silent', plugins: [{ name: 'project-cjs-to-esm', transform(code, id) { const m = /[\\/]src[\\/]shared[\\/].+\.js$/.test(id) && code.match(/module\.exports\s*=\s*\{([^}]*)\};?/); return m ? code.replace(m[0], `export {${m[1]}};`).replace(/^'use strict';/m, '') : null; } }], server: { middlewareMode: true, hmr: false }, appType: 'custom', optimizeDeps: { noDiscovery: true, include: [] } });
   }
   return server.ssrLoadModule(path.join(__dirname, '..', 'src', 'renderer', 'views', 'skill-ecosystem', file));
 }

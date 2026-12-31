@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, unwrap, useAction, useStore } from './data';
 import { ActionPanel, Badge, Card, KV } from './ui';
+import { Readable } from '../../../RichText';
 import { expansionGate, topicFlow } from './model.mjs';
 import { providerProblem } from '../../../providerChoice.mjs';
 
@@ -94,7 +95,7 @@ export function ExpansionView({ x: { ctx: { go }, siteId, act, issue, gate, pa, 
             <Card title={d.name} testId="expand-topic">
               <KV items={[
                 ...(d.focus ? [{ label: 'Loại mở rộng', value: <Badge tone="info">{d.focus}</Badge>, testId: 'expand-kind' }] : []),
-                { label: 'Vì sao Agent đề xuất', value: d.reason || d.goal || null, plain: true, empty: 'Không ghi lý do', testId: 'expand-reason' },
+                { label: 'Vì sao Agent đề xuất', value: d.reason || d.goal ? <Readable text={d.reason || d.goal} /> : null, plain: true, empty: 'Không ghi lý do', testId: 'expand-reason' },
                 { label: 'Truy vấn đại diện', value: (d.keywords_hint || []).length ? d.keywords_hint.slice(0, 12).join(', ') : null, plain: true, empty: '—' },
                 { label: 'Phạm vi nội dung', value: d.content_scope || d.limits || null, plain: true, empty: '—' },
                 { label: 'Ý tưởng nội dung', value: (d.content_ideas || []).length ? d.content_ideas.join(' · ') : null, plain: true, empty: '—' },
