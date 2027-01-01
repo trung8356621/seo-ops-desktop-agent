@@ -28,9 +28,9 @@ const PLAIN = {
   cancelled: 'Đã dừng.', unexpected: 'Công cụ gặp lỗi nên bước này chưa xong.',
 };
 /** Kinds whose message SEO-OPS (or this file) wrote for people. */
-const SAID = ['permission_denied', 'conflict', 'rejected', 'foundation_required', 'unreadable', 'run_constraint', 'out_of_scope', 'invalid_input', 'invalid_target', 'unknown_tool', 'repeated', 'needs_confirm', 'site_lost'];
+const SAID = ['permission_denied', 'conflict', 'rejected', 'foundation_required', 'unreadable', 'run_constraint', 'out_of_scope', 'invalid_input', 'invalid_target', 'unknown_tool', 'repeated', 'needs_confirm', 'site_lost', 'not_allowed', 'run_closed'];
 /** Kinds that say the order was refused before anything ran, by this file or by SEO-OPS. */
-const REFUSED = ['run_constraint', 'out_of_scope', 'invalid_input', 'invalid_target', 'unknown_tool', 'repeated', 'needs_confirm', 'site_lost'];
+const REFUSED = ['run_constraint', 'out_of_scope', 'invalid_input', 'invalid_target', 'unknown_tool', 'repeated', 'needs_confirm', 'site_lost', 'not_allowed', 'run_closed'];
 
 const tagged = (kind, message, extra = {}) => Object.assign(new Error(message), { kind, ...extra });
 const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -54,11 +54,14 @@ function namedSites(value, key = '') {
   return /^((?:[a-z]+_)*site_ids?|siteIds?|site)$/.test(key) && value !== '' && value != null ? [Number(value)] : [];
 }
 
+/** What the server says about the Run itself (P17). */
+const RUN_CODES = { run_constraint: 'run_constraint', run_constraint_invalid: 'run_constraint', run_scope: 'out_of_scope', run_parent: 'not_allowed', run_level: 'not_allowed', run_action_not_allowed: 'not_allowed', run_token_required: 'not_allowed', run_invalid: 'not_allowed', run_closed: 'run_closed', run_expired: 'run_closed', agent_runs_unavailable: 'capability_required' };
+
 /** An answer of SEO-OPS that is not a success, as an error with a kind. */
 function backendError(res) {
   const e = (res.body && res.body.error) || {};
   const code = e.code || null;
-  const kind = code === 'run_constraint' || code === 'run_constraint_invalid' ? 'run_constraint'
+  const kind = RUN_CODES[code] ? RUN_CODES[code]
     : code === 'workflow_unavailable' || code === 'unknown_action' || (res.status === 404 && !code) ? 'capability_required'
       : { 401: 'auth_required', 403: 'permission_denied', 409: 'conflict', 423: 'foundation_required', 429: 'rate_limited' }[res.status] || (res.status >= 500 ? 'provider_error' : 'rejected');
   const said = typeof e.message === 'string' && e.message ? e.message.slice(0, 500) : null;
@@ -75,10 +78,10 @@ class AgentRunService {
   /**
    * @param {{ tools: () => object[], planner: {id, next}, sites: () => {site_id, domain}[], profileId: () => string|null,
    *   stores: (profile: string) => import('./store').RunStore, call: (workflow, action, method, data, options) => Promise<{status, body}>,
-   *   emit?: (event) => void, now?: () => Date, log?: (message) => void }} deps
+   *   server?: import('./server-run').ServerRuns (the Run as SEO-OPS keeps it; without it every call goes out as `call`), emit?: (event) => void, now?: () => Date, log?: (message) => void }} deps
    */
-  constructor({ tools, planner, sites, profileId, stores, call, emit = () => {}, now = () => new Date(), log = (m) => console.error(m) }) {
-    Object.assign(this, { tools: () => [...tools(), ...CORE_TOOLS], planner, sites, profileId, stores, call, emit, now, log });
+  constructor({ tools, planner, sites, profileId, stores, call, server = null, emit = () => {}, now = () => new Date(), log = (m) => console.error(m) }) {
+    Object.assign(this, { tools: () => [...tools(), ...CORE_TOOLS], planner, sites, profileId, stores, call, server, emit, now, log });
     this.active = new Map(); // run_id → { run, db, controller, cancelled, writing, promise }
     this.recovered = new Set(); // profiles whose interrupted Runs were settled since the app opened
   }
@@ -186,7 +189,7 @@ class AgentRunService {
       constraints, heard, unclear_order: said.unclear,
       budget: { ...BUDGET }, used: { steps: 0, ms: 0 }, state: 'running',
       steps: [], lists: parent ? copy(parent.lists) : [], focus: parent ? focusAfter(parent) : { site_id: null, last_site_id: null, item: null, from_step: null }, references: [],
-      answer: null, question: null, error: null, provider: req.provider || null, engine: null, row_version: 0, created_at: this.now().toISOString(), updated_at: null,
+      answer: null, question: null, error: null, provider: req.provider || null, engine: null, server: null, row_version: 0, created_at: this.now().toISOString(), updated_at: null,
     };
     run.root_run_id = parent ? parent.root_run_id : run.run_id;
 
@@ -268,6 +271,7 @@ class AgentRunService {
       parent.answer = 'Bạn ra yêu cầu mới nên việc chờ xác nhận này đã bỏ. Chưa ghi gì.';
       this.stopped(parent);
       this.persist(parent, db);
+      this.ended(parent);
     }
     if (!parent || parent.state !== 'waiting_input') return;
     parent.state = 'completed';
@@ -302,6 +306,7 @@ class AgentRunService {
     if (FINAL_STATES.includes(run.state)) return copy(run);
     this.stopped(run);
     this.persist(run, db);
+    this.ended(run);
     return copy(run);
   }
 
@@ -364,6 +369,7 @@ class AgentRunService {
       // Out of the active list before the news goes out: the person may answer or confirm at once.
       this.active.delete(run.run_id);
       this.persist(run, db);
+      this.ended(run);
     };
     try {
       for (;;) {
@@ -577,6 +583,22 @@ class AgentRunService {
     return { input, siteIds };
   }
 
+  /** The nearest earlier Run of this conversation that SEO-OPS keeps: its limits also hold for this one. */
+  serverParent(run, db) {
+    for (let id = run.parent_run_id; id;) {
+      const r = db.load(id);
+      if (!r) return null;
+      if (r.server && r.server.run_ref) return r.server.run_ref;
+      id = r.parent_run_id;
+    }
+    return null;
+  }
+
+  /** Tells SEO-OPS that a Run is over, without waiting. One that waits for a confirmation or may go on stays open. */
+  ended(run) {
+    if (this.server && ['completed', 'completed_with_errors', 'cancelled', 'waiting_input'].includes(run.state)) this.server.end(copy(run), run.state === 'cancelled');
+  }
+
   context(entry, step, tool, siteIds, sent) {
     const { run } = entry;
     const { signal } = entry.controller;
@@ -587,8 +609,9 @@ class AgentRunService {
       sent.used = true;
       if (method !== 'GET' && entry.writing) sent.open = true;
       // A write is not cut off halfway: its answer says what was written.
-      const res = await this.call(workflow, action, method, data, { headers: { ...headers }, signal: entry.writing ? null : signal })
-        .catch((err) => { if (err && err.kind === 'auth_required') sent.open = before; throw err; });
+      const options = { headers: { ...headers }, signal: entry.writing ? null : signal };
+      const res = await (this.server ? this.server.read(run, this.serverParent(run, entry.db), [workflow, action, method, data], options) : this.call(workflow, action, method, data, options))
+        .catch((err) => { if (err && err.refused) { sent.open = before; throw backendError(err.refused); } if (err && err.kind === 'auth_required') sent.open = before; throw err; });
       if (res.status >= 200 && res.status < 300) return res.body;
       if (res.status < 500) sent.open = before; // refused: nothing ran
       throw backendError(res);

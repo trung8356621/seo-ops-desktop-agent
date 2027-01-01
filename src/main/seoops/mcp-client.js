@@ -185,7 +185,7 @@ class SeoOpsMcpClient {
    * `headers`: extra headers (an Agent Run names itself and its prohibitions); they never replace the ones below.
    * `signal`: the caller stopped; reported as `cancelled`, not as a timeout.
    */
-  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null, waits = RATE_WAITS, headers = null, signal = null } = {}) {
+  async manager(method, relPath, { query = null, body = null, timeoutMs: timeoutOverride = null, waits = RATE_WAITS, headers = null, signal = null, token = null } = {}) {
     const path = relPath.replace(/^\/+/, '');
     const url = new URL(`${this.baseUrl}/api/v1/external-agent/manager/${path}`);
     for (const [k, v] of Object.entries(query || {})) {
@@ -205,7 +205,7 @@ class SeoOpsMcpClient {
       const send = timeoutMs > FETCH_HEADERS_LIMIT_MS && this.fetch === globalThis.fetch ? longFetch : this.fetch;
       res = await send(url.toString(), {
         method,
-        headers: { ...(headers || {}), Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${this.apiKey}` },
+        headers: { ...(headers || {}), Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token || this.apiKey}` }, // token: an Agent Run speaks for itself (P17)
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: controller.signal,
       });
@@ -225,9 +225,10 @@ class SeoOpsMcpClient {
     const wait = waits > 0 ? rateWaitMs(res, json) : 0;
     if (wait) {
       await this.pause(wait);
-      return this.manager(method, relPath, { query, body, timeoutMs: timeoutOverride, waits: waits - 1, headers, signal });
+      return this.manager(method, relPath, { query, body, timeoutMs: timeoutOverride, waits: waits - 1, headers, signal, token });
     }
-    if (res.status === 401) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');
+    const expired = !!token && !!json && !!json.error && json.error.code === 'run_expired';
+    if (res.status === 401 && !expired) throw new SeoOpsError('auth_required', 'SEO-OPS rejected the connection key.');
     return { status: res.status, body: json };
   }
 

@@ -1,6 +1,7 @@
 'use strict';
 
 const { AgentRunService } = require('./service');
+const { ServerRuns } = require('./server-run');
 const { runStores } = require('./store');
 const { jsonPlanner } = require('./planner-json');
 const { mcpPlanner, runAgentFactory } = require('./planner-mcp');
@@ -52,9 +53,11 @@ function registerAgentRunIpc({ handle, adapter, storeFactory, tx, profileId, emi
   const enabled = env.DESKTOP_AGENT_COMMAND_DOCK === '1' && typeof adapter.businessTools === 'function';
   // DESKTOP_AGENT_RUN_MOCK_PLANNER (tests/E2E only): a .json script instead of the local rules. No real AI.
   const mock = enabled ? plannerFromEnv(env.DESKTOP_AGENT_RUN_MOCK_PLANNER) : null;
+  // What SEO-OPS keeps of a Run (P17). An adapter without it: as before, reading with the key.
+  const server = enabled && typeof adapter.agentRuns === 'function' ? new ServerRuns({ workflow: (...args) => adapter.workflow(...args), runs: (...args) => adapter.agentRuns(...args) }) : null;
   const service = enabled ? new AgentRunService({
     tools: () => adapter.businessTools(), planner: mock || modelPlanner({ models, env }), sites: () => adapter.sites().map((s) => ({ site_id: s.site_id, domain: s.domain })), profileId,
-    stores: runStores({ product: adapter.id, storeFactory, tx }), call: (...args) => adapter.workflow(...args), emit,
+    stores: runStores({ product: adapter.id, storeFactory, tx }), call: (...args) => adapter.workflow(...args), server, emit,
   }) : null;
   const on = () => service || (() => { throw Object.assign(new Error('Phần ra lệnh cho Agent chưa được bật.'), { kind: 'unsupported' }); })();
 

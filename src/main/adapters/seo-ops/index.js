@@ -282,16 +282,22 @@ function createSeoOpsAdapter({ fetchImpl = globalThis.fetch, now = () => Date.no
     /**
      * SEO-OPS business workflows (/manager/workflows/{workflow}/{action}). The backend re-verifies Manager-or-above,
      * the Desktop Manager audience and website scope on every call (D-60); the read-only MCP key stays read-only.
-     * `options`: { headers, signal } of an Agent Run.
+     * `options`: { headers, signal, token } of an Agent Run.
      */
     async workflow(name, action, method = 'GET', data = {}, options = null) {
       if (!state.client) throw tagged('offline', 'Chưa kết nối SEO-OPS.');
       if (!/^[a-z][a-z0-9-]{0,40}$/.test(name) || !/^[a-z][a-z0-9-]{0,40}$/.test(action)) throw tagged('unsupported', 'Workflow không hợp lệ.');
       const rel = `workflows/${name}/${action}`;
-      const extra = options ? { headers: options.headers || null, signal: options.signal || null } : {};
+      const extra = options ? { headers: options.headers || null, signal: options.signal || null, token: options.token || null } : {};
       const res = method === 'GET' ? await state.client.manager('GET', rel, { query: data, ...extra }) : await state.client.manager('POST', rel, { body: data, ...extra });
       state.workflows = !(res.status === 404 && res.body && res.body.error && res.body.error.code === 'workflow_unavailable' && name === 'content-plans');
       return res;
+    },
+
+    /** Agent Runs kept by the server (/manager/runs, AG-02 P17). Without a token: the Manager key, for what a person decides. */
+    async agentRuns(method, path = '', { body = null, signal = null, token = null } = {}) {
+      if (!state.client) throw tagged('offline', 'Chưa kết nối SEO-OPS.');
+      return state.client.manager(method, path ? `runs/${path}` : 'runs', { body: method === 'GET' ? null : body || {}, signal, token });
     },
 
     // ---- V0.4 Plan V2 (workflow plan-v2 + explicit Content Plan) ----------------------------------------
