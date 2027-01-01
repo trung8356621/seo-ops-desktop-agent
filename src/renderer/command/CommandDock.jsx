@@ -132,7 +132,22 @@ function Talk({ runs, state, children }) {
   const top = useRef(0);
   const orders = runs.length + (state.pending ? 1 : 0);
   useLayoutEffect(() => { stick.current = true; }, [orders]); // a new order is always shown
-  useLayoutEffect(() => { const b = box.current; if (stick.current && b) { b.scrollTop = b.scrollHeight; top.current = b.scrollTop; } });
+  const read = useRef(null);
+  useLayoutEffect(() => {
+    const b = box.current;
+    if (!stick.current || !b) return;
+    b.scrollTop = b.scrollHeight;
+    // A card longer than the window is read from its first line, once; after that the person scrolls.
+    const card = b.querySelector('.cmd-ideas');
+    if (card && read.current !== card.dataset.hash) {
+      const first = !read.current;
+      read.current = card.dataset.hash;
+      const over = b.getBoundingClientRect().top - card.getBoundingClientRect().top;
+      if (over > 0) { stick.current = false; if (first) b.scrollTop -= over + 8; }
+    }
+    if (!card) read.current = null;
+    top.current = b.scrollTop;
+  });
   // Only going up is the person's choice; text that grew below is not.
   const onScroll = (e) => { const b = e.currentTarget; if (b.scrollHeight - b.scrollTop - b.clientHeight < 40) stick.current = true; else if (b.scrollTop < top.current - 2) stick.current = false; top.current = b.scrollTop; };
   return <div className="cmd-talk" ref={box} tabIndex={0} role="region" aria-label="Hội thoại" onScroll={onScroll}>{children}</div>;

@@ -49,6 +49,7 @@ function decide({ goal, state, done, before }) {
     if (!did('planning.simulate').length) return call('planning.simulate', { month: state.thang });
     return say(all);
   }
+  if (/de xuat 3 idea/.test(g)) return did('planning.ideas.propose').length ? say(all) : call('planning.ideas.propose', { site_id: site || 1, ideas: ['a', 'b', 'c'].map((name) => ({ name, reason: 'Khách hay hỏi.' })) });
   if (/giao bai|giao luon/.test(g)) return state.dieu_cam.some((c) => c.ma === 'no_assign') ? say('Chưa giao vì bạn đã dặn chưa giao cho ai.') : say('Chưa có công cụ giao bài.');
   if (/trung chu de/.test(g)) return did('ui.open').length ? say(all) : call('ui.open', { view: 'planning', tab: 'items', params: { hold: 'decision' } });
   if (/^mo .*tu khoa/.test(g)) {

@@ -212,6 +212,11 @@ function confirmation(text, pending, now = Date.now()) {
 const STOP = /^(?:(?:thôi|ok|rồi|à|ừ) )?(?:dừng|ngừng|stop)(?: lại| ngay| đi| hết| luôn| nhé| đã)*(?:(?: và)? (?:chưa|không|đừng|khoan|chớ|khỏi)(?: được| cần| phải| có)? (?:thực hiện|làm|chạy|ghi|đổi|sửa|giao|duyệt|đăng|gửi|lưu)(?: (?:thêm|gì|nữa|cả|hết|nhé|tiếp|việc|bài|nào|ai|cho|đâu|lên|wordpress))*)*$/;
 const isStop = (text) => STOP.test(words(text).join(' '));
 
+/** Nothing but a yes: "ok", "đồng ý, lưu hết đi". A number, a website or a "but" makes it an order of its own. */
+const YES = new Set(['ok', 'oke', 'okay', 'okie', 'được', 'đồng', 'xác', 'chốt', 'lưu', 'ừ', 'vâng', 'dạ', 'đúng', 'yes'].map(fold));
+const YES_TOO = new Set([...YES, 'ý', 'nhận', 'rồi', 'làm', 'đi', 'luôn', 'hết', 'nhé', 'nha', 'em', 'anh', 'giúp', 'mình', 'tôi', 'tất', 'cả', 'idea', 'này', 'đó', 'các', 'cho', 'vào', 'kho', 'thế', 'vậy', 'cứ', 'lại'].map(fold));
+const isYes = (text) => { const w = split(text).map(fold); return w.length > 0 && w.every((x) => YES_TOO.has(x)) && w.some((x) => YES.has(x)); };
+
 /** Articles for each writer: "mỗi người 30 bài", "30 bài một người". null when it is not said or said twice differently. */
 function perWriter(text) {
   const w = words(text); const WHO = ['người', 'bạn', 'writer', 'nhân'];
@@ -239,4 +244,4 @@ function understand(text, { sites = [] } = {}) {
   return { raw: String(text || ''), stop: isStop(text), ...q, ...p, terms: terms(text), sites: site.exact, site_candidates: site.candidates };
 }
 
-module.exports = { words, fold, quantities, perWriter, monthShift, numberWords, readBack, prohibitions, terms, matchEntity, confirmation, isStop, understand };
+module.exports = { words, fold, quantities, perWriter, monthShift, numberWords, readBack, prohibitions, terms, matchEntity, confirmation, isStop, isYes, understand };

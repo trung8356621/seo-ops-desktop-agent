@@ -3,9 +3,15 @@
 // tested in addons on PostgreSQL; here it is the synthetic one of fixtures/agent-run-server.js.
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { AgentRunService } = require('../src/main/agent-run/service');
 const { ServerRuns } = require('../src/main/agent-run/server-run');
 const { runStores } = require('../src/main/agent-run/store');
+const { jsonPlanner } = require('../src/main/agent-run/planner-json');
+const { mcpPlanner, runAgentFactory } = require('../src/main/agent-run/planner-mcp');
+const { think } = require('./fixtures/agent-run-brain');
 const { scriptedPlanner } = require('../src/main/agent-run/planner-mock');
 const { BUSINESS_TOOLS } = require('../src/main/adapters/seo-ops/contracts');
 const { agentRunWorld } = require('./fixtures/agent-run-world');
@@ -14,18 +20,44 @@ const { agentRunServer } = require('./fixtures/agent-run-server');
 const PROPOSE = (names, site = 1) => ({ type: 'call', tool: 'planning.ideas.propose', input: { site_id: site, ideas: names.map((name) => ({ name, reason: 'Khách hay hỏi.' })) } });
 const END = { type: 'final', text: 'xong' };
 
-function app({ script = [PROPOSE(['a', 'b', 'c']), END], server = { maxLevel: 1 }, memory = new Map(), box = null, level = 1 } = {}) {
+function app({ script = [PROPOSE(['a', 'b', 'c']), END], server = { maxLevel: 1 }, memory = new Map(), box = null, level = 1, planner = scriptedPlanner(script) } = {}) {
   const world = agentRunWorld();
   const srv = box || agentRunServer({ ...server, reads: (...a) => world.call(...a) });
   const storeFactory = (...ns) => { const at = (k) => `${ns.join(':')}/${k}`; return { load: (k) => (memory.has(at(k)) ? JSON.parse(memory.get(at(k))) : null), save: (k, v) => memory.set(at(k), JSON.stringify(v)), ids: () => [...memory.keys()].filter((k) => k.startsWith(at(''))).map((k) => k.slice(at('').length)) }; };
   const service = new AgentRunService({
-    tools: () => BUSINESS_TOOLS, planner: scriptedPlanner(script), sites: () => world.sites, profileId: () => 'p1', stores: runStores({ product: 'seo-ops', storeFactory }),
+    tools: () => BUSINESS_TOOLS, planner, sites: () => world.sites, profileId: () => 'p1', stores: runStores({ product: 'seo-ops', storeFactory }),
     call: () => { throw new Error('never'); }, server: new ServerRuns({ workflow: srv.workflow, runs: srv.runs, level: () => level }), log: () => {},
   });
   const go = async (text = 'Đề xuất thêm 3 Idea') => service.settled(service.start({ text }).run_id);
   const yes = async (run) => { service.confirm(run.run_id, 's1', run.steps[0].confirm.action_hash); return service.settled(run.run_id); };
   return { service, go, yes, srv, memory, state: srv.state, names: () => srv.state.store.map((s) => s.name) };
 }
+
+test('the same through both ways of calling a model', async (t) => {
+  const today = () => '2027-01-01';
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-run-proposals-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
+  for (const planner of [
+    jsonPlanner({ provider: 'anthropic-claude-code', label: 'Claude', today, runTask: async (req) => ({ text: JSON.stringify(think(req.prompt)), model: {}, metrics: {} }) }),
+    mcpPlanner({ provider: 'mock-acp', label: 'Mock', today, createAgent: runAgentFactory({ baseDir: dir, mockAgentPath: path.join(__dirname, 'fixtures', 'mock-run-agent.js') }) }),
+  ]) {
+    const a = app({ planner });
+    const run = await a.go('Đề xuất 3 Idea');
+    assert.deepEqual([run.state, run.steps.map((s) => [s.tool, s.state]), a.names()], ['waiting_approval', [['planning.ideas.propose', 'waiting_approval']], []]);
+    const done = await a.yes(await a.service.select(run.run_id, 's1', ['i1', 'i3']));
+    assert.deepEqual([done.state, a.names(), sent(a, '/confirm').length], ['completed', ['a', 'c'], 1]);
+    assert.match(done.answer, /Đã lưu 2 Idea/);
+  }
+});
+
+test('two websites in one order: one card after the other', async () => {
+  const a = app({ script: [PROPOSE(['a', 'b'], 1), PROPOSE(['d'], 2), END] });
+  const one = await a.go();
+  const two = await a.yes(one);
+  assert.deepEqual([two.state, two.steps.map((s) => s.state), a.names()], ['waiting_approval', ['done', 'waiting_approval'], ['a', 'b']]);
+  a.service.confirm(two.run_id, 's2', two.steps[1].confirm.action_hash);
+  assert.deepEqual([(await a.service.settled(two.run_id)).state, a.names()], ['completed', ['a', 'b', 'd']]);
+});
+
 const sent = (a, end) => a.state.log.filter((l) => l.path.endsWith(end));
 
 test('a proposal writes nothing; the person confirms the preview of the server with the key', async () => {
@@ -70,6 +102,14 @@ test('stopping, a new order and a prohibition leave nothing behind', async () =>
   const no = await a.go('Đề xuất thêm 3 Idea, chỉ lập thử');
   assert.deepEqual([no.steps[0].state, no.steps[0].error.kind], ['refused', 'run_constraint']);
   assert.deepEqual(a.names(), []);
+});
+
+test('a typed yes neither confirms nor throws the card away', async () => {
+  const a = app();
+  const run = await a.go();
+  for (const text of ['ok', 'Đồng ý, lưu hết đi em', 'xác nhận', 'dong y luu di']) assert.throws(() => a.service.reply(run.run_id, { text }), (e) => e.kind === 'needs_button', text);
+  assert.deepEqual([a.service.get(run.run_id).state, a.names()], ['waiting_approval', []]);
+  for (const text of ['ok nhưng bỏ cái đầu', 'lưu 2 cái đầu thôi', 'được, làm cho xuongmay', 'không lưu']) assert.equal(require('../src/shared/voice-text').isYes(text), false, text);
 });
 
 test('a changed store and an expired card come back as a new card', async () => {

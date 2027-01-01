@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { stepKey } from './commandModel.mjs';
 import { confirmView, proposalView, savedView, undoView } from './runText.mjs';
 
@@ -67,6 +67,9 @@ export function IdeaCard({ run, step, model, busy, siteName }) {
 export function SavedIdeas({ run, step, model, busy }) {
   const s = savedView(step);
   const u = undoView(step);
+  // A store that is open on the left reads its Ideas again.
+  const left = useRef(null);
+  useEffect(() => { window.dispatchEvent(new CustomEvent('ideas:changed', { detail: { siteId: s.siteId, removed: left.current !== null } })); left.current = s.left; }, [s.left, s.siteId]);
   return (
     <div className="cmd-note cmd-saved" data-cmd="saved">
       <b>{s.left === s.total ? `Đã lưu ${s.total} Idea vào Kho Idea của ${s.site}` : `Còn ${s.left} trên ${s.total} Idea đã lưu cho ${s.site}`}</b>

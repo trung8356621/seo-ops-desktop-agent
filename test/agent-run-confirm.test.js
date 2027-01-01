@@ -57,7 +57,9 @@ test('a write whose answer was lost is looked up, never sent twice', async () =>
 test('a new order while a card waits makes the card void; words never confirm', async () => {
   const a = app(json());
   const asked = await a.go(ORDER); const { action_hash: hash } = asked.steps[1].confirm;
-  a.service.reply(asked.run_id, { text: 'đồng ý' });
+  // Only a yes: the card stays and the person is told to press its button. Any other order makes it void.
+  assert.throws(() => a.service.reply(asked.run_id, { text: 'đồng ý' }), (e) => e.kind === 'needs_button'); assert.deepEqual([a.service.get(asked.run_id).state, a.writes.posts], ['waiting_approval', 0]);
+  a.service.reply(asked.run_id, { text: 'làm cách khác đi' });
   const old = a.service.get(asked.run_id);
   assert.deepEqual([old.state, old.steps[1].state, old.steps[1].confirm, a.writes.posts], ['cancelled', 'cancelled', null, 0]); assert.match(old.answer, /đã bỏ\. Chưa ghi gì/);
   assert.throws(() => a.service.confirm(asked.run_id, 's2', hash), (e) => e.kind === 'conflict');

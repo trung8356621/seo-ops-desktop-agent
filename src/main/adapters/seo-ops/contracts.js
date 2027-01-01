@@ -349,6 +349,7 @@ const BUSINESS_TOOLS = [
         return {
           data: { saved: arr(r.written).map((w) => w.name), site: r.domain, store_before: r.store_before, store_after: r.store_after, left_out: leftOutOf(a.preview) },
           summary: `Đã lưu ${r.count} Idea vào Kho Idea của ${r.domain}. Kho có ${r.store_after} Idea.`, evidence: arr(r.written).map((w) => w.ref), versions: { [r.site_id]: r.revision },
+          navigate: { view: 'content-projects', tab: 'plans', screen: 'ideas', site_ids: [r.site_id], reason: `Kho Idea của ${r.domain}` },
         };
       },
       nothing: (p) => ({ data: { saved: [], left_out: leftOutOf(p) }, summary: `Chưa ghi gì: ${p.proposed ? `cả ${p.proposed} Idea đề xuất đều không mới` : 'không có Idea mới'}.` }),

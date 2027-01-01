@@ -321,6 +321,12 @@ function IdeaWarehouse({ target, gate, transport, sites, busy, run, language, on
   useEffect(() => { if (!site && sites[0]) setSite(String(sites[0].id)); }, [sites, site]);
   const loadIdeas = useCallback(async () => { if (!site) return null; const r = await transport.ideas(Number(site)); if (reading.current === site) setIdeas(r); return r; }, [transport, site]);
   useEffect(() => { setIdeas(null); setPicked([]); setHits([]); loadIdeas().catch(() => { if (reading.current === site) setIdeas({ available: false }); }); }, [loadIdeas]);
+  // Saved or taken back through the command dock. Ticks are row numbers, so they go when rows go.
+  useEffect(() => {
+    const on = (e) => { if (String(e.detail.siteId) !== String(site)) return; if (e.detail.removed) setPicked([]); loadIdeas().catch(() => {}); };
+    window.addEventListener('ideas:changed', on);
+    return () => window.removeEventListener('ideas:changed', on);
+  }, [loadIdeas, site]);
   const rows = (ideas && ideas.items) || [];
   const chosen = () => picked.map((i) => rows[i]).filter(Boolean);
   const words = q.trim().toLowerCase();

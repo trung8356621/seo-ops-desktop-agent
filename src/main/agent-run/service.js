@@ -10,7 +10,7 @@
 
 const crypto = require('node:crypto');
 const { RISKS, CONSTRAINTS, WRITE_EFFECTS, FINAL_STATES, violated, normalizeConstraints, screenContext, navigationTarget } = require('../../shared/agent-run-contract');
-const { prohibitions, quantities, perWriter, monthShift, terms, isStop } = require('../../shared/voice-text');
+const { prohibitions, quantities, perWriter, monthShift, terms, isStop, isYes } = require('../../shared/voice-text');
 const { focusAfter, resolveItems, resolveSites } = require('./resolve');
 const { CORE_TOOLS } = require('./core-tools');
 const { unsourced } = require('./sources');
@@ -161,6 +161,8 @@ class AgentRunService {
       run.constraints = normalizeConstraints([...run.constraints, ...prohibitions(req.text).constraints]);
       return this.cancel(runId);
     }
+    // A typed or spoken yes never confirms, and it must not throw the waiting card away either.
+    if (run.state === 'waiting_approval' && isYes(req.text)) throw tagged('needs_button', 'Lời đồng ý gõ hoặc nói ở đây chưa phải là xác nhận nên chưa ghi gì. Đọc thẻ đang chờ rồi bấm nút trên thẻ.');
     return this.create({ provider: run.provider, ...req }, run, db);
   }
 

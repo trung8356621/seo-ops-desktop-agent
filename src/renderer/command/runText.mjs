@@ -78,7 +78,7 @@ export function savedView(step) {
   if (step.state !== 'done' || !a || a.status !== 'done' || !a.result) return null;
   const undone = (step.undone || []).flatMap((u) => (u.result.removed || []).map((r) => r.ref));
   const items = (a.result.written || []).map((w) => ({ name: w.name, undone: undone.includes(w.ref) }));
-  return { site: a.result.domain, items, left: items.filter((i) => !i.undone).length, total: items.length };
+  return { site: a.result.domain, siteId: a.result.site_id, items, left: items.filter((i) => !i.undone).length, total: items.length };
 }
 export function undoView(step) {
   const u = step.undo;

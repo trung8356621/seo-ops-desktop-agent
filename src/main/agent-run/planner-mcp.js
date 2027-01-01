@@ -44,6 +44,7 @@ function mcpPlanner({ provider, label, createAgent, model = async () => null, to
       const began = Date.now();
       const ids = new Map(tools.map((t) => [mcpName(t.id), t.id]));
       let asked = null;
+      let waiting = false; // a card is on screen: a model that stops there without a word did what it was told
       const said = (value, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], isError });
       const handle = async (msg) => {
         if (msg.method === 'initialize') return { protocolVersion: (msg.params && msg.params.protocolVersion) || PROTOCOL, capabilities: { tools: { listChanged: false } }, serverInfo: { name: SERVER, version: '1.0.0' } };
@@ -54,6 +55,7 @@ function mcpPlanner({ provider, label, createAgent, model = async () => null, to
           if (asked) return said({ loi: 'Đã hỏi người dùng. Dừng lại và chờ câu trả lời.' }, true);
           if (name === ASK) { asked = String((input && input.question) || '').trim() || null; return said(asked ? { ok: true, tiep_theo: 'Dừng lại, chờ người dùng trả lời.' } : { loi: 'Thiếu câu hỏi.' }, !asked); }
           const o = await act(ids.get(name) || String(name), input);
+          waiting = waiting || o.state === 'waiting_approval';
           return said(o.state === 'waiting_approval' ? { trang_thai: 'waiting_approval', tiep_theo: 'Việc này đang chờ người dùng xác nhận. Dừng lại, không làm thêm bước nào.' } : packed(o), o.state !== 'done');
         }
         if (typeof msg.method === 'string' && msg.method.startsWith('notifications/')) return undefined;
@@ -75,6 +77,7 @@ function mcpPlanner({ provider, label, createAgent, model = async () => null, to
         if (status && status !== 'completed') throw Object.assign(new Error(`${status} ${r.outcome.reason || ''}`), { kind: 'provider_error' });
         const text = String((r && r.text) || '').trim();
         if (providerQuotaNotice(text)) throw plain('provider_quota_exhausted', `${label} đã hết hạn mức sử dụng nên yêu cầu này dừng lại. Chờ hạn mức mở lại hoặc chọn provider khác, tôi không tự đổi.`);
+        if (!text && waiting) return { type: 'final', text: 'Đang chờ bạn xác nhận.', by };
         if (!text) throw plain('invalid_plan', `${label} không viết câu trả lời nào nên tôi dừng lại. Các bước đã đọc vẫn còn, bạn thử lại được.`);
         return { type: 'final', text, by };
       } catch (err) {
