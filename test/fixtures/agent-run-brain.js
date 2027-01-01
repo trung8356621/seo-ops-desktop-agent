@@ -33,6 +33,14 @@ function decide({ goal, state, done, before }) {
     const short = ((did('planning.simulate')[0].du_lieu || {}).sites || []).flatMap((s) => (s.reasons || []).map((r) => `- **${s.domain}**: ${r.message}`));
     return say([state.thang_suy_ra, all, ...short, state.dieu_cam.some((c) => c.ma === 'no_assign') ? 'Chưa giao bài cho ai.' : ''].filter(Boolean).join('\n\n'));
   }
+  // Uses the writing tool that exists only in tests (agent-run-writes.js): read, write after a confirmation, read again.
+  if (/bo sung phan thieu/.test(g)) {
+    if (!did('prepare.audit').length) return call('prepare.audit');
+    if (!did('test.add').length) return call('test.add', { site_id: 5, count: 20 });
+    if (did('test.add')[0].trang_thai !== 'done') return say(`Chưa bổ sung. ${all}`);
+    if (!did('planning.simulate').length) return call('planning.simulate', { month: state.thang });
+    return say(all);
+  }
   if (/giao bai|giao luon/.test(g)) return state.dieu_cam.some((c) => c.ma === 'no_assign') ? say('Chưa giao vì bạn đã dặn chưa giao cho ai.') : say('Chưa có công cụ giao bài.');
   if (/^mo .*tu khoa/.test(g)) {
     if (!did('ui.open').length) return call('ui.open', { view: 'prepare', module: 'foundation', screen: 'lookup', params: { ...(site ? { siteId: site } : {}), ...(/chua xac dinh chu de/.test(g) ? { topic: 'none' } : /chua xac dinh/.test(g) ? { state: 'unknown' } : {}) } });

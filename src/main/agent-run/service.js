@@ -256,8 +256,16 @@ class AgentRunService {
     return copy(run);
   }
 
-  /** The question of the parent is answered by this Run, so it waits no longer. */
+  /**
+   * The question of the parent is answered by this Run, so it waits no longer. A confirmation it was waiting for is void:
+   * the person went on to something else, and an old card must never be what runs later.
+   */
   answered(parent, run, db) {
+    if (parent && parent.state === 'waiting_approval') {
+      parent.answer = 'Bạn ra yêu cầu mới nên việc chờ xác nhận này đã bỏ. Chưa ghi gì.';
+      this.stopped(parent);
+      this.persist(parent, db);
+    }
     if (!parent || parent.state !== 'waiting_input') return;
     parent.state = 'completed';
     parent.answered_by = run.run_id;
@@ -311,18 +319,21 @@ class AgentRunService {
       unsure.length ? `Chưa rõ đã ghi hay chưa: ${names(unsure)}. Kiểm tra trên màn hình liên quan.` : wrote.length ? `Đã ghi vào SEO-OPS: ${names(wrote)}.` : 'Chưa ghi gì vào SEO-OPS.'].join(' ');
   }
 
-  /** After the app was closed. Steps that did not finish run again; a write of unknown result is looked up first. */
+  /**
+   * After the app was closed, or after the provider failed between two steps: what is done stays done. Steps that did not
+   * finish run again; a write of unknown result is looked up first.
+   */
   resume(runId) {
     const { run, db } = this.load(runId);
     if (this.active.has(runId)) return copy(run);
-    if (!['interrupted', 'needs_reconcile', 'paused'].includes(run.state)) throw tagged('conflict', 'Yêu cầu này không có gì để làm tiếp.');
+    if (!['interrupted', 'needs_reconcile', 'paused'].includes(run.state) && !(run.state === 'failed' && run.error && !db.all().some((r) => r.parent_run_id === runId))) throw tagged('conflict', 'Yêu cầu này không có gì để làm tiếp.');
     for (const s of run.steps.filter((x) => x.state === 'unknown')) {
       const tool = this.tools().find((t) => t.id === s.tool);
       if (tool && typeof tool.reconcile === 'function') continue;
       if (!tool || tool.idempotency !== true) throw tagged('needs_reconcile', 'Chưa rõ việc này đã ghi hay chưa nên không tự làm lại. Mở màn hình liên quan để kiểm tra, rồi ra yêu cầu mới nếu cần.');
       s.state = 'pending'; // the same key again: SEO-OPS answers with what it already did. The person confirms again first.
     }
-    run.state = 'running';
+    Object.assign(run, { state: 'running', error: null });
     this.persist(run, db);
     this.drive({ run, db });
     return copy(run);
