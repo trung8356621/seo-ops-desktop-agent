@@ -369,12 +369,10 @@ test('14 · switching website keeps cluster data: one read per key, no duplicate
 
 test('15 · statistics are clickable and open the matching screen and filter', async () => {
   const ov = src('Overview.jsx');
-  assert.match(ov, /onClick=\{\(\) => go\('market-research', 'list', \{ claim: c\.key \}\)\}/);
-  assert.match(ov, /testId=\{`bar-\$\{key\}`\}/);
-  assert.match(ov, /bar\('direction', /);
-  assert.match(ov, /go\('website-strategy'\)/);
-  assert.match(ov, /go\('sites', 'main', \{ filter: 'strategy' \}\)/);
-  assert.match(ov, /go\('sites', 'main', \{ filter: 'keywords' \}\)/);
+  // UX 06: a number filters the table or shows the list it counts; a state opens the screen where it is worked on.
+  assert.match(ov, /onFilter\(filter === on \? 'all' : on\)/);
+  assert.match(ov, /onClick=\{\(\) => open\(goOf\(p\.id, r, /);
+  assert.match(ov, /onClick=\{\(\) => open\(planGo\(r\)\)\}/);
   const { ownerTasks } = await load('model.mjs');
   const ws = await workspace();
   const t = ownerTasks(ws.clusters[0]);

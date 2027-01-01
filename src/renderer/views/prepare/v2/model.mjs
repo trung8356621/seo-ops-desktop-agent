@@ -440,8 +440,8 @@ export function keywordOwnerTask(row) {
   const o = ownerPendingOfRow(row);
   const base = { id: `keywords-${row.site_id}`, step: 'keywords', title: `Kho từ khóa · ${row.domain}`, go: { module: 'keywords', screen: 'queue', siteId: row.site_id } };
   if (o.state === 'ready') return o.total > 0 ? { ...base, text: `${o.total.toLocaleString('vi-VN')} từ khóa cần bạn quyết định.`, count: o.total, action: 'Xem hàng chờ' } : null;
-  if (o.state === 'error') return { ...base, text: 'Không đọc được số từ khóa cần bạn quyết định.', count: null, action: 'Mở kho từ khóa', go: { ...base.go, screen: 'main' } };
-  if (o.state === 'loading') return { ...base, text: 'Đang tải…', count: null, action: 'Mở kho từ khóa', go: { ...base.go, screen: 'main' } };
+  if (o.state === 'error') return { ...base, text: 'Không đọc được số từ khóa cần bạn quyết định.', count: null, unread: 'failed', action: 'Mở kho từ khóa', go: { ...base.go, screen: 'main' } };
+  if (o.state === 'loading') return { ...base, text: 'Đang tải…', count: null, unread: 'loading', action: 'Mở kho từ khóa', go: { ...base.go, screen: 'main' } };
   // Older backend: the same set as a yes/no only; the number is read in the queue itself.
   return o.signal ? { ...base, text: 'Có từ khóa cần bạn quyết định.', count: null, action: 'Xem hàng chờ' } : null;
 }

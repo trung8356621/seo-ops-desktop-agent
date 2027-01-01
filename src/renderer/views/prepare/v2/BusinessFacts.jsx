@@ -23,14 +23,9 @@ export function BusinessFactsCard({ ctx }) {
   if (!factsReady(res.data)) return null; // this SEO-OPS does not have it yet
   const open = (tab, key) => ctx.go('overview', 'facts', { tab, key });
   const list = res.data.businesses;
+  if (!list.length) return null; // starting a record is among the work of the agent (Overview)
   return (
-    <Card title="Dữ kiện doanh nghiệp" testId="business-facts" link={list.length ? { label: 'Thêm doanh nghiệp', onClick: () => open('assist', NEW), testId: 'business-new' } : null}>
-      {!list.length && (
-        <div className="bf-none">
-          <span>Chưa có hồ sơ. Bài viết vẫn viết như trước; khi có hồ sơ, bài mới dùng đúng số năm, số lượng, thời gian và chính sách bạn đã xác nhận.</span>
-          <Begin open={open} />
-        </div>
-      )}
+    <Card title="Dữ kiện doanh nghiệp" testId="business-facts" link={{ label: 'Thêm doanh nghiệp', onClick: () => open('assist', NEW), testId: 'business-new' }}>
       {list.map((b) => {
         const n = warned(b.check);
         const wait = toConfirm(b.facts);
@@ -63,7 +58,7 @@ export function BusinessFactsCard({ ctx }) {
 }
 
 /** No record yet: let the agent prepare it, or enter it by hand. A proposal that waits is offered first. */
-function Begin({ open }) {
+export function Begin({ open }) {
   const res = useProposal(NEW);
   const run = useFactsRun();
   const n = waiting(res, null);

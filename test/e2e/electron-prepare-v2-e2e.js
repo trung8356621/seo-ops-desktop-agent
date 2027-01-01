@@ -125,6 +125,19 @@ function seedResearch(mr) {
   return s;
 }
 
+/** SEO-OPS's own check of Prepare: site 5 cannot be planned yet, site 7 can but its keywords are behind its strategy. */
+let AUDIT_BROKEN = false;
+function prepareAudit() {
+  const layers = (over = {}) => Object.fromEntries(['industry_context', 'market_research', 'website_direction', 'master_strategy', 'keyword_foundation', 'business_facts'].map((k) => [k, { status: over[k] || 'ok' }]));
+  const facts = { layer: 'business_facts', code: 'facts_not_set', severity: 'info', message: 'Website chưa được gắn với doanh nghiệp nào.' };
+  const site = (site_id, domain, state, over, issues) => ({ site_id, domain, state, layers: layers({ business_facts: 'missing', ...over }), issues: [...issues, facts] });
+  return { checked_at: new Date().toISOString(), sites: [
+    site(5, 'site5.test', 'incomplete', { keyword_foundation: 'missing' }, [{ layer: 'keyword_foundation', code: 'keyword_foundation_required', severity: 'blocking', message: 'Chưa áp dụng bộ từ khóa.' }]),
+    AUDIT_BROKEN ? site(7, 'site7.test', 'unreadable', { master_strategy: 'unreadable' }, [{ layer: 'master_strategy', code: 'unreadable', severity: 'blocking', message: 'Không đọc được.' }])
+      : site(7, 'site7.test', 'ready', {}, [{ layer: 'keyword_foundation', code: 'foundation_strategy_mismatch', severity: 'warning', message: 'Từ lần đánh giá từ khóa gần nhất, chiến lược có 2 chủ đề mới.' }]),
+  ] };
+}
+
 const SCREENS = [
   ['00-Tong-quan', { module: 'overview' }],
   ['1-Kien-thuc-nganh', { module: 'industry' }],
@@ -172,6 +185,8 @@ const SCREENS = [
     'foundation/metrics': (i) => metrics(i.site_id),
     'foundation/review-structure': (i) => kfStructure(i.site_id),
     'industry/workspace': () => industryWorkspace(),
+    'planning/prepare-audit': () => { calls.push('audit'); return slowly('audit', prepareAudit); },
+    'planning/prepare-impact': (i) => { calls.push(`impact:${i.site_id}:${i.layer}`); return { impact: 'affected', counts: {}, plans: [], read_errors: [], blocks_handoff: { will_block: false }, sessions: [{ title: 'Kế hoạch tổng quan 01/2027', certainty: 'certain' }] }; },
   };
   const session = seedResearch(server.marketResearch);
   // The production Quick Audit failure of 2026-12-21 (run sqa_af513f7d13cb), same record shape: OpenCode stopped the
@@ -221,15 +236,69 @@ const SCREENS = [
     const cycle = await page.locator('[data-p2-cycle]').innerText();
     const taskSteps = await page.locator('[data-p2-task]').evaluateAll((els) => els.map((e) => e.getAttribute('data-p2-task-step')));
     pass('9_old_assets_do_not_advance_cycle', /nghiên cứu thị trường \(0\/4/i.test(cycle) && taskSteps[0] === 'research' && !taskSteps.includes('strategy') && !taskSteps.includes('keywords'), { cycle, taskSteps });
-    const strategyBar = await attr('[data-p2-stat="bar-strategy"]', 'data-p2-stat-value');
-    await page.locator('[data-p2-stat="bar-strategy"]').click();
-    await page.waitForTimeout(400);
+    await page.locator('[data-ov-site="7"][data-plan="ready"]').waitFor({ timeout: 20000 });
+    const cellOf = (site, part) => attr(`[data-ov-site="${site}"] [data-ov-cell="${part}"]`, 'data-state');
+    const effective = (await Promise.all([5, 7].map((id) => cellOf(id, 'master_strategy')))).filter((x) => ['ok', 'review', 'wait'].includes(x)).length;
+    await go({ module: 'sites', params: { filter: 'strategy' } });
     const effectiveRows = await page.locator('[data-p2-table="sites"] tr[data-p2-tr]').count();
-    pass('1_overview_and_detail_same_state', String(effectiveRows) === String(strategyBar), { overview: strategyBar, detail_rows: effectiveRows });
+    pass('1_overview_and_detail_same_state', effectiveRows === effective, { overview: effective, detail_rows: effectiveRows });
+
+    // ── UX 06 · the overview answers the Owner's questions ──────────────────────────────────────────────────────
+    {
+      await go({ module: 'overview' });
+      await page.screenshot({ path: path.join(outDir, 'ov-1-1366.png'), fullPage: true });
+      const head = await page.locator('[data-p2-card="overview-status"]').innerText();
+      pass('OV1_who_is_ready_and_what_is_missing', (await attr('[data-p2-card="overview-status"]', 'data-ov-ready')) === '1' && /1\/2 website đủ điều kiện lập kế hoạch/.test(head) && /site5\.test \(kho từ khóa\)/.test(head), { head });
+      const factCells = [await cellOf(5, 'business_facts'), await cellOf(7, 'business_facts')];
+      const needs = await page.locator('[data-p2-table="overview"] th small').allInnerTexts();
+      pass('OV2_optional_is_not_missing', factCells.every((x) => x === 'none') && (await cellOf(5, 'keyword_foundation')) === 'missing' && needs.join() === 'Bắt buộc,Tham khảo,Bắt buộc,Bắt buộc,Bắt buộc,Tùy chọn', { factCells, needs });
+      const jobs = await page.locator('[data-ov-job]').evaluateAll((els) => els.map((e) => e.getAttribute('data-ov-job')));
+      pass('OV3_agent_work_is_apart_and_only_opens', jobs.includes('survey') && !(await page.locator('[data-p2-task^="strategy-new"], [data-p2-task="research-start"]').count()) && !calls.some((c) => /^impact/.test(c)), { jobs });
+      await page.locator('[data-ov-impact="foundation_strategy_mismatch"]').click();
+      await page.locator('[data-ov-impact-of="foundation_strategy_mismatch"] li b').waitFor({ timeout: 10000 });
+      const impact = await page.locator('[data-ov-impact-of="foundation_strategy_mismatch"]').innerText();
+      pass('OV4_effect_on_planning_in_plain_words', /Kế hoạch tổng quan 01\/2027 được lập từ bản trước\. Việc giao bài không bị chặn\./.test(impact) && calls.filter((c) => /^impact/.test(c)).join() === 'impact:7:keyword_foundation', { impact });
+      // Filter, scroll and website stay when the person comes back; a state opens the screen that mends it.
+      await page.locator('[data-ov-filter="incomplete"]').click();
+      const only = await page.locator('[data-ov-site]').evaluateAll((els) => els.map((e) => e.getAttribute('data-ov-site')));
+      await page.evaluate(() => { document.querySelector('.content').scrollTop = 120; }); await page.waitForTimeout(150);
+      const was = await page.evaluate(() => document.querySelector('.content').scrollTop);
+      await page.locator('[data-ov-site="5"] [data-ov-cell="plan"]').click(); await page.waitForTimeout(500);
+      const opened = [await attr('[data-p2-module]', 'data-p2-module'), await page.locator('.p2').innerText()];
+      await page.locator('[data-prepare-tab="overview"]').click(); await page.waitForTimeout(500);
+      const back = { filter: await attr('.ov-filter.on', 'data-ov-filter'), rows: await page.locator('[data-ov-site]').count(), top: await page.evaluate(() => document.querySelector('.content').scrollTop) };
+      pass('OV5_state_opens_its_screen_and_return_keeps_place', only.join() === '5' && opened[0] === 'foundation' && /site5\.test/.test(opened[1]) && back.filter === 'incomplete' && back.rows === 1 && Math.abs(back.top - was) < 3, { only, module: opened[0], was, back });
+      await page.locator('[data-ov-filter="all"]').click();
+      // A read that fails is said as such: no zero, the last answer stays; an unreadable part is not "missing".
+      server.force429 = new Set(['planning/prepare-audit']);
+      await page.locator('[data-p2-card-link="recheck"]').first().click();
+      await page.locator('[data-ov-audit-error]').waitFor({ timeout: 20000 });
+      const kept = await attr('[data-p2-card="overview-status"]', 'data-ov-ready');
+      await page.reload(); await page.locator('[data-nav="prepare"]').click({ timeout: 30000 }); await page.locator('[data-ov-audit-error]').waitFor({ timeout: 30000 });
+      await page.waitForFunction(() => !document.querySelector('[data-p2-source-state="loading"]'), null, { timeout: 20000 });
+      const cold = { ready: await attr('[data-p2-card="overview-status"]', 'data-ov-ready'), tile: await attr('[data-ov-tile="incomplete"]', 'data-value'), title: await page.locator('[data-p2-card="overview-status"] h3').innerText(), strategy: await cellOf(7, 'master_strategy') };
+      await page.screenshot({ path: path.join(outDir, 'ov-2-check-failed.png'), fullPage: true });
+      server.force429 = null; AUDIT_BROKEN = true;
+      await page.locator('[data-p2-retry="audit"]').click();
+      await page.locator('[data-ov-site="7"][data-plan="unread"]').waitFor({ timeout: 20000 });
+      const broken = { part: await cellOf(7, 'master_strategy'), tile: await attr('[data-ov-tile="unread"]', 'data-value'), notice: await attr('[data-ov-notice="unread:master_strategy"]', 'data-kind') };
+      AUDIT_BROKEN = false;
+      pass('OV6_failed_read_is_never_zero_or_missing', kept === '1' && cold.ready === '' && cold.tile === '' && /Chưa kiểm tra được/.test(cold.title) && cold.strategy !== 'unread' && broken.part === 'unread' && broken.tile === '1' && broken.notice === 'unread', { kept, cold, broken });
+      await page.locator('[data-p2-card-link="recheck"]').first().click();
+      await page.locator('[data-ov-site="7"][data-plan="ready"]').waitFor({ timeout: 20000 });
+      for (const w of [1100, 1366, 1920]) {
+        await page.setViewportSize({ width: w, height: w === 1920 ? 1080 : 768 }).catch(() => {}); await page.waitForTimeout(400);
+        const wide = await page.evaluate(() => { const t = document.querySelector('.ov-scroll'); const c = document.querySelector('.content'); return { table: t.scrollWidth - t.clientWidth, page: c.scrollWidth - c.clientWidth, cut: [...document.querySelectorAll('.ov button')].filter((b) => b.scrollWidth > b.clientWidth + 1).length }; });
+        await page.screenshot({ path: path.join(outDir, `ov-3-${w}.png`) });
+        pass(`OV7_fits_${w}`, wide.table <= 1 && wide.page <= 1 && wide.cut === 0, wide);
+      }
+      await page.setViewportSize({ width: 1366, height: 768 }).catch(() => {});
+    }
 
     // ── 15 · clickable stats open the matching list ────────────────────────────────────────────────────────────
     await go({ module: 'overview' });
-    await page.locator('[data-p2-stat="claim-missing_evidence"]').click();
+    await go({ module: 'market-research' });
+    await page.locator('[data-p2-claim="missing_evidence"]').click();
     await page.waitForTimeout(500);
     const listScreen = await attr('[data-p2-module]', 'data-p2-screen');
     const listRows = await page.locator('[data-p2-rows] [data-p2-row]').count();

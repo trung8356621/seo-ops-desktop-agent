@@ -87,7 +87,7 @@ function output(sessionRef) {
     await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
     await page.locator('[data-nav="prepare"]').click();
     await page.locator('[data-prepare-v2="1"]').waitFor({ timeout: 30000 });
-    await page.locator('[data-p2-stat="claim-missing_evidence"]').click({ timeout: 30000 });
+    await page.locator('[data-p2-overview] [data-ov-cell="market_research"]').first().click({ timeout: 30000 });
     await page.locator('[data-p2-module="market-research"]').waitFor({ timeout: 20000 });
     const home = async () => { while (!(await page.locator('[data-rs-screen="overview"]').count())) { await page.locator('[data-ik-back]').click(); await page.waitForTimeout(200); } };
     await home();
@@ -131,7 +131,7 @@ function output(sessionRef) {
       await page.locator('[data-nav="prepare"]').click({ timeout: 30000 });
       await page.locator('[data-prepare-tab="overview"]').click({ timeout: 30000 });
       await page.locator('[data-p2-research-state="approved"]').waitFor({ timeout: 30000 });
-      const o = { tasks: await page.locator('[data-p2-task="research-review"]').allInnerTexts(), card: await page.locator('[data-p2-research-state]').innerText() };
+      const o = { tasks: await page.locator('[data-p2-task="research-review"]').allInnerTexts(), card: await page.locator('[data-p2-card="data-state"]').innerText() };
       await page.screenshot({ path: path.join(outDir, `${tab}-overview.png`) });
       await page.locator('[data-prepare-tab="settings"]').click();
       await page.locator('[data-prepare-step="market-research"]').click();
@@ -146,7 +146,7 @@ function output(sessionRef) {
     await page.locator('[data-p2-go="research-history"]').first().click();
     const row = await page.locator(`[data-p2-tr="${draftRef}"]`).innerText({ timeout: 10000 });
     await page.screenshot({ path: path.join(outDir, 'E1-history.png') });
-    pass('E1_untouched_revision_is_not_a_task', !idle.tasks.length && idle.dot === 0 && /chưa có gì cần duyệt/.test(idle.notice) && /bản sửa đang mở/.test(idle.card) && idle.role === 'used' && /Đang chỉnh sửa/.test(row), { ...idle, row });
+    pass('E1_untouched_revision_is_not_a_task', !idle.tasks.length && idle.dot === 0 && /chưa có gì cần duyệt/.test(idle.notice) && /bản sửa đang mở, chưa thay đổi gì/.test(idle.card) && idle.role === 'used' && /Đang chỉnh sửa/.test(row), { ...idle, row });
 
     const f = (await wf('session', 'GET', { session_ref: draftRef })).result.sections.customer_segments.findings[0];
     await wf('apply-audit', 'POST', { session_ref: draftRef, finding: `customer_segments/${f.key}`, finding_id: f.id, expected_revision: f.revision, verdict: 'withdrawn', objection: 'Không đúng.', reasoning: 'Không có căn cứ.' });

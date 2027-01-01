@@ -70,7 +70,7 @@ function php(payload) {
     await $('[data-scope="provider"]').selectOption('mock-acp');
     await $('[data-nav="prepare"]').click();
     await $('[data-bf-open="assist"]').waitFor({ timeout: 30000 });
-    await $('[data-p2-card="business-facts"]').scrollIntoViewIfNeeded();
+    await $('[data-ov-job="facts"]').scrollIntoViewIfNeeded();
     await shot('01-tong-quan-chua-co-ho-so');
 
     await $('[data-bf-open="assist"]').click();

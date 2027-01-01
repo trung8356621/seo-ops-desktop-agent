@@ -71,7 +71,7 @@ function php(payload) {
     await $('[data-bf-open="new"]').waitFor({ timeout: 30000 });
     const cycle = await $('[data-p2-cycle]').innerText();
     const tasks = await $('[data-p2-task]').count();
-    await $('[data-p2-card="business-facts"]').scrollIntoViewIfNeeded();
+    await $('[data-ov-job="facts"]').scrollIntoViewIfNeeded();
     await shot('01-tong-quan-chua-co-ho-so');
 
     // A business: name, websites, a value copied from the data stays unconfirmed.
@@ -168,7 +168,7 @@ function php(payload) {
     await shot('08-tong-quan-1920');
     const nums = [await value('bf-confirmed'), await value('bf-to-confirm'), await value('bf-warned')];
     const scans = calls.filter((c) => c.action === 'facts-scan').length;
-    pass('overview_counts_and_prepare_unchanged', nums[0] === '6' && Number(nums[2]) === 50 && (await $('[data-p2-cycle]').innerText()) === cycle && (await $('[data-p2-task]').count()) === tasks && scans === 1 && (await $('[data-bf-unbound="1"]').count()) === 1, { nums, scans });
+    pass('overview_counts_and_prepare_unchanged', nums[0] === '6' && Number(nums[2]) === 50 && (await $('[data-p2-cycle]').innerText()) === cycle && (await $('[data-p2-task]:not([data-p2-task-step="facts"])').count()) === tasks && (await $('[data-p2-task-step="facts"]').count()) === (Number(nums[1]) > 0 ? 1 : 0) && scans === 1 && (await $('[data-bf-unbound="1"]').count()) === 1, { nums, scans });
     pass('no_console_errors', errors.filter((e) => !/Failed to load resource|^planning\./.test(e)).length === 0, { errors: errors.slice(0, 5) });
   } catch (e) {
     pass('run', false, { error: String((e && e.stack) || JSON.stringify(e)).slice(0, 1500) });

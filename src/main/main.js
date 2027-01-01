@@ -472,6 +472,12 @@ app.whenReady().then(() => {
   handle('planning:standaloneDeploy', (planRef) => PV2().call('standalone-deploy', 'POST', { plan_ref: ref(planRef) }));
   handle('planning:historySessions', () => PV2().call('history-sessions', 'GET', {}));
   handle('planning:prepareReadiness', () => PV2().call('prepare-readiness', 'GET', {}));
+  // Reads behind a POST: the state of Prepare per website, and which running plans were built on another version of a part.
+  handle('planning:prepareAudit', () => PV2().call('prepare-audit', 'POST', {}));
+  handle('planning:prepareImpact', (siteId, layer) => {
+    if (!['industry_context', 'market_research', 'website_direction', 'master_strategy', 'keyword_foundation'].includes(layer)) throw new Error('invalid part');
+    return PV2().call('prepare-impact', 'POST', { site_id: int(siteId), layer, change: { kind: 'version' } });
+  });
   // Owner review export: read only on the backend; ZIP of UTF-8 Markdown/JSON saved where the Owner chooses.
   handle('planning:sessionExport', async (sessionRef) => {
     const out = await PV2().exportSession(sref(sessionRef));

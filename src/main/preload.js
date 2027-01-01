@@ -232,6 +232,8 @@ contextBridge.exposeInMainWorld('agent', {
     standaloneDeploy: (planRef) => call('planning:standaloneDeploy', planRef),
     historySessions: () => call('planning:historySessions'),
     prepareReadiness: () => call('planning:prepareReadiness'),
+    prepareAudit: () => call('planning:prepareAudit'),
+    prepareImpact: (siteId, layer) => call('planning:prepareImpact', siteId, layer),
     sessionExport: (sessionRef) => call('planning:sessionExport', sessionRef),
     plansScoped: (scope, siteId) => call('planning:plansScoped', scope, siteId),
   },
