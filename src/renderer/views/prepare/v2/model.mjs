@@ -372,10 +372,17 @@ export function tasksLoad(cluster) {
   return loads.includes('loading') ? 'loading' : loads.length ? 'failed' : null;
 }
 
+const MOMENT = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:?\d{2})?$/;
+
+/** dd/mm/yyyy, the day in Vietnam. SEO-OPS keeps UTC, also where it leaves the time zone out; a plain date stays as it is. */
 export function fmtDay(v) {
   if (!v) return '';
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v));
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : String(v).slice(0, 10);
+  let s = String(v);
+  const at = MOMENT.exec(s);
+  const t = at ? Date.parse(`${at[1]}T${at[2]}${at[3] || 'Z'}`) : NaN;
+  if (!Number.isNaN(t)) s = new Date(t).toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : s.slice(0, 10);
 }
 
 const UNREAD = { loading: { label: 'Đang tải…', tone: '', load: 'loading' }, failed: { label: 'Không đọc được', tone: 'err', load: 'failed' } };

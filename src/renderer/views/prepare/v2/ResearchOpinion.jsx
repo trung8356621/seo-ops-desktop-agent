@@ -204,7 +204,8 @@ export function Restore({ f, st, session, onActed }) {
   const act = useAction();
   const store = useStore();
   const [text, setText] = useState(null);
-  const by = { person: 'Người duyệt quyết định không dùng.', verification: 'Rút theo kết quả xác minh của Agent, đã được người duyệt chấp nhận.', agent_resubmit: 'Agent bỏ phát hiện này khi viết lại báo cáo, nên không đưa trở lại được.' }[f.withdrawnBy] || null;
+  const who = f.withdrawnByName || 'Người duyệt';
+  const by = { person: `${who} quyết định không dùng.`, verification: `Rút theo kết quả xác minh của Agent, đã được ${f.withdrawnByName || 'người duyệt'} chấp nhận.`, agent_resubmit: 'Agent bỏ phát hiện này khi viết lại báo cáo, nên không đưa trở lại được.' }[f.withdrawnBy] || null;
   const can = f.restorable && !!(session.actions && session.actions.can_restore_findings);
   const t = (text || '').trim();
   const save = () => act.run('restore', async () => { onActed(); await unwrap(api.marketResearch.restoreFinding(st.ref, f.uid, { reason: t, seen: f.revision })); store.invalidate(...RESEARCH_READS); });
@@ -243,11 +244,12 @@ export function FindingHistory({ f, st, session, state, defaultOpen = false }) {
     <details className="p2-advanced" open={defaultOpen || undefined} data-p2-finding-history={f.uid} ref={box} onToggle={(e) => { if (e.currentTarget.open && !hist) load(); }}>
       <summary>Lịch sử nội dung và quyết định</summary>
       {f.id == null && <div className="p2-note">Máy chủ chưa gửi mã phát hiện nên chưa đọc được lịch sử.</div>}
+      {f.id != null && !hist && <p className="ik-quiet" role="status" data-p2-history-state="loading">Đang đọc lịch sử…</p>}
       {hist && hist.error && <div className="p2-inline-err">{hist.error}</div>}
       <div className="p2-history">
         {list.map((x) => (
           <div key={x.i} className="p2-history-item" data-p2-history-rev={x.revision}>
-            <div><b>{x.label}</b> <span className="p2-note">{x.at ? day(x.at) : ''}, bản {x.revision}{x.claim ? `, ${((CLAIM_BY[x.claim] || {}).label || x.claim).toLowerCase()}` : ''}</span></div>
+            <div><b>{x.label}</b> <span className="p2-note">{x.who ? `${x.who}, ` : ''}{x.at ? day(x.at) : ''}, bản {x.revision}{x.claim ? `, ${((CLAIM_BY[x.claim] || {}).label || x.claim).toLowerCase()}` : ''}</span></div>
             {x.objection && <div className="p2-note"><Readable text={`Phản biện: ${x.objection}`} /></div>}
             {x.reason && <div className="p2-note"><Readable text={`Lý do: ${x.reason}`} /></div>}
             {x.statement && x.statement !== f.statement && <div className="p2-diff-old"><Readable text={x.statement} /></div>}

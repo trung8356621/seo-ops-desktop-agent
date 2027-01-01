@@ -3,7 +3,8 @@
  * Prepare automation E2E (real Electron UI + main process) against the synthetic SEO-OPS fake server and the mock
  * research agent (NOT a model; no network, no paid API). Data: sanitized copy of a real 49-finding draft.
  *   - Market Research: overview numbers, one self-review action, only real exceptions reach the Owner, one approval.
- *   - Keyword queue: one Auto Allow action clears the ordinary proposals; special ones stay.
+ *   - Keyword queue (Kho từ khóa › công cụ): one Auto Allow action clears the ordinary proposals; special ones stay. The
+ *     page Kho từ khóa itself is covered by electron-keyword-store-e2e.js.
  * Usage: node test/e2e/electron-prepare-automation-e2e.js <outDir>
  */
 const fs = require('node:fs');
@@ -70,7 +71,6 @@ function seed(mr) {
   let page;
   const go = async (nav) => { await page.evaluate((d) => window.dispatchEvent(new CustomEvent('prepare:go', { detail: d })), nav); await page.waitForTimeout(300); await page.waitForFunction(() => !document.querySelector('[data-p2-loading], [data-p2-source-state="loading"]'), null, { timeout: 20000 }).catch(() => {}); await page.waitForTimeout(200); };
   const shot = (n) => page.screenshot({ path: path.join(outDir, `${n}.png`), fullPage: true });
-  const stats = (card) => page.locator(`[data-p2-card="${card}"] [data-p2-stat]`).evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-stat'), Number(e.getAttribute('data-p2-stat-value'))])));
   const research = () => page.locator('[data-p2-claim]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.getAttribute('data-p2-claim'), Number(e.getAttribute('data-p2-claim-count'))])));
   const quality = () => page.locator('[data-rs-quality]').evaluateAll((els) => Object.fromEntries(els.map((e) => [e.dataset.rsQuality, Number(e.dataset.rsValue)])));
   const called = (a) => mr.calls.filter((c) => c.action === a).length;
@@ -151,13 +151,6 @@ function seed(mr) {
     pass('A5_one_approval', called('approve') === 1 && called('acknowledge-gaps') === 0 && mr.snapshots.length === 1 && mr.sessions.find((s) => s.ref === REF).status === 'approved', { approve: called('approve') });
     await go({ module: 'market-research' });
     pass('A6_approved_report_offers_no_quality_work', (await page.locator('[data-p2-primary="quality-run"], [data-p2-action="research-exceptions"]').count()) === 0);
-
-    // ── Keywords the Agent could not settle are counted apart and ask nothing of the Owner ──────────────────────────
-    await go({ module: 'foundation', params: { siteId: 7 } });
-    await page.locator('[data-p2-stat="kw-parked"]').waitFor({ timeout: 20000 });
-    const kwStats = await stats('keywords-review');
-    await shot('4-tu-khoa-tong-quan');
-    pass('A10_parked_keywords_are_not_owner_work', kwStats['kw-parked'] === 4 && kwStats['kw-owner'] === 5 && kwStats['kw-agent'] === 2, kwStats);
 
     // ── Keyword queue ─────────────────────────────────────────────────────────────────────────────────────────
     await go({ module: 'foundation', screen: 'queue', params: { siteId: 7 } });

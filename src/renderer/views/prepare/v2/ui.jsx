@@ -1,4 +1,5 @@
 import React from 'react';
+import { fmtDay } from './model.mjs';
 
 /**
  * Prepare V2 shared building blocks (stats, charts, action panel, badges, detail rows, history, states).
@@ -6,12 +7,7 @@ import React from 'react';
  */
 
 export const fmt = (v) => (v == null || !Number.isFinite(Number(v)) ? '—' : Number(v).toLocaleString('vi-VN'));
-export const day = (v) => {
-  if (!v) return null;
-  const s = String(v).slice(0, 10);
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : s;
-};
+export const day = (v) => (v ? fmtDay(v) : null);
 
 /** Screen title with breadcrumb: Module / Sub-screen; the module part goes back to the module's main screen. */
 export function Title({ crumbs, sub = [], right = null, testId = null }) {

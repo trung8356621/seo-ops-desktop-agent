@@ -1,16 +1,12 @@
 'use strict';
 /*
- * Functional acceptance for the two PARTIAL findings of the FlaUI re-audit 2026-12-21 (Desktop UX), with ISOLATED
- * fixtures: real Electron against the local fake SEO-OPS server in single-version mode (mirrors the deployed
- * MarketResearchService 9a69ffd5). 0 AI, 0 paid search, 0 production calls.
+ * What an approved research report holds and what reads it, on the research screens of Prepare: real Electron against the
+ * local fake SEO-OPS server (single-version mode). 0 AI, 0 paid search, 0 production calls.
  *
- * A5 (finding #5) An applied re-audit revision is the primary finding content: the current statement, a revision
- *    badge and the stable finding ID; the earlier conclusion and the objection live in collapsed history.
- *    A withdrawn finding leaves the analytical list.
- * A6 (finding #6) One explicit Owner approval of a specific draft: the decision card states what goes downstream and
- *    what is excluded, no per-gap acknowledgement exists, approval is one confirm + one click, and the approved
- *    analysis compact passes verified facts / inferences / assumptions with their classification while
- *    missing_evidence and withdrawn findings stay out (listed as gaps). The approved snapshot never changes afterwards.
+ * A5 An applied re-audit is the content of the finding; the earlier conclusion and the objection are in its history.
+ *    A withdrawn finding is only under "Không dùng nữa".
+ * A6 One approval, without acknowledging gaps one by one. Website Direction and the strategy receive facts, inferences and
+ *    assumptions with their kind, never missing evidence or withdrawn findings. The approved snapshot never changes.
  *
  * Usage: node test/e2e/electron-market-research-acceptance-e2e.js <outDir>
  */
@@ -84,50 +80,40 @@ function output(sessionRef) {
     await page.getByRole('button', { name: 'Lưu & kết nối' }).click();
     await page.locator('.who .pill-ok').waitFor({ timeout: 30000 });
     await page.locator('[data-nav="prepare"]').click();
-    await page.locator('[data-prepare-tab="settings"]').click().catch(() => {});
-    await page.locator('[data-prepare-step="market-research"]').click();
-    await page.locator('[data-mr-tab="review"]').click({ timeout: 30000 });
-    await page.locator('[data-mr-review="review"]').waitFor({ timeout: 30000 });
+    await page.locator('[data-prepare-v2="1"]').waitFor({ timeout: 30000 });
+    const go = async (screen, params = {}) => { await page.evaluate((d) => window.dispatchEvent(new CustomEvent('prepare:go', { detail: d })), { module: 'market-research', screen, params }); };
 
-    // ---- A5: applied revision first, earlier conclusion in collapsed history --------------------------------------
-    const openSection = async (key) => { const sec = page.locator(`[data-mr-section="${key}"]`); if (!(await sec.locator('.mr-sec-body').count())) await sec.locator('.mr-sec-toggle').click(); await sec.locator('.mr-sec-body').waitFor({ timeout: 10000 }); };
-    await openSection('products_pricing');
-    const card = page.locator('[data-mr-finding="products_pricing/pricing.claim"]');
-    await card.waitFor({ timeout: 15000 });
-    const primary = (await card.locator(':scope > div').nth(1).innerText()).trim();
-    const badge = await card.locator('[data-mr-revision]').getAttribute('data-mr-revision');
-    const claimNow = await card.getAttribute('data-mr-claim');
-    const hist = card.locator('details').first();
-    const histClosed = !(await hist.evaluate((d) => d.open));
-    await hist.locator('summary').click();
-    await page.waitForTimeout(800);
+    // ---- A5: the applied revision is the finding; the earlier conclusion is in the history -------------------------
+    const PRICE = 'products_pricing/pricing.claim';
+    await go('list');
+    await page.locator(`[data-p2-row="${PRICE}"]`).click({ timeout: 20000 });
+    const panel = page.locator(`[data-rs-panel="${PRICE}"]`);
+    await panel.waitFor({ timeout: 15000 });
+    const now = await panel.innerText();
+    const hist = page.locator(`[data-p2-finding-history="${PRICE}"]`);
+    if (await hist.getAttribute('open') === null) await hist.locator('summary').first().click();
+    await hist.locator('[data-p2-history-rev="2"]').waitFor({ timeout: 10000 });
     const histText = await hist.innerText();
-    const withdrawnListed = await page.locator('[data-mr-finding="market_trends/trend.old"]').count();
-    await card.scrollIntoViewIfNeeded();
-    await card.screenshot({ path: path.join(outDir, 'A5-applied-revision-first.png') });
-    pass('A5_applied_revision_is_primary_history_collapsed',
-      /^Giả định: giá balo laptop quanh 450\.000 đ/.test(primary) && badge === '2' && claimNow === 'assumption' && histClosed
-        && /Giá balo laptop phổ biến 450\.000 đ\./.test(histText) && /Không có nguồn giá/.test(histText) && withdrawnListed === 0,
-      { primary, badge, claimNow, histClosed, histHasOriginal: /phổ biến 450\.000/.test(histText), withdrawnListed, finding_id: pricingId });
+    await page.screenshot({ path: path.join(outDir, 'A5-applied-revision.png') });
+    const listed = await page.locator('[data-p2-row="market_trends/trend.old"]').count();
+    await page.locator('[data-rs-filter="opinion"]').selectOption('withdrawn');
+    await page.locator('[data-p2-row="market_trends/trend.old"]').waitFor({ timeout: 10000 });
+    pass('A5_applied_revision_is_the_finding', /quanh 450\.000 đ/.test(now) && /Giả định/.test(now) && /phổ biến 450\.000 đ/.test(histText) && /Không có nguồn giá/.test(histText) && listed === 0, { listed, history: histText.slice(0, 300), finding_id: pricingId });
 
-    // ---- A6: one approval, downstream scope stated, gaps visible without acknowledgement ---------------------------
-    const decision = page.locator('[data-mr-decision="1"]');
-    await decision.scrollIntoViewIfNeeded();
-    const downstream = (await page.locator('[data-mr-downstream="1"]').innerText()).trim();
-    const ackUi = await page.locator('[data-mr-gaps], [data-mr-act="ack-all-select"], [data-mr-act="ack"]').count();
-    const approveBtn = page.locator('[data-mr-act="approve"]');
-    const disabledBefore = await approveBtn.isDisabled();
-    await decision.screenshot({ path: path.join(outDir, 'A6a-one-time-approval.png') });
-    await page.locator('[data-mr-approve-confirm="1"] input').check();
-    const enabledAfterConfirm = !(await approveBtn.isDisabled());
+    // ---- A6: one approval, gaps stated, no acknowledgement ---------------------------------------------------------
+    await go('approve');
+    const approveBtn = page.locator('[data-p2-primary="approve"]');
+    await approveBtn.waitFor({ timeout: 20000 });
+    const asked = (await page.locator('[data-rs-screen="review"]').innerText()).trim();
+    await page.screenshot({ path: path.join(outDir, 'A6a-approval.png') });
     await approveBtn.click();
-    await page.locator('[data-mr-approved]').waitFor({ timeout: 20000 });
-    const snapRef = await page.locator('[data-mr-approved]').getAttribute('data-mr-approved');
-    const approvals = fake.state.sessions.find((x) => x.ref === ref).decisions.filter((d) => d.decision === 'approve').length;
+    for (let i = 0; i < 60 && !fake.state.snapshots.length; i += 1) await page.waitForTimeout(250);
+    await page.waitForTimeout(800);
     await page.screenshot({ path: path.join(outDir, 'A6b-approved.png') });
-    pass('A6a_single_explicit_approval_without_gap_ack',
-      /3 dữ kiện|1 dữ kiện/.test(downstream) && /thiếu bằng chứng/.test(downstream) && /1 đã rút/.test(downstream) && ackUi === 0 && disabledBefore && enabledAfterConfirm && /^mrsn_/.test(snapRef || '') && approvals === 1,
-      { downstream, ackUi, disabledBefore, enabledAfterConfirm, snapRef, approvals });
+    const row = fake.state.sessions.find((x) => x.ref === ref);
+    const approvals = row.decisions.filter((d) => d.decision === 'approve').length;
+    const snapRef = fake.state.snapshots.length === 1 ? fake.state.snapshots[0].ref : null;
+    pass('A6a_one_approval_without_gap_ack', /thiếu bằng chứng/i.test(asked) && /^mrsn_/.test(snapRef || '') && approvals === 1 && row.status === 'approved' && !fake.state.calls.some((c) => c.action === 'acknowledge-gaps'), { asked: asked.slice(0, 400), snapRef, approvals });
 
     // Downstream (what Website Direction / Master Strategy read): the analysis compact of the approved snapshot.
     const compact = (await wf('snapshot', 'GET', { format: 'compact' })).snapshot;

@@ -7,6 +7,7 @@
  *   seed → {key} · clean · stores (Ideas of each website) · digest (every table but the bookkeeping of the door)
  *   web-add {site_id, names} (an Idea added on the Web) · plan {site_id, ref} (an Idea taken into a plan) · strategy {site_id} (approved anew)
  *   empty-plan {site_id} · propose {site_id, plan_ref, ref, name} (the real way of an Idea into a plan)
+ *   research → {keys} (two Managers of one account, no research yet) · research-rows (sessions, opinions, versions, snapshot hashes)
  *   ledger (proposals and receipts) · refuse-core / allow-core (the core database refuses to note that an action is done)
  */
 
@@ -19,6 +20,7 @@ use Omnichannel\Addons\ContentProjects\Models\SeoContentPlanItem;
 use Omnichannel\Addons\ContentProjects\Services\Planning\PlanningIdeaBridge;
 
 const IDS = [1, 2, 3, 4, 5, 6];
+const RESEARCH = ['seo_market_research_decisions', 'seo_market_research_links', 'seo_market_research_notices', 'seo_market_research_exports', 'seo_market_research_finding_revisions', 'seo_market_research_findings', 'seo_market_research_imports', 'seo_market_research_sources', 'seo_market_research_snapshots', 'seo_market_research_sessions'];
 
 foreach (['DB_DATABASE', 'SEO_DB_DATABASE'] as $name) {
     if (! str_ends_with((string) getenv($name), '_test')) {
@@ -46,14 +48,16 @@ $clean = static function () use ($core, $seo): void {
     foreach (['external_agent_run_actions', 'external_agent_runs', 'external_agent_connections', 'cache', 'cache_locks'] as $t) {
         $core->table($t)->delete();
     }
-    foreach (['seo_content_plan_items', 'seo_content_plans', 'seo_external_agent_receipts', 'seo_content_project_idea_workspaces', 'seo_project_tasks', 'seo_projects', 'seo_master_strategies', 'seo_website_direction_versions', 'seo_market_research_snapshots', 'seo_business_fact_sites', 'seo_business_fact_versions', 'seo_site_foundations'] as $t) {
+    foreach (['seo_content_plan_items', 'seo_content_plans', 'seo_external_agent_receipts', 'seo_content_project_idea_workspaces', 'seo_project_tasks', 'seo_projects', 'seo_master_strategies', 'seo_website_direction_versions', ...RESEARCH, 'seo_business_fact_sites', 'seo_business_fact_versions', 'seo_site_foundations'] as $t) {
         $seo->table($t)->delete();
     }
+    $seo->table('seo_industry_skill_catalogs')->where('account_owner_id', 1)->delete();
     $core->table('services')->where('db_connection', 'ir_e2e')->delete();
     $core->table('industry_context_profiles')->where('account_owner_id', 1)->delete();
     $core->table('site_meta')->whereIn('site_id', IDS)->delete();
     $core->table('sites')->whereIn('id', IDS)->delete();
-    $core->table('users')->where('id', 1)->delete();
+    $core->table('model_has_roles')->where('model_id', 2)->delete();
+    $core->table('users')->whereIn('id', [1, 2])->delete();
 };
 $store = static fn (int $id): array => array_map(static fn (array $n): array => ['ref' => $n['cluster_ref'], 'name' => $n['seed_text']], json_decode((string) ($seo->table('seo_content_project_idea_workspaces')->where('site_id', $id)->value('note_items') ?? '[]'), true) ?: []);
 
@@ -92,6 +96,28 @@ switch ($in['op'] ?? '') {
             $seo->table('seo_business_fact_sites')->insert(['site_id' => $id, 'account_owner_id' => 1, 'business_key' => 'mau'] + $at);
         }
         $say(['key' => app(ExternalAgentConnectionManager::class)->createDesktopManager('E2E', 1)['raw_key']]);
+    case 'research':
+        foreach (RESEARCH as $t) {
+            $seo->table($t)->delete();
+        }
+        // Research starts only on complete industry knowledge: the three other parts and the semantic catalog.
+        foreach (['discovery', 'breakout', 'match'] as $type) {
+            $core->table('industry_context_profiles')->insert(['key' => 'balo', 'name' => 'Balo túi xách', 'type' => $type, 'schema_version' => '1.0', 'context_json' => $json(['schema_version' => '1.0', 'items' => []]), 'is_active' => true, 'account_owner_id' => 1] + $at);
+        }
+        $seo->table('seo_industry_skill_catalogs')->where('industry_context_key', 'balo')->where('account_owner_id', 1)->delete();
+        $catalogs = app(Omnichannel\Addons\ContentProjects\Services\Foundation\IndustrySkillCatalogService::class);
+        $draft = $catalogs->saveDraft('balo', 1, ['schema_version' => Omnichannel\Addons\ContentProjects\Services\Foundation\IndustrySkillCatalogSchema::VERSION, 'synthesis_mode' => 'semantic', 'nodes' => [['id' => 'n1', 'name' => 'Nhóm chuyên môn', 'topics' => [], 'provenance' => ['sources' => ['core'], 'classification' => ['core']]]]], 1, ['generator' => 'native_semantic', 'synthesis_mode' => 'semantic']);
+        $catalogs->activate('balo', (int) $draft['catalog_revision'], 1, 1);
+        $core->table('users')->insert(['id' => 2, 'name' => 'Quản lý Hai (giả)', 'email' => 'manager2-research@example.test', 'password' => 'x', 'role' => 'staff', 'parent_id' => 1, 'status' => 'normal'] + $at);
+        app(App\Core\Permissions\SeoRoleAssignment::class)->assign(App\Models\User::query()->findOrFail(2), App\Models\User::SEO_ROLE_MANAGER);
+        $keys = app(ExternalAgentConnectionManager::class);
+        $say(['keys' => [$keys->createDesktopManager('Máy A', 1)['raw_key'], $keys->createDesktopManager('Máy B', 2)['raw_key']]]);
+    case 'research-rows':
+        $say([
+            'sessions' => $seo->table('seo_market_research_sessions')->orderBy('id')->get(['ref', 'status'])->all(),
+            'versions' => $seo->table('seo_market_research_finding_revisions')->orderBy('id')->get(['section', 'finding_key', 'revision', 'event', 'statement', 'actor_id'])->all(),
+            'snapshots' => $seo->table('seo_market_research_snapshots')->orderBy('id')->get(['ref', 'content_hash'])->map(fn ($r) => (array) $r + ['md5' => md5((string) $seo->table('seo_market_research_snapshots')->where('ref', $r->ref)->value('content'))])->all(),
+        ]);
     case 'stores':
         $out = [];
         foreach (IDS as $id) {

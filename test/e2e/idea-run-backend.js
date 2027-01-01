@@ -42,11 +42,13 @@ async function start({ workers = 4, more = {} } = {}) {
     const port = await freePort(); // eslint-disable-line no-await-in-loop -- one after the other, so that no port is given twice
     php.push({ port, busy: 0, p: spawn(PHP, [...EXT, '-S', `127.0.0.1:${port}`, '-t', 'public', 'public/index.php'], { cwd: CLIENT, env: env(more), stdio: ['ignore', log, log] }) });
   }
-  const cuts = []; const seen = [];
+  const cuts = []; const seen = []; const firsts = [];
   const server = http.createServer((req, res) => {
     const chunks = [];
     req.on('data', (c) => chunks.push(c));
-    req.on('end', () => {
+    req.on('end', async () => {
+      const f = firsts.findIndex((x) => x.match(`${req.method} ${req.url}`, Buffer.concat(chunks).toString('utf8')));
+      if (f >= 0) await firsts.splice(f, 1)[0].run().catch(() => {});
       const n = cuts.findIndex((c) => c.match.test(`${req.method} ${req.url}`));
       const cut = n >= 0 ? cuts.splice(n, 1)[0] : null;
       const line = { method: req.method, path: req.url.replace('/api/v1/external-agent/', ''), as: /^Bearer .*(?:run|rt)_/i.test(req.headers.authorization || '') ? 'run' : 'key', status: null, cut: cut ? cut.when : null };
@@ -66,6 +68,8 @@ async function start({ workers = 4, more = {} } = {}) {
   return {
     url: `http://127.0.0.1:${server.address().port}`, seen,
     cut: (match, when) => cuts.push({ match, when }),
+    /** Runs `run` once, before the first request `match(line, body)` accepts is passed on. */
+    first: (match, run) => firsts.push({ match, run }),
     stop: async () => { server.closeAllConnections?.(); server.close(); for (const w of php) w.p.kill(); await new Promise((r) => setTimeout(r, 300)); try { fs.closeSync(log); } catch { /* closed */ } },
   };
 }

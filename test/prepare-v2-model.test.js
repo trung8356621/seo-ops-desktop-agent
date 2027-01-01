@@ -965,3 +965,9 @@ test('an open revision without changes is being edited: no task, no dot source, 
   assert.equal(reportRole(rev({ draft_revision: 0 })), 'editing', 'a server without the flags: the draft revision tells');
   assert.equal(reportRole(rev({ draft_revision: 1 })), 'waiting');
 });
+
+test('days · a moment in UTC shows its day in Vietnam, a plain date stays as it is', async () => {
+  const { fmtDay } = await load('model.mjs');
+  assert.deepEqual(['2027-01-01T18:15:06+00:00', '2027-01-01T18:15:06.000Z', '2027-01-01T10:00:00Z', '2026-12-31T17:00:00+00:00', '2027-01-02T01:15:06+07:00', '2027-01-01 18:15:06'].map(fmtDay), ['02/01/2027', '02/01/2027', '01/01/2027', '01/01/2027', '02/01/2027', '02/01/2027']);
+  assert.deepEqual(['2027-01-01', '2027-01-01 00:00:00', '', null, 'chưa rõ'].map(fmtDay), ['01/01/2027', '01/01/2027', '', '', 'chưa rõ']);
+});

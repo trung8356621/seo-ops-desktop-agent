@@ -203,7 +203,7 @@ export function opinionOf(f, session, state) {
 /** Filter of the list by what was decided; an option is offered only when it has findings. */
 export const OPINIONS = Object.freeze([
   { key: 'objected', label: 'Có phản biện chưa xác minh' }, { key: 'result', label: 'Có kết quả xác minh chờ quyết định' },
-  { key: 'agreed', label: 'Bạn đã đồng ý' }, { key: 'withdrawn', label: 'Không dùng nữa' },
+  { key: 'agreed', label: 'Đã đồng ý' }, { key: 'withdrawn', label: 'Không dùng nữa' },
 ]);
 export function opinionGroups(findings, session, state) {
   const out = { objected: new Set(), result: new Set(), agreed: new Set() };
@@ -226,7 +226,7 @@ export function keptInDraft(draft, findings, session, state) {
 export function withdrawnOf(session) {
   return ((session && session.result && session.result.withdrawn) || []).map((w) => ({
     uid: `${w.section}/${w.key}`, id: w.id != null ? w.id : null, key: w.key, section: w.section, title: titleOf(w.statement), statement: w.statement || '', claim: CLAIM_BY[w.claim_type] ? w.claim_type : 'assumption',
-    revision: Number(w.revision) || 1, confidence: null, missing: null, capabilities: [], refs: [], siteIds: [], withdrawn: true, withdrawnAt: w.withdrawn_at || null, withdrawnBy: w.withdrawn_by || null, withdrawnWhy: w.reason || null, restorable: w.restorable === true, raw: w,
+    revision: Number(w.revision) || 1, confidence: null, missing: null, capabilities: [], refs: [], siteIds: [], withdrawn: true, withdrawnAt: w.withdrawn_at || null, withdrawnBy: w.withdrawn_by || null, withdrawnByName: w.withdrawn_by_name || null, withdrawnWhy: w.reason || null, restorable: w.restorable === true, raw: w,
   }));
 }
 
@@ -256,17 +256,19 @@ export const VERDICTS = Object.freeze({
 
 const EVENT = {
   created: 'Bản gốc của Agent', agent_submitted: 'Bản gốc của Agent', agent_resubmit: 'Agent viết lại', derived: 'Lấy từ báo cáo đã duyệt', agent_dropped: 'Agent bỏ khỏi báo cáo',
-  review_kept: 'Bạn đồng ý', review_skipped: 'Bỏ qua trong lần duyệt này', review_reopened: 'Mở lại để xem xét',
+  review_kept: 'Đồng ý với phát hiện', review_skipped: 'Bỏ qua trong lần duyệt này', review_reopened: 'Mở lại để xem xét',
   opinion_saved: 'Ý kiến phản biện', verification_saved: 'Kết quả xác minh của Agent, chưa áp dụng', finding_restored: 'Đưa trở lại báo cáo',
 };
 /** One entry of a finding's history in the user's words: who changed what and why. */
 export function historyEntry(x) {
   const a = x.audit || {};
   const byAgent = !!a.provider;
-  const label = x.event === 'reaudit_withdrawn' ? (byAgent ? 'Không dùng nữa, theo kết quả xác minh' : 'Bạn quyết định không dùng')
+  const label = x.event === 'reaudit_withdrawn' ? (byAgent ? 'Không dùng nữa, theo kết quả xác minh' : 'Quyết định không dùng')
     : x.event === 'reaudit_revised' ? (a.decision_source === 'auto' ? 'Agent tự thu hẹp kết luận' : 'Cập nhật theo kết quả xác minh')
     : x.event === 'reaudit_upheld' ? 'Giữ nguyên sau khi xác minh' : x.event === 'opinion_closed' ? (a.close_reason === 'resolved' ? 'Ý kiến đã được xử lý' : 'Người viết rút lại ý kiến') : EVENT[x.event] || 'Cập nhật';
-  return { revision: x.revision, at: x.at || null, label, objection: a.objection || null, reason: a.reasoning || a.reason || null, statement: x.statement || '', claim: x.claim_type || null };
+  // Someone else may have decided on another computer: a decision carries a name, what an Agent wrote by itself does not.
+  const who = a.decision_source !== 'auto' && /^(?:opinion_|review_|reaudit_|finding_restored)/.test(x.event || '') ? x.actor_name || null : null;
+  return { revision: x.revision, at: x.at || null, label, who, objection: a.objection || null, reason: a.reasoning || a.reason || null, statement: x.statement || '', claim: x.claim_type || null };
 }
 
 // ───────────── Tools that can supply missing data ─────────────
