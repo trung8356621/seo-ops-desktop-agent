@@ -12,6 +12,7 @@ const { runStores } = require('../src/main/agent-run/store');
 const { jsonPlanner } = require('../src/main/agent-run/planner-json');
 const { mcpPlanner, runAgentFactory } = require('../src/main/agent-run/planner-mcp');
 const { think } = require('./fixtures/agent-run-brain');
+const { orderText } = require('../src/main/agent-run/prompt');
 const { scriptedPlanner } = require('../src/main/agent-run/planner-mock');
 const { BUSINESS_TOOLS } = require('../src/main/adapters/seo-ops/contracts');
 const { agentRunWorld } = require('./fixtures/agent-run-world');
@@ -56,6 +57,26 @@ test('two websites in one order: one card after the other', async () => {
   assert.deepEqual([two.state, two.steps.map((s) => s.state), a.names()], ['waiting_approval', ['done', 'waiting_approval'], ['a', 'b']]);
   a.service.confirm(two.run_id, 's2', two.steps[1].confirm.action_hash);
   assert.deepEqual([(await a.service.settled(two.run_id)).state, a.names()], ['completed', ['a', 'b', 'd']]);
+});
+
+test('the next order is told the card before it: its rows in order and what became of each', async () => {
+  const told = []; const planner = scriptedPlanner([PROPOSE(['a', 'b', 'c']), END, END]);
+  const a = app({ planner: { ...planner, next: (turn) => { told.push(orderText(turn, { today: '2027-01-01' })); return planner.next(turn); } } });
+  const card = () => JSON.parse(/<luot_truoc>\n([\s\S]*?)\n<\/luot_truoc>/.exec(told.at(-1))[1]).at(-1).buoc.at(-1).the_de_xuat;
+  const run = await a.go();
+  const ask = async (text, parent) => a.service.settled(a.service.start({ text, parent_run_id: parent }).run_id);
+  await ask('Chỉ lấy 2 cái đầu thôi', run.run_id);
+  assert.deepEqual(card().muc.map((i) => [i.thu_tu, i.ten, i.ket_cuc]), [[1, 'a', 'chưa lưu'], [2, 'b', 'chưa lưu'], [3, 'c', 'chưa lưu']]);
+
+  const b = app({ planner: { ...scriptedPlanner([PROPOSE(['a', 'b', 'c']), END, END]), next: (() => { const p = scriptedPlanner([PROPOSE(['a', 'b', 'c']), END, END]); return (turn) => { told.push(orderText(turn, { today: '2027-01-01' })); return p.next(turn); }; })() } });
+  const first = await b.go();
+  const done = await b.yes(await b.service.select(first.run_id, 's1', ['i1', 'i2']));
+  await b.service.settled(b.service.start({ text: 'Đã lưu gì rồi?', parent_run_id: done.run_id }).run_id);
+  assert.deepEqual(card().muc.map((i) => i.ket_cuc), ['đã lưu', 'đã lưu', 'người dùng bỏ chọn, chưa lưu']);
+  const back = await b.service.undo(first.run_id, 's1');
+  await b.service.confirmUndo(first.run_id, 's1', back.steps[0].undo.action_hash);
+  await b.service.settled(b.service.start({ text: 'Còn gì không?', parent_run_id: first.run_id }).run_id);
+  assert.deepEqual(card().muc.map((i) => i.ket_cuc), ['đã lưu rồi hoàn tác', 'đã lưu rồi hoàn tác', 'người dùng bỏ chọn, chưa lưu']);
 });
 
 const sent = (a, end) => a.state.log.filter((l) => l.path.endsWith(end));

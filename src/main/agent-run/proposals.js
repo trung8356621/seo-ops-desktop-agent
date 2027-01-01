@@ -233,4 +233,17 @@ const codeOf = (res) => (res && res.body && res.body.error && res.body.error.cod
 /** The preview of a proposal without anything new, or null. */
 const emptyOf = (res) => (codeOf(res) === 'action_empty' ? (res.body.error.details || {}).preview || { items: [] } : null);
 
-module.exports = { Proposals };
+/**
+ * The card as the person saw it, for the orders after it: "chỉ lấy 2 cái đầu" means rows of this card, in this order. Also what
+ * became of each row, because the person chooses and undoes after the model has answered.
+ */
+function cardTold(step) {
+  const p = step.proposal && step.proposal.preview;
+  if (!p || !Array.isArray(p.items)) return null;
+  const written = new Map((((step.proposal.status === 'done' && step.proposal.result) || {}).written || []).map((w) => [w.key, w.ref]));
+  const undone = new Set((step.undone || []).flatMap((u) => ((u.result && u.result.removed) || []).map((x) => x.ref)));
+  const fate = (i) => (written.has(i.key) ? (undone.has(written.get(i.key)) ? 'đã lưu rồi hoàn tác' : 'đã lưu') : i.verdict && i.verdict !== 'new' ? i.why || 'không lưu được' : i.selected ? 'chưa lưu' : 'người dùng bỏ chọn, chưa lưu');
+  return { site: (p.site && p.site.domain) || null, items: p.items.map((i, n) => ({ n: n + 1, name: i.name, reason: i.reason || null, sources: (i.sources || []).map((s) => s.ref).filter(Boolean), fate: fate(i) })) };
+}
+
+module.exports = { Proposals, cardTold };

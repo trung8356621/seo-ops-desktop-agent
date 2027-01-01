@@ -7,7 +7,7 @@
  * Numbers, ordinals and names are read by shared/voice-text.js, the same way for typed and spoken orders.
  */
 
-const { words, fold: plain, quantities, matchEntity, terms } = require('../../shared/voice-text');
+const { words, fold: plain, quantities, matchEntity, terms, eachSite } = require('../../shared/voice-text');
 
 const SITE_LIST = /^(web)?sites?$/;
 const SITE_WORDS = ['website', 'web', 'site', 'trang'];
@@ -20,7 +20,7 @@ const justNow = (w, i) => JUST_NOW.some(([a, b]) => w[i] === a && w[i + 1] === b
 const fold = (text) => plain(words(text).join(' '));
 /** "thứ nhất" and "đầu tiên" are the first one, which the number rules do not know as a number. */
 const tokens = (text) => words(words(text).join(' ').replace(/(^| )thứ nhất(?= |$)/g, '$1thứ 1').replace(/(^| )(website|web|site) đầu tiên(?= |$)/g, '$1$2 thứ 1'));
-const isSiteOrdinal = (w, i) => SITE_WORDS.includes(w[i]) && (['thứ', 'số'].includes(w[i + 1]) || quantities(w.slice(i, i + 4).join(' ')).ordinals.length > 0);
+const isSiteOrdinal = (w, i) => SITE_WORDS.includes(w[i]) && (['thứ', 'số'].includes(w[i + 1]) || (!eachSite(w, i) && quantities(w.slice(i, i + 4).join(' ')).ordinals.length > 0));
 
 /** Ordinals said of a website ("Idea thứ ba của website thứ hai" → 2), after any "à không". */
 function siteOrdinals(text) {

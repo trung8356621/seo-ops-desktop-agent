@@ -14,7 +14,7 @@ const { prohibitions, quantities, perWriter, monthShift, terms, isStop, isYes } 
 const { focusAfter, resolveItems, resolveSites } = require('./resolve');
 const { CORE_TOOLS } = require('./core-tools');
 const { unsourced } = require('./sources');
-const { Proposals } = require('./proposals');
+const { Proposals, cardTold } = require('./proposals');
 
 const BUDGET = { max_steps: 24, max_depth: 2, max_minutes: 60 };
 const SAME_CALL = 2; // times one call may run in one Run
@@ -465,7 +465,7 @@ class AgentRunService {
     const told = before.flatMap((h) => h.steps.filter((s) => s.result_ref).map((s) => this.earlier(run, s.result_ref))).filter(Boolean).map((r) => r.data);
     const odd = unsourced(text, {
       results: [...this.observations(run, db).map((o) => [o.data, o.summary]), ...told, ...run.lists], sites: run.scope.sites,
-      said: [run.goal, JSON.stringify(run.scope.params), ...before.flatMap((h) => [h.goal, ...h.steps.map((s) => s.summary)])],
+      said: [run.goal, JSON.stringify(run.scope.params), ...before.flatMap((h) => [h.goal, ...h.steps.flatMap((s) => [s.summary, ...(s.card ? s.card.items.flatMap((i) => [i.name, i.reason]) : [])])])],
     });
     if (run.engine) run.engine.unsourced = odd;
     return odd.length ? `${text}\n\nSố chưa đối chiếu được với dữ liệu đã đọc: ${odd.slice(0, 12).join('; ')}. Hãy dùng số trong bảng kết quả.` : text;
@@ -485,7 +485,7 @@ class AgentRunService {
     for (let id = run.parent_run_id; id && out.length < most;) {
       const r = db.load(id);
       if (!r || r.thread_id !== run.thread_id) break;
-      out.unshift({ run_id: r.run_id, goal: r.goal, answer: r.answer, question: r.question, state: r.state, steps: r.steps.map((s) => ({ tool: s.tool, state: s.state, summary: s.summary || (s.error && s.error.message) || '', result_ref: s.result_ref, saved_at: s.done_at || null })) });
+      out.unshift({ run_id: r.run_id, goal: r.goal, answer: r.answer, question: r.question, state: r.state, steps: r.steps.map((s) => ({ tool: s.tool, state: s.state, summary: s.summary || (s.error && s.error.message) || '', result_ref: s.result_ref, saved_at: s.done_at || null, ...(cardTold(s) ? { card: cardTold(s) } : {}) })) });
       id = r.parent_run_id;
     }
     return out;

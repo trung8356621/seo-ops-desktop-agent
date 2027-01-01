@@ -157,6 +157,17 @@ test('a title that sounds like a website is not a website', () => {
   assert.deepEqual(['Kiểm tra balo quà tặng', 'từ khóa của baloquatang.net', 'xem bài baloquatang', 'mở từ khóa may hợp phát', 'mở từ khóa hợp phát', 'kiểm tra hợp phát'].map(read), ['2', '2', '2', '4', '?', '?'], 'a website said as one is still found or asked about');
 });
 
+test('"mỗi website 2 Idea" counts Ideas, it is not the second website', () => {
+  const sites = [{ site_id: 1, domain: 'congtybalo.test' }, { site_id: 3, domain: 'maytuivai.test' }];
+  const read = (text, lists = []) => { const r = resolveSites({ text, sites, lists }); return r.question || r.references.map((x) => `${x.by}:${x.site_id}`).join(); };
+  for (const t of ['mỗi website 2 Idea', 'moi website 2 idea', 'từng web hai bài', 'cả 2 website ba Idea']) {
+    assert.equal(read(`Đề xuất cho congtybalo.test và maytuivai.test, ${t}`), 'name:1,name:3', t);
+    assert.equal(read(`Đề xuất ${t}`), '', t);
+  }
+  const list = [{ kind: 'sites', items: [{ ordinal: 1, site_id: 3 }, { ordinal: 2, site_id: 1 }] }];
+  assert.deepEqual(['Đề xuất cho website 2', 'Lập thử tháng 2 website 2', 'các website 1, mở website 2'].map((t) => read(t, list).includes('ordinal:1')), [true, true, true]);
+});
+
 test('"website thứ ba" after one website was read on its own counts in the last list of several', () => {
   const sites = [{ domain: 'a.test', site_id: 1 }, { domain: 'b.test', site_id: 2 }, { domain: 'c.test', site_id: 3 }];
   const list = (...ids) => ({ kind: 'site', items: ids.map((id, i) => ({ ordinal: i + 1, id: String(id), site_id: id })) });

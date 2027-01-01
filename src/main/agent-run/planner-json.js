@@ -70,7 +70,8 @@ function jsonPlanner({ provider, label, runTask, today }) {
       const kept = threads.get(run.thread_id);
       // The provider's own memory counts only while it has seen everything: the last step of this Run, or the Run before it.
       const sameRun = kept && kept.run === run.run_id && kept.sent < observations.length;
-      const nextRun = kept && kept.run === run.parent_run_id && turn.history.length > 0 && ['completed', 'completed_with_errors', 'waiting_input'].includes(turn.history.at(-1).state) && !observations.length;
+      // What the person chose, saved or took back on a card happened after the provider spoke, so then it is told again.
+      const nextRun = kept && kept.run === run.parent_run_id && turn.history.length > 0 && !turn.history.some((h) => h.steps.some((s) => s.card)) && ['completed', 'completed_with_errors', 'waiting_input'].includes(turn.history.at(-1).state) && !observations.length;
       const whole = orderText(turn, { today: today() });
       const more = sameRun ? ['Kết quả bước vừa làm:', block('ket_qua', results(observations.slice(kept.sent)))].join('\n') : nextRun ? orderText(turn, { today: today(), withHistory: false }) : whole;
       let id = sameRun || nextRun ? kept.id : null;

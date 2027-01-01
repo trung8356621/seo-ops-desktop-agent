@@ -94,6 +94,9 @@ function quantities(text) {
   return out;
 }
 
+/** "mỗi website 2 Idea", "cả hai website ba bài": w[i] is each website, so the number after it counts something else. */
+const eachSite = (w, i) => ['mỗi', 'từng', 'mọi', 'moi', 'tung'].includes(w[i - 1]) || ['cả', 'ca'].includes(w[i - 2]);
+
 function scan(text) {
   const w = words(text);
   const out = { month: null, numbers: [], ordinals: [], excluded: [], superseded: [] };
@@ -110,7 +113,7 @@ function scan(text) {
         out.month = { month: m.value, year }; i = next; continue;
       }
     }
-    if (w[i] === 'thứ' || ((w[i] === 'website' || w[i] === 'web' || w[i] === 'trang') && w[i + 1] !== 'thứ')) {
+    if (w[i] === 'thứ' || ((w[i] === 'website' || w[i] === 'web' || w[i] === 'trang') && w[i + 1] !== 'thứ' && !eachSite(w, i))) {
       const n = w[i] === 'thứ' && w[i + 1] === 'nhất' ? { value: 1, next: i + 2 } : numberAt(w, i + 1);
       if (n) { (except ? out.excluded : out.ordinals).push(n.value); i = n.next; continue; }
     }
@@ -244,4 +247,4 @@ function understand(text, { sites = [] } = {}) {
   return { raw: String(text || ''), stop: isStop(text), ...q, ...p, terms: terms(text), sites: site.exact, site_candidates: site.candidates };
 }
 
-module.exports = { words, fold, quantities, perWriter, monthShift, numberWords, readBack, prohibitions, terms, matchEntity, confirmation, isStop, isYes, understand };
+module.exports = { words, fold, eachSite, quantities, perWriter, monthShift, numberWords, readBack, prohibitions, terms, matchEntity, confirmation, isStop, isYes, understand };
