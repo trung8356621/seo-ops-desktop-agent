@@ -71,6 +71,12 @@ const OTHER_FK = 'business_implications/implication.priority';
       await page.locator('[data-nav="prepare"]').click();
       await page.locator('[data-prepare-tab="settings"]').click();
       await page.locator('[data-prepare-step="market-research"]').click();
+      // The full tools are a closed part since 2026-12-31: below the empty screen, or under Lịch sử once there is a report.
+      await page.locator('[data-p2-advanced="research-legacy"], [data-p2-go="research-history"]').first().waitFor({ timeout: 30000 });
+      if (await page.locator('[data-p2-go="research-history"]').count()) await page.locator('[data-p2-go="research-history"]').click();
+      const full = page.locator('[data-p2-advanced="research-legacy"]');
+      await full.waitFor({ timeout: 30000 });
+      if (!(await page.locator('[data-mr-tab="research"]').count())) await full.locator('summary').first().click();
       // With a stored result the view opens on "Kết quả & duyệt" (2026-12-20); the run form is on "Chạy nghiên cứu".
       await page.locator('[data-mr-tab="research"]').click();
       await page.locator('[data-mr-discovery]').waitFor({ timeout: 30000 });
@@ -83,7 +89,9 @@ const OTHER_FK = 'business_implications/implication.priority';
     await page.locator('[data-mr-run-provider="opencode"]').waitFor({ timeout: 10000 });
     await page.locator('[data-mr-notes]').fill('Kiểm tra công cụ. MOCK_SERP_GAP');
     await page.locator('[data-mr-act="start"]').click();
-    await page.locator('[data-mr-progress]:not([data-mr-progress="running"])').waitFor({ timeout: 120000 });
+    // The finished report takes over the screen and folds the full tools again.
+    await page.locator('[data-rs-screen="overview"]').waitFor({ timeout: 120000 });
+    await openMr();
     const ov = await agent(() => window.agent.marketResearch.overview(7));
     const ref = ov.data.cluster.open_session.session_ref;
     const before = (await agent((r) => window.agent.marketResearch.session(r), ref)).data;
@@ -141,7 +149,9 @@ const OTHER_FK = 'business_implications/implication.priority';
     const conn = { credits: await qa.locator('[data-mr-qa-credits]').getAttribute('data-mr-qa-credits'), searches: fake.tools.searches };
     const connBlocked = !!(await agent((r) => window.agent.marketResearch.tools(7, r), ref)).data.blocked[SERP_FK];
     await shot('T04-connection-check.png', qa);
+    // Trends fail too: new evidence that nobody re-audited yet would rightly stop the second Quick Audit of TL6.
     fake.tools.failSerp = true;
+    server.apiEvidence.state.failTrends = true;
     await qa.locator('[data-mr-act="qa-agent-run"]').click();
     await qa.locator('[data-mr-qa-agent-result]').waitFor({ timeout: 120000 });
     const st5 = (await agent((r) => window.agent.marketResearch.auditState(r), ref)).data;
@@ -154,6 +164,8 @@ const OTHER_FK = 'business_implications/implication.priority';
 
     // ---- TL6 agent Quick Audit succeeds: agent-chosen queries, evidence persisted, gaps, findings unlocked ---------
     fake.tools.failSerp = false;
+    server.apiEvidence.state.failTrends = false;
+    server.apiEvidence.state.tags.clear(); // the plan includes trends again
     const searches5 = fake.tools.searches;
     await qa.locator('[data-mr-act="qa-agent-run"]').click();
     await qa.locator('[data-mr-qa-agent-result="completed"][data-mr-qa-agent-result]').waitFor({ timeout: 120000 });
@@ -170,10 +182,10 @@ const OTHER_FK = 'business_implications/implication.priority';
     const ev = st.serp[0];
     await openSection('search_intent');
     const suff = await page.locator(`[data-mr-ftools="${SERP_FK}"] [data-mr-sufficiency]`).getAttribute('data-mr-sufficiency');
-    pass('TL6_agent_quick_audit_ok', rec.status === 'completed' && rec.provider.id === 'opencode' && rec.budget.used === 2 && used === '2' && rec.budget.max_requests === 3
+    pass('TL6_agent_quick_audit_ok', rec.status === 'completed' && rec.provider.id === 'opencode' && rec.budget.used === 3 && used === '3' && rec.budget.max_requests === 3
       && st.serp.length === 2 && /^SERP-[a-f0-9]{8}$/.test(ev.ref) && ev.chosen_by === 'agent' && ev.provenance.search_id && ev.retrieved_at
       && gaps.length > 0 && gaps.every((n) => n > 0) && advisory === 1 && rec.result.applied === false && unlocked.includes(SERP_FK) && suff === 'sample'
-      && fake.sessions.length === sessions0 && fake.tools.searches === searches5 + 2,
+      && fake.sessions.length === sessions0 && rec.calls.filter((c) => c.ref.startsWith('SERP-')).length === 2 && fake.tools.searches === searches5 + 3,
       { provider: rec.provider, budget: rec.budget, queries: rec.calls.map((c) => [c.query, c.result, c.ref]), refs: st.serp.map((e) => e.ref), unlocked, finding_sufficiency: suff, gaps, searches_total: fake.tools.searches, credits: fake.tools.credits, sessions_unchanged: fake.sessions.length === sessions0 });
     await qa.locator('[data-mr-act="quick-audit-close"]').click();
 
