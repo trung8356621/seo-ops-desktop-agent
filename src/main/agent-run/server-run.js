@@ -6,7 +6,8 @@
  *
  * The token stays in the memory of this process: not in the Run record, a log, the renderer or a prompt. The key is used
  * for reading only when the registration itself says that this server has no such thing yet (an older SEO-OPS, or switched
- * off). Anything SEO-OPS refuses for a Run is refused: it is never sent again with the key.
+ * off), and only for a conversation SEO-OPS has kept nothing of. Anything SEO-OPS refuses for a Run is refused: it is
+ * never sent again with the key, also when SEO-OPS switches this off in the middle of a conversation.
  */
 class ServerRuns {
   /** @param {{ workflow: (workflow, action, method, data, options) => Promise<{status, body}>, runs: (method, path, options) => Promise<{status, body}>, level?: () => number }} deps */
@@ -62,7 +63,10 @@ class ServerRuns {
     let res = await ask(level);
     const most = codeOf(res) === 'run_level' ? Number(res.body.error.details && res.body.error.details.max_level) : NaN;
     if (Number.isInteger(most) && most < level) { level = most; res = await ask(level); } // less than asked is fine, more never is
-    if (res.status === 404 && (!codeOf(res) || codeOf(res) === 'agent_runs_unavailable')) { run.server = { mode: 'none', run_ref: null, level: 0 }; return; }
+    const unavailable = res.status === 404 && (!codeOf(res) || codeOf(res) === 'agent_runs_unavailable');
+    // Once SEO-OPS keeps this Run, or the one before it, its limits hold there: without them nothing is read at all.
+    if (unavailable && (known || parentRef)) throw Object.assign(new Error('register'), { refused: switchedOff() });
+    if (unavailable) { run.server = { mode: 'none', run_ref: null, level: 0 }; return; }
     if (res.status !== 200 || !res.body || !/^ar_[a-z0-9]{26}$/.test(res.body.run_ref || '') || typeof res.body.token !== 'string') throw Object.assign(new Error('register'), { refused: res });
     this.tokens.set(run.run_id, res.body.token);
     run.server = { mode: 'token', run_ref: res.body.run_ref, level: Number(res.body.level) || 0 };
@@ -81,5 +85,6 @@ class ServerRuns {
 
 const codeOf = (res) => (res && res.body && res.body.error && res.body.error.code) || null;
 const missing = () => ({ status: 404, body: { error: { code: 'agent_runs_unavailable', message: 'SEO-OPS trên máy chủ chưa bật phần cho Agent đề xuất ghi.' } } });
+const switchedOff = () => ({ status: 404, body: { error: { code: 'agent_runs_off', message: 'SEO-OPS vừa tắt phần dành cho Agent nên cuộc trao đổi này không đọc tiếp được. Mở cuộc trao đổi mới để tiếp tục.' } } });
 
 module.exports = { ServerRuns };

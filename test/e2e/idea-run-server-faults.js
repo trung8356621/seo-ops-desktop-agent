@@ -65,6 +65,26 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
       const one = await p.confirm(); const during = sql(CORE, `select status from external_agent_run_actions where action_ref = '${p.a.action_ref}'`); await B.db('allow-core');
       const again = await p.confirm(); const end = await p.get();
       check('core_refuses_the_note', during === 'executing' && end.body.status === 'done' && (await names()).length === before + 1, { confirm: one.code || one.body.status || one.status, during, again: again.code || again.body.status, now: end.body.status, store: [before, (await names()).length] }); }
+    // 6 — one person takes an Idea back while another puts it into a plan
+    { // The plan itself comes from the kit: its own door also asks for a complete Prepare, which is not the subject here.
+      const planRef = (await B.db('empty-plan', { site_id: 4 })).plan_ref;
+      const ready = async (name) => { const p = await proposed([name]); const done = (await p.confirm()).body; const ref = done.result.written[0].ref; const u = (await api('POST', `${p.at}/undo`, {})).body;
+        return { ref, undo: () => api('POST', `runs/${p.run.run_ref}/actions/${u.action_ref}/confirm`, { action_hash: u.action_hash }),
+          propose: () => api('POST', 'workflows/planning/ideas-generate', { target_site_id: 4, site_id: 4, ideas: [{ cluster_ref: ref, seed_text: name, source_type: 'manual_seed' }] }),
+          plan: () => B.db('propose', { site_id: 4, plan_ref: planRef, ref, name }),
+          state: async () => ({ inStore: (await B.db('stores'))[4].some((i) => i.ref === ref), used: Number(sql(SEO, `select (select count(*) from seo_planning_idea_runs where source_ideas::text like '%${ref}%') + (select count(*) from seo_content_plan_items where evidence::text like '%${ref}%')`)) }) }; };
+      const tally = { kept: 0, takenBack: 0, broken: [] };
+      for (let round = 1; round <= 24; round += 1) {
+        const t = await ready(`tranh chấp ${round}`); const use = round % 2 ? t.propose : t.plan;
+        const order = round % 4 < 2 ? [t.undo, use] : [use, t.undo]; const first = order[0](); await pause(round % 2 ? (round % 6) * 15 : 300 + (round % 12) * 40); await Promise.all([first, order[1]()]);
+        const s = await t.state(); if (s.used > 0 && s.inStore) tally.kept += 1; else if (s.used === 0 && !s.inStore) tally.takenBack += 1; else tally.broken.push({ round, ...s });
+      }
+      check('use_and_undo_at_once', !!planRef && tally.broken.length === 0 && tally.kept + tally.takenBack === 24, { planRef, ...tally });
+      // the same two, with the order fixed by holding the store: whoever waits first is served first
+      for (const firstIs of ['undo', 'propose']) { const t = await ready(`thứ tự ${firstIs}`); const free = await hold(); const one = t[firstIs](); await waiting(); const two = firstIs === 'undo' ? t.propose() : t.undo(); await pause(1500);
+        const blocked = (await waiting()).length; await free(); const [x, y] = await Promise.all([one, two]); const s = await t.state();
+        const good = blocked === 2 && (firstIs === 'undo' ? !s.inStore && s.used === 0 && y.status === 422 : s.inStore && s.used === 1 && y.code === 'action_changed');
+        check(`first_${firstIs}`, good, { waiting: blocked, first: x.code || x.status, second: [y.status, y.code, y.body && y.body.error && y.body.error.message], ...s }); } }
   } catch (e) { check('fatal', false, String(e.stack || e).slice(0, 800)); }
   if (held) await held();
   await srv.stop(); await B.db('clean');

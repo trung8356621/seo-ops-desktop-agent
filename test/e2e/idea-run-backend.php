@@ -6,6 +6,7 @@
  * Works only on throwaway databases whose names end in _test (IR_CORE_DB, IR_SEO_DB). SYNTHETIC data, no AI, no WordPress.
  *   seed → {key} · clean · stores (Ideas of each website) · digest (every table but the bookkeeping of the door)
  *   web-add {site_id, names} (an Idea added on the Web) · plan {site_id, ref} (an Idea taken into a plan) · strategy {site_id} (approved anew)
+ *   empty-plan {site_id} · propose {site_id, plan_ref, ref, name} (the real way of an Idea into a plan)
  *   ledger (proposals and receipts) · refuse-core / allow-core (the core database refuses to note that an action is done)
  */
 
@@ -108,6 +109,13 @@ switch ($in['op'] ?? '') {
         $proposal = app(PlanningIdeaBridge::class)->proposalsFromIdeas([['cluster_ref' => $idea['ref'], 'seed_text' => $idea['name']]], $site)[0];
         SeoContentPlanItem::query()->create(['plan_id' => $plan->id, 'state' => SeoContentPlanItem::STATE_IDEA, 'reservation_key' => null] + $proposal);
         $say(['plan_ref' => $plan->plan_ref]);
+    case 'empty-plan':
+        $say(['plan_ref' => SeoContentPlan::query()->create(['plan_ref' => 'cp_e2e_'.uniqid(), 'site_id' => (int) $in['site_id'], 'status' => SeoContentPlan::STATUS_CANDIDATES, 'source' => 'planning_v2', 'title' => 'Kế hoạch thử', 'plan_group' => 'new', 'requested_count' => 1, 'rewrite_percent' => 0,
+            'article_scope' => SeoContentPlan::SCOPE_OUTSIDE, 'created_by' => 1, 'owner_user_id' => 1, 'meta' => ['site_ids' => [(int) $in['site_id']]]])->plan_ref]);
+    case 'propose':
+        $items = app(PlanningIdeaBridge::class)->proposalsFromIdeas([['cluster_ref' => $in['ref'], 'seed_text' => $in['name']]], (int) $in['site_id']);
+        $done = app(Omnichannel\Addons\ContentProjects\Services\Planning\PlanningContentService::class)->addItems(1, $in['plan_ref'], [(int) $in['site_id']], $items, 1);
+        $say(['added' => $done['added'], 'rejected' => array_column($done['rejected'], 'reason')]);
     case 'strategy':
         $row = (array) $seo->table('seo_master_strategies')->where('site_id', $in['site_id'])->where('status', 'active')->first();
         $seo->table('seo_master_strategies')->where('id', $row['id'])->update(['status' => 'superseded']);

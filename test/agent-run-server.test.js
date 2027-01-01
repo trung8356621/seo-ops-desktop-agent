@@ -81,6 +81,22 @@ test('what SEO-OPS refuses for a Run is never sent again with the key', async ()
   assert.deepEqual([run.steps[0].state, run.steps[0].error.message, paths(a.srv)], ['refused', 'Website nằm ngoài phạm vi.', []]);
 });
 
+test('SEO-OPS switches the Runs off in the middle: neither the same Run nor the next sentence falls back to the key', async () => {
+  for (const mode of ['old', 'off']) {
+    const a = app({ script: [READ, { ...READ, tool: 'prepare.audit' }, { ...READ, tool: 'prepare.audit' }, END] });
+    const real = a.srv.workflow; let n = 0;
+    a.service.server.workflow = async (...x) => { if (n++ === 1) { for (const r of a.srv.state.runs.values()) r.token = 'gone'; const res = await real(...x); a.srv.state.mode = mode; return res; } return real(...x); };
+    const run = await a.go();
+    assert.deepEqual(run.steps.map((s) => s.state), ['done', 'refused', 'refused'], mode);
+    assert.match(run.steps[1].error.message, /Mở cuộc trao đổi mới/);
+    const next = await a.service.settled(a.service.reply(run.run_id, { text: 'Xem lại điều kiện Prepare' }).run_id);
+    assert.equal(next.steps[0].state, 'refused', mode);
+    assert.deepEqual(paths(a.srv).filter((p) => p.startsWith('key ') && !p.startsWith('key runs/')), [], mode);
+    const fresh = await a.go(); // a new conversation is an order like on any older server
+    assert.deepEqual([fresh.steps[0].state, fresh.server.mode], ['done', 'none'], mode);
+  }
+});
+
 test('a token that ran out is replaced once, for the same Run; a second refusal is the answer', async () => {
   const a = app({ script: [READ, { ...READ, tool: 'prepare.audit' }, END] });
   const real = a.srv.workflow; let n = 0;

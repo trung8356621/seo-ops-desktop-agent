@@ -56,7 +56,7 @@ function namedSites(value, key = '') {
 }
 
 /** What the server says about the Run itself (P17). */
-const RUN_CODES = { run_constraint: 'run_constraint', run_constraint_invalid: 'run_constraint', run_scope: 'out_of_scope', run_parent: 'not_allowed', run_level: 'not_allowed', run_action_not_allowed: 'not_allowed', run_token_required: 'not_allowed', run_invalid: 'not_allowed', run_closed: 'run_closed', run_expired: 'run_closed', agent_runs_unavailable: 'capability_required', action_invalid: 'invalid_input', action_void: 'run_closed', manager_lost: 'permission_denied', manager_key_required: 'not_allowed' };
+const RUN_CODES = { run_constraint: 'run_constraint', run_constraint_invalid: 'run_constraint', run_scope: 'out_of_scope', run_parent: 'not_allowed', run_level: 'not_allowed', run_action_not_allowed: 'not_allowed', run_token_required: 'not_allowed', run_invalid: 'not_allowed', run_closed: 'run_closed', run_expired: 'run_closed', agent_runs_off: 'run_closed', agent_runs_unavailable: 'capability_required', action_invalid: 'invalid_input', action_void: 'run_closed', manager_lost: 'permission_denied', manager_key_required: 'not_allowed' };
 
 /** An answer of SEO-OPS that is not a success, as an error with a kind. */
 function backendError(res) {
