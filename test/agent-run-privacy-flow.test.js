@@ -65,7 +65,7 @@ test('nothing planted in any tool, order, screen or earlier turn reaches the pro
   // The same numbers under the codes: privacy takes nothing away from the answer.
   const board = model.sent.find((t) => t.includes('"planning.capacity.read"') && t.includes('"remaining":18'));
   for (const [i, left] of [18, 23, 30, 27, 0].entries()) assert.ok(new RegExp(`"name":"${codeOf(STAFF[i])}","capacity":30,"used":\\d+,"remaining":${left}`).test(board), `writer ${i + 1}`);
-  assert.ok(!all.includes('internal_note') && !all.includes('"email"') && !/"id":90\d/.test(all));
+  assert.ok(!all.includes('internal_note') && !all.includes('"email"') && !/"(?:id|ma)":"?90\d/.test(all));
   // The person can read each text exactly as it went out, with what was hidden.
   assert.equal(run.sends.length, CALLS.length + 1);
   const first = a.service.sent(run.run_id, 1);

@@ -67,6 +67,8 @@ function privateWorld(options) {
 }
 
 /** Traces found in a text, also without accents or capitals. */
-const traces = (text) => { const low = String(text).normalize('NFC').toLowerCase(); return TRACES.filter((t) => new RegExp(`(?<![\\p{L}\\p{N}])${t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(low)); };
+/** Also a number sent in pieces, as in [912,345,678]. */
+const pieces = (text) => { const joined = String(text).replace(/(?<=\d)[\s,.()[\]"'-]+(?=\d)/g, ''); return TRACES.filter((t) => /^[\d .]{9,}$/.test(t) && joined.includes(t.replace(/\D/g, '').replace(/^0+/, ''))).map((t) => `${t} (từng mảnh)`); };
+const traces = (text) => { const low = String(text).normalize('NFC').toLowerCase(); return TRACES.filter((t) => new RegExp(`(?<![\\p{L}\\p{N}])${t.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'u').test(low)).concat(pieces(text)); };
 
 module.exports = { SITES, STAFF, TRACES, PLANTS, privateWorld, traces };

@@ -43,6 +43,7 @@ const ORDER_LEADS = '(?:anh|chị|bạn|nhân viên|biên tập viên|người v
 /** After a capitalised word that opens a sentence: it is someone, not "Lan can" or "Mai" (tomorrow). */
 const DOES = /^\s*(?:,|(?:đang|đã|sẽ|chưa|còn|có|được|viết|làm|nhận|nghỉ|phụ trách|và|với|tháng|tuần|hôm|thì|là|ơi|bao nhiêu|mấy)(?!\p{L}))/iu;
 
+const digits = (s) => String(s).replace(/\D/g, '');
 const luhn = (d) => [...d].reverse().reduce((a, c, i) => { let n = Number(c); if (i % 2) { n *= 2; if (n > 9) n -= 9; } return a + n; }, 0) % 10 === 0;
 const dateLike = (s) => /\d{1,2}[-./]\d{1,2}[-./]\d{4}|\d{4}[-./]\d{1,2}[-./]\d{1,2}/.test(s);
 
@@ -65,7 +66,7 @@ const SECRETS = [
   ['address', /(?<![\p{L}\p{N}])((?:địa chỉ(?: nhà| giao hàng| nhận hàng| liên hệ)?|đ\/c)\s*:\s*)([^;\n"]{6,160})/giu, (m, g) => (g[1].startsWith('[đã') ? null : `${g[0]}${HIDDEN.address}`)],
 ];
 
-/** Contacts and secrets out of one text; `seen(kind)` is told once per removal. */
+/** Contacts and secrets out of one text; `seen(kind, what)` is told once per removal. */
 function withoutPrivate(text, seen = () => {}) {
   let out = text;
   for (const [kind, re, accept] of SECRETS) {
@@ -73,7 +74,7 @@ function withoutPrivate(text, seen = () => {}) {
       const at = rest.findIndex((x) => typeof x === 'number');
       const to = accept ? accept(m, rest.slice(0, at)) : HIDDEN[kind];
       if (to === null || to === m) return m;
-      seen(kind);
+      seen(kind, m);
       return to;
     });
   }
@@ -98,6 +99,7 @@ class Shield {
     this.sites = sites;
     this.counts = {};
     this.droppedFields = new Set();
+    this.gone = new Set(); // digits of phones, accounts and cards taken out: they may not come back in pieces either
     this.names = new Map(this.people.map((p) => [this.key(p.name), p]));
     this.roster = [...new Set(roster.map((n) => words(n).join(' ')).filter((n) => n.length > 1))];
     this.build();
@@ -105,7 +107,11 @@ class Shield {
 
   key(name) { return words(name).join(' ').toLowerCase(); }
 
-  seen(kind) { this.counts[kind] = (this.counts[kind] || 0) + 1; }
+  seen(kind, what = '') {
+    this.counts[kind] = (this.counts[kind] || 0) + 1;
+    const d = ['phone', 'number'].includes(kind) ? digits(what).replace(/^(?:0084|84|0)/, '') : '';
+    if (d.length >= 8) this.gone.add(d);
+  }
 
   /** The code of one person, given at the first time the name is met. */
   code(name, kind = 'staff') {
@@ -190,7 +196,7 @@ class Shield {
     return t;
   }
 
-  text(v, options) { return this.withoutNames(withoutPrivate(v, (k) => this.seen(k)), options); }
+  text(v, options) { return this.withoutNames(withoutPrivate(v, (k, what) => this.seen(k, what)), options); }
 
   /** Any value: texts cleaned, names coded. Keys of a map may be names too. */
   out(v, key = '', options = {}) {
@@ -206,6 +212,14 @@ class Shield {
     return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, ['name', 'label'].includes(k) && typeof v === 'string' && v ? this.code(v) : this.out(v, k, options)]));
   }
 
+  /** One row of a list. A person goes out under the code only: no tool asks for the number of a person. */
+  item(i, kind) {
+    const label = String(i.label ?? '');
+    if (kind !== 'writer') return { ...i, label: this.text(label) };
+    const code = this.code(label);
+    return { ...i, id: code, label: code };
+  }
+
   /** What one step returned: declared fields only, rows of the websites of this Run only, then cleaned. */
   observation(o) {
     if (!o) return o;
@@ -215,7 +229,7 @@ class Shield {
       return { ...this.observation({ ...o, data: null }), data: { read_at: o.data.read_at, tool: o.data.tool, data: inner.data } };
     }
     const keep = fieldsOf(o.tool);
-    const list = o.list ? { ...o.list, items: o.list.items.map((i) => ({ ...i, label: o.list.kind === 'writer' ? this.code(i.label) : this.text(String(i.label ?? '')) })) } : o.list;
+    const list = o.list ? { ...o.list, items: o.list.items.map((i) => this.item(i, o.list.kind)) } : o.list;
     return { ...o, summary: this.text(String(o.summary || '')), error: this.out(o.error), list, data: o.data == null ? o.data : keep ? this.out(this.pick(o.data, keep)) : null, ...(o.data != null && !keep ? { summary: `${this.text(String(o.summary || ''))} (Dữ liệu chi tiết của bước này chưa được khai báo để gửi cho AI.)` } : {}) };
   }
 
@@ -236,11 +250,10 @@ class Shield {
   /** A Run as a planner may see it. */
   run(run) {
     const { goal, scope, lists, focus, references, heard, ...rest } = run;
-    const writer = (l) => l && l.kind === 'writer';
-    const people = (l) => (l ? { ...l, items: (l.items || []).map((i) => ({ ...i, label: writer(l) ? this.code(String(i.label ?? '')) : this.text(String(i.label ?? '')) })) } : l);
+    const people = (l) => (l ? { ...l, items: (l.items || []).map((i) => this.item(i, l.kind)) } : l);
     delete rest.people; delete rest.sends; delete rest.previous; delete rest.server; delete rest.actor;
     return {
-      ...rest, goal: this.text(goal, { order: true }), heard: this.out(heard, '', { order: true }), lists: (lists || []).map(people), focus: this.out(focus), references: (references || []).map((r) => (r.item && r.item.kind === 'writer' ? { ...r, label: this.code(String(r.label ?? '')) } : this.out(r))),
+      ...rest, goal: this.text(goal, { order: true }), heard: this.out(heard, '', { order: true }), lists: (lists || []).map(people), focus: focus && focus.item ? { ...this.out({ ...focus, item: null }), item: this.item(focus.item, focus.item.kind) } : this.out(focus), references: (references || []).map((r) => (r.item && r.item.kind === 'writer' ? { ...r, item: this.item({ ...r.item, label: r.label }, 'writer'), label: this.code(String(r.label ?? '')) } : this.out(r))),
       scope: { ...scope, sites: scope.sites, params: this.out(scope.params), screen: scope.screen ? { ...this.out({ ...scope.screen, visible_list: null }), visible_list: scope.screen.visible_list ? people(scope.screen.visible_list) : null } : scope.screen },
     };
   }
@@ -261,6 +274,8 @@ class Shield {
   left(text) {
     const kinds = new Set();
     withoutPrivate(text, (k) => kinds.add(k));
+    const joined = this.gone.size ? text.replace(/(?<=\d)[\s,.()[\]"'-]+(?=\d)/g, '') : '';
+    if ([...this.gone].some((d) => joined.includes(d))) kinds.add('number');
     const f = fold(text.normalize('NFC'));
     for (const p of this.whole) for (const m of f.matchAll(p.re)) { const real = text.normalize('NFC').slice(m.index, m.index + m[0].length); if (this.key(real) === this.key(p.name) || fold(real) === real.toLowerCase()) kinds.add(p.kind); }
     return [...kinds];

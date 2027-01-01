@@ -111,3 +111,10 @@ test('nothing goes out when names cannot be known, when something is left, or wh
   await guarded({ id: 'x', async next(t) { answer = await t.act('planning.ideas.propose', { ideas: [{ name: 'gọi [đã ẩn số điện thoại]' }] }); return null; } }).next(turn);
   assert.equal(answer.state, 'refused');
 });
+
+test('a phone number does not come back in pieces', () => {
+  const s = new Shield({});
+  assert.ok(!/912/.test(s.text('gọi 0912 345 678 giao 30 bài')));
+  assert.deepEqual(s.left('{"so_trong_cau":[912,345,678]}'), ['number'], 'the last check stops it, whatever field it stands in');
+  assert.deepEqual(s.left('{"so_trong_cau":[30],"kho":[912,350,678]}'), []);
+});

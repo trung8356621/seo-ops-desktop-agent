@@ -14,6 +14,7 @@ const { prohibitions, quantities, perWriter, monthShift, terms, isStop, isYes } 
 const { focusAfter, resolveItems, resolveSites } = require('./resolve');
 const { CORE_TOOLS } = require('./core-tools');
 const { unsourced } = require('./sources');
+const { withoutPrivate } = require('./privacy');
 const { Proposals, cardTold } = require('./proposals');
 
 const BUDGET = { max_steps: 24, max_depth: 2, max_minutes: 60 };
@@ -181,7 +182,9 @@ class AgentRunService {
     const said = prohibitions(text);
     const half = parent && parent.unclear_order && !said.constraints.length ? ['simulate_only'] : [];
     const constraints = normalizeConstraints([...(parent ? parent.constraints : []), ...normalizeConstraints(req.constraints), ...said.constraints, ...half]);
-    const heard = { ...quantities(text), terms: terms(text) };
+    // The numbers of a phone or an account are not quantities of the order; they would also go out in pieces.
+    const open = withoutPrivate(text).replace(/\[đã ẩn [^\]]*\]/gu, '…');
+    const heard = { ...quantities(open), terms: terms(open) };
     const before = parent ? parent.scope : { month: screen.month, params: {} };
     const month = this.monthOf(heard.month, before.month, monthShift(text));
     const per = perWriter(text);
