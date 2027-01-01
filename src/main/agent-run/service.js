@@ -11,7 +11,7 @@
 const crypto = require('node:crypto');
 const { RISKS, CONSTRAINTS, WRITE_EFFECTS, FINAL_STATES, violated, normalizeConstraints, screenContext, navigationTarget } = require('../../shared/agent-run-contract');
 const { prohibitions, quantities, perWriter, monthShift, terms, isStop } = require('../../shared/voice-text');
-const { resolveItems, resolveSites } = require('./resolve');
+const { focusAfter, resolveItems, resolveSites } = require('./resolve');
 const { CORE_TOOLS } = require('./core-tools');
 const { unsourced } = require('./sources');
 
@@ -19,6 +19,7 @@ const BUDGET = { max_steps: 24, max_depth: 2, max_minutes: 60 };
 const SAME_CALL = 2; // times one call may run in one Run
 const LISTS_KEPT = 5;
 const TURNS_TOLD = 6; // earlier turns of the conversation a planner is told about
+const TURNS_CHECKED = 60; // earlier turns whose numbers an answer may still use: a model session remembers more than it is told
 
 /** What went wrong, for a person and for a model: never the address of a backend action or an IPC channel. */
 const PLAIN = {
@@ -184,7 +185,7 @@ class AgentRunService {
       scope: { sites: sites.map((s, i) => ({ n: i + 1, site_id: s.site_id, domain: s.domain })), month: month.month, month_note: month.note || null, params: { ...before.params, ...(per ? { articles_per_writer: per } : {}) }, screen },
       constraints, heard, unclear_order: said.unclear,
       budget: { ...BUDGET }, used: { steps: 0, ms: 0 }, state: 'running',
-      steps: [], lists: parent ? copy(parent.lists) : [], focus: parent ? { ...parent.focus } : { site_id: null, last_site_id: null, item: null, from_step: null }, references: [],
+      steps: [], lists: parent ? copy(parent.lists) : [], focus: parent ? focusAfter(parent) : { site_id: null, last_site_id: null, item: null, from_step: null }, references: [],
       answer: null, question: null, error: null, provider: req.provider || null, engine: null, row_version: 0, created_at: this.now().toISOString(), updated_at: null,
     };
     run.root_run_id = parent ? parent.root_run_id : run.run_id;
@@ -202,6 +203,7 @@ class AgentRunService {
     const which = resolveSites({ text, sites: run.scope.sites, lists: run.lists, focus: run.focus, screen });
     const rows = which.question ? { references: [], question: null } : resolveItems({ text, lists: run.lists, focus: run.focus, screen });
     run.references = [...which.references, ...rows.references];
+    if (which.among) run.site_among = which.among;
     const one = [...new Set(which.references.filter((r) => !r.excluded).map((r) => r.site_id))];
     if (one.length === 1) this.about(run, one[0], null);
     if (rows.references.length === 1) {
@@ -420,8 +422,10 @@ class AgentRunService {
 
   /** Which provider chose the steps, how long it took and how often its answer had to be asked for again. */
   engine(run, by) {
-    const e = run.engine || { provider: by.provider, transport: by.transport, model: null, turns: 0, repairs: 0, ms: 0 };
-    run.engine = { ...e, model: by.model || e.model, turns: e.turns + (by.turns || 0), repairs: e.repairs + (by.repairs || 0), ms: e.ms + (by.ms || 0) };
+    const e = run.engine || { provider: by.provider, transport: by.transport, model: null, turns: 0, repairs: 0, ms: 0, usage: null };
+    const a = e.usage; const b = by.usage;
+    const usage = a && b ? { input: a.input + b.input, output: a.output + b.output, cached: a.cached + b.cached, limits: { ...a.limits, ...b.limits } } : b || a;
+    run.engine = { ...e, model: by.model || e.model, turns: e.turns + (by.turns || 0), repairs: e.repairs + (by.repairs || 0), ms: e.ms + (by.ms || 0), usage };
   }
 
   /** An answer that leaves out what could not be read gets that said by code: a read error must never look like a gap. */
@@ -435,7 +439,7 @@ class AgentRunService {
 
   /** A number nobody read is named under the answer, so it is never taken for data. */
   sourced(run, db, text) {
-    const before = this.history(run, db);
+    const before = this.history(run, db, TURNS_CHECKED);
     const told = before.flatMap((h) => h.steps.filter((s) => s.result_ref).map((s) => this.earlier(run, s.result_ref))).filter(Boolean).map((r) => r.data);
     const odd = unsourced(text, {
       results: [...this.observations(run, db).map((o) => [o.data, o.summary]), ...told, ...run.lists], sites: run.scope.sites,
@@ -454,9 +458,9 @@ class AgentRunService {
   }
 
   /** The turns before this one in the same conversation, oldest first. Summaries only; a full result is read by its ref. */
-  history(run, db) {
+  history(run, db, most = TURNS_TOLD) {
     const out = [];
-    for (let id = run.parent_run_id; id && out.length < TURNS_TOLD;) {
+    for (let id = run.parent_run_id; id && out.length < most;) {
       const r = db.load(id);
       if (!r || r.thread_id !== run.thread_id) break;
       out.unshift({ run_id: r.run_id, goal: r.goal, answer: r.answer, question: r.question, state: r.state, steps: r.steps.map((s) => ({ tool: s.tool, state: s.state, summary: s.summary || (s.error && s.error.message) || '', result_ref: s.result_ref, saved_at: s.done_at || null })) });

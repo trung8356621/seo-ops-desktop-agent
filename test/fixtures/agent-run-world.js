@@ -18,6 +18,8 @@ function agentRunWorld({ sites = SITES, broken = [6] } = {}) {
   const state = { broken: new Set(broken), down: new Set(), hold: null, holdOnly: null }; // hold: a promise the reads wait for; holdOnly: just this action
   st.state.broken = state.broken;
   ks.state.broken = state.broken;
+  // The store tells the same story as the trial: website 2 has four keywords left, the others were written.
+  (ks.state.rows.get(2) || []).filter((r) => ['near_article', 'repeat', 'open', 'priority'].includes(r.stage)).slice(0, -4).forEach((r) => Object.assign(r, { stage: 'has_article', reason: null, rank: null, article: { id: 7000 + r.keyword_id, title: `Bài viết về ${r.phrase}` } }));
   const calls = [];
   const dead = (id) => state.broken.has(Number(id));
   const pick = (i) => sites.filter((s) => !i.site_ids || i.site_ids.map(Number).includes(s.site_id));
@@ -33,10 +35,10 @@ function agentRunWorld({ sites = SITES, broken = [6] } = {}) {
       const rows = pick(i).map((s, n) => {
         const target = Math.round((per * 3 - 10) / (i.share_scope === 'cluster' ? sites : pick(i)).length);
         if (dead(s.site_id)) return { order: n + 1, site_id: s.site_id, domain: s.domain, status: 'unreadable', target, shortage: target, reasons: [{ code: 'unreadable', message: 'Chưa đọc được kho từ khóa.' }], read_errors: [{ source: 'keyword_foundation', message: 'Chưa đọc được Kho từ khóa.' }] };
-        const short = s.site_id === 2 ? 9 : 0;
+        const short = s.site_id === 2 ? Math.max(0, target - 4) : 0;
         return { order: n + 1, site_id: s.site_id, domain: s.domain, status: short ? 'short' : 'ok', weight: 16.67, target, planned: target - short, available: short ? 4 : 80, shortage: short, by_kind: { new: { target, planned: target - short, available: short ? 4 : 80, shortage: short } }, excluded: short ? [{ code: 'existing_article', count: 500 }] : [], held_by_plans: [], reasons: short ? [{ code: 'too_few_candidates', message: `Thiếu ${short} bài viết mới: chỉ có 4 từ khóa dùng được.` }] : [], read_errors: [], basis_ref: `b${s.site_id}`, samples: [] };
       });
-      return { version: 'planning-simulation.v1', simulated: true, month: i.month, capacity: { articles_per_writer: per, source: i.articles_per_writer ? 'input' : 'settings', team_capacity: per * 3, used: 10, total: per * 3 - 10, writers: [{ id: 1, name: 'An', capacity: per, used: 10, remaining: per - 10 }] }, sites: rows, duplicates: [], duplicate_count: 0, notes: ['Đây là bản lập thử: chưa tạo kế hoạch, chưa giữ từ khóa, chưa giao bài cho ai.'] };
+      return { version: 'planning-simulation.v1', simulated: true, month: i.month, capacity: { articles_per_writer: per, source: i.articles_per_writer ? 'input' : 'settings', team_capacity: per * 3, used: 10, total: per * 3 - 10, writers: [['An', 6], ['Bình', 4], ['Chi', 0]].map(([name, used], n) => ({ id: n + 1, name, capacity: per, used, remaining: per - used })) }, sites: rows, duplicates: [], duplicate_count: 0, notes: ['Đây là bản lập thử: chưa tạo kế hoạch, chưa giữ từ khóa, chưa giao bài cho ai.'] };
     },
     'planning/prepare-impact': (i) => {
       const strategy = st.state.sites[i.site_id];
@@ -51,7 +53,8 @@ function agentRunWorld({ sites = SITES, broken = [6] } = {}) {
       };
     },
   };
-  const handlers = { ...ks.handlers, ...st.handlers, ...own };
+  const search = ks.handlers['keyword-store/search'];
+  const handlers = { ...ks.handlers, ...st.handlers, ...own, 'keyword-store/search': (i) => (dead(i.site_id) ? fail(503, 'store_unavailable', 'Chưa đọc được kho từ khóa.') : search(i)) };
   const ask = (key) => async (input) => {
     calls.push({ action: key, input });
     if (state.down.has(key)) fail(500, 'server_error', 'x');

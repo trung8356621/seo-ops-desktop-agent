@@ -36,8 +36,39 @@ function siteOrdinals(text) {
   return { ordinals: [...new Set(ordinals)], excluded, unread: near.includes(null) && !ordinals.length };
 }
 
+const TITLE_OF = [['bai', 'viet'], ['bai'], ['chu', 'de'], ['tu', 'khoa'], ['idea'], ['y', 'tuong'], ['topic'], ['san', 'pham']];
+const TITLE_ENDS = new Set(['cua', 'o', 'tren', 'ben', 'tai', 'sang', 'len', 'cho', 'vao', 'trong', 'thi', 'ma', 'va', 'roi', 'la', 'co', 'nao', 'nay', 'do', 'thu', 'so', 'website', 'web', 'site', 'trang']);
+/**
+ * The sentence without titles: our products are called what our websites are called ("Đăng bài Balo quà tặng cuối năm" is not
+ * about baloquatang.net). Words in quotes, or after "bài", "chủ đề", "từ khóa", are a title, unless a website is written the
+ * way websites are written there (in one word), or the name is all that was said and no other website was.
+ */
+function withoutTitles(text, sites) {
+  const key = (s) => plain(s).replace(/[^a-z0-9]/g, '');
+  const stems = sites.map((s) => key(s.domain.replace(/^www\./, '').replace(/\.[a-z.]{2,8}$/i, '')));
+  const written = new Set([...stems, ...sites.map((s) => key(s.domain))]);
+  const hidden = ' , ';
+  const raw = String(text || '').normalize('NFC').replace(/["“«]([^"“”«»]+)["”»]/gu, (m, inner) => (inner.split(/\s+/).some((x) => written.has(key(x))) ? m : hidden)).split(/\s+/).filter(Boolean);
+  const clear = raw.some((x) => written.has(key(x)));
+  const out = [];
+  for (let i = 0; i < raw.length;) {
+    const noun = TITLE_OF.find((n) => n.every((y, k) => key(raw[i + k] || '') === y));
+    if (!noun) { out.push(raw[i]); i += 1; continue; }
+    out.push(...raw.slice(i, i + noun.length));
+    i += noun.length;
+    if (/[,.;:!?]$/.test(raw[i - 1])) continue;
+    const span = [];
+    while (i < raw.length && !TITLE_ENDS.has(key(raw[i]))) { span.push(raw[i]); i += 1; if (/[,.;:!?]$/.test(span.at(-1))) break; }
+    const whole = key(span.join(''));
+    const isName = !clear && (stems.includes(whole) || (span.length > 1 && whole.length >= 4 && stems.some((s) => s.includes(whole))));
+    if (isName) out.push(...span); else out.push(...span.map((x) => (written.has(key(x)) ? x : hidden.trim())));
+  }
+  return out.join(' ');
+}
+
 /** Websites said by name. Two websites with the same name and different endings are not told apart by the name alone. */
-function byName(text, sites) {
+function byName(sentence, sites) {
+  const text = withoutTitles(sentence, sites);
   const { exact, candidates } = matchEntity(text, sites.map((s) => ({ id: s.site_id, name: s.domain })));
   const said = fold(text);
   const full = exact.filter((x) => said.includes(plain(x.name).replace(/^www\./, '')));
@@ -51,7 +82,7 @@ const atOrdinal = (list, n) => { const x = list && (list.items || []).find((i) =
 
 /**
  * @param {{ text: string, sites: {site_id, domain}[], lists?: object[], focus?: object, screen?: object }} from
- * @returns {{ references: {by, site_id, label, source, ordinal?, excluded?}[], question: string|null }}
+ * @returns {{ references: {by, site_id, label, source, ordinal?, excluded?}[], question: string|null, among?: number[] }}
  */
 function resolveSites({ text, sites, lists = [], focus = null, screen = null }) {
   const name = (id) => { const s = sites.find((x) => x.site_id === id); return s ? s.domain : 'một website ngoài phạm vi'; };
@@ -65,7 +96,9 @@ function resolveSites({ text, sites, lists = [], focus = null, screen = null }) 
   }
 
   const said = siteOrdinals(text);
-  const last = [...lists].reverse().find((l) => SITE_LIST.test(l.kind || '')) || null;
+  // One website read on its own is not a list to count in: "website thứ ba" still means the last list of several.
+  const siteLists = [...lists].reverse().filter((l) => SITE_LIST.test(l.kind || ''));
+  const last = siteLists.find((l) => (l.items || []).length > 1) || siteLists[0] || null;
   const shown = screen && screen.visible_list && SITE_LIST.test(screen.visible_list.kind || '') ? screen.visible_list : null;
   const pick = (a, b, what, where) => {
     if (a && b && a !== b) return { question: `${what} có thể là ${name(a)} (${where[0]}) hoặc ${name(b)} (${where[1]}). Bạn muốn nói website nào?` };
@@ -84,6 +117,10 @@ function resolveSites({ text, sites, lists = [], focus = null, screen = null }) 
   const w = words(text);
   // "kiểm tra abc.com, nó ...": the sentence itself says which one. With nothing to point to it may be an article or a
   // plan, so the planner decides.
+  // The last answer was about several other websites: which of them "đó" is, its words tell and code cannot.
+  const among = (focus && focus.among) || [];
+  const that = w.some((x, i) => x === 'nó' || (SITE_WORDS.includes(x) && (THIS.slice(1).includes(w[i + 1]) || justNow(w, i + 1))));
+  if (!references.length && among.length && that) return { references, question: null, among };
   if (!references.length && w.some((x, i) => SITE_WORDS.includes(x) && justNow(w, i + 1))) {
     const id = focus && (focus.site_id || focus.last_site_id);
     if (!id) return ask('Trong cuộc trao đổi này chưa nói riêng về website nào. Bạn cho biết tên website nhé.');
@@ -94,6 +131,25 @@ function resolveSites({ text, sites, lists = [], focus = null, screen = null }) 
     if (r.site_id) references.push({ by: 'pronoun', site_id: r.site_id, label: name(r.site_id), source: r.source });
   }
   return { references, question: null };
+}
+
+/** The website is written in `text`, and not as the end of a longer name (hopphat.com in mayhopphat.com). */
+function mentions(text, domain) {
+  const t = String(text).toLowerCase(); const d = domain.toLowerCase();
+  for (let i = t.indexOf(d); i >= 0; i = t.indexOf(d, i + 1)) if (!/[a-z0-9-]/.test(t[i - 1] || ' ') && !/[a-z0-9-]/.test(t[i + d.length] || ' ')) return true;
+  return false;
+}
+
+/**
+ * What the conversation is about after the last answer. "Bản thử lúc đầu thiếu ở đâu?" → "Ở b.com": from there on "website
+ * đó" is b.com, whatever website the steps before it read. Several websites in the answer and not the old one: `among`.
+ */
+function focusAfter(run) {
+  const { among: _old, ...focus } = run.focus;
+  const named = run.scope.sites.filter((s) => mentions(run.answer || run.question || '', s.domain)).map((s) => s.site_id);
+  const held = focus.site_id || focus.last_site_id;
+  if (!named.length || named.includes(held) || (held && run.references.some((r) => r.site_id === held))) return focus;
+  return named.length === 1 ? { ...focus, site_id: named[0], last_site_id: named[0], item: null } : { ...focus, site_id: null, last_site_id: null, among: named };
 }
 
 /** What people call the rows of a list → the kinds of rows it may be. */
@@ -178,4 +234,4 @@ function withoutSites(text, sites) {
   return plain(menuWords(out).join(' '));
 }
 
-module.exports = { fold, resolveItems, resolveSites, withoutSites };
+module.exports = { fold, focusAfter, mentions, resolveItems, resolveSites, withoutSites };

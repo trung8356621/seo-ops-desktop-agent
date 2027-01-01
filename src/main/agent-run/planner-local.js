@@ -75,6 +75,7 @@ function parse(text, { sites, references, screen, answered = false }) {
 
 /** The plain order in the sentence of a Run, or null: then a model has to read it. */
 function localOrder(run) {
+  if (run.site_among) return null; // "website đó" of an answer about several: its words have to be read
   const { sites, screen } = run.scope;
   const from = { sites, screen, references: run.references };
   // "Bạn muốn nói website nào?" → "abc.com": the order is the one of the question.

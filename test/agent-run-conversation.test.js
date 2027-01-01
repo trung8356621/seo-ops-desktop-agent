@@ -10,6 +10,7 @@ const { resolveItems } = require('../src/main/agent-run/resolve');
 const { BUSINESS_TOOLS } = require('../src/main/adapters/seo-ops/contracts');
 const V = require('../src/shared/voice-text');
 const { agentRunWorld } = require('./fixtures/agent-run-world');
+const { focusAfter, resolveSites } = require('../src/main/agent-run/resolve');
 const { think } = require('./fixtures/agent-run-brain');
 
 const CLAUDE = 'anthropic-claude-code';
@@ -147,4 +148,33 @@ test('A8: "chạy lại website thứ ba" reads that website only, with the numb
   assert.deepEqual(sent.map((c) => [c.action, c.input.site_ids, c.input.share_scope, c.input.articles_per_writer]), [['planning/plan-simulate', [3], 'cluster', 30]]);
   const row = a.service.result(again.run_id, 's1').data.sites[0];
   assert.deepEqual([row.site_id, row.target], [3, before.target]); assert.deepEqual(again.constraints, first.constraints);
+});
+
+test('a title that sounds like a website is not a website', () => {
+  const sites = [['congtybalo.com', 1], ['baloquatang.net', 2], ['maytuicanvas.com', 3], ['mayhopphat.com', 4]].map(([domain, site_id]) => ({ domain, site_id }));
+  const read = (text) => { const r = resolveSites({ text, sites }); return r.question ? '?' : r.references.map((x) => x.site_id).join(); };
+  assert.deepEqual(['Đăng bài Balo quà tặng cuối năm lên WordPress đi', 'Chủ đề "Balo quà tặng" của congtybalo chuyển sang maytuicanvas thì sao?', 'dang bai balo qua tang cuoi nam', 'loại từ khóa "balo quà tặng cao cấp" ở congtybalo', 'tìm từ khóa balo laptop', 'từ khóa túi canvas của baloquatang'].map(read), ['', '1,3', '', '1', '', '2']);
+  assert.deepEqual(['Kiểm tra balo quà tặng', 'từ khóa của baloquatang.net', 'xem bài baloquatang', 'mở từ khóa may hợp phát', 'mở từ khóa hợp phát', 'kiểm tra hợp phát'].map(read), ['2', '2', '2', '4', '?', '?'], 'a website said as one is still found or asked about');
+});
+
+test('"website thứ ba" after one website was read on its own counts in the last list of several', () => {
+  const sites = [{ domain: 'a.test', site_id: 1 }, { domain: 'b.test', site_id: 2 }, { domain: 'c.test', site_id: 3 }];
+  const list = (...ids) => ({ kind: 'site', items: ids.map((id, i) => ({ ordinal: i + 1, id: String(id), site_id: id })) });
+  const read = (text, lists) => { const r = resolveSites({ text, sites, lists }); return r.question ? '?' : r.references.map((x) => x.site_id).join(); };
+  assert.deepEqual([read('coi lai web thu 3 di', [list(3, 1, 2), list(1)]), read('website thứ ba', [list(1, 2, 3), list(2, 1)]), read('website thứ nhất', [list(2)])], ['2', '?', '2'], 'a shorter list of several is not stepped over');
+});
+
+test('"website đó" is the website of the last answer, not the one an earlier step read', () => {
+  const sites = [{ domain: 'a.test', site_id: 1 }, { domain: 'b.test', site_id: 2 }, { domain: 'c.test', site_id: 3 }];
+  const focus = { site_id: 3, last_site_id: 3, item: null, from_step: 's1' };
+  const after = (answer, references = []) => focusAfter({ focus, answer, references, scope: { sites } });
+  const read = (text, f, screen) => { const r = resolveSites({ text, sites, focus: f, screen }); return r.question ? '?' : r.among ? r.among : r.references.map((x) => x.site_id).join(); };
+  assert.equal(read('Thử lại website đó', after('Thiếu 9 bài, ở **b.test**.')), '2');
+  assert.deepEqual(read('Thử lại website đó', after('Thiếu 9 bài, ở b.test. Riêng a.test chưa đọc được.'), { selected_site_id: 3 }), [1, 2], 'left to the reader of the answer, never the old website or the one on screen');
+  assert.equal(read('Thử lại website đó', after('b.test thiếu, c.test đủ.')), '3');
+  assert.equal(read('Thử lại website đó', after('Cả nhóm còn 50 bài.')), '3');
+  assert.equal(read('Thử lại website đó', after('Giống a.test.', [{ site_id: 3 }])), '3', 'the person said it by name');
+  assert.equal(read('Thử lại website đó', after('xa.test thiếu.')), '3', 'a.test is not said in xa.test');
+  assert.equal(read('Mở website này', after('a.test và b.test thiếu.'), { selected_site_id: 1 }), '1');
+  assert.equal(read('Kiểm tra c.test', after('a.test và b.test thiếu.')), '3');
 });

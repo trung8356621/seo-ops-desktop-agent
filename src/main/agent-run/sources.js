@@ -7,6 +7,7 @@
  */
 
 const { plainText } = require('../../shared/readable-text');
+const { mentions } = require('./resolve');
 
 const ALL = 0; // not of one website
 /** Ids, versions and times are not business numbers; a match with one of them would prove nothing. */
@@ -17,7 +18,10 @@ const NUMBER = /(?<![\p{L}\d_])\d{1,3}(?:\.\d{3})+(?:,\d+)?(?![\d\p{L}])|(?<![\p
 const value = (s) => Number(/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(s) ? s.replace(/\./g, '').replace(',', '.') : s.replace(',', '.'));
 const numbers = (text) => [...String(text).matchAll(NUMBER)].map((m) => value(m[0]));
 /** Months and dates are checked when the order is read, not here. */
-const undated = (text) => text.replace(/\b\d{1,2}\/\d{1,2}\/20\d\d\b|\b\d{1,2}\/20\d\d\b|\b20\d\d-\d\d(?:-\d\d)?\b|(?:tháng|ngày|năm|quý)\s+\d+(?:\/\d+)?/giu, ' ');
+const undated = (text) => text.replace(/\b\d{1,2}\/\d{1,2}\/20\d\d\b|\b\d{1,2}\/20\d\d\b|\b20\d\d-\d\d(?:-\d\d)?\b|(?:tháng|ngày|năm|quý)\s+\d+(?:\/\d+){0,2}/giu, ' ');
+
+/** "Không có nghĩa là có 0 từ khóa", "không phải bằng 0": a zero that is denied claims nothing. */
+const DENIED_ZERO = /(?:không có nghĩa|không phải|chứ không)[^.;!?\n]{0,80}?(?<![\d.,])0(?![\d.,]*\d)/giu;
 
 /** number → the websites it was read for. */
 function readNumbers(results, sites) {
@@ -58,8 +62,8 @@ function unsourced(text, { results, said = [], sites = [] }) {
   const given = new Set([...said.flatMap((s) => numbers(s)), ...sites.map((s) => s.n), sites.length]);
   const out = [];
   for (const line of plainText(text).split(/\n|(?<=[.;!?])\s+/u)) {
-    const about = sites.filter((s) => line.includes(s.domain));
-    const bare = undated(about.reduce((t, s) => t.split(s.domain).join(' '), line)).replace(/^\s*\d+[.)]\s/, ' ');
+    const about = sites.filter((s) => mentions(line, s.domain));
+    const bare = undated(about.reduce((t, s) => t.split(s.domain).join(' '), line)).replace(/^\s*\d+[.)]\s/, ' ').replace(DENIED_ZERO, ' ');
     for (const m of bare.matchAll(NUMBER)) {
       const n = value(m[0]);
       const of = seen.get(n);

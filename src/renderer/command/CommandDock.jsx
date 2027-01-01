@@ -128,9 +128,13 @@ function Dock({ model, state, navigate, siteName }) {
 function Talk({ runs, state, children }) {
   const box = useRef(null);
   const stick = useRef(true);
-  const mark = runs.map((r) => `${r.run_id}:${r.row_version}`).join() + (state.pending ? '+' : '');
-  useLayoutEffect(() => { if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight; }, [mark, state.results]);
-  return <div className="cmd-talk" ref={box} tabIndex={0} role="region" aria-label="Hội thoại" onScroll={(e) => { const b = e.currentTarget; stick.current = b.scrollHeight - b.scrollTop - b.clientHeight < 40; }}>{children}</div>;
+  const top = useRef(0);
+  const orders = runs.length + (state.pending ? 1 : 0);
+  useLayoutEffect(() => { stick.current = true; }, [orders]); // a new order is always shown
+  useLayoutEffect(() => { const b = box.current; if (stick.current && b) { b.scrollTop = b.scrollHeight; top.current = b.scrollTop; } });
+  // Only going up is the person's choice; text that grew below is not.
+  const onScroll = (e) => { const b = e.currentTarget; if (b.scrollHeight - b.scrollTop - b.clientHeight < 40) stick.current = true; else if (b.scrollTop < top.current - 2) stick.current = false; top.current = b.scrollTop; };
+  return <div className="cmd-talk" ref={box} tabIndex={0} role="region" aria-label="Hội thoại" onScroll={onScroll}>{children}</div>;
 }
 
 function Composer({ inputRef, model, state, where, compact, onSend }) {

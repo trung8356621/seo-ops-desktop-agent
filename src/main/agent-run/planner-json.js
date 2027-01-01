@@ -50,6 +50,13 @@ function providerError(err, label) {
   return plain(kind, `${label} gặp lỗi nên yêu cầu này dừng lại. Các bước đã đọc vẫn còn, bạn thử lại được.`);
 }
 
+/** Tokens of one turn added to `usage`; `limits` keeps the last share the provider reported for each of its windows. */
+function spent(usage, u) {
+  if (!u) return;
+  usage.input += (u.inputTokens || 0) + (u.cachedWriteTokens || 0); usage.output += u.outputTokens || 0; usage.cached += u.cachedReadTokens || 0;
+  if (u.limit && u.limit.type) usage.limits[u.limit.type] = { used: u.limit.utilization ?? null, resets_at: u.limit.resetsAt || null };
+}
+
 /** @param {{ provider: string, label: string, runTask: Function, today: () => string }} deps runTask: SessionService.runTask */
 function jsonPlanner({ provider, label, runTask, today }) {
   const threads = new Map(); // conversation → { id, run, sent } of the provider's own thread
@@ -69,6 +76,7 @@ function jsonPlanner({ provider, label, runTask, today }) {
       let id = sameRun || nextRun ? kept.id : null;
       let bad = '';
       let model = null;
+      const usage = { input: 0, output: 0, cached: 0, limits: {} };
       for (let n = 1; n <= ATTEMPTS; n += 1) {
         const again = bad && `Câu trả lời trước chưa đọc được: ${bad} Trả lời lại bằng đúng một đối tượng JSON theo quy định.`;
         let stop = null;
@@ -83,13 +91,14 @@ function jsonPlanner({ provider, label, runTask, today }) {
             onStart: ({ cancel }) => { stop = cancel; if (signal.aborted) cancel(); },
           });
         } catch (err) { threads.delete(run.thread_id); throw providerError(err, label); } finally { signal.removeEventListener('abort', onAbort); }
+        spent(usage, out.metrics && out.metrics.promptUsage);
         const used = out.metrics && out.metrics.thread;
         id = used ? used.id : null;
         model = (out.model && (out.model.modelUsed || out.model.model)) || model;
         const answer = readAnswer(out.text);
         if (answer) {
           if (id) { threads.delete(run.thread_id); threads.set(run.thread_id, { id, run: run.run_id, sent: observations.length }); if (threads.size > THREADS_KEPT) threads.delete(threads.keys().next().value); }
-          return { ...answer, by: { transport: 'json', provider, model, turns: n, repairs: n - 1, ms: Date.now() - began } };
+          return { ...answer, by: { transport: 'json', provider, model, turns: n, repairs: n - 1, ms: Date.now() - began, usage } };
         }
         if (providerQuotaNotice(out.text)) throw plain('provider_quota_exhausted', `${label} đã hết hạn mức sử dụng nên yêu cầu này dừng lại. Chờ hạn mức mở lại hoặc chọn provider khác, tôi không tự đổi.`);
         bad = String(out.text || '').includes('{') ? 'JSON sai dạng, hoặc thiếu "type", "tool", "text".' : 'không có đối tượng JSON.';

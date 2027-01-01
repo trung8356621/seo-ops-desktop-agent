@@ -200,6 +200,8 @@ test('A6: every number of an answer was read; one that was not, or that is of an
   const results = [{ month: '2027-02', sites: [{ site_id: 11, planned: 13, shortage: 0, status: 'ok' }, { site_id: 12, planned: 1204, shortage: 9, status: 'short', version: 77 }], total: 1217 }];
   const odd = (text, said = []) => unsourced(text, { results, sites, said });
   assert.deepEqual(odd('Tháng 02/2027: mot.test đủ **13** bài. hai24.test có 1.204 bài, thiếu 9.\n\n1. Tổng 1.217 bài của 2 website, 1/2 website đủ.'), []);
+  assert.deepEqual(odd('Đã duyệt ngày 15/12/2026, đọc lúc 01/01/2027, tháng 2 năm 2027.'), []);
+  assert.deepEqual(odd('Lỗi đọc dữ liệu, không có nghĩa là kho trống hay có 0 từ khóa. Chưa đọc được, không phải bằng 0.'), []);
   assert.deepEqual(odd('mot.test thiếu 9 bài.'), ['9'], 'nine belongs to the other website');
   assert.deepEqual(odd('Nên thêm 45 từ khóa, tăng 2,5 lần; bản 77.'), ['45', '2,5', '77']);
   assert.deepEqual(odd('Mỗi người 30 bài.', ['mỗi người 30 bài']), []);

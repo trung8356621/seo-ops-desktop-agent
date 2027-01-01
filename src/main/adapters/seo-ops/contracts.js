@@ -217,7 +217,7 @@ const BUSINESS_TOOLS = [
       layer: z.enum(LAYERS).describe('Phần Prepare thay đổi'),
       change: z.object({
         kind: z.enum(['draft', 'topic', 'keyword', 'version']), topic_ids: z.array(z.union([z.number().int(), z.string().max(120)])).max(200).optional(),
-        keyword_ids: z.array(z.union([z.number().int(), z.string().max(120)])).max(500).optional(), version: z.union([z.number().int(), z.string().max(120)]).optional(),
+        keyword_ids: z.array(z.number().int().positive()).max(500).optional().describe('Mã số của từ khóa, lấy từ danh sách từ khóa. Không đưa chữ của từ khóa vào đây'), version: z.union([z.number().int(), z.string().max(120)]).optional(),
       }).strict(),
     }).strict(),
     scope: 'site', risk: 'read', effects: [],
