@@ -14,6 +14,7 @@ class ServerRuns {
     Object.assign(this, { workflow, runs, level });
     this.tokens = new Map(); // run_id → token
     this.opening = new Map(); // run_id → promise of the registration going on
+    this.ending = new Map(); // run_ref → promise of the stop going on
   }
 
   /** { status, body } of one read. `parentRef`: the nearest earlier Run of the conversation this server knows. */
@@ -53,6 +54,8 @@ class ServerRuns {
   }
 
   async register(run, parentRef, signal) {
+    // Stopping a Run also stops the ones after it: the stop of the last order has to be over before this one begins.
+    if (parentRef && this.ending.has(parentRef)) await this.ending.get(parentRef);
     const known = run.server && run.server.run_ref ? run.server : null;
     const ask = (level) => this.runs('POST', '', { signal, body: { client_run_id: run.run_id, parent_run_ref: parentRef || null, site_ids: run.scope.sites.map((s) => s.site_id), constraints: run.constraints, level } });
     let level = known ? known.level : this.level();
@@ -70,7 +73,9 @@ class ServerRuns {
     const ref = run.server && run.server.run_ref;
     this.tokens.delete(run.run_id);
     if (!ref) return null;
-    try { return await this.runs('POST', `${ref}/${cancelled ? 'cancel' : 'close'}`, {}); } catch { return null; }
+    const going = Promise.resolve().then(() => this.runs('POST', `${ref}/${cancelled ? 'cancel' : 'close'}`, {})).catch(() => null).finally(() => this.ending.delete(ref));
+    this.ending.set(ref, going);
+    return going;
   }
 }
 

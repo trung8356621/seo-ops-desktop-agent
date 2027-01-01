@@ -65,6 +65,21 @@
 .cmd-why { margin: 10px 0 0; color: #a86a0c; font-weight: 600; }
 .cmd-card .cmd-acts { margin-top: 12px; }
 
+.cmd-pick { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12.5px; }
+.cmd-hint { margin: 0 0 6px; color: var(--muted); font-size: 12.5px; }
+.cmd-acts + .cmd-hint { margin: 10px 0 0; }
+.cmd-card .cmd-idea-list { list-style: none; margin: 4px 0 10px; padding: 0; }
+.cmd-idea-list li { border-top: 1px solid var(--line2); }
+.cmd-idea-list label { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; padding: 9px 0; cursor: pointer; }
+.cmd-idea-list input { width: 15px; height: 15px; margin: 3px 0 0; accent-color: var(--cmd-brand); }
+.cmd-idea-list label > span { display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; line-height: 1.45; }
+.cmd-idea-list small { color: var(--muted); font-size: 12.5px; } .cmd-idea-list small.warn { color: #a86a0c; }
+.cmd-there { margin-bottom: 10px; color: var(--muted); font-size: 12.5px; }
+.cmd-card .cmd-there ul, .cmd-saved ul { margin: 4px 0 0; padding-left: 18px; }
+.cmd-saved { background: #e9f6f1; }
+.cmd-saved li { overflow-wrap: anywhere; } .cmd-saved li[data-undone] { color: var(--muted); }
+.cmd-undo { width: 100%; display: flex; flex-direction: column; gap: 4px; margin-top: 8px; padding-top: 10px; border-top: 1px solid #c4e2d6; }
+
 .cmd-result { width: 100%; overflow-x: auto; }
 .cmd-result .cmd-note { margin-top: 8px; }
 .cmd-result caption { text-align: left; font-weight: 700; padding: 0 0 6px; }

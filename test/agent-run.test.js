@@ -311,10 +311,12 @@ test('IPC: off unless the flag is on, arguments checked, mock planner only throu
   assert.deepEqual([off.h['agentRun:tools']().enabled, off.h['agentRun:tools']().tools], [false, []]); assert.throws(() => off.h['agentRun:start']({ text: 'mở Kho Idea' }), (e) => e.kind === 'unsupported');
   assert.equal(wire({ DESKTOP_AGENT_COMMAND_DOCK: '1' }).h['agentRun:tools']().planner, 'router');
   const { h, service } = wire({ DESKTOP_AGENT_COMMAND_DOCK: '1', DESKTOP_AGENT_RUN_MOCK_PLANNER: file });
-  const on = h['agentRun:tools'](); assert.deepEqual([on.enabled, on.planner, on.tools.length, on.constraints[1]], [true, 'mock', BUSINESS_TOOLS.length + 1, { id: 'no_assign', label: 'Chưa giao cho ai' }]); assert.equal('handler' in on.tools[0], false);
+  const on = h['agentRun:tools'](); assert.deepEqual([on.enabled, on.planner, on.tools.length, on.constraints[1]], [true, 'mock', BUSINESS_TOOLS.length, { id: 'no_assign', label: 'Chưa giao cho ai' }]); assert.equal('handler' in on.tools[0], false);
+  const ids = (w) => w.h['agentRun:tools']().tools.map((t) => t.id);
+  assert.equal(ids({ h }).includes('planning.ideas.propose'), false, 'proposing writes has its own flag'); assert.ok(ids(wire({ DESKTOP_AGENT_COMMAND_DOCK: '1', DESKTOP_AGENT_RUN_WRITE: '1' })).includes('planning.ideas.propose'));
   const run = await service.settled(h['agentRun:start']({ text: 'mở kho của hopphat' }).run_id); assert.deepEqual([run.steps[0].navigate.site_ids, run.answer], [[7], 'Xong: Mở Prepare của hopphat.test.']);
   for (const bad of [null, { text: 5 }, { text: 'x'.repeat(8001) }, { text: 'x', constraints: 'no_assign' }, { text: 'x', constraints: [1] }, { text: 'x', input_mode: 'mind' }, { text: 'x', provider: '../x' }, { text: 'x', parent_run_id: '../x' }]) assert.throws(() => h['agentRun:start'](bad), (e) => e.kind === 'invalid_input', JSON.stringify(bad).slice(0, 60));
-  assert.throws(() => h['agentRun:confirm'](run.run_id, 's1', 'ok'), (e) => e.kind === 'invalid_input'); assert.throws(() => h['agentRun:get']('x'), (e) => e.kind === 'invalid_input');
+  assert.throws(() => h['agentRun:confirm'](run.run_id, 's1', 'ok'), (e) => e.kind === 'invalid_input'); for (const bad of [null, [], ['../x'], [1], 'i1']) assert.throws(() => h['agentRun:select'](run.run_id, 's1', bad), (e) => e.kind === 'invalid_input'); assert.throws(() => h['agentRun:get']('x'), (e) => e.kind === 'invalid_input');
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.js'), 'utf8');
   for (const k of Object.keys(h)) assert.ok(preload.includes(`call('${k}'`), k);
   fs.rmSync(dir, { recursive: true, force: true });

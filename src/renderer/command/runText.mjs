@@ -60,6 +60,33 @@ export function confirmView(run, step, siteName) {
   return { hash: hashOf(step), title: c.title || 'Việc chưa có tên', lines: (c.lines || []).map(String), count: Number.isFinite(c.count) ? c.count : null, sites: names, undo, not: constraintChips(run) };
 }
 
+const BASIS = {
+  not_given: 'Agent không nêu căn cứ Prepare cho đề xuất này.', changed: 'Prepare đã thay đổi sau khi Agent đọc. Nguồn bên dưới là của bản đang dùng.', unreadable: 'SEO-OPS chưa đọc được Prepare nên chưa đối chiếu được nguồn.',
+};
+const time = (v) => (v ? new Date(v).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '');
+/** Ideas as SEO-OPS previewed them. `free`: may be chosen; one that is there already may not. */
+export function proposalView(step) {
+  const p = (step.proposal && step.proposal.preview) || null;
+  if (!p || p.kind !== 'ideas_add') return null;
+  const items = (p.items || []).map((i) => ({ key: i.key, name: i.name, reason: i.reason || '', dna: i.dna || [], notes: i.notes || [], sources: [...new Set((i.sources || []).map((s) => s.label))], selected: !!i.selected && !!i.writes, free: ['new', 'repeated'].includes(i.verdict), why: i.why || '' }));
+  const c = p.context || {};
+  return { items, count: p.count, site: p.site.domain, basis: BASIS[(p.basis || {}).state] || '', store: Number.isFinite(c.store_before) ? `${c.store_before} → ${c.store_after} Idea` : '', until: time(step.proposal.expires_at) };
+}
+/** What was saved and what may still be taken back. */
+export function savedView(step) {
+  const a = step.proposal;
+  if (step.state !== 'done' || !a || a.status !== 'done' || !a.result) return null;
+  const undone = (step.undone || []).flatMap((u) => (u.result.removed || []).map((r) => r.ref));
+  const items = (a.result.written || []).map((w) => ({ name: w.name, undone: undone.includes(w.ref) }));
+  return { site: a.result.domain, items, left: items.filter((i) => !i.undone).length, total: items.length };
+}
+export function undoView(step) {
+  const u = step.undo;
+  if (!u || !u.preview) return null;
+  const items = u.preview.items || [];
+  return { hash: u.action_hash || null, state: u.status, count: u.preview.count, total: u.preview.written, go: items.filter((i) => i.verdict === 'removable').map((i) => i.name), keep: items.filter((i) => i.verdict !== 'removable').map((i) => ({ name: i.name, why: i.why })), until: time(u.expires_at) };
+}
+
 const ROW_STATE = {
   ready: ['Đã đủ', 'ok'], ok: ['Đủ bài', 'ok'], incomplete: ['Còn thiếu', 'warn'], short: ['Thiếu bài', 'warn'], no_share: ['Chưa có tỷ trọng', 'warn'], missing: ['Chưa có', 'warn'], unreadable: ['Chưa đọc được', 'err'],
 };

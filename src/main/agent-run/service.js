@@ -14,6 +14,7 @@ const { prohibitions, quantities, perWriter, monthShift, terms, isStop } = requi
 const { focusAfter, resolveItems, resolveSites } = require('./resolve');
 const { CORE_TOOLS } = require('./core-tools');
 const { unsourced } = require('./sources');
+const { Proposals } = require('./proposals');
 
 const BUDGET = { max_steps: 24, max_depth: 2, max_minutes: 60 };
 const SAME_CALL = 2; // times one call may run in one Run
@@ -55,7 +56,7 @@ function namedSites(value, key = '') {
 }
 
 /** What the server says about the Run itself (P17). */
-const RUN_CODES = { run_constraint: 'run_constraint', run_constraint_invalid: 'run_constraint', run_scope: 'out_of_scope', run_parent: 'not_allowed', run_level: 'not_allowed', run_action_not_allowed: 'not_allowed', run_token_required: 'not_allowed', run_invalid: 'not_allowed', run_closed: 'run_closed', run_expired: 'run_closed', agent_runs_unavailable: 'capability_required' };
+const RUN_CODES = { run_constraint: 'run_constraint', run_constraint_invalid: 'run_constraint', run_scope: 'out_of_scope', run_parent: 'not_allowed', run_level: 'not_allowed', run_action_not_allowed: 'not_allowed', run_token_required: 'not_allowed', run_invalid: 'not_allowed', run_closed: 'run_closed', run_expired: 'run_closed', agent_runs_unavailable: 'capability_required', action_invalid: 'invalid_input', action_void: 'run_closed', manager_lost: 'permission_denied', manager_key_required: 'not_allowed' };
 
 /** An answer of SEO-OPS that is not a success, as an error with a kind. */
 function backendError(res) {
@@ -66,7 +67,7 @@ function backendError(res) {
       : { 401: 'auth_required', 403: 'permission_denied', 409: 'conflict', 423: 'foundation_required', 429: 'rate_limited' }[res.status] || (res.status >= 500 ? 'provider_error' : 'rejected');
   const said = typeof e.message === 'string' && e.message ? e.message.slice(0, 500) : null;
   const message = code === 'run_constraint_invalid' ? 'SEO-OPS chưa hiểu điều cấm của yêu cầu này nên không làm.' : kind === 'run_constraint' ? 'SEO-OPS không làm vì trái với điều bạn đã dặn.' : kind === 'permission_denied' ? `Bạn không còn quyền với phần này trên SEO-OPS.${said ? ` ${said}` : ''}` : said || 'SEO-OPS không nhận yêu cầu này.';
-  return tagged(kind, message, { code, status: res.status });
+  return tagged(kind, code === 'run_level' ? 'SEO-OPS trên máy chủ chưa bật phần cho Agent đề xuất ghi, hoặc cuộc trao đổi này chỉ được đọc. Không có gì được ghi.' : message, { code, status: res.status });
 }
 
 function plainError(err) {
@@ -82,6 +83,7 @@ class AgentRunService {
    */
   constructor({ tools, planner, sites, profileId, stores, call, server = null, emit = () => {}, now = () => new Date(), log = (m) => console.error(m) }) {
     Object.assign(this, { tools: () => [...tools(), ...CORE_TOOLS], planner, sites, profileId, stores, call, server, emit, now, log });
+    this.proposals = new Proposals(this, backendError);
     this.active = new Map(); // run_id → { run, db, controller, cancelled, writing, promise }
     this.recovered = new Set(); // profiles whose interrupted Runs were settled since the app opened
   }
@@ -285,6 +287,7 @@ class AgentRunService {
   confirm(runId, stepId, actionHash) {
     const { run, db } = this.load(runId);
     const step = run.steps.find((s) => s.id === stepId);
+    if (this.proposals.busy.has(runId)) throw tagged('busy', 'Đang lập lại bản xem trước. Chờ xong rồi xác nhận.');
     if (this.active.has(runId) || run.state !== 'waiting_approval' || !step || step.state !== 'waiting_approval' || !step.confirm) throw tagged('conflict', 'Việc này không còn chờ xác nhận.');
     if (actionHash !== step.confirm.action_hash) throw tagged('stale_confirm', 'Nội dung đã khác với bản bạn xem. Xem lại rồi xác nhận.');
     step.state = 'pending';
@@ -293,6 +296,17 @@ class AgentRunService {
     this.drive({ run, db, approved: { stepId, hash: actionHash } });
     return copy(run);
   }
+
+  /** Writes SEO-OPS keeps as a proposal: another choice, and taking a finished one back. See proposals.js. */
+  select(runId, stepId, keys) { return this.proposals.select(runId, stepId, keys); }
+
+  undo(runId, stepId) { return this.proposals.undo(runId, stepId); }
+
+  confirmUndo(runId, stepId, hash) { return this.proposals.confirmUndo(runId, stepId, hash); }
+
+  checkUndo(runId, stepId) { return this.proposals.checkUndo(runId, stepId); }
+
+  dropUndo(runId, stepId) { return this.proposals.dropUndo(runId, stepId); }
 
   /** Reads stop at once. A write that is already on its way is waited for, so that its result is known. */
   cancel(runId) {
@@ -337,7 +351,7 @@ class AgentRunService {
     if (!['interrupted', 'needs_reconcile', 'paused'].includes(run.state) && !(run.state === 'failed' && run.error && !db.all().some((r) => r.parent_run_id === runId))) throw tagged('conflict', 'Yêu cầu này không có gì để làm tiếp.');
     for (const s of run.steps.filter((x) => x.state === 'unknown')) {
       const tool = this.tools().find((t) => t.id === s.tool);
-      if (tool && typeof tool.reconcile === 'function') continue;
+      if (tool && (typeof tool.reconcile === 'function' || (tool.propose && s.proposal))) continue;
       if (!tool || tool.idempotency !== true) throw tagged('needs_reconcile', 'Chưa rõ việc này đã ghi hay chưa nên không tự làm lại. Mở màn hình liên quan để kiểm tra, rồi ra yêu cầu mới nếu cần.');
       s.state = 'pending'; // the same key again: SEO-OPS answers with what it already did. The person confirms again first.
     }
@@ -526,6 +540,13 @@ class AgentRunService {
     const sent = { used: false, open: false }; // open: a write left this machine and no refusal came back
     try {
       const { input, siteIds } = this.check(run, step, tool);
+      if (tool.propose) {
+        const approved = entry.approved && entry.approved.stepId === step.id ? entry.approved.hash : null;
+        entry.approved = null;
+        await this.proposals.step(entry, step, tool, { input, siteIds, approved });
+        this.persist(run, db);
+        return step.state;
+      }
       const ctx = this.context(entry, step, tool, siteIds, sent);
       if (needsConfirm(tool)) {
         const p = await this.untilStopped(entry, tool.preview(copy(input), ctx));
@@ -551,7 +572,7 @@ class AgentRunService {
       if (err && err.code === 'row_version') throw err;
       const e = plainError(err);
       if (e.kind === 'unexpected') this.log(`[agent-run] ${run.run_id}/${step.id} ${step.tool}: ${(err && err.stack) || err}`);
-      const lost = step.state === 'running' && writes(tool) && (sent.open || (!sent.used && ['timeout', 'offline', 'cancelled'].includes(e.kind)));
+      const lost = step.state === 'running' && !tool.propose && writes(tool) && (sent.open || (!sent.used && ['timeout', 'offline', 'cancelled'].includes(e.kind)));
       step.state = lost ? 'unknown' : e.kind === 'cancelled' ? 'cancelled' : REFUSED.includes(e.kind) ? 'refused' : 'failed';
       step.error = lost ? { ...e, message: 'Mất liên lạc khi đang ghi nên chưa rõ đã ghi hay chưa.' } : e;
     } finally { entry.writing = false; }
@@ -579,7 +600,9 @@ class AgentRunService {
     const connected = this.sites().map((s) => s.site_id);
     const gone = [...new Set([...siteIds, ...namedSites(input)])].filter((id) => !connected.includes(id));
     if (gone.length) throw tagged('site_lost', `Bạn không còn quyền với ${gone.map((id) => run.scope.sites.find((s) => s.site_id === id).domain).join(', ')}.`);
-    if (needsConfirm(tool) && typeof tool.preview !== 'function') throw tagged('needs_confirm', `"${tool.title}" chưa có phần xem trước để xác nhận nên không chạy.`);
+    // Where SEO-OPS keeps the Runs, it also keeps what may be written: a write without a proposal there has no way in.
+    if (this.server && writes(tool) && !tool.propose) throw tagged('not_allowed', `"${tool.title}" chưa có đường đề xuất trên SEO-OPS nên không chạy.`);
+    if (needsConfirm(tool) && !tool.propose && typeof tool.preview !== 'function') throw tagged('needs_confirm', `"${tool.title}" chưa có phần xem trước để xác nhận nên không chạy.`);
     return { input, siteIds };
   }
 
@@ -643,9 +666,16 @@ class AgentRunService {
     const { run, db } = entry;
     for (const step of run.steps.filter((s) => s.state === 'unknown')) {
       const tool = this.tools().find((t) => t.id === step.tool);
-      if (!tool || typeof tool.reconcile !== 'function' || entry.looked === step.id) return false;
+      if (!tool || (typeof tool.reconcile !== 'function' && !(tool.propose && step.proposal)) || entry.looked === step.id) return false;
       entry.looked = step.id;
       try {
+        if (tool.propose) {
+          // Only a question: it is asked even when the same order would be refused today.
+          const input = tool.input.parse(step.input);
+          if (!(await this.proposals.reconcile(entry, step, tool, { input, siteIds: step.proposal.site_ids }))) return false; // eslint-disable-line no-await-in-loop -- one at a time
+          this.persist(run, db);
+          continue;
+        }
         const { input, siteIds } = this.check(run, step, tool);
         const r = await tool.reconcile(copy(input), this.context(entry, step, tool, siteIds, {})); // eslint-disable-line no-await-in-loop -- one at a time
         if (r && r.state === 'done') this.done(run, db, step, input, siteIds, r, tool);

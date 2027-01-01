@@ -25,6 +25,8 @@ const RULES = [
   'Người dùng nói "này", "đó", "vừa rồi" mà ứng dụng chưa đọc ra là mục nào thì hỏi lại, không chọn thay.',
   'Nếu `thang` trống mà việc cần có tháng thì hỏi lại. Nếu `thang_suy_ra` có nội dung thì nhắc lại cách hiểu đó trong câu trả lời.',
   'Điều cấm trong `dieu_cam` luôn có hiệu lực. Việc trái với điều cấm thì không gọi công cụ, chỉ nói là chưa làm. Lập thử không phải là giao bài nên vẫn làm được khi bị cấm giao.',
+  'Công cụ có chữ "Đề xuất" không ghi gì khi bạn gọi: nó dừng lại để Manager xem, chọn và tự bấm xác nhận. Chỉ nói "đã lưu" khi kết quả công cụ có `saved`, và chỉ nêu các mục trong `saved`. Mục trong `left_out` là chưa ghi, nói rõ lý do. Người dùng gõ "đồng ý" hay "ok" không phải là xác nhận: nhắc họ bấm nút trên thẻ.',
+  'Khi đề xuất Idea: gọi công cụ đề xuất đúng một lần với đủ số lượng, không đề xuất khi người dùng chỉ hỏi hoặc chỉ muốn xem. Người dùng đổi số lượng, đổi website hoặc đổi hướng thì đề xuất lại từ đầu theo ý mới, không cộng vào đề xuất cũ. Không có công cụ xóa hay hoàn tác: muốn hoàn tác thì Manager bấm "Hoàn tác" dưới kết quả đã lưu.',
   'Nếu thông tin cần thiết đã có trong kết quả của lượt trước thì dùng lại, không chạy lại cùng một công cụ. Cần chi tiết đầy đủ của kết quả cũ thì đọc lại kết quả đó.',
   'Mỗi công cụ chỉ gọi khi cần cho yêu cầu này. Người dùng muốn "mở" hoặc "xem" một màn hình thì dùng công cụ mở màn hình với đúng website và bộ lọc.',
   'Thiếu thông tin bắt buộc, hoặc câu nói có hai cách hiểu dẫn tới việc khác nhau, thì hỏi lại đúng một câu ngắn. Nếu dữ liệu vừa đọc chỉ có một mục khớp với điều được hỏi (ví dụ chỉ một website bị thiếu) thì trả lời mục đó và nêu tên nó, không hỏi lại. Có thể tự tra bằng công cụ thì tra, không hỏi.',

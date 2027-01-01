@@ -22,17 +22,21 @@ async function run(id, input, body, siteIds = [5, 7]) {
   return { out, error, calls };
 }
 
-test('every business tool has a complete contract; wave 1 only reads or opens a screen', () => {
+test('every business tool has a complete contract; only the proposal of Ideas is more than reading or opening a screen', () => {
   assert.equal(createSeoOpsAdapter().businessTools(), BUSINESS_TOOLS);
-  assert.deepEqual(BUSINESS_TOOLS.map((t) => t.id).sort(), ['keywords.list.read', 'keywords.overview.read', 'planning.capacity.read', 'planning.ideas.read', 'planning.session.read', 'planning.simulate', 'prepare.audit', 'prepare.impact', 'prepare.readiness.read', 'seo_audit.drafts.read', 'strategy.move.impact', 'strategy.topics.read', 'ui.open', 'writing.queue.read']);
+  assert.deepEqual(BUSINESS_TOOLS.map((t) => t.id).sort(), ['keywords.list.read', 'keywords.overview.read', 'planning.capacity.read', 'planning.ideas.basis', 'planning.ideas.propose', 'planning.ideas.read', 'planning.session.read', 'planning.simulate', 'prepare.audit', 'prepare.impact', 'prepare.readiness.read', 'seo_audit.drafts.read', 'strategy.move.impact', 'strategy.topics.read', 'ui.open', 'writing.queue.read']);
   for (const t of BUSINESS_TOOLS) {
     assert.match(t.id, /^[a-z_]+(\.[a-z_]+)+$/, t.id);
     assert.ok(t.title && t.description, t.id);
     assert.ok(SCOPES.includes(t.scope) && RISKS.includes(t.risk) && ['sync', 'job'].includes(t.mode), t.id);
     assert.ok(Array.isArray(t.effects) && t.effects.every((e) => EFFECTS.includes(e)), t.id);
     assert.ok(Array.isArray(t.views) && t.views.every((v) => VIEWS.includes(v)), t.id);
-    assert.equal(typeof t.handler, 'function', t.id);
-    assert.ok(['read', 'control'].includes(t.risk), t.id); assert.deepEqual(t.effects, [], t.id);
+    if (t.id === 'planning.ideas.propose') {
+      assert.deepEqual([t.risk, t.effects, t.handler, t.propose.workflow, t.propose.action], ['draft', ['creates_draft'], undefined, 'planning', 'ideas-add'], 'no way to write except through the proposal');
+    } else {
+      assert.equal(typeof t.handler, 'function', t.id);
+      assert.ok(['read', 'control'].includes(t.risk), t.id); assert.deepEqual(t.effects, [], t.id);
+    }
     assert.equal(t.inputDoc.additionalProperties, false, t.id);
     assert.equal(t.input.safeParse({ made_up_field: 1 }).success, false, t.id);
   }
@@ -71,7 +75,7 @@ test('a tool and the button of the same screen use the same backend action', asy
 });
 
 test('an answer that was not read is an error, never an empty list', async () => {
-  const inputs = { 'planning.simulate': { month: '2027-02' }, 'planning.capacity.read': { month: '2027-02' }, 'prepare.impact': { site_id: 5, layer: 'market_research', change: { kind: 'draft' } }, 'writing.queue.read': { site_id: 5, month: '2027-01' }, 'strategy.move.impact': { site_id: 5, topic_id: 'd1' } };
+  const inputs = { 'planning.simulate': { month: '2027-02' }, 'planning.capacity.read': { month: '2027-02' }, 'prepare.impact': { site_id: 5, layer: 'market_research', change: { kind: 'draft' } }, 'writing.queue.read': { site_id: 5, month: '2027-01' }, 'strategy.move.impact': { site_id: 5, topic_id: 'd1' }, 'planning.ideas.basis': { site_id: 5 } };
   for (const t of BUSINESS_TOOLS.filter((x) => x.risk === 'read')) for (const body of [{}, null, new Error('boom')]) {
     const { out, error } = await run(t.id, inputs[t.id] || {}, body);
     assert.equal(out, null, t.id); assert.ok(error, t.id);

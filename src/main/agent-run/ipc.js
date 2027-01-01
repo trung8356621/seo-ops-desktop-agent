@@ -13,6 +13,7 @@ const bad = (what) => { throw Object.assign(new Error(`invalid ${what}`), { kind
 const match = (v, re, what) => (typeof v === 'string' && re.test(v) ? v : bad(what));
 const runId = (v) => match(v, /^run_[A-Za-z0-9_-]{6,80}$/, 'run id');
 const stepId = (v) => match(v, /^s\d{1,3}$/, 'step id');
+const itemKeys = (v) => (Array.isArray(v) && v.length > 0 && v.length <= 500 && v.every((k) => typeof k === 'string' && /^[a-z][a-z0-9_-]{0,40}$/i.test(k)) ? [...new Set(v)] : bad('selection'));
 const actionHash = (v) => match(v, /^[0-9a-f]{64}$/, 'action hash');
 
 /** One order as the screen sends it. `text` may be left out only when the order of an earlier Run is run again. */
@@ -54,9 +55,11 @@ function registerAgentRunIpc({ handle, adapter, storeFactory, tx, profileId, emi
   // DESKTOP_AGENT_RUN_MOCK_PLANNER (tests/E2E only): a .json script instead of the local rules. No real AI.
   const mock = enabled ? plannerFromEnv(env.DESKTOP_AGENT_RUN_MOCK_PLANNER) : null;
   // What SEO-OPS keeps of a Run (P17). An adapter without it: as before, reading with the key.
-  const server = enabled && typeof adapter.agentRuns === 'function' ? new ServerRuns({ workflow: (...args) => adapter.workflow(...args), runs: (...args) => adapter.agentRuns(...args) }) : null;
+  // DESKTOP_AGENT_RUN_WRITE=1: the Agent may also propose writes. Without it those tools do not exist and every Run is registered as reading only.
+  const write = env.DESKTOP_AGENT_RUN_WRITE === '1';
+  const server = enabled && typeof adapter.agentRuns === 'function' ? new ServerRuns({ level: () => (write ? 1 : 0), workflow: (...args) => adapter.workflow(...args), runs: (...args) => adapter.agentRuns(...args) }) : null;
   const service = enabled ? new AgentRunService({
-    tools: () => adapter.businessTools(), planner: mock || modelPlanner({ models, env }), sites: () => adapter.sites().map((s) => ({ site_id: s.site_id, domain: s.domain })), profileId,
+    tools: () => adapter.businessTools().filter((t) => write || !t.propose), planner: mock || modelPlanner({ models, env }), sites: () => adapter.sites().map((s) => ({ site_id: s.site_id, domain: s.domain })), profileId,
     stores: runStores({ product: adapter.id, storeFactory, tx }), call: (...args) => adapter.workflow(...args), server, emit,
   }) : null;
   const on = () => service || (() => { throw Object.assign(new Error('Phần ra lệnh cho Agent chưa được bật.'), { kind: 'unsupported' }); })();
@@ -67,6 +70,11 @@ function registerAgentRunIpc({ handle, adapter, storeFactory, tx, profileId, emi
   handle('agentRun:start', (req) => on().start({ ...order(req), ...(req.parent_run_id != null ? { parent_run_id: runId(req.parent_run_id) } : {}) }));
   handle('agentRun:reply', (id, req) => on().reply(runId(id), order(req)));
   handle('agentRun:confirm', (id, step, hash) => on().confirm(runId(id), stepId(step), actionHash(hash)));
+  handle('agentRun:select', (id, step, keys) => on().select(runId(id), stepId(step), itemKeys(keys)));
+  handle('agentRun:undo', (id, step) => on().undo(runId(id), stepId(step)));
+  handle('agentRun:undoConfirm', (id, step, hash) => on().confirmUndo(runId(id), stepId(step), actionHash(hash)));
+  handle('agentRun:undoCheck', (id, step) => on().checkUndo(runId(id), stepId(step)));
+  handle('agentRun:undoDrop', (id, step) => on().dropUndo(runId(id), stepId(step)));
   handle('agentRun:cancel', (id) => on().cancel(runId(id)));
   handle('agentRun:resume', (id) => on().resume(runId(id)));
   handle('agentRun:result', (id, step) => on().result(runId(id), stepId(step)));

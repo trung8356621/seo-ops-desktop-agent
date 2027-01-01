@@ -72,6 +72,7 @@ const siteIds = z.array(siteId).min(1).max(100).optional().describe('Bỏ trốn
 const monthOf = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).describe('Tháng, dạng YYYY-MM');
 
 const LAYERS = ['industry_context', 'market_research', 'website_direction', 'master_strategy', 'keyword_foundation', 'business_facts'];
+const LAYER_NAMES = { industry_context: 'Kiến thức ngành', market_research: 'Nghiên cứu thị trường', website_direction: 'Định hướng website', master_strategy: 'Chiến lược chủ đề', keyword_foundation: 'Kho từ khóa', business_facts: 'Dữ kiện doanh nghiệp' };
 const PART_NAMES = {
   industry: 'Kiến thức ngành', 'market-research': 'Nghiên cứu thị trường', 'website-strategy': 'Định hướng website', 'master-strategy': 'Chiến lược chủ đề', foundation: 'Kho từ khóa', sites: 'Tình trạng từng website',
   items: 'Bài và Idea', handoff: 'Giao bài', staff: 'Nhân sự', seo: 'Hiệu quả SEO', history: 'Lịch sử kế hoạch',
@@ -87,6 +88,8 @@ const unreadable = (what) => Object.assign(new Error(`Chưa đọc được ${wh
 /** The array an answer must have; an answer without it was not read. */
 const rowsOf = (body, key, what) => { if (!body || !Array.isArray(body[key])) throw unreadable(what); return body[key]; };
 const arr = (v) => (Array.isArray(v) ? v : []);
+/** What of a proposal was not written, and why. */
+const leftOutOf = (p) => arr(p.items).filter((i) => !i.writes).map((i) => ({ name: i.name, why: i.why || 'Manager không chọn' }));
 const cut = (v, max) => (typeof v === 'string' ? v.slice(0, max) : v ?? null);
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const domainOf = (ctx, id) => { const s = ctx.run.scope.sites.find((x) => x.site_id === Number(id)); return s ? s.domain : null; };
@@ -293,13 +296,63 @@ const BUSINESS_TOOLS = [
       const r = await ctx.call('planning', 'ideas', 'GET', ctx.siteIds.length === 1 ? { site_id: ctx.siteIds[0] } : {});
       if (!r || r.available === false) throw unreadable('Kho Idea');
       const items = rowsOf(r, 'items', 'Kho Idea').filter((x) => ctx.siteIds.includes(Number(x.site_id)));
-      const shown = items.slice(0, 60).map((x, i) => ({ ordinal: i + 1, id: x.cluster_ref || `idea:${x.seed_text}`, site_id: Number(x.site_id), domain: domainOf(ctx, x.site_id), text: cut(x.seed_text, 200), source: x.source_type || null }));
+      const shown = items.slice(0, ctx.siteIds.length === 1 ? 200 : 60).map((x, i) => ({ ordinal: i + 1, id: x.cluster_ref || `idea:${x.seed_text}`, site_id: Number(x.site_id), domain: domainOf(ctx, x.site_id), text: cut(x.seed_text, 200), source: x.source_type || null }));
       const bySite = ctx.siteIds.map((id) => ({ site_id: id, domain: domainOf(ctx, id), count: items.filter((x) => Number(x.site_id) === id).length }));
       return {
         data: { total: items.length, by_site: bySite, items: shown, complete: shown.length === items.length },
         summary: `Kho Idea có ${items.length} Idea trên ${bySite.filter((s) => s.count).length} website.${shown.length < items.length ? ` Danh sách bên dưới là ${shown.length} Idea đầu.` : ''}`,
         list: { kind: 'idea', items: shown.map((x) => ({ ordinal: x.ordinal, id: x.id, label: x.text, site_id: x.site_id })) },
       };
+    },
+  }),
+
+  T('planning.ideas.basis', {
+    title: 'Đọc căn cứ để nghĩ Idea',
+    description: 'Phần Prepare Manager đã duyệt của một website, gọn lại để nghĩ Idea mới: định hướng, chủ đề của chiến lược, nghiên cứu thị trường, dữ kiện doanh nghiệp. Mỗi dòng có `ref` để dẫn nguồn khi đề xuất. Chỉ đọc.',
+    input: z.object({ site_id: siteId }).strict(),
+    scope: 'site', risk: 'read', effects: [],
+    async handler(input, ctx) {
+      const r = await ctx.call('planning', 'idea-basis', 'GET', { site_id: input.site_id });
+      if (!r || !r.layers) throw unreadable('căn cứ Prepare');
+      const domain = domainOf(ctx, input.site_id);
+      const names = (list) => arr(list).map((l) => LAYER_NAMES[l] || l);
+      const topics = arr((r.layers.master_strategy || {}).topics);
+      return {
+        data: { site_id: input.site_id, domain, basis_ref: r.basis_ref, layers: r.layers, missing: names(r.missing), unreadable: names(r.read_errors) },
+        summary: `Căn cứ của ${domain}: ${topics.length} chủ đề đang dùng, ${arr((r.layers.market_research || {}).findings).length} kết luận nghiên cứu, ${arr((r.layers.business_facts || {}).facts).length} dữ kiện doanh nghiệp đã xác nhận.${arr(r.missing).length ? ` Chưa có: ${names(r.missing).join(', ')}.` : ''}${arr(r.read_errors).length ? ` Chưa đọc được: ${names(r.read_errors).join(', ')}.` : ''}`,
+        evidence: [r.basis_ref].filter(Boolean), unread: names(r.read_errors).map((n) => `${n} của ${domain}`), versions: { [input.site_id]: r.basis_ref },
+      };
+    },
+  }),
+
+  T('planning.ideas.propose', {
+    title: 'Đề xuất Idea mới cho Kho Idea',
+    description: 'Đề xuất Idea mới cho Kho Idea của MỘT website. Công cụ này chưa ghi gì: SEO-OPS kiểm tra trùng, lập bản xem trước, Manager chọn rồi tự bấm xác nhận. Trước khi gọi: đọc căn cứ để nghĩ Idea và Kho Idea của website đó. Đúng số lượng người dùng nêu; không nêu thì 5. Mỗi Idea là một từ khóa hoặc cụm từ tìm kiếm người mua thật sự gõ, không phải tiêu đề bài, không trùng ý với Idea đã có.',
+    input: z.object({
+      site_id: siteId,
+      basis_ref: z.string().max(200).nullish().describe('basis_ref của kết quả "Đọc căn cứ để nghĩ Idea", chép nguyên văn'),
+      ideas: z.array(z.object({
+        name: z.string().min(1).max(300).describe('Từ khóa hoặc cụm từ tìm kiếm, tối đa khoảng 10 chữ'),
+        reason: z.string().min(1).max(600).describe('Một hoặc hai câu cho Manager: vì sao nên có, dựa vào đâu. Không nhắc mã nguồn'),
+        sources: z.array(z.string().max(200)).max(8).optional().describe('Các `ref` trong căn cứ mà Idea này dựa vào, chép nguyên văn'),
+        dna: z.array(z.string().min(1).max(100)).max(10).optional().describe('Ý nhỏ cần có trong bài, nếu cần'),
+      }).strict()).min(1).max(30),
+    }).strict(),
+    scope: 'site', risk: 'draft', effects: ['creates_draft'],
+    propose: {
+      workflow: 'planning', action: 'ideas-add',
+      input: (input) => ({ site_id: input.site_id, basis_ref: input.basis_ref || null, ideas: input.ideas }),
+      selected: (a) => arr(a.preview.items).filter((i) => i.selected).map((i) => i.key),
+      card: (p) => ({ title: `Lưu ${p.count} Idea vào Kho Idea của ${p.site.domain}`, lines: [], count: p.count }),
+      done(a) {
+        const r = a.result;
+        return {
+          data: { saved: arr(r.written).map((w) => w.name), site: r.domain, store_before: r.store_before, store_after: r.store_after, left_out: leftOutOf(a.preview) },
+          summary: `Đã lưu ${r.count} Idea vào Kho Idea của ${r.domain}. Kho có ${r.store_after} Idea.`, evidence: arr(r.written).map((w) => w.ref), versions: { [r.site_id]: r.revision },
+        };
+      },
+      nothing: (p) => ({ data: { saved: [], left_out: leftOutOf(p) }, summary: `Chưa ghi gì: ${p.proposed ? `cả ${p.proposed} Idea đề xuất đều không mới` : 'không có Idea mới'}.` }),
+      undone: (r) => `Sau đó Manager đã hoàn tác ${r.count} Idea${arr(r.kept).length ? `, giữ lại ${r.kept.length}` : ''}.`,
     },
   }),
 

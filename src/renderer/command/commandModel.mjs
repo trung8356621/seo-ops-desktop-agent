@@ -136,6 +136,20 @@ export function createCommand({ agentRun, unwrap, onEvent = () => () => {}, snap
       if (why) { set({ error: why }); return null; }
       return act('confirm', () => call('confirm', runId, stepId, hash));
     },
+    /**
+     * Another choice of the items. SEO-OPS answers with a new preview; the button for it is pressed after that, so the new
+     * content counts as read. Nothing is confirmed here.
+     */
+    async select(runId, stepId, keys) {
+      const run = await act('select', () => call('select', runId, stepId, keys));
+      const step = run && run.steps && run.steps.find((s) => s.id === stepId);
+      if (step && hashOf(step)) set({ seen: { ...state.seen, [stepKey(run, step)]: hashOf(step) } });
+      return run;
+    },
+    undo: (runId, stepId) => act('undo', () => call('undo', runId, stepId)),
+    undoConfirm: (runId, stepId, hash) => act('undo-confirm', () => call('undoConfirm', runId, stepId, hash)),
+    undoCheck: (runId, stepId) => act('undo', () => call('undoCheck', runId, stepId)),
+    undoDrop: (runId, stepId) => act('undo', () => call('undoDrop', runId, stepId)),
     /** The person has read the new content of a card that changed. */
     review(runId, stepId) {
       const run = state.runs[runId];

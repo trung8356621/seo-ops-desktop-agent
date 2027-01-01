@@ -5,7 +5,8 @@ import { Readable } from '../RichText';
 import { createCommand, isFinal, isLive, needsPerson, stepKey, targetOf } from './commandModel.mjs';
 import { createNavigator } from './navigation.mjs';
 import { screen } from './screenContext.mjs';
-import { confirmView, constraintChips, ownLists, problemText, refusalText, resultTable, runLine, runState, scopeText, stepState, stepTitle } from './runText.mjs';
+import { IdeaCard, SavedIdeas } from './IdeaCard.jsx';
+import { confirmView, constraintChips, ownLists, problemText, proposalView, refusalText, savedView, resultTable, runLine, runState, scopeText, stepState, stepTitle } from './runText.mjs';
 import './command.css';
 
 /** The one command bar of the app. It lives here, outside every screen, so changing the menu loses nothing. */
@@ -184,7 +185,8 @@ function RunView({ run, last, model, state, siteName, onOpen }) {
       {run.answer && <div className="cmd-answer" data-cmd="answer"><Readable text={typeof run.answer === 'string' ? run.answer : run.answer.text} /></div>}
       {steps.filter((s) => s.state === 'done' && targetOf(s)).map((s) => <button key={s.id} type="button" className="cmd-open" onClick={() => onOpen(targetOf(s))} data-cmd="go">{targetOf(s).reason ? `Mở: ${targetOf(s).reason}` : 'Mở màn hình này'}</button>)}
       {run.state === 'waiting_input' && <div className="cmd-note warn" data-cmd="question"><b>Agent hỏi bạn</b><Readable text={(run.question && run.question.text) || run.question || 'Agent cần thêm thông tin.'} />{last && <span>Trả lời ở ô bên dưới.</span>}</div>}
-      {steps.filter((s) => s.state === 'waiting_approval').map((s) => <ConfirmCard key={s.id} run={run} step={s} model={model} busy={state.busy} siteName={siteName} />)}
+      {steps.filter((s) => savedView(s)).map((s) => <SavedIdeas key={s.id} run={run} step={s} model={model} busy={state.busy} />)}
+      {steps.filter((s) => s.state === 'waiting_approval').map((s) => { const Card = proposalView(s) ? IdeaCard : ConfirmCard; return <Card key={s.id} run={run} step={s} model={model} busy={state.busy} siteName={siteName} />; })}
       {run.state === 'interrupted' && (
         <div className="cmd-note warn" data-cmd="interrupted"><b>Ứng dụng đã đóng khi lệnh đang chạy</b><span>Phần đã xong vẫn còn. Làm tiếp sẽ chỉ chạy các bước chưa xong; việc có ghi dữ liệu phải được xác nhận lại.</span>
           {last && <div className="cmd-acts"><button type="button" className="primary" disabled={busy} onClick={() => model.resume(run.run_id)} data-cmd="resume">Làm tiếp</button><button type="button" disabled={busy} onClick={() => model.cancel(run.run_id)}>Bỏ lệnh này</button></div>}</div>
