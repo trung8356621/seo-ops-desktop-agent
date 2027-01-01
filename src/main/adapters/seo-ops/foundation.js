@@ -1410,9 +1410,10 @@ class Foundation {
   }
   async strategyActivate(siteId, version) {
     // A draft that brings topics the version in effect does not have is an expansion of a confirmed registry.
-    const st = await this.status(siteId, { fresh: true }).catch(() => null);
-    if (st && registryConfirmed(st)) {
-      const strat = await this.strategy(siteId).catch(() => null);
+    // A failed read stops here: approving without the check would skip it in silence.
+    const st = await this.status(siteId, { fresh: true });
+    if (registryConfirmed(st)) {
+      const strat = await this.strategy(siteId);
       const dirs = (rev) => ((rev && rev.body && rev.body.directions) || []);
       if (strat && strat.active && strat.draft) {
         const have = new Set(dirs(strat.active).map((d) => d.id || String(d.name || '').toLowerCase()));
@@ -3264,9 +3265,9 @@ class Foundation {
     return body;
   }
 
-  /** Knowledge groups of the industry a topic can belong to; [] when SEO-OPS has no confirmed catalog. */
+  /** Knowledge groups of the industry a topic can belong to; [] when SEO-OPS has no confirmed catalog. A failed read throws. */
   async knowledgeGroups(siteId) {
-    const st = await this.status(siteId).catch(() => null);
+    const st = await this.status(siteId);
     const catalog = (st && ((st.strategy_init && st.strategy_init.skill_catalog) || (st.industry_init && st.industry_init.skill_catalog))) || null;
     const nodes = (catalog && ((catalog.active && catalog.active.nodes) || catalog.nodes)) || [];
     return nodes.filter((n) => n && n.id).map((n) => ({ id: String(n.id), name: n.name || '', description: n.description || '' }));
@@ -3723,7 +3724,8 @@ class Foundation {
         throw tagged('unsupported', diag.message, { conversationId: convId, parseErrorCode: diag.code, recovered: false });
       }
       // Rebuild minimal payload for node filtering from saved draft context if needed.
-      const st = await this.status(siteId, { fresh: true }).catch(() => ({}));
+      // Whether the draft only adds topics depends on the status: a failed read must not save it as a whole strategy.
+      const st = await this.status(siteId, { fresh: true });
       const overview = await this.overview(siteId).catch(() => ({}));
       const siteContext = await this.loadSiteContext(siteId, overview).catch(() => null);
       let skillCatalog = (siteContext && siteContext.skill_catalog)

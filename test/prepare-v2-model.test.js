@@ -229,6 +229,14 @@ test('10 · no topic expansion before Keyword Foundation Apply + Verify (rendere
   await assert.rejects(() => locked.proposeOrientations({ siteId: 2, provider: 'mock', additions: true }), (e) => e.kind === 'expansion_locked');
   await assert.rejects(() => locked.strategyActivate(2, 2), (e) => e.kind === 'expansion_locked', 'a draft that adds topics');
   assert.ok(!calls.includes('direction') && !calls.includes('orientation-confirm') && !calls.includes('strategy-activate'), 'nothing reached the backend');
+  // The check itself could not be made: nothing is approved without it, and no topic loses its knowledge groups in silence.
+  for (const broken of ['status', 'strategy']) {
+    const sent = [];
+    const f = new Foundation({ store: () => null, runTask: async () => ({}), call: async (_wf, action) => { sent.push(action); if (action === broken) throw new Error('HTTP 500'); return action === 'status' ? { ...STATUS[2], unlocked: true, verified_at: '2026-12-01T00:00:00Z' } : {}; } });
+    await assert.rejects(() => f.strategyActivate(2, 2), /500/);
+    assert.ok(!sent.includes('strategy-activate'), broken);
+    if (broken === 'status') await assert.rejects(() => f.knowledgeGroups(2), /500/);
+  }
   // Updating / pausing an existing topic is not an expansion.
   calls.length = 0;
   await locked.direction(2, 'pause', { id: 'd1' });

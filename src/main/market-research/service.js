@@ -643,7 +643,8 @@ class MarketResearchService {
           step('gsc', 'done', text.detail, text.note);
         } else step('gsc', 'done', 'Không có từ khóa nhập để đối chiếu; dùng số liệu GSC trong input');
       } else {
-        step('gsc', 'skipped', 'GSC chưa được backend xác nhận cho cụm này');
+        const gscState = ((claim.capabilities && claim.capabilities.statuses) || {}).gsc || {};
+        step('gsc', 'skipped', gscState.detail === 'read_failed' ? 'Chưa đọc được dữ liệu Search Console khi mở phiên. Đây là lỗi đọc dữ liệu, không phải website không có Search Console.' : 'GSC chưa được backend xác nhận cho cụm này');
       }
 
       // 6. Skill knowledge (Core resolveKnowledgeContext) + research turn.
