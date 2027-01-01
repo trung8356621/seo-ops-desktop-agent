@@ -73,7 +73,8 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     };
     return new Foundation({
       store: () => store,
-      call: async (_wf, action) => {
+      call: async (wf, action) => {
+        if (wf === 'market-research') throw Object.assign(new Error('none approved'), { code: 'market_research_snapshot_not_found', status: 404 });
         if (action === 'status') {
           return {
             state: 'industry_confirmed',
@@ -208,7 +209,8 @@ describe('Master Strategy compiled prompts include confirmed Website Strategy', 
     const store = memStore();
     const f = new Foundation({
       store: () => store,
-      call: async (_wf, action) => {
+      call: async (wf, action) => {
+        if (wf === 'market-research') throw Object.assign(new Error('none approved'), { code: 'market_research_snapshot_not_found', status: 404 });
         if (action === 'status') {
           return {
             state: 'industry_confirmed',

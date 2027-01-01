@@ -78,6 +78,9 @@ const QUALITY_CODES = {
 
 function tagged(kind, message, extra = {}) { return Object.assign(new Error(message), { kind, ...extra }); }
 
+/** Answers of the market-research workflow that mean "there is no approved research"; any other error is a failed read. */
+const NO_RESEARCH = new Set(['market_research_snapshot_not_found', 'workflow_unavailable', 'unknown_action']);
+
 /** Semantic groups of the checkpoint's own run only (legacy entries without run_ref predate per-run pinning). */
 function surveyGroupsOfRun(cp) {
   const sg = cp && cp.surveyGroups;
@@ -1272,17 +1275,24 @@ class Foundation {
   }
   /**
    * Prepare Step 1.5: the Owner-approved Market Research snapshot for the website's cluster (compact contract),
-   * or null when none is approved / the backend has no market-research workflow (advisory gate: never blocks).
+   * or null when none is approved / the backend has no market-research workflow (advisory gate: that never blocks).
+   * A snapshot that could not be READ stops the caller before the Agent runs, and is not remembered: a strategy written
+   * without it would look as if there were no research.
    */
   async marketResearchFor(siteId) {
     const hit = this._mrCache && this._mrCache.get(siteId);
     if (hit && Date.now() - hit.at < 60000) return hit.value;
-    let value = null;
+    const stop = (cause = {}) => tagged('unavailable', 'Chưa đọc được báo cáo Nghiên cứu thị trường đã duyệt nên chưa gọi Agent. Đây là lỗi đọc dữ liệu, không phải website chưa có nghiên cứu. Bạn thử lại sau ít phút.', { code: 'prepare_unreadable', retryable: true, status: cause.status || null });
+    let snap = null;
     try {
       const r = await this.callWf('market-research', 'snapshot', 'GET', { site_id: siteId, format: 'compact' });
-      const snap = r && r.snapshot;
-      value = snap && snap.snapshot_ref && snap.superseded !== true ? require('./industry-direction-payload').analyticalMarketResearch(snap) : null;
-    } catch { value = null; }
+      snap = r && r.snapshot;
+      if (!snap || !snap.snapshot_ref) throw stop();
+    } catch (err) {
+      if (!NO_RESEARCH.has(err.code) && !(err.status === 404 && !err.code)) throw err.code === 'prepare_unreadable' ? err : stop(err);
+      snap = null;
+    }
+    const value = snap && snap.superseded !== true ? require('./industry-direction-payload').analyticalMarketResearch(snap) : null;
     if (!this._mrCache) this._mrCache = new Map();
     this._mrCache.set(siteId, { at: Date.now(), value });
     return value;

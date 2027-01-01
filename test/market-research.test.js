@@ -294,6 +294,37 @@ test('Direction and Strategy: only the approved current snapshot is passed, with
   assert.deepEqual(calls[0], ['market-research', 'snapshot', { site_id: 7, format: 'compact' }]);
 });
 
+test('Master Strategy: research that could not be read stops before the Agent, is not remembered and is never "none"', async () => {
+  const F = require('../src/main/adapters/seo-ops/foundation').Foundation;
+  const f = Object.create(F.prototype);
+  let calls = 0; let answer;
+  f.callWf = async () => { calls += 1; const a = answer; if (a instanceof Error) throw a; return a; };
+  const error = (extra) => Object.assign(new Error('x'), extra);
+  const unreadable = (e) => { assert.deepEqual([e.kind, e.code, e.retryable], ['unavailable', 'prepare_unreadable', true]); assert.match(e.message, /^Chưa đọc được báo cáo Nghiên cứu thị trường/); return true; };
+  for (const a of [error({ code: 'market_research_failed', status: 500 }), error({ kind: 'offline' }), error({ code: 'permission_denied', status: 403 }), {}, null]) {
+    answer = a;
+    await assert.rejects(f.marketResearchFor(7), unreadable);
+  }
+  assert.equal(calls, 5, 'a failed read is asked again');
+  // The next read works at once: the failure was not kept for a minute.
+  answer = { snapshot: { snapshot_ref: 'mrsn_1', version: 1 } };
+  assert.equal((await f.marketResearchFor(7)).snapshot_ref, 'mrsn_1');
+  // "There is none" stays an ordinary answer.
+  let site = 20;
+  for (const code of ['market_research_snapshot_not_found', 'workflow_unavailable', 'unknown_action']) {
+    answer = error({ code, status: 404 });
+    assert.equal(await f.marketResearchFor(site += 1), null);
+  }
+  answer = { snapshot: { snapshot_ref: 'mrsn_0', superseded: true } };
+  assert.equal(await f.marketResearchFor(30), null);
+  // The redraft asks for it before it calls the Agent.
+  let ran = 0;
+  Object.assign(f, { runTask: async () => { ran += 1; }, knowledgeGroups: async () => [], normalizeSiteContext: () => null, siteContextForAgent: () => null });
+  answer = error({ status: 500 });
+  await assert.rejects(f.draftStrategy({ siteId: 40, dataLanguage: 'vi', provider: 'mock', overview: {} }), unreadable);
+  assert.equal(ran, 0);
+});
+
 test('finalizeOutput derives capabilities from cited evidence when the agent omits them', () => {
   const { finalizeOutput } = require('../src/main/market-research/service');
   const out = finalizeOutput({ sections: { market_demand: { findings: [

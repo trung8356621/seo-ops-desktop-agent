@@ -113,6 +113,7 @@ function fakeBackend({ keywords = 120, withStrategy = true, orientationConfirmed
     draft: state.orientationDraft,
   });
   const call = async (wf, action, method, data) => {
+    if (wf === 'market-research') throw Object.assign(new Error('none approved'), { code: 'market_research_snapshot_not_found', status: 404 });
     assert.equal(wf, 'foundation');
     switch (action) {
       case 'status': return {

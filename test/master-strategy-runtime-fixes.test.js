@@ -49,7 +49,8 @@ describe('Master Strategy & Foundation Runtime Fixes (MS-01..07, KF-01)', () => 
     };
     const f = new Foundation({
       store: () => store,
-      call: async (_wf, action) => {
+      call: async (wf, action) => {
+        if (wf === 'market-research') throw Object.assign(new Error('none approved'), { code: 'market_research_snapshot_not_found', status: 404 });
         if (action === 'status') return { state: 'industry_confirmed', industry_init: { step0_ready: true, skill_catalog: siteContext.industry_context.skill_catalog }, strategy_init: { can_start_orientations: true } };
         if (action === 'overview') return { inventory_total: 10, topics_total: 0, topics: [], site_context: siteContext };
         if (action === 'orientation-save') { savedDraft = true; return { ok: true }; }

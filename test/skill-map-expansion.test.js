@@ -31,6 +31,7 @@ function app(answer, { fail = null } = {}) {
   const tasks = [];
   const store = new Map();
   const call = async (wf, action, method, data) => {
+    if (wf === 'market-research') throw Object.assign(new Error('none approved'), { code: 'market_research_snapshot_not_found', status: 404 });
     calls.push([action, method, data]);
     if (action === fail) throw new Error('503');
     return {
