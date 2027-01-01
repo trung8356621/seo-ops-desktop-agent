@@ -155,23 +155,14 @@ fs.rmSync(FAIL_ONCE, { force: true });
     check('a_failed_read_is_not_an_empty_answer', dark.state === 'completed_with_errors' && /[Cc]hưa đọc được/.test(dark.answer) && !/còn 0/.test(dark.answer), dark);
     world.state.down.clear();
 
-    // Waiting for the person, the app closed, opened again: a new preview, then to the end.
+    // A tool that writes without going through a proposal (it exists only in tests) is never run. Confirmation, closing the app and
+    // opening it again are proved with the real proposals: electron-idea-run-e2e.js.
     await fresh();
-    const card = await say('Bổ sung phần thiếu của balohocsinh.test rồi chạy lại tháng 2 năm 2027', '11-the-xac-nhan');
-    check('A7_waits_for_the_person', card.state === 'waiting_approval' && writes.state.posts === 0 && await cmd('confirm').count() === 1, card);
+    const refused = await say('Bổ sung phần thiếu của balohocsinh.test rồi chạy lại tháng 2 năm 2027', '11-cong-cu-ghi-bi-chan');
+    check('a_write_without_a_proposal_is_refused', refused.state === 'completed_with_errors' && /chưa có đường đề xuất/.test(refused.answer) && writes.state.posts === 0 && await cmd('confirm').count() === 0, refused);
     await app.close();
-    writes.state.have = 55;
     await open(false);
     await cmd('open').click().catch(() => {});
-    await page.locator('.cmd-run[data-run-state="interrupted"]').last().waitFor({ timeout: 20000 });
-    await page.screenshot({ path: path.join(shots, `${transport}-12-mo-lai-app.png`) });
-    await cmd('resume').click();
-    const fresh2 = await ended(card.run_id, ['waiting_approval']);
-    check('A10_new_preview_after_reopening', fresh2.steps[1].confirm.lines[0].includes('55') && writes.state.posts === 0 && fresh2.steps[0].attempts === 1, fresh2);
-    await page.screenshot({ path: path.join(shots, `${transport}-13-xem-truoc-lai.png`) });
-    await cmd('confirm-yes').click();
-    const done = await ended(card.run_id, ['completed', 'completed_with_errors', 'failed']);
-    check('A10_goes_on_to_the_end', done.state === 'completed' && tools(done) === 'prepare.audit:done test.add:done planning.simulate:done' && writes.state.posts === 1, done);
 
     // "Website thứ ba" of an answer given before the app was closed.
     const old = (await runs()).find((r) => r.run_id === one.run_id);

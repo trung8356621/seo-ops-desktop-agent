@@ -40,7 +40,7 @@ const RULES = [
   { when: 'xuongmay', steps: [P(2, ['quy trình gia công túi vải', 'gia công túi vải số lượng ít']), END] },
   { when: 'nhầm', steps: [P(3, ['túi vải không dệt may viền', 'định lượng túi vải không dệt']), END] },
   { when: 'hopphat', steps: [READ(6), P(6, ['may balo theo mẫu số lượng ít', 'gửi mẫu balo để báo giá', 'thời gian may mẫu túi xách']), END] },
-  ...[['sáu', 6], ['bảy', 7], ['tám', 8], ['chín', 9], ['mười', 10], ['mười ba', 13], ['mười bốn', 14], ['mười lăm', 15]].reverse().map(([w, n]) => ({ when: `đợt ${w}`, steps: [P(4, [`túi canvas đợt ${n} a`, `túi canvas đợt ${n} b`, `túi canvas đợt ${n} c`]), END] })),
+  ...[['sáu', 6], ['bảy', 7], ['tám', 8], ['chín', 9], ['mười', 10], ['mười ba', 13], ['mười bốn', 14], ['mười lăm', 15], ['mười bảy', 17]].reverse().map(([w, n]) => ({ when: `đợt ${w}`, steps: [P(4, [`túi canvas đợt ${n} a`, `túi canvas đợt ${n} b`, `túi canvas đợt ${n} c`]), END] })),
 ];
 
 (async () => {
@@ -240,6 +240,18 @@ const RULES = [
       let end = null; for (let i = 0; i < 6; i += 1) { await cmd('recheck').click(); await page.waitForTimeout(900); end = await again(r.run_id); if (end.state !== 'needs_reconcile') break; } // eslint-disable-line no-await-in-loop
       await shot('14-da-doi-chieu'); const after = await now();
       return { settled: end.state === 'completed', written_once: same(names(after, 4), [...names(before.stores, 4), ...want]), never_sent_again: srv.seen.filter((c) => c.path.includes(`${s.proposal.action_ref}/confirm`)).length === 1 };
+    });
+
+    await situation('14b', 'Đóng ứng dụng khi thẻ đang chờ', async ({ before, now }) => {
+      const [r, s] = await card(ask('mười bảy')); const old = s.proposal.action_ref; const first = s.proposal.preview.items.filter((i) => i.writes).map((i) => i.name);
+      await app.close(); await B.db('web-add', { site_id: 4, names: [first[0]] }); await launch();
+      await page.locator('.who .pill-ok').waitFor({ timeout: 90000 }); await choose(); if (await cmd('open').count()) await cmd('open').click();
+      if (!(await cmd('resume').count())) { await cmd('history').click(); await cmd('threads').locator('button').first().click(); }
+      await cmd('resume').waitFor({ timeout: 20000 }); const mid = await now(); await shot('14b-sau-khi-mo-lai'); await cmd('resume').click();
+      // The proposal still stands on SEO-OPS, so it is read back; what changed meanwhile is found by the server when the person confirms.
+      await cmd('confirm-yes').waitFor({ timeout: 60000 }); const back = cardOf(await again(r.run_id)); await cmd('confirm-yes').click(); await cmd('review').waitFor({ timeout: 60000 }); await shot('14b-xem-truoc-lai'); const held = await now();
+      const fresh = cardOf(await again(r.run_id)); await cmd('review').click(); await save(r); const after = await now();
+      return { nothing_written_by_closing: mid[4].length === before.stores[4].length + 1, same_proposal_read_back: back.proposal.action_ref === old, change_found_at_confirm: same(held[4], mid[4]), new_preview: !fresh.proposal.preview.items.some((i) => i.writes && i.name === first[0]), rest_written_once: same(names(after, 4), [...names(before.stores, 4), ...first]) };
     });
 
     await situation('15', 'Gõ "đồng ý" thay vì bấm nút', async ({ before, now }) => {
