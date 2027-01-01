@@ -55,7 +55,7 @@ export function Overview({ ctx }) {
         </button>
       </div>
 
-      <Card title={<>Việc cần bạn xem</>} count={tasks.length} testId="owner-tasks">
+      <Card title={<>Việc cần bạn xem</>} count={tLoad && !tasks.length ? null : tasks.length} testId="owner-tasks">
         {tasks.length === 0 ? (tLoad
           ? <div className="p2-empty" data-p2-tasks-load={tLoad}>{tLoad === 'loading' ? 'Đang tải…' : 'Chưa đọc đủ dữ liệu để biết việc cần bạn xem.'}</div>
           : <div className="p2-empty" data-p2-tasks-empty="1">Không có việc nào cần bạn quyết định lúc này.</div>) : (
@@ -67,6 +67,7 @@ export function Overview({ ctx }) {
                 <button type="button" className="p2-btn" onClick={() => go(moduleOf(t.go.module), t.go.screen, t.go.siteId != null ? { siteId: t.go.siteId } : {})} data-p2-task-go={t.id}>{t.action}<span className="p2-arrow">→</span></button>
               </div>
             ))}
+            {tLoad && <div className="p2-note" data-p2-tasks-more={tLoad}>{tLoad === 'loading' ? 'Đang tải thêm…' : 'Có thể còn việc khác: chưa đọc đủ dữ liệu.'}</div>}
           </div>
         )}
       </Card>

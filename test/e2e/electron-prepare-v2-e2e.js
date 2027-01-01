@@ -325,7 +325,7 @@ const SCREENS = [
     }
 
     // ── 11 · auto-approved never shown as Owner work; 12 · coverage unavailable is not 0% ──────────────────────
-    await go({ module: 'foundation', params: { siteId: 5 } });
+    await go({ module: 'foundation', screen: 'survey', params: { siteId: 5 } });
     await page.locator('[data-p2-stat="kw-owner"]').waitFor({ timeout: 20000 });
     const owner5 = await attr('[data-p2-stat="kw-owner"]', 'data-p2-stat-value');
     const auto5 = await attr('[data-p2-stat="kw-auto"]', 'data-p2-stat-value');
@@ -340,7 +340,7 @@ const SCREENS = [
     // Owner 2026-12-24 · the expansion is proposed, read and decided in Kho từ khóa, next to the Actual Skill Map.
     await go({ module: 'foundation', screen: 'coverage', params: { siteId: 5 } });
     const mapOff = await page.locator('[data-p2-radar="actual"] [data-p2-act="skill-map-expand"]').isDisabled();
-    await go({ module: 'foundation', screen: 'main', params: { siteId: 7 } });
+    await go({ module: 'foundation', screen: 'survey', params: { siteId: 7 } });
     const inMap = page.locator('[data-p2-section="skill-map-expansion"]');
     const mapReview = { button: await page.locator('[data-p2-radar="actual"] [data-p2-act="skill-map-expand"]').count(), add: await inMap.locator('[data-p2-primary="expand-add"]').count(), topic: await inMap.locator('[data-p2-card="expand-topic"]').innerText().catch(() => '') };
     // Actual map: groups still to cover first; the covered ones come back with the toggle; the new topic is listed.
@@ -348,30 +348,29 @@ const SCREENS = [
     pass('10c_actual_map_focus', /Chủ đề mới mở rộng/.test(focusTxt) && /Chờ duyệt/.test(focusTxt) && /Balo du lịch/.test(focusTxt) && /62\/100/.test(focusTxt), { focusTxt: focusTxt.slice(0, 400) });
     pass('10b_skill_map_expansion_in_keywords', mapOff && mapReview.button === 1 && mapReview.add === 1 && /Balo du lịch/.test(mapReview.topic) && /balo phượt/.test(mapReview.topic), { mapOff, mapReview });
 
-    // Keyword map · tabs, steps, Structure / Network / Treemap / table, Topic → its keywords → keyword table.
-    await go({ module: 'foundation', params: { siteId: 7 } });
+    // Keyword map · tabs, steps, table and map, Topic → its keywords → keyword table.
+    await go({ module: 'foundation', screen: 'survey', params: { siteId: 7 } });
     await page.locator('[data-km-step="review"][data-km-step-state="on"]').waitFor({ timeout: 20000 });
     const steps7 = await page.locator('[data-km-step]').evaluateAll((els) => els.map((e) => `${e.getAttribute('data-km-step')}:${e.getAttribute('data-km-step-state')}`));
     await page.locator('[data-km-tab="topics"]').click();
-    await page.locator('[data-km-canvas="structure"] [data-km-topic="1"]').waitFor({ timeout: 20000 });
-    const kmStructure = await page.locator('[data-km-canvas="structure"]').innerText();
-    await page.locator('[data-km-view="network"]').click();
-    await page.locator('[data-km-canvas="network"] [data-km-topic="1"]').click();
-    await page.locator('[data-km-dna]').first().waitFor({ timeout: 10000 });
-    const kmDna = await page.locator('[data-km-dna]').count();
+    // Owner, 2026-12-31: the table first, then one map of every Topic; Structure and Network have no button any more.
+    await page.locator('[data-p2-table="topics"] tbody tr').first().waitFor({ timeout: 20000 });
+    const kmStructure = await page.locator('[data-p2-card="topical-map"]').innerText();
+    const kmViews = await page.locator('[data-km-view]').evaluateAll((els) => els.map((e) => e.getAttribute('data-km-view')).join());
     await page.locator('[data-km-view="treemap"]').click();
     await page.locator('[data-km-canvas="treemap"] [data-km-topic]').first().waitFor({ timeout: 10000 });
     const kmCells = await page.locator('[data-km-canvas="treemap"] [data-km-topic]').count();
+    await page.locator('[data-km-canvas="treemap"] [data-km-topic="1"]').click();
     const kmPanel = await page.locator('[data-km-panel]').innerText();
     await page.locator('[data-km-open-keywords]').click();
     await page.locator('[data-km-rows]').waitFor({ timeout: 10000 });
     const kmRows = await page.locator('[data-p2-table="keywords"] tbody tr').count();
     await go({ module: 'foundation', screen: 'topics', params: { siteId: 5 } });
-    await page.locator('[data-km-canvas="structure"] [data-km-topic="1"]').waitFor({ timeout: 20000 });
-    const kmOld = await page.locator('[data-km-canvas="structure"]').innerText();
+    await page.locator('[data-p2-table="topics"] tbody tr').first().waitFor({ timeout: 20000 });
+    const kmOld = await page.locator('[data-p2-table="topics"]').innerText();
     const kmBasis = await attr('[data-km-basis]', 'data-km-basis');
-    pass('KM_topical_map', /B2B/.test(kmStructure) && /Chưa gắn tag/.test(kmStructure) && /42%/.test(kmStructure) && kmDna === 2 && kmCells === 3 && /21 bài/.test(kmPanel.replace(/\s+/g, ' ')) && kmRows === 20
-      && kmBasis === 'keywords' && !/%/.test(kmOld.replace(/^[\s\S]*?Vừa khung/, '')) && steps7.join() === 'survey:done,classify:done,review:on,apply:todo,verify:done', { steps7, kmDna, kmCells, kmRows, kmBasis, kmPanel: kmPanel.slice(0, 120) });
+    pass('KM_topical_map', /B2B/.test(kmStructure) && /Chưa gắn tag/.test(kmStructure) && /42%/.test(kmStructure) && kmViews === 'table,treemap' && kmCells === 3 && /21 bài/.test(kmPanel.replace(/\s+/g, ' ')) && kmRows === 20
+      && kmBasis === 'keywords' && !/%/.test(kmOld) && steps7.join() === 'survey:done,classify:done,review:on,apply:todo,verify:done', { steps7, kmViews, kmCells, kmRows, kmBasis, kmPanel: kmPanel.slice(0, 120) });
 
     // P1-3 · the Owner queue is read to the end (several pages); every counter shows the same Owner number.
     const queueTotal = reviewItems(7).length;
@@ -383,7 +382,7 @@ const SCREENS = [
     const reviewPages = calls.filter((c) => c.startsWith('review:7:') && c.endsWith(':true'));
     await go({ module: 'foundation', screen: 'apply', params: { siteId: 7 } });
     const applyPending = await page.locator('[data-p2-kv="apply-pending"]').innerText().catch(() => '');
-    await go({ module: 'foundation', params: { siteId: 7 } });
+    await go({ module: 'foundation', screen: 'survey', params: { siteId: 7 } });
     const ownerMain = await attr('[data-p2-stat="kw-owner"]', 'data-p2-stat-value');
     pass('P1-3_queue_covers_every_page', new RegExp(`^${queueTotal} từ khóa được gom`).test(queueTitle) && groupSum === queueTotal && !/hiển thị \d+ từ khóa đầu tiên/.test(queueTitle)
       && reviewPages.length >= 2 && applyPending.includes(String(queueTotal)) && ownerMain === String(queueTotal) && !groupLabels.some((l) => /^(all|different_node)\b/.test(l)),
@@ -392,8 +391,8 @@ const SCREENS = [
     // ── 14 · switching website keeps cluster data, no re-read of the cluster workspace ─────────────────────────
     const wsReads = () => calls.filter((c) => c === 'overview').length + log.filter((l) => /industry\/summary|market-research\/overview/.test(l.path)).length;
     const before = wsReads();
-    await go({ module: 'foundation', params: { siteId: 5 } });
-    await go({ module: 'foundation', params: { siteId: 7 } });
+    await go({ module: 'foundation', screen: 'survey', params: { siteId: 5 } });
+    await go({ module: 'foundation', screen: 'survey', params: { siteId: 7 } });
     await go({ module: 'overview' });
     const tasksAfter = await page.locator('[data-p2-task]').count();
     pass('14_site_switch_keeps_cluster', wsReads() === before && tasksAfter === taskSteps.length, { cluster_reads_delta: wsReads() - before, tasksAfter });
@@ -433,7 +432,7 @@ const SCREENS = [
         await show({ module, params: ['master-strategy', 'foundation'].includes(module) ? { siteId: 7 } : {} });
         body[module] = { chars: (await page.locator('.p2').innerText()).length, blocked: await page.locator('[data-p2-loading^="source-"], [data-p2-error^="source-"]').count(), cards: await page.locator('.p2-card, .ik-sheet, [data-p2-action], [data-p2-stat], [data-p2-table]').count() };
       }
-      await show({ module: 'foundation', params: { siteId: 7 } });
+      await show({ module: 'foundation', screen: 'survey', params: { siteId: 7 } });
       const applied7 = await attr('[data-p2-stat="kw-auto"]', 'data-p2-stat-value');
       await page.screenshot({ path: path.join(outDir, 'load-2-keywords-while-others-load.png') });
       for (const h of SLOW.values()) h.release(); SLOW.clear();
@@ -450,8 +449,9 @@ const SCREENS = [
       await page.locator('[data-p2-source="research"][data-p2-source-state="error"]').waitFor({ timeout: 30000 });
       const failStrip = await strip();
       const falseTasks = await page.locator('[data-p2-task]').count();
+      const zeroShown = await page.locator('[data-p2-card="owner-tasks"] .p2-count').count(); // nothing was read: no number, never 0
       await page.screenshot({ path: path.join(outDir, 'load-3-research-failed.png') });
-      await show({ module: 'foundation', params: { siteId: 7 } });
+      await show({ module: 'foundation', screen: 'survey', params: { siteId: 7 } });
       const kwOk = await page.locator('[data-p2-stat]').count();
       const idle = log.length;
       await page.waitForTimeout(3000);
@@ -461,7 +461,7 @@ const SCREENS = [
       await page.locator('[data-p2-retry="source-research"]').click();
       await page.waitForFunction(() => !document.querySelector('[data-p2-source]'), null, { timeout: 20000 });
       const after = [count('overview'), count('status:5'), count('status:7')].join();
-      pass('LOAD3_failed_source_own_retry_no_polling', Object.keys(failStrip).join() === 'research' && falseTasks === 0 && kwOk > 0 && idleCalls === 0 && before === after, { failStrip, falseTasks, kwOk, idleCalls, others_reread: before !== after });
+      pass('LOAD3_failed_source_own_retry_no_polling', Object.keys(failStrip).join() === 'research' && falseTasks === 0 && zeroShown === 0 && kwOk > 0 && idleCalls === 0 && before === after, { failStrip, falseTasks, zeroShown, kwOk, idleCalls, others_reread: before !== after });
       await show({ module: 'overview' });
       await settled();
     }
@@ -480,7 +480,7 @@ const SCREENS = [
     await page.locator('[data-p2-advanced-toggle="qa-details"]').click();
     const qaDetails = await page.locator('[data-p2-qa-details]').innerText();
     await page.screenshot({ path: path.join(outDir, 'qa-failed-1366x768.png') });
-    await go({ module: 'foundation', params: { siteId: 5 } });
+    await go({ module: 'foundation', screen: 'survey', params: { siteId: 5 } });
     const qa2 = await qaRead();
     pass('QA_failed_run_visible_and_survives_remount', qa1.status === 'failed' && qa1.error === 'security_violation' && /Thất bại/.test(qa1.outcome) && /bảo mật/.test(qa1.outcome) && /^\s*Lượt tìm kiếm đã dùng\s*0\/3/.test(qa1.used)
       && /^Thử lại$/.test(qa1.primary.trim()) && qa1.missing === 2 && /tool\.unexpected/.test(qaDetails) && /security_violation/.test(qaDetails)
