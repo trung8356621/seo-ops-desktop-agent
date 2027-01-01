@@ -12,7 +12,8 @@ const C = require('../src/main/market-research/contract');
 
 const API = 'market-research.api.v1';
 
-function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false, sites = null, decisions = false, draftFlags = true } = {}) {
+function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion = false, sites = null, decisions = false, draftFlags = true, opinions = false } = {}) {
+  // opinions: the server also keeps objections and their answers, and can put a withdrawn finding back (02B).
   // decisions: the server also keeps skip / reopen / keep decisions with the finding version (review-decision).
   // draftFlags off = a server before 2026-12-31: an open revision does not say whether it changes the report.
   // singleVersion: mirrors the deployed MarketResearchService (9a69ffd5) — draft revisions, apply-audit, finding history,
@@ -198,6 +199,56 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
     return [...last.values()];
   }
 
+  // ---- Opinions (backend MarketResearchOpinionLog): kept with the finding version, in its history ----------------
+  const text = (r) => JSON.stringify([r.statement, r.claim_type, r.confidence, r.evidence_refs]);
+  /** The other half of "report in use" and "revision of it waiting for approval". */
+  function twinOf(s) {
+    const cur = current();
+    if (!cur) return null;
+    if (s.status === 'review' && s.trigger === 'revision') return find(cur.session_ref);
+    return s.status === 'approved' && cur.session_ref === s.ref ? state.sessions.find((x) => x.status === 'review' && x.trigger === 'revision') || null : null;
+  }
+  const takesOpinions = (s) => s.status === 'review' || (s.status === 'approved' && !!current() && current().session_ref === s.ref);
+  const opinionOn = (s, finding) => { const o = (s.opinions || {})[finding]; const rv = (s.revs || {})[finding]; return o && rv && rv.status === 'active' && rv.revision === o.revision ? o : null; };
+  function opinionList(s) {
+    const twin = s.status === 'approved' ? twinOf(s) : null;
+    if (twin) content(twin);
+    return Object.keys(s.opinions || {}).map((k) => opinionOn(s, k)).filter(Boolean).map((o) => ({ ...o, author: 'Quản lý thử', decided_in_draft: !!twin && (twin.revs[o.finding].status !== 'active' || text(twin.revs[o.finding]) !== text(s.revs[o.finding])) }));
+  }
+  const personDecided = (s, finding) => (opinionOn(s, finding) || {}).state === 'open' || reviewDecisions(s).some((d) => d.finding === finding && d.decision === 'keep');
+  function settleOpinion(s, finding, auditRef) {
+    for (const x of [s, twinOf(s)]) { const o = x && opinionOn(x, finding); if (o && auditRef && o.state === 'open' && o.result && o.result.audit_ref === auditRef) Object.assign(o, { state: 'closed', close_reason: 'resolved', updated_at: now() }); }
+  }
+  function opinion(s, body) {
+    content(s);
+    const rv = (s.revs || {})[body.finding];
+    if (!takesOpinions(s)) return err(409, 'market_research_not_reviewable', 'Chỉ ghi ý kiến cho báo cáo đang dùng hoặc đang chờ duyệt.');
+    if (!rv || rv.status !== 'active' || rv.revision !== Number(body.expected_revision)) return err(409, 'market_research_finding_stale', 'Phát hiện đã đổi nội dung sau khi bạn xem.');
+    const now_ = opinionOn(s, body.finding);
+    const open_ = now_ && now_.state === 'open' ? now_ : null;
+    const stale = () => err(409, 'market_research_opinion_stale', open_ ? 'Phát hiện này đang có ý kiến mới hơn bản bạn xem.' : 'Ý kiến này đã được đóng ở nơi khác.', open_ ? { opinion: open_ } : null);
+    const given = body.opinion_ref || null;
+    const done = (recorded) => ok({ recorded, opinion: opinionList(s).find((o) => o.finding === body.finding) || null, opinions: opinionList(s) });
+    let next;
+    if (body.op === 'save') {
+      const chars = String(body.text || '').trim().length;
+      if (chars < 10 || chars > 12000) return err(422, 'market_research_opinion_invalid', 'Ý kiến cần từ 10 đến 12.000 ký tự.');
+      if (open_ && open_.text === body.text && JSON.stringify(open_.contexts) === JSON.stringify(body.contexts || []) && (!given || !open_.result)) return done(false);
+      if ((open_ ? open_.opinion_ref : null) !== given || (open_ && open_.version !== Number(body.expected_version))) return stale();
+      next = { finding_id: rv.id, finding: body.finding, revision: rv.revision, opinion_ref: open_ ? open_.opinion_ref : ref('op'), version: (open_ ? open_.version : 0) + 1, state: 'open', close_reason: null, text: body.text, contexts: body.contexts || [], imported: body.source === 'import', actor_id: 1, created_at: open_ ? open_.created_at : body.written_at || now(), updated_at: body.written_at || now(), result: null };
+      rv.history.push({ revision: rv.revision, event: 'opinion_saved', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at: now(), actor_id: 1, audit: { objection: body.text } });
+    } else {
+      if (!open_ || open_.opinion_ref !== given || open_.version !== Number(body.expected_version)) return stale();
+      next = body.op === 'result' ? { ...open_, result: { ...body.result, saved_at: now() } } : { ...open_, state: 'closed', close_reason: body.reason || 'withdrawn', updated_at: now() };
+      rv.history.push({ revision: rv.revision, event: body.op === 'result' ? 'verification_saved' : 'opinion_closed', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at: now(), actor_id: 1, audit: body.op === 'result' ? { reasoning: body.result.reasoning } : { close_reason: next.close_reason } });
+    }
+    const twin = twinOf(s);
+    if (twin) content(twin);
+    for (const x of [s, twin]) { const r = x && x.revs[body.finding]; if (r && r.status === 'active' && text(r) === text(rv)) (x.opinions = x.opinions || {})[body.finding] = { ...next, finding_id: r.id, revision: r.revision }; }
+    return done(true);
+  }
+  const withdrawnBy = (s, w) => { const e = s.revs[`${w.section}/${w.key}`].history.at(-1); const person = !(e.audit && e.audit.provider); return { ...w, withdrawn_by: person ? 'person' : 'verification', reason: (e.audit && e.audit.reasoning) || null, restorable: true }; };
+
   function present(s) {
     const c = content(s);
     const g = c ? gaps(c) : [];
@@ -208,7 +259,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
     const change = draftChange(s, c);
     return {
       session: { session_ref: s.ref, status: s.status, trigger: s.trigger, attempt: s.attempt, cluster: { industry_context_key: KEY, name: 'Balo túi xách', site_ids: SITES.map((x) => x.site_id) }, industry_core_revision_id: 3, parent_snapshot_ref: s.parent ? s.parent.ref : null, research_language: s.language, research_market: s.market, capabilities: s.capabilities, lease_expires_at: s.lease_expires_at || null, review_note: s.review_note, collected_at: s.created_at, submitted_at: s.submitted_at || null, decided_at: s.decided_at || null, created_at: s.created_at },
-      result: c ? { research_date: c.research_date, summary: c.summary, ...(c.summary_state ? { summary_state: c.summary_state } : {}), claim_counts: c.claim_counts, sections: c.sections, sources: c.sources, capabilities_used: c.capabilities_used, capabilities_missing: c.capabilities_missing, ...(singleVersion ? { withdrawn: c.withdrawn } : {}) } : null,
+      result: c ? { research_date: c.research_date, summary: c.summary, ...(c.summary_state ? { summary_state: c.summary_state } : {}), claim_counts: c.claim_counts, sections: c.sections, sources: c.sources, capabilities_used: c.capabilities_used, capabilities_missing: c.capabilities_missing, ...(singleVersion ? { withdrawn: opinions ? c.withdrawn.map((w) => withdrawnBy(s, w)) : c.withdrawn } : {}) } : null,
       imports: state.imports.filter((i) => i.session === s.ref).map((i) => ({ import_ref: i.import_ref, source_ref: i.source_ref, dataset_id: i.dataset_id, vendor: i.vendor, dataset_type: i.dataset_type, subject: i.subject, tool: i.tool, label: i.title, row_count: i.row_count, rows_stored: i.rows.length, collected_at: i.collected_at })),
       gaps: g,
       validation: s.validation || null,
@@ -217,8 +268,9 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
       decisions: s.decisions,
       exports: s.exports,
       ...(decisions && c ? { review_decisions: reviewDecisions(s), number_warnings: s.number_warnings || [] } : {}),
+      ...(opinions && c ? { opinions: opinionList(s) } : {}),
       ...(singleVersion && c ? { draft: { draft_revision: s.draft_revision || 0, draft_hash: draftHash(s), derived_from_snapshot_ref: null, revised_findings: Object.values(s.revs || {}).filter((r) => r.revision > 1).length, withdrawn_findings: (c.withdrawn || []).length, ...(change || {}) }, unresolved_gaps: unresolvedSummary(g) } : {}),
-      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), ...(decisions ? { can_record_decisions: !!c && ['review', 'rejected'].includes(s.status) } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review' && (!change || change.has_changes), approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_reopen: s.status === 'rejected' },
+      actions: { ...(singleVersion ? { approval_mode: 'single_version', draft_hash: c ? draftHash(s) : null, can_apply_audit: s.status === 'review' } : {}), ...(decisions ? { can_record_decisions: !!c && ['review', 'rejected'].includes(s.status) } : {}), ...(opinions ? { can_save_opinions: !!c && takesOpinions(s), can_restore_findings: s.status === 'review' } : {}), can_claim: ['awaiting_agent', 'researching'].includes(s.status), can_import: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_approve: s.status === 'review' && (!change || change.has_changes), approve_requires_ack: singleVersion ? [] : ids.filter((x) => !acked.includes(x)), gaps_hash: c ? C.gapsHash(ids, s.attempt) : null, acknowledged_gaps: acked, can_request_changes: s.status === 'review', can_cancel: ['awaiting_agent', 'researching', 'review'].includes(s.status), can_reopen: s.status === 'rejected' },
     };
   }
 
@@ -275,6 +327,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
         if (open()) return err(409, 'market_research_session_open', 'Cụm đang có phiên nghiên cứu mở. Hoàn tất hoặc hủy phiên đó trước.', { session_ref: open().ref });
         const src = structuredClone(find(snap.session_ref));
         const x = { ...src, ref: ref('mrs'), status: 'review', trigger: 'revision', snapshot: null, decided_at: null, created_at: now(), decisions: [], exports: [], review_decisions: [] };
+        for (const k of Object.keys(x.opinions || {})) if (x.opinions[k].state !== 'open') delete x.opinions[k];
         state.sessions.push(x);
         return ok(present(x), 201);
       }
@@ -382,6 +435,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
         const rv = (s.revs || {})[body.finding];
         if (!rv || (body.finding_id != null && Number(body.finding_id) !== rv.id)) return err(404, 'market_research_finding_not_found', 'Phát hiện không còn trong bản nháp.');
         if (Number(body.expected_revision) !== rv.revision) return err(409, 'market_research_finding_changed', 'Phát hiện đã đổi sau lần audit này.');
+        if (opinions && body.decision_source === 'auto' && body.verdict !== 'upheld' && personDecided(s, body.finding)) return err(409, 'market_research_opinion_open', 'Phát hiện đang có ý kiến của người dùng.');
         if (body.verdict !== 'upheld') {
           const at = now();
           if (body.verdict === 'revised') Object.assign(rv, { statement: body.revised.statement, claim_type: body.revised.claim_type, confidence: body.revised.confidence || rv.confidence, evidence_refs: body.revised.evidence_refs || rv.evidence_refs });
@@ -390,7 +444,24 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
           rv.history.push({ revision: rv.revision, event: body.verdict === 'revised' ? 'reaudit_revised' : 'reaudit_withdrawn', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at, actor_id: 1, audit: { audit_ref: body.audit_ref || null, objection: body.objection || null, reasoning: body.reasoning || null, provider: body.provider || null, decision_source: body.decision_source || null } });
           s.draft_revision = (s.draft_revision || 0) + 1;
         } else rv.history.push({ revision: rv.revision, event: 'reaudit_upheld', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at: now(), actor_id: 1, audit: { audit_ref: body.audit_ref || null, objection: body.objection || null, reasoning: body.reasoning || null, decision_source: body.decision_source || null } });
+        if (opinions && body.verdict === 'upheld') settleOpinion(s, body.finding, body.audit_ref);
         return ok({ applied: { verdict: body.verdict, finding_id: rv.id, revision: rv.revision, status: rv.status }, ...present(s) });
+      }
+      case 'POST opinion': return need() || (opinions ? opinion(s, body) : err(404, 'unknown_action', 'Unknown market-research action.'));
+      case 'POST restore-finding': {
+        if (need()) return need();
+        if (!opinions) return err(404, 'unknown_action', 'Unknown market-research action.');
+        if (s.status !== 'review') return err(409, 'market_research_not_reviewable', 'Chỉ đưa phát hiện trở lại khi báo cáo đang chờ duyệt.');
+        content(s);
+        const rv = (s.revs || {})[body.finding];
+        if (!rv || rv.revision !== Number(body.expected_revision)) return err(409, 'market_research_finding_stale', 'Phát hiện đã đổi sau khi bạn xem.');
+        if (rv.status !== 'withdrawn') return err(409, 'market_research_not_restorable', 'Phát hiện vẫn đang nằm trong báo cáo.');
+        const gone = (rv.evidence_refs || []).filter((r) => r.includes('/') && (s.revs[r] || {}).status === 'withdrawn');
+        if (gone.length) return err(409, 'market_research_evidence_missing', `Căn cứ của phát hiện không còn trong báo cáo (${gone.join(', ')}). Đưa các căn cứ đó trở lại trước.`, { missing_refs: gone });
+        Object.assign(rv, { status: 'active', revision: rv.revision + 1 });
+        rv.history.push({ revision: rv.revision, event: 'finding_restored', statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at: now(), actor_id: 1, audit: { reason: body.reason } });
+        s.draft_revision = (s.draft_revision || 0) + 1;
+        return ok({ restored: { finding_id: rv.id, finding: body.finding, revision: rv.revision, status: rv.status }, ...present(s) });
       }
       case 'POST review-decision': {
         if (need()) return need();
@@ -403,6 +474,7 @@ function createMarketResearchFake({ gsc = true, leaseMinutes = 90, singleVersion
           const old = reviewDecisions(s).find((d) => d.finding === i.finding && kindOf(d.decision) === kindOf(body.decision));
           if (!(old && body.source === 'import')) (s.review_log = s.review_log || []).push({ finding: i.finding, decision: body.decision, revision: rv.revision, at: i.decided_at || now(), reason: i.reason || null, reasons: i.reasons || [], evidence_refs: i.evidence_refs || [], audit_ref: i.audit_ref || null, verdict: i.verdict || null, imported: body.source === 'import' });
           if (!old || old.decision !== body.decision) rv.history.push({ revision: rv.revision, event: { skip: 'review_skipped', reopen: 'review_reopened', keep: 'review_kept' }[body.decision], statement: rv.statement, claim_type: rv.claim_type, confidence: rv.confidence, at: now(), actor_id: 1, audit: { reason: i.reason || null, audit_ref: i.audit_ref || null, verdict: i.verdict || null } });
+          if (opinions && body.decision === 'keep') settleOpinion(s, i.finding, i.audit_ref);
           return { finding: i.finding, ok: true };
         });
         return ok({ decision: body.decision, results, review_decisions: reviewDecisions(s) });

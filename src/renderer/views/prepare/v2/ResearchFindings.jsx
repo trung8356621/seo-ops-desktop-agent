@@ -6,7 +6,7 @@ import { Back, Head, Notice, setView, useKeepScroll, useView } from './industryU
 import { Readable, plainText } from '../../../RichText';
 import { Claim, ReviewBadge, anchorOf, useEvidenceReview, useReviewOps } from './researchUi';
 import { CONFIDENCE, OPINIONS, SECTIONS, evidenceOf, approvedWay, missingLabel, opinionGroups, sectionLabel, withdrawnOf } from './researchModel.mjs';
-import { FindingHistory, Opinion } from './ResearchOpinion';
+import { FindingHistory, Opinion, Restore } from './ResearchOpinion';
 import { GuideDialog, MissingEvidence } from './ResearchTools';
 import { useTools, toolActions } from '../../market-research/ToolReadiness';
 
@@ -26,8 +26,8 @@ const sectionOf = (uid) => String(uid || '').split('/')[0];
 function useListView(id, params) {
   if (!seen.has(params)) {
     seen.add(params);
-    const named = ['claim', 'section', 'capability', 'bucket', 'numbers', 'uid'].some((k) => k in params);
-    if (named) setView(id, { ...VIEW, section: params.section || sectionOf(params.uid), claim: params.claim || '', capability: params.capability || null, bucket: QUALITY_BUCKET[params.bucket] ? params.bucket : null, numbers: !!params.numbers, sel: params.uid || null, page: params.uid ? null : 1 });
+    const named = ['claim', 'section', 'capability', 'bucket', 'numbers', 'opinion', 'uid'].some((k) => k in params);
+    if (named) setView(id, { ...VIEW, section: params.section || sectionOf(params.uid), claim: params.claim || '', capability: params.capability || null, bucket: QUALITY_BUCKET[params.bucket] ? params.bucket : null, numbers: !!params.numbers, opinion: OPINIONS.some((x) => x.key === params.opinion) ? params.opinion : '', sel: params.uid || null, page: params.uid ? null : 1 });
   }
   return useView(id, VIEW);
 }
@@ -171,6 +171,7 @@ function Finding({ f, ctx, st, session, state, row, ops, unsourced, findings, to
       {unsourced.length > 0 && <p data-p2-kv="number-warning"><Badge tone="warn">Cần kiểm tra số</Badge> Chưa thấy trong nguồn đã dẫn: {unsourced.join(', ')}.</p>}
       {red && !f.withdrawn && <MissingEvidence f={f} tools={tools} state={state} onGuide={onGuide} />}
       {!f.withdrawn && <section><h4>Căn cứ và bằng chứng{items.length ? ` (${items.length})` : ''}</h4><Evidence items={items} onPick={onPick} /></section>}
+      {f.withdrawn && <Restore f={f} st={st} session={session} onActed={onActed} />}
       {!f.withdrawn && <section><h4>Website áp dụng</h4><p>{sites.length ? sites.join(', ') : 'Toàn nhóm website'}</p></section>}
       {!f.withdrawn && <Opinion f={f} ctx={ctx} st={st} session={session} state={state} row={row} ops={ops} findings={findings} blocked={!(tools.sufficiency || {})[f.uid]} open={open} onActed={onActed} onDraft={onDraft} way={way} />}
       <FindingHistory f={f} st={st} session={session} state={state} defaultOpen={!!f.withdrawn} />

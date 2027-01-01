@@ -4,7 +4,7 @@ import { Badge } from './ui';
 import { CLAIM_BY, REVIEW_STATE, agentRunBlock, findingsOf, reportQuality, researchReview, reviewByFinding } from './model.mjs';
 import { Notice } from './industryUi';
 import { Readable, plainText } from '../../../RichText';
-import { keptInDraft, runView, sectionLabel } from './researchModel.mjs';
+import { keptInDraft, opinionsShared, runView, sectionLabel, withOpinions } from './researchModel.mjs';
 
 /** Shared pieces of Nghiên cứu thị trường: reads that follow the app's events, decisions, and small display parts. */
 
@@ -21,15 +21,18 @@ export function useEvidenceReview(ref, session) {
   const store = useStore();
   const key = ref ? `mr:audit:${ref}` : null;
   const res = useResource(key, () => unwrap(api.marketResearch.auditState(ref)));
+  const shared = opinionsShared(session);
   useEffect(() => api.onEvent((ev) => {
     if (!key || ev.sessionRef !== ref) return;
     if (ev.type === 'marketResearch.audit' || ev.type === 'marketResearch.serpAudit' || ev.type === 'marketResearch.tools') store.invalidate(key);
     // The self-review writes its own corrections: the report itself changed, not only the audit state.
-    if (ev.type === 'marketResearch.audit' && ev.kind === 'quality') store.invalidate(...RESEARCH_READS);
-  }), [key, ref, store]);
+    // A verification of an opinion kept on SEO-OPS is stored there too.
+    if (ev.type === 'marketResearch.audit' && (ev.kind === 'quality' || shared)) store.invalidate(...RESEARCH_READS);
+  }), [key, ref, store, shared]);
+  const state = useMemo(() => withOpinions(session, res.data), [session, res.data]);
   const review = useMemo(() => researchReview(session, res.data), [session, res.data]);
   const quality = useMemo(() => reportQuality(session, res.data, review), [session, res.data, review]);
-  return { ...res, state: res.data, review, quality, summaryStale: !!(quality && quality.summary && quality.summary.needed), byFinding: useMemo(() => reviewByFinding(review), [review]) };
+  return { ...res, state, review, quality, summaryStale: !!(quality && quality.summary && quality.summary.needed), byFinding: useMemo(() => reviewByFinding(review), [review]) };
 }
 
 /** The research run of a session on this computer: its last state, then every step the app reports. */

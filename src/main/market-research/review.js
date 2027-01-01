@@ -39,6 +39,7 @@ const ER = require('../../shared/evidence-review');
 const Q = require('../../shared/claim-quality');
 const N = require('../../shared/claim-numbers');
 const RD = require('../../shared/review-decisions');
+const RO = require('../../shared/research-opinions');
 const QC = require('./quality');
 const { MARKDOWN_RULE } = require('../../shared/readable-text');
 
@@ -1321,8 +1322,87 @@ class MarketResearchReview {
     return { ref: r.ref, rev: v.rev, sha: v.sha, doc_id: r.ref, doc_name: REPORT_LABEL, type: 'external_report', label: `bản ${v.rev}`, date: v.at.slice(0, 10), at: v.at, collected_at: v.at.slice(0, 10), source_label: 'Owner dán · chưa xác minh', url: v.urls[0] || null, urls: v.urls, text: v.text, unverified: true };
   }
 
-  /** Confirms an Owner counterargument: adds it to the queue, or updates the queued item for that finding. */
-  async queueObjection(ref, { finding, objection, contextIds = [] }) {
+  /**
+   * Brings the opinions kept on SEO-OPS into the audit file, as the working copy a run needs. What only this computer
+   * has stays as it is. Nothing is sent.
+   */
+  syncOpinions(ref, session) {
+    const s = this.auditState(ref);
+    if (!RO.shared(session)) return s;
+    const view = RO.withOpinions(session, s);
+    const known = new Set(s.audits.map((a) => a.id));
+    s.queue = [...view.own, ...view.queue];
+    s.audits.push(...view.audits.filter((a) => !known.has(a.id)).map((a) => { const { shared, unshared, ...x } = a; return { ...x, applied: false }; }));
+    this.saveAudit(ref, s);
+    return this.auditState(ref);
+  }
+
+  /** The audit file after reading what other computers wrote (for the older screen, which shows the file itself). */
+  async syncedState(ref) { return this.syncOpinions(ref, await this.research.session(sessionRefArg(ref))); }
+
+  /** Attached documents stay on this computer: SEO-OPS gets their id and name. */
+  contextNames(ids) { return (ids || []).map((id) => { try { return { id, name: clip(this.context(id).title || id, 200) }; } catch { return { id, name: '' }; } }); }
+
+  /** Writes one opinion on SEO-OPS and takes over what the server then has. `seen` = the version on the user's screen. */
+  async saveOpinion(ref, session, { finding, text, contextIds = [], seen = null, source = 'live', at = null }) {
+    const f = findingsOf(session.result).get(finding);
+    const res = await this.research.opinion(ref, { op: 'save', finding, expected_revision: Number(f.revision || 1), text, contexts: this.contextNames(contextIds), ...(seen && seen.ref ? { opinion_ref: seen.ref, expected_version: Number(seen.version) } : {}), ...(source === 'import' ? { source, ...(at ? { written_at: at } : {}) } : {}) });
+    session.opinions = res.opinions;
+    return res.opinion;
+  }
+
+  /** Sends the agent's answers to the opinions they belong to. A failed one stays here, marked, until it is sent again. */
+  async shareResults(ref, audits) {
+    const failed = [];
+    for (const a of audits) {
+      let error = null;
+      try {
+        await this.research.opinion(ref, { op: 'result', finding: a.finding, expected_revision: Number((a.base && a.base.revision) || 1), opinion_ref: a.opinion_ref, expected_version: a.opinion_version, result: {
+          audit_ref: a.id, verdict: a.verdict, revised: a.revised || null, original: a.original, reasoning: a.reasoning || null, remaining_gaps: a.remaining_gaps || [], untraced_numbers: a.untraced_numbers || [],
+          provider: a.provider || null, provider_label: a.provider_label || null, model: a.model || null, audited_at: a.at, evidence: (a.evidence || []).slice(0, 30) } });
+      } catch (e) { error = clip(e && e.message, 300) || 'Không gửi được.'; failed.push({ finding: a.finding, message: error }); }
+      const s = this.auditState(ref);
+      const x = s.audits.find((y) => y.id === a.id);
+      if (x) { if (error) x.share_error = error; else delete x.share_error; this.saveAudit(ref, s); }
+    }
+    return failed;
+  }
+
+  /** The upload of opinions written on this computer before SEO-OPS kept them, after the user asked for it. */
+  async uploadOpinions(ref, { findings = null } = {}) {
+    const sessionRef = sessionRefArg(ref);
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Đưa lên sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(sessionRef);
+    const only = Array.isArray(findings) && findings.length ? new Set(findings.map(String)) : null;
+    const list = RO.uploadable(session, this.auditState(sessionRef)).filter((x) => !only || only.has(x.finding));
+    if (!list.length) throw tagged('invalid', 'Không có ý kiến nào cần đưa lên.');
+    const out = { uploaded: 0, failed: [] };
+    for (const x of list) {
+      try {
+        let audit = x.audit;
+        if (!x.opinion_ref) {
+          const o = await this.saveOpinion(sessionRef, session, { finding: x.finding, text: x.text, contextIds: x.context_ids, source: 'import', at: x.at });
+          const s = this.auditState(sessionRef);
+          s.queue = s.queue.filter((q) => q.opinion_ref || q.finding !== x.finding);
+          const a = audit && s.audits.find((y) => y.id === audit.id);
+          if (a) { Object.assign(a, { opinion_ref: o.opinion_ref, opinion_version: o.version }); audit = a; }
+          this.saveAudit(sessionRef, s);
+        }
+        const failed = audit ? await this.shareResults(sessionRef, [audit]) : [];
+        if (failed.length) out.failed.push(...failed); else out.uploaded += 1;
+      } catch (e) { out.failed.push({ finding: x.finding, message: clip(e && e.message, 300) }); }
+    }
+    this.syncOpinions(sessionRef, await this.research.session(sessionRef));
+    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'uploaded' });
+    return out;
+  }
+
+  /**
+   * Confirms an Owner counterargument: adds it to the queue, or updates the queued item for that finding. A server that
+   * keeps opinions gets it first; when it refuses (someone else wrote meanwhile, no connection) nothing is kept here
+   * either, and the text stays in the form.
+   */
+  async queueObjection(ref, { finding, objection, contextIds = [], opinionRef = null, version = null }) {
     const key = findingKey(finding);
     const text = String(objection || '').trim();
     if (text.length < 10) throw tagged('invalid', 'Phản biện quá ngắn (ít nhất 10 ký tự).');
@@ -1336,6 +1416,18 @@ class MarketResearchReview {
     const existing = s.queue.find((q) => q.finding === key);
     if (!existing && s.queue.length >= LIMITS.queue) throw tagged('invalid', `Hàng đợi tối đa ${LIMITS.queue} phát hiện.`);
     const body = clip(text, LIMITS.objection);
+    if (RO.shared(session)) {
+      const why = RO.refusal(session);
+      if (why) throw tagged('conflict', why);
+      const o = await this.saveOpinion(ref, session, { finding: key, text: body, contextIds: ids, seen: opinionRef ? { ref: opinionRef, version } : null });
+      const mine = this.auditState(ref);
+      mine.queue = mine.queue.filter((q) => q.opinion_ref || q.finding !== key);
+      this.saveAudit(ref, mine);
+      const now = this.syncOpinions(ref, session);
+      const q = now.queue.find((x) => x.opinion_ref === o.opinion_ref);
+      if (q) { const r = this.registerReport(now, ref, key, body); Object.assign(q, { context_ids: ids, report_ref: r.ref, report_rev: r.revisions[r.revisions.length - 1].rev, last_error: null }); this.saveAudit(ref, now); }
+      return this.auditState(ref);
+    }
     const rpt = this.registerReport(s, ref, key, body);
     const link = { report_ref: rpt.ref, report_rev: rpt.revisions[rpt.revisions.length - 1].rev };
     if (existing) Object.assign(existing, { objection: body, context_ids: ids, ...link, updated_at: this.iso(), last_error: null });
@@ -1344,11 +1436,12 @@ class MarketResearchReview {
     return this.auditState(ref);
   }
 
-  updateQueued(ref, id, { objection, contextIds }) {
+  updateQueued(ref, id, { objection, contextIds, version = null }) {
     if (this.running.has(ref)) throw tagged('conflict', 'Đang audit lại; không sửa được hàng đợi lúc này.');
     const s = this.auditState(ref);
     const q = s.queue.find((x) => x.id === id);
     if (!q) throw tagged('not_found', 'Mục không còn trong hàng đợi.');
+    if (q.opinion_ref) return this.queueObjection(ref, { finding: q.finding, objection: objection != null ? objection : q.objection, contextIds: contextIds != null ? contextIds : q.context_ids, opinionRef: q.opinion_ref, version: version != null ? version : q.opinion_version });
     if (objection != null) {
       const t = String(objection).trim();
       if (t.length < 10) throw tagged('invalid', 'Phản biện quá ngắn (ít nhất 10 ký tự).');
@@ -1362,14 +1455,24 @@ class MarketResearchReview {
     return this.auditState(ref);
   }
 
-  removeQueued(ref, id) {
+  removeQueued(ref, id, { version = null } = {}) {
     if (this.running.has(ref)) throw tagged('conflict', 'Đang audit lại; không xóa được lúc này.');
     const s = this.auditState(ref);
+    if (String(id).startsWith('op_') || s.queue.some((x) => x.id === id && x.opinion_ref)) return this.closeOpinion(ref, String(id), version);
     const before = s.queue.length;
     s.queue = s.queue.filter((x) => x.id !== id);
     if (s.queue.length === before) throw tagged('not_found', 'Mục không còn trong hàng đợi.');
     this.saveAudit(ref, s);
     return this.auditState(ref);
+  }
+
+  /** The writer takes an opinion back: closed on SEO-OPS for everyone, kept in the history of the finding. */
+  async closeOpinion(ref, id, version = null) {
+    const session = await this.research.session(sessionRefArg(ref));
+    const q = ((RO.withOpinions(session, this.auditState(ref)) || {}).queue || []).find((x) => x.opinion_ref === id);
+    if (!q) throw tagged('not_found', 'Ý kiến này không còn mở trên SEO-OPS.');
+    const res = await this.research.opinion(ref, { op: 'close', finding: q.finding, expected_revision: Number(findingsOf(session.result).get(q.finding).revision || 1), opinion_ref: id, expected_version: version != null ? Number(version) : q.opinion_version, reason: 'withdrawn' });
+    return this.syncOpinions(ref, { ...session, opinions: res.opinions });
   }
 
   cleanContextIds(ids) { return [...new Set((Array.isArray(ids) ? ids : []).map(String).filter((x) => /^(ctx|ds)_[a-f0-9]{20}$/.test(x)))].slice(0, 10); }
@@ -1400,11 +1503,12 @@ class MarketResearchReview {
     const provider = this.auditProvider(providerId);
     if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang audit lại phiên này.');
     if (this.research.active && this.research.active.has(sessionRef)) throw tagged('conflict', 'Agent nghiên cứu đang chạy cho phiên này.');
-    const s = this.auditState(sessionRef);
     const only = Array.isArray(findings) && findings.length ? new Set(findings.map(String)) : null;
-    const queue = only ? s.queue.filter((q) => only.has(q.finding)) : s.queue;
-    if (!queue.length) throw tagged('invalid', only ? 'Phát hiện này chưa có ý kiến phản biện nào được lưu.' : 'Hàng đợi phản biện trống.');
     const data = await this.sessionData(sessionRef);
+    const s = this.syncOpinions(sessionRef, data.session);
+    const waitingToRun = RO.runnable(s.queue);
+    const queue = only ? waitingToRun.filter((q) => only.has(q.finding)) : waitingToRun;
+    if (!queue.length) throw tagged('invalid', only ? 'Phát hiện này chưa có ý kiến phản biện nào được lưu.' : 'Hàng đợi phản biện trống.');
     const blocked = this.blockedOf(data.session, s);
     if (queue.every((q) => blocked.has(q.finding))) throw tagged('blocked', `Các phát hiện trong hàng đợi đang chờ bằng chứng (${[...new Set(queue.map((q) => blocked.get(q.finding).label))].join(', ')}). Audit lại bằng AI sẽ không có thêm dữ liệu; hàng đợi vẫn giữ nguyên.`);
     // The model selected for that provider (Provider settings), resolved now: what is shown is what runs.
@@ -1440,8 +1544,7 @@ class MarketResearchReview {
    */
   async applyAudit(ref, auditId, { source = 'owner', draft = false } = {}) {
     if (draft) return this.applyInDraft(ref, auditId);
-    const s = this.auditState(ref);
-    const a = s.audits.find((x) => x.id === auditId);
+    const a = await this.auditFor(ref, auditId);
     if (!a) throw tagged('not_found', 'Không tìm thấy kết quả audit này.');
     if (a.superseded_by) throw tagged('invalid', 'Kết quả audit này đã có bản mới hơn.');
     if (a.applied) throw tagged('invalid', 'Kết quả audit này đã được áp dụng.');
@@ -1479,6 +1582,12 @@ class MarketResearchReview {
     this.saveAudit(ref, fresh);
     this.emit({ type: 'marketResearch.audit', sessionRef: ref, status: 'applied', auditId, revision: x ? x.applied_revision : null });
     return res;
+  }
+
+  /** One result by id; an answer another computer got is read from SEO-OPS first. */
+  async auditFor(ref, auditId) {
+    const find = (s) => s.audits.find((x) => x.id === auditId) || null;
+    return find(this.auditState(ref)) || find(this.syncOpinions(ref, await this.research.session(sessionRefArg(ref))));
   }
 
   // ---- Decisions made on the approved report ------------------------------------------------------
@@ -1532,7 +1641,7 @@ class MarketResearchReview {
   /** "Dùng kết luận mới" on the approved report: the verified result goes into the draft, the report stays as it is. */
   async applyInDraft(ref, auditId) {
     const sessionRef = sessionRefArg(ref);
-    const a = this.auditState(sessionRef).audits.find((x) => x.id === auditId);
+    const a = await this.auditFor(sessionRef, auditId);
     if (!a) throw tagged('not_found', 'Không tìm thấy kết quả audit này.');
     if (a.applied || a.superseded_by) throw tagged('invalid', 'Kết quả này đã được dùng hoặc đã có bản mới hơn.');
     if (!['revised', 'withdrawn'].includes(a.verdict)) throw tagged('invalid', 'Kết quả này không thay đổi phát hiện.');
@@ -1656,7 +1765,8 @@ class MarketResearchReview {
     if (!RD.canRecord(session)) throw tagged('unsupported', 'Máy chủ SEO-OPS hiện tại chưa lưu được quyết định này.');
     const f = findingsOf(session && session.result).get(k);
     if (!f) throw tagged('not_found', 'Phát hiện không còn trong báo cáo.');
-    const audit = auditId ? this.auditState(sessionRef).audits.find((a) => a.id === auditId && a.finding === k) : null;
+    const found = auditId ? await this.auditFor(sessionRef, auditId) : null;
+    const audit = found && found.finding === k ? found : null;
     const { failed } = await this.recordDecisions(sessionRef, 'keep', [{ finding: k, revision: seen != null ? Number(seen) : Number(f.revision || 1), reason: reason ? clip(String(reason), 500) : null, audit_id: audit ? audit.id : null, verdict: audit ? audit.verdict : null }]);
     if (failed.length) throw tagged('conflict', failed[0].message);
     this.emit({ type: 'marketResearch.audit', sessionRef, status: 'kept', findings: [k] });
@@ -1686,7 +1796,7 @@ class MarketResearchReview {
     this.assertDraft(session, 'bác bỏ phát hiện');
     const f = findingsOf(session && session.result).get(k);
     if (!f) throw tagged('not_found', 'Phát hiện không còn trong báo cáo.');
-    const queued = this.auditState(sessionRef).queue.find((q) => q.finding === k) || null;
+    const queued = RO.withOpinions(session, this.auditState(sessionRef)).queue.find((q) => q.finding === k) || null;
     const res = await this.research.applyAudit(sessionRef, { session_ref: sessionRef, finding: k, ...(f.id != null ? { finding_id: Number(f.id) } : {}), expected_revision: seen != null ? Number(seen) : Number(f.revision || 1),
       verdict: 'withdrawn', decision_source: 'owner', reasoning: clip(why, 4000), objection: queued ? clip(queued.objection, 4000) : null, audited_at: this.iso() });
     // Its saved objection went along with the decision; the finding is no longer there to be re-audited.
@@ -1695,6 +1805,25 @@ class MarketResearchReview {
     this.saveAudit(sessionRef, fresh);
     this.emit({ type: 'marketResearch.audit', sessionRef, status: 'rejected', findings: [k] });
     return { rejected: k, revision: res && res.applied ? res.applied.revision : null };
+  }
+
+  /**
+   * A finding taken out of the report under review comes back as a new version with the text it had. SEO-OPS refuses when
+   * the sources or findings it stands on are no longer there.
+   */
+  async restoreFinding(ref, finding, { reason = '', seen = null } = {}) {
+    const sessionRef = sessionRefArg(ref);
+    const k = findingKey(finding);
+    const why = String(reason || '').trim();
+    if (why.length < 10) throw tagged('invalid', 'Ghi lý do đưa phát hiện trở lại (ít nhất 10 ký tự).');
+    if (this.running.has(sessionRef)) throw tagged('conflict', 'Đang có một lượt agent cho phiên này. Quyết định sau khi lượt chạy kết thúc.');
+    const session = await this.research.session(sessionRef);
+    if (!session.actions || session.actions.can_restore_findings === undefined) throw tagged('unsupported', 'Máy chủ SEO-OPS hiện tại chưa đưa phát hiện trở lại được.');
+    const w = ((session.result && session.result.withdrawn) || []).find((x) => `${x.section}/${x.key}` === k);
+    if (!w) throw tagged('not_found', 'Phát hiện này không nằm trong danh sách đã rút của báo cáo.');
+    const res = await this.research.restoreFinding(sessionRef, { finding: k, finding_id: Number(w.id), expected_revision: seen != null ? Number(seen) : Number(w.revision || 1), reason: clip(why, 4000) });
+    this.emit({ type: 'marketResearch.audit', sessionRef, status: 'restored', findings: [k] });
+    return { restored: k, revision: res && res.restored ? res.restored.revision : null };
   }
 
   /** "Mở lại": the Owner reopens a skipped finding (the decision stays in the log). */
@@ -2060,7 +2189,7 @@ class MarketResearchReview {
       ids.push(id);
     }
     this.saveAudit(sessionRef, state);
-    for (const id of ids) await this.applyAuto(sessionRef, id, out);
+    for (const id of ids) await this.applyAuto(sessionRef, id, out, data.session);
     return out;
   }
 
@@ -2105,23 +2234,32 @@ class MarketResearchReview {
     this.saveAudit(sessionRef, state);
     for (const a of mine) {
       if (a.exceptions.length) out.exceptions += 1;
-      else if (a.verdict === 'revised') await this.applyAuto(sessionRef, a.id, out);
+      else if (a.verdict === 'revised') await this.applyAuto(sessionRef, a.id, out, data.session);
       else out.kept += 1;
     }
     return out;
   }
 
   /** A refusal by the server (someone else changed the finding, evidence check) becomes an exception, never a retry loop. */
-  async applyAuto(sessionRef, id, out) {
+  async applyAuto(sessionRef, id, out, session) {
+    const wait = (why) => {
+      const s = this.auditState(sessionRef);
+      const a = s.audits.find((x) => x.id === id);
+      if (a) { a.exceptions = [...new Set([...(a.exceptions || []), why])]; this.saveAudit(sessionRef, s); }
+      out.exceptions += 1;
+    };
+    // A person objected to this finding or decided to keep it: the change waits for a person. SEO-OPS refuses it too
+    // (market_research_opinion_open), also for an opinion written after this run read the report.
+    const at = this.auditState(sessionRef);
+    const proposal = at.audits.find((x) => x.id === id);
+    if (proposal && RO.personDecided(session, at, proposal.finding)) return wait('user_opinion');
     try {
       await this.applyAudit(sessionRef, id, { source: 'auto' });
       out.applied += 1;
-    } catch {
-      const s = this.auditState(sessionRef);
-      const a = s.audits.find((x) => x.id === id);
-      if (a) { a.exceptions = [...new Set([...(a.exceptions || []), 'apply_failed'])]; this.saveAudit(sessionRef, s); }
-      out.exceptions += 1;
+    } catch (e) {
+      wait(e && e.code === 'market_research_opinion_open' ? 'user_opinion' : 'apply_failed');
     }
+    return undefined;
   }
 
   /** Owner's one decision on quality exceptions (a group): `apply` the Agent's proposal or `keep` the finding as is. */
@@ -2177,7 +2315,7 @@ class MarketResearchReview {
     const evidenceMode = Array.isArray(opts.items); // items given by the caller: the Owner's queue is left alone
     const kind = opts.kind || (evidenceMode ? 'evidence' : 'objection');
     // The Owner's queue, or the part of it this run was started for; the other queued findings keep their state.
-    const list = evidenceMode ? opts.items : state.queue.filter((q) => !opts.only || opts.only.has(q.finding));
+    const list = evidenceMode ? opts.items : RO.runnable(state.queue).filter((q) => !opts.only || opts.only.has(q.finding));
     const provider = selected.id;
     const mdl = selected.model || null;
     const batch = { id: batchId, kind, started_at: this.iso(), status: 'running', provider: { id: provider, label: selected.label, model: mdl, profile: 'skill-porting', tools: 'none', selected_by: 'agent_provider' }, session_attempt: session.session.attempt, items: list.map((q) => q.finding), outcomes: [], budget: null, error: null, issues: [] };
@@ -2296,13 +2434,16 @@ class MarketResearchReview {
           // What this re-audit was given (all linked evidence), what is still missing, and whether it proposes a stronger claim type.
           evidence_basis: kind === 'evidence' ? w.newRefs : undefined, remaining_gaps: a.remaining_gaps, promotion: a.promotion,
           provider: provider, provider_label: selected.label, model: mdl, advisory: true, applied: false,
+          ...(w.q.opinion_ref ? { opinion_ref: w.q.opinion_ref, opinion_version: w.q.opinion_version } : {}),
         });
         done.add(a.finding);
       }
-      if (!evidenceMode) fresh.queue = fresh.queue.filter((q) => !done.has(q.finding)).map((q) => ({ ...q, status: 'queued', ...(batch.waiting.includes(q.finding) ? { last_error: (state.queue.find((x) => x.finding === q.finding) || {}).last_error || null } : {}) }));
+      const ran = new Set(RO.runnable(fresh.queue).filter((q) => done.has(q.finding)).map((q) => q.id));
+      if (!evidenceMode) fresh.queue = fresh.queue.filter((q) => !ran.has(q.id)).map((q) => ({ ...q, status: 'queued', ...(batch.waiting.includes(q.finding) ? { last_error: (state.queue.find((x) => x.finding === q.finding) || {}).last_error || null } : {}) }));
       const b = fresh.batches.find((x) => x.id === batchId);
       Object.assign(b, batch, { status: 'completed', ended_at: this.iso(), audited: [...done], stale: stale.map((q) => q.finding) });
       this.saveAudit(sessionRef, fresh);
+      if (kind === 'objection') await this.shareResults(sessionRef, fresh.audits.filter((a) => a.batch_id === batchId && a.opinion_ref));
       entry.result = { status: 'completed', detail: `${done.size} phát hiện đã ${kind === 'quality' ? 'được Agent tự rà soát' : evidenceMode ? 'được đánh giá lại với bằng chứng mới' : 'audit lại'}` };
     } catch (e) {
       // Failure or stop: the queue (objections, context, reports) stays as it was, ready for another run.

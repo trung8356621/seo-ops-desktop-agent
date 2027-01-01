@@ -170,6 +170,7 @@ const EXCEPTION_LABEL = Object.freeze({
   confidence_up: 'Agent đề nghị tăng độ tin cậy',
   new_number: 'Có số liệu chưa truy được nguồn',
   apply_failed: 'Máy chủ từ chối thay đổi',
+  user_opinion: 'Phát hiện đang có ý kiến của người dùng',
   evidence_proposal: 'Có đề xuất sau khi đánh giá bằng chứng mới',
 });
 

@@ -5,7 +5,7 @@ import { CLAIM_BY, REVIEW_STATE, VERDICT_LABEL, approvalScope, findingsOf, numbe
 import { Back, Head, Notice, useKeepScroll } from './industryUi';
 import { Claim, Conclusions, Failure, FindingActions, RESEARCH_READS, agentBlock, useEvidenceReview, useReviewOps } from './researchUi';
 import { Readable, plainText } from '../../../RichText';
-import { keyConclusions, reportChanges, sectionLabel } from './researchModel.mjs';
+import { keyConclusions, openOpinions, reportChanges, sectionLabel } from './researchModel.mjs';
 
 /**
  * Duyệt báo cáo: one screen. Conclusions and real changes first, then the Agent's proposals that need a decision, and
@@ -20,7 +20,7 @@ export function ReviewScreen({ ctx, sess, open, focus }) {
   // A link that names the proposals (Nguồn dữ liệu, a finding) lands on them, not on the top of the approval.
   useEffect(() => { if (focus !== 'approve') toDecisions(); }, [focus]);
   return (
-    <Approve ctx={ctx} session={session} st={st} open={open} jump={<DecisionLink st={st} session={session} onClick={toDecisions} />} side={<><SelfReview ctx={ctx} session={session} st={st} open={open} /><Warnings session={session} open={open} /></>}>
+    <Approve ctx={ctx} session={session} st={st} open={open} jump={<DecisionLink st={st} session={session} onClick={toDecisions} />} side={<><OpenOpinions st={st} session={session} open={open} /><SelfReview ctx={ctx} session={session} st={st} open={open} /><Warnings session={session} open={open} /></>}>
       <div ref={target}><Decisions ctx={ctx} session={session} st={st} open={open} /></div>
     </Approve>
   );
@@ -126,6 +126,20 @@ function ChangeList({ title, items, open = null }) {
       ))}
       {items.length > 3 && <button type="button" className="p2-link" onClick={() => setAll(!all)}>{all ? 'Thu gọn' : `Xem đủ ${items.length} mục`}</button>}
     </details>
+  );
+}
+
+/** Opinions nobody settled yet: named before the approval, never in its way. */
+function OpenOpinions({ st, session, open }) {
+  const ev = useEvidenceReview(st.reviewable ? st.ref : null, session);
+  const n = useMemo(() => openOpinions(findingsOf(session), session, ev.state), [session, ev.state]);
+  if (!st.reviewable || !n.total) return null;
+  const list = (opinion) => open('list', { opinion, from: 'approve' });
+  return (
+    <section data-p2-action="research-open-opinions" data-rs-value={n.total}><h3>Ý kiến chưa xử lý</h3>
+      <p>{n.total} phát hiện đang có ý kiến chưa xử lý. Chỉ là cảnh báo, không chặn duyệt. Nếu duyệt ngay, báo cáo dùng nội dung hiện tại và các ý kiến vẫn được giữ.</p>
+      <p className="rs-counts">{n.objected > 0 && <button type="button" className="p2-link" onClick={() => list('objected')} data-rs-act="open-objected">{n.objected} phản biện chưa xác minh</button>}{n.result > 0 && <button type="button" className="p2-link" onClick={() => list('result')} data-rs-act="open-result">{n.result} kết quả chờ bạn chọn</button>}</p>
+    </section>
   );
 }
 

@@ -23,7 +23,7 @@ export function useAudit(sessionRef) {
   const [busy, setBusy] = useState(null);
   const reload = useCallback(async () => {
     if (!sessionRef) return;
-    try { setState(await unwrap(api.marketResearch.auditState(sessionRef))); } catch (e) { setError(e.message); }
+    try { setState(await unwrap(api.marketResearch.auditState(sessionRef, { sync: true }))); } catch (e) { setError(e.message); }
   }, [sessionRef]);
   useEffect(() => { setState(null); reload(); }, [reload]);
   useEffect(() => api.onEvent((ev) => {
@@ -111,8 +111,10 @@ export function FindingTools({ fkey, review, contexts }) {
     setMsg(null);
     try { const r = await unwrap(api.marketResearch.saveEvidencePacket(ref, [fkey], { contextIds: q ? q.context_ids : ctxIds })); if (!r.canceled) setMsg(`Đã lưu ${r.file}`); } catch (e) { setMsg(e.message); }
   };
+  const answered = review.latest.get(fkey);
+  const seenOpinion = q && q.opinion_ref ? q : answered && answered.opinion_ref && !answered.applied ? answered : null;
   const confirm = async () => {
-    const r = await review.act('queue', () => unwrap(api.marketResearch.queueObjection(ref, { finding: fkey, objection: text, contextIds: ctxIds })), 'Đã đưa phản biện vào hàng đợi audit.');
+    const r = await review.act('queue', () => unwrap(api.marketResearch.queueObjection(ref, { finding: fkey, objection: text, contextIds: ctxIds, ...(seenOpinion ? { opinionRef: seenOpinion.opinion_ref, version: seenOpinion.opinion_version } : {}) })), 'Đã đưa phản biện vào hàng đợi audit.');
     if (r) { review.setState(r); setText(''); setOpen(false); }
   };
   return (
@@ -243,8 +245,8 @@ export function AuditQueue({ review, contexts, provider = '', providers = [], au
   const last = s.batches && s.batches[0];
   // Nothing selected and nothing running: no empty queue, no "Audit lại (0)".
   if (!n && !review.running && !review.error && !review.notice) return null;
-  const save = async () => { const r = await review.act('edit', () => unwrap(api.marketResearch.updateQueued(ref, edit.id, { objection: edit.text, contextIds: edit.ctx })), 'Đã sửa phản biện.'); if (r) { review.setState(r); setEdit(null); } };
-  const remove = async (id) => { const r = await review.act('remove', () => unwrap(api.marketResearch.removeQueued(ref, id)), 'Đã bỏ khỏi hàng đợi.'); if (r) review.setState(r); };
+  const save = async () => { const r = await review.act('edit', () => unwrap(api.marketResearch.updateQueued(ref, edit.id, { objection: edit.text, contextIds: edit.ctx, version: edit.version })), 'Đã sửa phản biện.'); if (r) { review.setState(r); setEdit(null); } };
+  const remove = async (id) => { const item = s.queue.find((x) => x.id === id); const r = await review.act('remove', () => unwrap(api.marketResearch.removeQueued(ref, id, { version: item && item.opinion_version })), 'Đã bỏ khỏi hàng đợi.'); if (r) review.setState(r); };
   // The audit runs on the global Agent Provider (and the model selected for it); nothing else is substituted.
   const sel = provider ? (providers.find((p) => p.id === provider) || { id: provider, label: provider }) : null;
   const supported = !sel || !auditProviders.length || auditProviders.some((p) => p.id === sel.id);
@@ -279,7 +281,7 @@ export function AuditQueue({ review, contexts, provider = '', providers = [], au
             </div>
           ) : (
             <div className="row between wrap small"><span>{q.objection}</span>
-              <span className="row">{!review.running && <><button type="button" className="mini" onClick={() => setEdit({ id: q.id, text: q.objection, ctx: q.context_ids || [] })} data-mr-act="queue-edit">Sửa</button><button type="button" className="mini" onClick={() => remove(q.id)} data-mr-act="queue-remove">Bỏ</button></>}</span></div>
+              <span className="row">{!review.running && <><button type="button" className="mini" onClick={() => setEdit({ id: q.id, text: q.objection, ctx: q.context_ids || [], version: q.opinion_version })} data-mr-act="queue-edit">Sửa</button><button type="button" className="mini" onClick={() => remove(q.id)} data-mr-act="queue-remove">Bỏ</button></>}</span></div>
           )}
           {q.last_error && <div className="muted small se-err-text">Lần trước: {q.last_error}</div>}
         </div>

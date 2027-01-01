@@ -6,6 +6,7 @@
 import { CAPABILITY_ROWS, CLAIM_BY, claimStats, findingsOf } from './model.mjs';
 import { titleOf } from './findingTitle.mjs';
 import sharedDraft from '../../../../shared/research-draft.js';
+import sharedOpinions from '../../../../shared/research-opinions.js';
 
 const { draftOf } = sharedDraft;
 
@@ -164,10 +165,25 @@ export const missingLabel = (key) => { const n = capabilityName(key); return `Th
 
 // ───────────── What the user thinks of a finding ─────────────
 
+/** SEO-OPS keeps opinions for this report and takes new ones; false = an older server, they stay on this computer. */
+export const opinionsShared = (session) => sharedOpinions.canShare(session);
+/** The opinion open on SEO-OPS for a finding: the version a new text of the user replaces. */
+export const openOpinion = (session, uid) => sharedOpinions.openOn(session, uid);
+/** Opinions and answers only this computer has, which SEO-OPS can take once the user agrees. */
+export const opinionsToUpload = (session, auditState) => sharedOpinions.uploadable(session, auditState);
+/** The audit file of this computer together with what SEO-OPS keeps. */
+export const withOpinions = (session, auditState) => sharedOpinions.withOpinions(session, auditState);
+
+/** Findings the user still has to settle, for the approval: a warning only. Readable before the audit file is. */
+export function openOpinions(findings, session, state) {
+  const g = opinionGroups(findings, session, state || withOpinions(session, { queue: [], audits: [], batches: [] }));
+  return { objected: g.objected.size, result: g.result.size, total: new Set([...g.objected, ...g.result]).size };
+}
+
 /**
  * Where one finding stands between the user and the agent, from what is really stored: agreements come from SEO-OPS
- * (session.review_decisions, for this version only); objections and verification results from this computer's audit
- * file until one is applied. `result` = the latest verification that answered an objection and still fits the text.
+ * (session.review_decisions, for this version only); objections and verification results from `withOpinions`: SEO-OPS,
+ * and this computer's audit file for what is only here. `result` = the latest verification that answered an objection and still fits the text.
  */
 export function opinionOf(f, session, state) {
   const agreed = ((session && session.review_decisions) || []).find((d) => d.decision === 'keep' && d.finding === f.uid && Number(d.revision) === f.revision) || null;
@@ -181,7 +197,7 @@ export function opinionOf(f, session, state) {
   // Nothing to decide when the agent upheld an approved report: it already says so.
   const settled = !!last && last.verdict === 'upheld' && !!session && !!session.session && session.session.status === 'approved';
   const open = !!(last && !last.applied && !stale && !kept && !objection && !settled);
-  return { agreed, objection, running, result: last, stale, kept, open, earlier: mine.filter((a) => a !== last) };
+  return { agreed, objection, running, result: last, stale, kept, open, earlier: mine.filter((a) => a !== last && !a.opinion_ref), own: ((state && state.own) || []).find((q) => q.finding === f.uid) || null };
 }
 
 /** Filter of the list by what was decided; an option is offered only when it has findings. */
@@ -210,7 +226,7 @@ export function keptInDraft(draft, findings, session, state) {
 export function withdrawnOf(session) {
   return ((session && session.result && session.result.withdrawn) || []).map((w) => ({
     uid: `${w.section}/${w.key}`, id: w.id != null ? w.id : null, key: w.key, section: w.section, title: titleOf(w.statement), statement: w.statement || '', claim: CLAIM_BY[w.claim_type] ? w.claim_type : 'assumption',
-    revision: Number(w.revision) || 1, confidence: null, missing: null, capabilities: [], refs: [], siteIds: [], withdrawn: true, withdrawnAt: w.withdrawn_at || null, raw: w,
+    revision: Number(w.revision) || 1, confidence: null, missing: null, capabilities: [], refs: [], siteIds: [], withdrawn: true, withdrawnAt: w.withdrawn_at || null, withdrawnBy: w.withdrawn_by || null, withdrawnWhy: w.reason || null, restorable: w.restorable === true, raw: w,
   }));
 }
 
@@ -241,6 +257,7 @@ export const VERDICTS = Object.freeze({
 const EVENT = {
   created: 'Bản gốc của Agent', agent_submitted: 'Bản gốc của Agent', agent_resubmit: 'Agent viết lại', derived: 'Lấy từ báo cáo đã duyệt', agent_dropped: 'Agent bỏ khỏi báo cáo',
   review_kept: 'Bạn đồng ý', review_skipped: 'Bỏ qua trong lần duyệt này', review_reopened: 'Mở lại để xem xét',
+  opinion_saved: 'Ý kiến phản biện', verification_saved: 'Kết quả xác minh của Agent, chưa áp dụng', finding_restored: 'Đưa trở lại báo cáo',
 };
 /** One entry of a finding's history in the user's words: who changed what and why. */
 export function historyEntry(x) {
@@ -248,7 +265,7 @@ export function historyEntry(x) {
   const byAgent = !!a.provider;
   const label = x.event === 'reaudit_withdrawn' ? (byAgent ? 'Không dùng nữa, theo kết quả xác minh' : 'Bạn quyết định không dùng')
     : x.event === 'reaudit_revised' ? (a.decision_source === 'auto' ? 'Agent tự thu hẹp kết luận' : 'Cập nhật theo kết quả xác minh')
-    : x.event === 'reaudit_upheld' ? 'Giữ nguyên sau khi xác minh' : EVENT[x.event] || 'Cập nhật';
+    : x.event === 'reaudit_upheld' ? 'Giữ nguyên sau khi xác minh' : x.event === 'opinion_closed' ? (a.close_reason === 'resolved' ? 'Ý kiến đã được xử lý' : 'Người viết rút lại ý kiến') : EVENT[x.event] || 'Cập nhật';
   return { revision: x.revision, at: x.at || null, label, objection: a.objection || null, reason: a.reasoning || a.reason || null, statement: x.statement || '', claim: x.claim_type || null };
 }
 

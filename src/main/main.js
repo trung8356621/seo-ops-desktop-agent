@@ -1128,10 +1128,12 @@ app.whenReady().then(() => {
   });
   handle('mr:ctxGet', (id) => mrReview.context(ctxIdArg(id)));
   handle('mr:ctxRemove', (id) => mrReview.removeContext(ctxIdArg(id)));
-  handle('mr:auditState', (ref) => mrReview.auditState(mrRef(ref)));
-  handle('mr:auditQueue', (ref, o) => { const v = obj(o || {}, 40000); return mrReview.queueObjection(mrRef(ref), { finding: findingArg(v.finding), objection: str(v.objection || '', 12000), contextIds: ctxIdsArg(v.contextIds) }); });
-  handle('mr:auditUpdate', (ref, id, o) => { const v = obj(o || {}, 40000); return mrReview.updateQueued(mrRef(ref), str(id, 20), { objection: v.objection == null ? null : str(v.objection, 12000), contextIds: v.contextIds == null ? null : ctxIdsArg(v.contextIds) }); });
-  handle('mr:auditRemove', (ref, id) => mrReview.removeQueued(mrRef(ref), str(id, 20)));
+  handle('mr:auditState', (ref, o) => (o && o.sync === true ? mrReview.syncedState(mrRef(ref)) : mrReview.auditState(mrRef(ref))));
+  handle('mr:auditQueue', (ref, o) => { const v = obj(o || {}, 40000); return mrReview.queueObjection(mrRef(ref), { finding: findingArg(v.finding), objection: str(v.objection || '', 12000), contextIds: ctxIdsArg(v.contextIds), opinionRef: v.opinionRef ? str(v.opinionRef, 40) : null, version: v.version != null ? int(v.version) : null }); });
+  handle('mr:auditUpdate', (ref, id, o) => { const v = obj(o || {}, 40000); return mrReview.updateQueued(mrRef(ref), str(id, 40), { objection: v.objection == null ? null : str(v.objection, 12000), contextIds: v.contextIds == null ? null : ctxIdsArg(v.contextIds), version: v.version != null ? int(v.version) : null }); });
+  handle('mr:auditRemove', (ref, id, o) => mrReview.removeQueued(mrRef(ref), str(id, 40), { version: o && o.version != null ? int(o.version) : null }));
+  handle('mr:uploadOpinions', (ref, o) => mrReview.uploadOpinions(mrRef(ref), { findings: o && Array.isArray(o.findings) ? o.findings.slice(0, 200).map((f) => str(f, 200)) : null }));
+  handle('mr:restoreFinding', (ref, finding, o) => mrReview.restoreFinding(mrRef(ref), findingArg(finding), { reason: o && typeof o.reason === 'string' ? o.reason.slice(0, 4000) : '', seen: o && o.seen != null ? int(o.seen) : null }));
   // The renderer passes the global Agent Provider; review.auditProvider refuses a missing or unsupported one
   // (no fallback to the research provider). The model is the one selected for that provider in Provider settings.
   // Tool readiness bar, SERP Quick Audit (1–3 SerpApi searches on SEO-OPS; never starts research) and evidence links.

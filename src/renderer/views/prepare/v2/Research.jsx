@@ -6,7 +6,7 @@ import { researchRef, useSession } from './PrepareShell';
 import { MarketResearchView } from '../../MarketResearchView';
 import { Back, Head, Notice, useKeepScroll } from './industryUi';
 import { Conclusions, EditingNotice, Failure, RESEARCH_READS, anchorOf, useEvidenceReview, useRun } from './researchUi';
-import { keyConclusions, reportRole, sectionBars, snapshotSession } from './researchModel.mjs';
+import { keyConclusions, opinionsToUpload, reportRole, sectionBars, snapshotSession } from './researchModel.mjs';
 import { Findings } from './ResearchFindings';
 import { AuditScreen, ImportData, Sources } from './ResearchSources';
 import { ReviewScreen } from './ResearchReview';
@@ -131,6 +131,30 @@ function UploadDecisions({ session, st }) {
   );
 }
 
+/** Opinions written here before SEO-OPS kept them. They stay on this computer until the user sends them. */
+function UploadOpinions({ session, st, open }) {
+  const act = useAction();
+  const store = useStore();
+  const ev = useEvidenceReview(['review', 'approved'].includes(st.status) ? st.ref : null, session);
+  const list = useMemo(() => opinionsToUpload(session, ev.state), [session, ev.state]);
+  if (!list.length && !act.error) return null;
+  const answers = list.filter((x) => x.audit).length;
+  const run = () => act.run('upload', async () => {
+    const r = await unwrap(api.marketResearch.uploadOpinions(st.ref));
+    store.invalidate(...RESEARCH_READS);
+    if (r.failed.length) throw new Error(`${r.uploaded} ý kiến đã đưa lên, ${r.failed.length} ý kiến chưa đưa lên được: ${r.failed[0].message}`);
+    return r;
+  });
+  return (
+    <>
+      {list.length > 0 && <div data-p2-action="research-opinions-upload"><Notice testId="upload-opinions" title={`${list.length} ý kiến phản biện chỉ có trên máy này`} text={`Đưa lên SEO-OPS thì mọi người có quyền xem báo cáo này sẽ đọc được nội dung ý kiến${answers ? `, kèm ${answers} kết quả xác minh` : ''}. Báo cáo không thay đổi.`}>
+        <button type="button" className="p2-link" onClick={() => open('list', { opinion: answers === list.length ? 'result' : 'objected' })} data-rs-act="opinions-read">Xem lại</button>
+        <button type="button" className="p2-btn ghost" onClick={run} disabled={!!act.busy} data-p2-primary="opinions-upload">{act.busy ? 'Đang đưa lên…' : 'Đưa lên SEO-OPS'}</button></Notice></div>}
+      <Failure act={act} testId="opinions-upload" />
+    </>
+  );
+}
+
 /** Findings per part of the report, split by claim type. A segment or a name opens that list. */
 function SectionChart({ findings, onOpen }) {
   const { rows, max } = useMemo(() => sectionBars(findings), [findings]);
@@ -204,7 +228,7 @@ function Overview({ ctx, sess, report, fromSnapshot, role, open }) {
           <button type="button" className="p2-btn ghost" onClick={() => open('new')} data-p2-primary="research-new">Nghiên cứu mới</button>
         </>} />
       {nav.params.flash && <Notice tone="ok" testId="flash" title={nav.params.flash} />}
-      {old && !todo ? shown !== 'used' && <Notice testId="old" title={shown === 'old' ? 'Bạn đang xem một báo cáo cũ' : 'Bạn đang xem một bản không được dùng'} text="Chỉ để tham khảo; không ảnh hưởng báo cáo đang dùng." /> : <><NextNotice ctx={ctx} st={st} role={role} session={sess.data} run={run} open={open} /><UploadDecisions session={sess.data} st={st} /></>}
+      {old && !todo ? shown !== 'used' && <Notice testId="old" title={shown === 'old' ? 'Bạn đang xem một báo cáo cũ' : 'Bạn đang xem một bản không được dùng'} text="Chỉ để tham khảo; không ảnh hưởng báo cáo đang dùng." /> : <><NextNotice ctx={ctx} st={st} role={role} session={sess.data} run={run} open={open} /><UploadDecisions session={sess.data} st={st} /><UploadOpinions session={sess.data} st={st} open={open} /></>}
       {result ? (
         <>
           <div className="ik-strip" data-p2-claims="overview">

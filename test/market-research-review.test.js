@@ -582,9 +582,9 @@ test('search-result sources are flagged as snippets in the brief', () => {
 // ---- Tool readiness, SERP Quick Audit and evidence-gated re-audit (mock SEO-OPS; no real SerpApi search) ----
 const T = require('../src/main/market-research/tools');
 
-async function serpSetup({ singleVersion = false, decisions = false } = {}) {
+async function serpSetup({ singleVersion = false, decisions = false, opinions = false } = {}) {
   const seoData = new SeoDataService({ rootDir: tmp('mrt-sd-'), accountKey: () => 'p_x' });
-  const fake = createMarketResearchFake({ gsc: true, singleVersion, decisions });
+  const fake = createMarketResearchFake({ gsc: true, singleVersion, decisions, opinions });
   const call = async (action, method, data) => {
     const r = fake.handle(action, method, JSON.parse(JSON.stringify(data || {})), [5, 7, 9]);
     if (r.status >= 200 && r.status < 300) return r.body;
@@ -605,7 +605,9 @@ async function serpSetup({ singleVersion = false, decisions = false } = {}) {
   assert.equal(st.status, 'submitted', JSON.stringify(st.error));
   const events = [];
   const review = new R.MarketResearchReview({ research: mr, seoData, rootDir: root, emit: (e) => events.push(e) });
-  return { mr, review, ref, fake, events, root };
+  // A second computer: the same server, its own files.
+  const otherComputer = () => new R.MarketResearchReview({ research: mr, seoData, rootDir: tmp('mrt-other-'), emit: () => {} });
+  return { mr, review, ref, fake, events, root, otherComputer };
 }
 
 test('tool readiness: missing (red with affected count), gray when not required, newly connected = yellow + Quick Audit offer', async () => {
@@ -1252,6 +1254,139 @@ test('agree and stop using: stored on SEO-OPS for the version seen, original and
 
   fake.state.sessions.find((x) => x.ref === ref).status = 'approved';
   await assert.rejects(review.rejectFinding(ref, a, { reason: 'Báo cáo đã duyệt thì không sửa.', seen: 1 }));
+});
+
+// ───────────── Opinions kept on SEO-OPS, and a way back for withdrawn findings (02B) ─────────────
+
+const RO = require('../src/shared/research-opinions');
+const viewOf = async (rv, ref) => { const session = await rv.research.session(ref); return { session, state: RO.withOpinions(session, rv.auditState(ref)) }; };
+const objectTo = async (rv, ref, finding, text) => { const o = RO.openOn(await rv.research.session(ref), finding); return rv.queueObjection(ref, { finding, objection: text, ...(o ? { opinionRef: o.opinion_ref, version: o.version } : {}) }); };
+const usable = async (rv, ref) => [...(await rv.sessionData(ref)).all.entries()].filter(([, f]) => f.claim_type !== 'missing_evidence').map(([k]) => k);
+
+test('an opinion is the same on two computers: read, answered and taken back from either; an unseen edit is never overwritten', async () => {
+  const { review: a, ref, otherComputer } = await serpSetup({ singleVersion: true, decisions: true, opinions: true });
+  const b = otherComputer();
+  const [k, k2] = await usable(a, ref);
+  const before = JSON.stringify((await a.research.session(ref)).result.sections);
+  await objectTo(a, ref, k, 'Số liệu này là dự báo, không phải số đo.');
+  let there = await viewOf(b, ref);
+  assert.equal(there.state.queue[0].objection, 'Số liệu này là dự báo, không phải số đo.');
+  assert.equal(there.state.queue[0].author, 'Quản lý thử');
+  assert.equal(b.auditState(ref).queue.length, 0, 'reading alone writes nothing');
+
+  await objectTo(b, ref, k, 'Máy thứ hai bổ sung: nguồn là báo cáo năm trước.');
+  const old = a.auditState(ref).queue.find((q) => q.finding === k);
+  await assert.rejects(a.queueObjection(ref, { finding: k, objection: 'Máy thứ nhất sửa trên bản cũ.', opinionRef: old.opinion_ref, version: old.opinion_version }), (e) => e.code === 'market_research_opinion_stale');
+  await assert.rejects(a.removeQueued(ref, old.opinion_ref, { version: old.opinion_version }), (e) => e.code === 'market_research_opinion_stale');
+  assert.match((await viewOf(a, ref)).state.queue[0].objection, /Máy thứ hai/);
+
+  // The other computer verifies it; this one sees the answer and can decide on it.
+  await b.auditAgain(ref, { providerId: 'mock-acp', findings: [k] });
+  await b.waitAudit(ref);
+  const seen = await viewOf(a, ref);
+  const answer = seen.state.audits.find((x) => x.finding === k && !x.superseded_by);
+  assert.equal(answer.shared, true);
+  assert.match(answer.objection, /Máy thứ hai/);
+  assert.equal(seen.state.queue.length, 0);
+  assert.equal(JSON.stringify(seen.session.result.sections), before, 'nothing in the report changed');
+  await a.agreeFinding(ref, k, { seen: 1, auditId: answer.id });
+  there = await viewOf(b, ref);
+  assert.equal(there.session.opinions.find((o) => o.finding === k).state, 'closed');
+
+  await objectTo(b, ref, k2, 'Ý kiến này sẽ được rút lại.');
+  const mine = (await viewOf(a, ref)).state.queue[0];
+  await a.removeQueued(ref, mine.id, { version: mine.opinion_version });
+  assert.equal((await viewOf(b, ref)).state.queue.length, 0);
+});
+
+test('what only this computer has is sent when the user asks, never before, and never over another opinion', async () => {
+  const { review: a, ref, fake, otherComputer } = await serpSetup({ singleVersion: true, decisions: true, opinions: true });
+  const b = otherComputer();
+  const [k, k2] = await usable(a, ref);
+  const at = new Date().toISOString();
+  a.saveAudit(ref, { ...a.auditState(ref), queue: [k, k2].map((finding, i) => ({ id: `aq_${i}`, finding, objection: `Ý kiến cũ số ${i + 1} trên máy này.`, context_ids: [], created_at: at, updated_at: at })) });
+  const sent = () => fake.state.calls.filter((c) => c.action === 'opinion').length;
+  let v = await viewOf(a, ref);
+  assert.deepEqual(RO.uploadable(v.session, a.auditState(ref)).map((x) => x.finding), [k, k2]);
+  await objectTo(b, ref, k2, 'Máy khác đã ghi ý kiến trước.');
+  const n = sent();
+  a.syncOpinions(ref, await a.research.session(ref));
+  await a.syncedState(ref);
+  await a.auditAgain(ref, { providerId: 'mock-acp', findings: [k] });
+  await a.waitAudit(ref);
+  assert.equal(sent(), n, 'opening and verifying a local opinion sends nothing');
+  v = await viewOf(a, ref);
+  assert.match(v.state.own[0].objection, /số 2/);
+  assert.match(v.state.queue.find((q) => q.finding === k2).objection, /Máy khác/);
+  // A run on the shared one leaves the old local text alone.
+  await a.auditAgain(ref, { providerId: 'mock-acp', findings: [k2] });
+  await a.waitAudit(ref);
+  assert.match((await viewOf(a, ref)).state.own[0].objection, /số 2/);
+
+  const r = await a.uploadOpinions(ref);
+  assert.deepEqual(r, { uploaded: 1, failed: [] });
+  const s = await viewOf(b, ref);
+  const o = s.session.opinions.find((x) => x.finding === k);
+  assert.equal(o.imported, true);
+  assert.ok(o.result && o.result.verdict, 'its answer went along');
+  assert.match(s.session.opinions.find((x) => x.finding === k2).text, /Máy khác/);
+  await assert.rejects(a.uploadOpinions(ref), /Không có ý kiến nào/);
+});
+
+test('an older server: opinions stay on this computer as before and nothing is offered for upload', async () => {
+  const { review, ref, fake } = await serpSetup({ singleVersion: true, decisions: true });
+  const [k] = await usable(review, ref);
+  const s = await review.queueObjection(ref, { finding: k, objection: 'Ý kiến trên máy chủ cũ.' });
+  assert.match(s.queue[0].id, /^aq_/);
+  const session = await review.research.session(ref);
+  assert.equal(RO.withOpinions(session, s), s);
+  assert.deepEqual(RO.uploadable(session, s), []);
+  assert.ok(!fake.state.calls.some((c) => c.action === 'opinion'));
+  await assert.rejects(review.restoreFinding(ref, k, { reason: 'Muốn đưa phát hiện trở lại.' }), (e) => e.kind === 'unsupported');
+});
+
+test('the approved report takes opinions; its revision shows the same one; the Agent changes nothing over it', async () => {
+  const { review, ref, fake, mr } = await serpSetup({ singleVersion: true, decisions: true, opinions: true });
+  const [k] = await usable(review, ref);
+  const s = await mr.session(ref);
+  await mr.approve(ref, { draftHash: s.actions.draft_hash });
+  const content = JSON.stringify(fake.state.snapshots[0].content);
+  await objectTo(review, ref, k, 'Ý kiến ghi trên báo cáo đang dùng.');
+  assert.equal(JSON.stringify(fake.state.snapshots[0].content), content);
+  const draft = (await mr.openRevision(fake.state.snapshots[0].ref)).session.session_ref;
+  const d = await viewOf(review, draft);
+  assert.match(d.state.queue[0].objection, /báo cáo đang dùng/);
+  assert.equal(RO.personDecided(d.session, review.auditState(draft), k), true);
+
+  // An automatic correction found for that finding waits for a person, also when only the server knows the opinion.
+  const f = (await review.sessionData(draft)).all.get(k);
+  const audit = { id: 'aud_000000000001', finding: k, section: f.section, at: new Date().toISOString(), kind: 'quality', original: { statement: f.statement, claim_type: f.claim_type, confidence: f.confidence, evidence_refs: f.evidence_refs }, base: { finding_id: f.id, revision: 1 }, objection: 'Quy tắc', verdict: 'revised', revised: { statement: `${f.statement} (thu hẹp)`, claim_type: f.claim_type, confidence: 'low' }, evidence: [], untraced_numbers: [], applied: false };
+  for (const session of [d.session, { ...d.session, opinions: [] }]) {
+    review.saveAudit(draft, { ...review.auditState(draft), audits: [structuredClone(audit)], queue: [] });
+    const out = { applied: 0, exceptions: 0 };
+    await review.applyAuto(draft, audit.id, out, session);
+    assert.deepEqual(out, { applied: 0, exceptions: 1 });
+    assert.deepEqual(review.auditState(draft).audits[0].exceptions, ['user_opinion']);
+  }
+  assert.equal((await review.sessionData(draft)).all.get(k).statement, f.statement);
+});
+
+test('a finding taken out comes back with its text as a new version, only with a reason and while the report waits', async () => {
+  const { review, ref, mr } = await serpSetup({ singleVersion: true, decisions: true, opinions: true });
+  const [k] = await usable(review, ref);
+  const f = (await review.sessionData(ref)).all.get(k);
+  await review.rejectFinding(ref, k, { reason: 'Không còn phù hợp với công ty.', seen: 1 });
+  let s = await mr.session(ref);
+  const w = s.result.withdrawn.find((x) => `${x.section}/${x.key}` === k);
+  assert.deepEqual([w.withdrawn_by, w.restorable, w.reason], ['person', true, 'Không còn phù hợp với công ty.']);
+  await assert.rejects(review.restoreFinding(ref, k, { reason: 'ngắn' }), /lý do/i);
+  await assert.rejects(review.restoreFinding(ref, k, { reason: 'Khách hàng vẫn hỏi nhóm này.', seen: 1 }), (e) => e.code === 'market_research_finding_stale');
+  const r = await review.restoreFinding(ref, k, { reason: 'Khách hàng vẫn hỏi nhóm này.', seen: 2 });
+  assert.deepEqual(r, { restored: k, revision: 3 });
+  s = await mr.session(ref);
+  assert.equal((await review.sessionData(ref)).all.get(k).statement, f.statement);
+  assert.ok(!s.result.withdrawn.length);
+  await assert.rejects(review.restoreFinding(ref, k, { reason: 'Đưa trở lại lần nữa.' }), /không nằm trong danh sách/);
 });
 
 test('evidence sources come from the catalogue and the import profiles; a connection is never counted as data', () => {
