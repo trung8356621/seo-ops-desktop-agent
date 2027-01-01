@@ -13,6 +13,9 @@ const SITE_LIST = /^(web)?sites?$/;
 const SITE_WORDS = ['website', 'web', 'site', 'trang'];
 const NUMBER_WORDS = ['thứ', 'số', 'một', 'mốt', 'hai', 'ba', 'bốn', 'tư', 'năm', 'lăm', 'nhăm', 'sáu', 'bảy', 'bẩy', 'tám', 'chín', 'mười', 'mươi', 'chục', 'băm'];
 const THIS = ['này', 'đó', 'ấy'];
+/** "website vừa rồi": the one talked about, wherever the screen is by now. */
+const JUST_NOW = [['vừa', 'rồi'], ['vừa', 'nãy'], ['vừa', 'xong'], ['lúc', 'nãy'], ['khi', 'nãy'], ['ban', 'nãy'], ['hồi', 'nãy']];
+const justNow = (w, i) => JUST_NOW.some(([a, b]) => w[i] === a && w[i + 1] === b);
 
 const fold = (text) => plain(words(text).join(' '));
 /** "thứ nhất" and "đầu tiên" are the first one, which the number rules do not know as a number. */
@@ -81,10 +84,65 @@ function resolveSites({ text, sites, lists = [], focus = null, screen = null }) 
   const w = words(text);
   // "kiểm tra abc.com, nó ...": the sentence itself says which one. With nothing to point to it may be an article or a
   // plan, so the planner decides.
-  if (!references.length && w.some((x, i) => x === 'nó' || (SITE_WORDS.includes(x) && THIS.includes(w[i + 1])))) {
+  if (!references.length && w.some((x, i) => SITE_WORDS.includes(x) && justNow(w, i + 1))) {
+    const id = focus && (focus.site_id || focus.last_site_id);
+    if (!id) return ask('Trong cuộc trao đổi này chưa nói riêng về website nào. Bạn cho biết tên website nhé.');
+    references.push({ by: 'pronoun', site_id: id, label: name(id), source: 'focus' });
+  } else if (!references.length && w.some((x, i) => x === 'nó' || (SITE_WORDS.includes(x) && THIS.includes(w[i + 1])))) {
     const r = pick(focus && focus.site_id, screen && screen.selected_site_id, 'Website bạn nhắc tới', ['ở yêu cầu trước', 'đang chọn trên màn hình', 'focus']);
     if (r.question) return ask(r.question);
     if (r.site_id) references.push({ by: 'pronoun', site_id: r.site_id, label: name(r.site_id), source: r.source });
+  }
+  return { references, question: null };
+}
+
+/** What people call the rows of a list → the kinds of rows it may be. */
+const ITEMS = [
+  { said: ['bài', 'viết'], kinds: ['article', 'task', 'audit_draft'], name: 'bài' }, { said: ['bài'], kinds: ['article', 'task', 'audit_draft'], name: 'bài' },
+  { said: ['idea'], kinds: ['idea'], name: 'Idea' }, { said: ['ý', 'tưởng'], kinds: ['idea'], name: 'Idea' },
+  { said: ['chủ', 'đề'], kinds: ['topic'], name: 'chủ đề' }, { said: ['topic'], kinds: ['topic'], name: 'chủ đề' },
+  { said: ['từ', 'khóa'], kinds: ['keyword'], name: 'từ khóa' }, { said: ['từ', 'khoá'], kinds: ['keyword'], name: 'từ khóa' },
+];
+/** The same words typed without accents; "bai" gets its accent back before this. */
+const PLAIN_ITEMS = ITEMS.map((x) => ({ ...x, said: x.said.map(plain) }));
+
+/**
+ * Which row of a list a sentence means: "bài thứ 5", "Idea thứ hai" (the last list of that kind in the conversation, or the
+ * one on screen) or "chủ đề này" (the row open on screen, or the one just talked about). Same rule as for websites: two
+ * places that disagree make a question. With nothing to point to, the words are left to the planner, except an ordinal.
+ */
+function resolveItems({ text, lists = [], focus = null, screen = null }) {
+  const w = tokens(text);
+  const references = [];
+  const ask = (question) => ({ references: [], question });
+  const shown = (screen && screen.visible_list) || null;
+  const same = (a, b) => a.id === b.id || (fold(a.label) === fold(b.label) && a.site_id === b.site_id);
+  const add = (r) => { if (!references.some((x) => x.item.kind === r.item.kind && x.item.id === r.item.id)) references.push(r); };
+  for (let i = 0; i < w.length; i += 1) {
+    const noun = [...ITEMS, ...PLAIN_ITEMS].find((x) => x.said.every((y, k) => w[i + k] === y));
+    if (!noun) continue;
+    const at = i + noun.said.length;
+    const row = (list, n) => { const x = list && noun.kinds.includes(list.kind) ? list.items.find((y) => y.ordinal === n) : null; return x ? { ...x, kind: list.kind } : null; };
+    const push = (x, by, source, n) => add({ by, site_id: x.site_id || null, label: x.label, source, ...(n ? { ordinal: n } : {}), item: { kind: x.kind, id: x.id } });
+    const choose = (a, b, what) => (a && b && !same(a, b) ? `${what} có thể là "${a.label}" (trong cuộc trao đổi này) hoặc "${b.label}" (trên màn hình). Bạn muốn nói mục nào?` : null);
+    if (['thứ', 'số'].includes(w[at])) {
+      const n = quantities(`website ${w.slice(w[at] === 'số' ? at + 1 : at, at + 5).join(' ')}`).ordinals[0];
+      if (!n) continue;
+      const list = [...lists].reverse().find((l) => noun.kinds.includes(l.kind)) || null;
+      const a = row(list, n); const b = row(shown, n);
+      const doubt = choose(a, b, `${noun.name[0].toUpperCase()}${noun.name.slice(1)} thứ ${n}`);
+      if (doubt) return ask(doubt);
+      if (!a && !b) return ask(list || (shown && noun.kinds.includes(shown.kind)) ? `Danh sách ${noun.name} đang có không có dòng thứ ${n}. Bạn cho biết tên giúp tôi.` : `Chưa có danh sách ${noun.name} nào để đếm thứ tự. Bạn cho biết tên giúp tôi.`);
+      push(a || b, 'ordinal', a && b ? 'both' : a ? 'list' : 'screen', n);
+    } else if (THIS.includes(w[at]) || THIS.map(plain).includes(w[at]) || justNow(w, at)) {
+      const ids = shown && noun.kinds.includes(shown.kind) ? [screen.open_item || (screen.selected_ids.length === 1 ? screen.selected_ids[0] : null)].filter(Boolean) : [];
+      const open = ids.length ? shown.items.find((x) => x.id === ids[0]) : null;
+      const b = open && !justNow(w, at) ? { ...open, kind: shown.kind } : null;
+      const talked = focus && focus.item && noun.kinds.includes(focus.item.kind) ? focus.item : null;
+      const doubt = choose(talked, b, `"${w.slice(i, at + 1).join(' ')}"`);
+      if (doubt) return ask(doubt);
+      if (talked || b) push(b || talked, 'pronoun', talked && b ? 'both' : talked ? 'focus' : 'screen');
+    }
   }
   return { references, question: null };
 }
@@ -112,6 +170,7 @@ function withoutSites(text, sites) {
     if (n) { i += n; continue; }
     if (w[i] === 'nó') { i += 1; continue; }
     if (SITE_WORDS.includes(w[i]) && THIS.includes(w[i + 1])) { i += 2; continue; }
+    if (SITE_WORDS.includes(w[i]) && justNow(w, i + 1)) { i += 3; continue; }
     if (isSiteOrdinal(w, i)) { i += 1; while (NUMBER_WORDS.includes(w[i]) || /^\d+$/.test(w[i] || '')) i += 1; continue; }
     out.push(w[i]);
     i += 1;
@@ -119,4 +178,4 @@ function withoutSites(text, sites) {
   return plain(menuWords(out).join(' '));
 }
 
-module.exports = { fold, resolveSites, withoutSites };
+module.exports = { fold, resolveItems, resolveSites, withoutSites };

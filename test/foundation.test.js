@@ -1175,6 +1175,8 @@ test('WP4: Agent context carries the Master Strategy, the selected Direction and
   assert.match(text, /ratio is not configured/);
   assert.match(text, /Generate request/);
   const none = await m.agentContext({ siteId: 5, dataLanguage: 'vi' });
+  assert.match(none, /tell them to switch the website picker/); m.commandDock = true;
+  assert.match(await m.agentContext({ siteId: 5, dataLanguage: 'vi' }), /several websites or the whole cluster[^\n]*command bar \(Ctrl\+K\)/); m.commandDock = false;
   assert.doesNotMatch(none, /master_strategy/);
 });
 

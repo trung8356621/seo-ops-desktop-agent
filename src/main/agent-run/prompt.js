@@ -21,6 +21,7 @@ const RULES = [
   'Các phần Prepare Manager đã duyệt là căn cứ để dùng. Không nghiên cứu lại, không đề nghị nghiên cứu lại chỉ vì muốn chắc hơn. Chỉ đề nghị xem lại một phần khi công cụ báo phần đó thiếu, mâu thuẫn hoặc đã cũ.',
   'Khi kế hoạch thiếu bài hoặc thiếu từ khóa, nói rõ nguyên nhân nằm ở phần nào của Prepare (kho từ khóa, chiến lược chủ đề, nghiên cứu thị trường...) và việc nên làm ở phần đó, theo lý do công cụ trả về.',
   '`trang_thai.website`, `thang`, `tham_so`, `dieu_cam`, `website_duoc_nhac`, `muc_duoc_nhac` đã được ứng dụng đọc từ câu nói. Dùng đúng như vậy, không đoán lại. "Website thứ n" là n trong danh sách website được nhắc, không phải mã website.',
+  'Người dùng nói "này", "đó", "vừa rồi" mà ứng dụng chưa đọc ra là mục nào thì hỏi lại, không chọn thay.',
   'Nếu `thang` trống mà việc cần có tháng thì hỏi lại. Nếu `thang_suy_ra` có nội dung thì nhắc lại cách hiểu đó trong câu trả lời.',
   'Điều cấm trong `dieu_cam` luôn có hiệu lực. Việc trái với điều cấm thì không gọi công cụ, chỉ nói là chưa làm. Lập thử không phải là giao bài nên vẫn làm được khi bị cấm giao.',
   'Nếu thông tin cần thiết đã có trong kết quả của lượt trước thì dùng lại, không chạy lại cùng một công cụ. Cần chi tiết đầy đủ của kết quả cũ thì đọc lại kết quả đó.',
@@ -75,7 +76,7 @@ function state(run, today) {
     dieu_cam: run.constraints.map((c) => ({ ma: c, noi_dung: CONSTRAINTS[c].label })),
     website_duoc_nhac: run.references.filter((r) => r.site_id && !r.item).map((r) => ({ site_id: r.site_id, ten: r.label, ...(r.excluded ? { bi_loai_tru: true } : {}) })),
     muc_duoc_nhac: run.references.filter((r) => r.item).map((r) => ({ loai: r.item.kind, ma: r.item.id, ten: r.label, site_id: r.site_id })),
-    website_dang_noi_toi: focus.site_id ? { site_id: focus.site_id, ten: site(focus.site_id) } : null,
+    website_dang_noi_toi: focus.site_id ? { site_id: focus.site_id, ten: site(focus.site_id) } : null, website_vua_noi: focus.last_site_id ? { site_id: focus.last_site_id, ten: site(focus.last_site_id) } : null,
     danh_sach_gan_day: run.lists.slice(-3).map((l) => ({ loai: l.kind, muc: l.items.slice(0, 20).map((x) => ({ thu_tu: x.ordinal, ma: x.id, ten: x.label, site_id: x.site_id })), con_nua: Math.max(0, l.items.length - 20) })),
     man_hinh: {
       dang_mo: screen.title || screen.view || null, menu: screen.view, phan: screen.module || screen.tab || null, man_con: screen.screen, bo_loc: { ...screen.params, ...screen.filters }, website_dang_chon: screen.selected_site_id ? { site_id: screen.selected_site_id, ten: site(screen.selected_site_id) } : null,

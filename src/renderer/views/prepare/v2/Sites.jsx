@@ -2,6 +2,8 @@ import React from 'react';
 import { ActionPanel, Badge, Card, KV, SiteSelect, Table, Title } from './ui';
 import { CYCLE_STEPS, openState, ownerTasks, siteState, tasksLoad } from './model.mjs';
 import { moduleOf } from './Overview';
+import { useScreenContext } from '../../../command/screenContext.mjs';
+import { siteTableScreen } from '../../../command/screens.mjs';
 
 /**
  * 6 · Tình trạng từng website (cluster table) · 6a · Chi tiết website.
@@ -20,6 +22,7 @@ function SitesTable({ ctx }) {
   const states = rows.map((r) => siteState(r, cluster));
   const filter = nav.params.filter || null;
   const shown = filter === 'strategy' ? states.filter((s) => s.strategy.tone === 'ok') : filter === 'keywords' ? states.filter((s) => s.keywords.applied > 0) : states;
+  useScreenContext('prepare:sites', siteTableScreen(shown));
   const tasks = cluster ? ownerTasks(cluster) : [];
   const first = tasks[0] || null;
   const tLoad = cluster ? tasksLoad(cluster) : ctx.sources.clusters.data == null ? (ctx.sources.clusters.status === 'error' ? 'failed' : 'loading') : null;

@@ -3,6 +3,8 @@ import { fmt } from './ui';
 import { pageOf } from './industryModel.mjs';
 import { Back, Head, Notice, useKeepScroll, useView } from './industryUi';
 import { Btn, Link, Original, TopicBody, TopicForm, TopicState } from './StrategyParts';
+import { useScreenContext } from '../../../command/screenContext.mjs';
+import { topicsScreen } from '../../../command/screens.mjs';
 import { OBJECTIVES, TOPIC_STATES, alsoIn, filterTopics, objectiveLabel } from './strategyModel.mjs';
 
 /**
@@ -24,6 +26,7 @@ export function StrategyTopics({ ctx, model, viewId, act, onSave, onAdd, onToggl
   const pg = pageOf(found, { q: '', page: asked, size: SIZE, text: () => [] });
   // A topic that was just paused or renamed stays open although it left this list.
   const sel = topics.find((t) => t.uid === v.sel) || pg.rows[0] || null;
+  useScreenContext('prepare:topics', topicsScreen({ rows: pg.rows, at: (pg.page - 1) * SIZE, total: found.length, page: pg.page, sel: v.mode === 'add' ? null : sel }));
   const outside = !!sel && v.sel === sel.uid && !found.includes(sel);
   const row = sel && rows.find((r) => r.siteId === sel.siteId);
   useEffect(() => { if (panel.current) panel.current.scrollTop = 0; }, [sel && sel.uid, v.mode]);

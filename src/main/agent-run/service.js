@@ -10,8 +10,8 @@
 
 const crypto = require('node:crypto');
 const { RISKS, CONSTRAINTS, WRITE_EFFECTS, FINAL_STATES, violated, normalizeConstraints, screenContext, navigationTarget } = require('../../shared/agent-run-contract');
-const { prohibitions, quantities, terms, isStop } = require('../../shared/voice-text');
-const { resolveSites } = require('./resolve');
+const { prohibitions, quantities, perWriter, monthShift, terms, isStop } = require('../../shared/voice-text');
+const { resolveItems, resolveSites } = require('./resolve');
 const { CORE_TOOLS } = require('./core-tools');
 
 const BUDGET = { max_steps: 24, max_depth: 2, max_minutes: 60 };
@@ -149,7 +149,11 @@ class AgentRunService {
   /** The next sentence of a conversation: a child Run. "Dừng" stops what is going on instead. */
   reply(runId, req) {
     const { run, db } = this.load(runId);
-    if (isStop(req.text) && !FINAL_STATES.includes(run.state)) return this.cancel(runId);
+    if (isStop(req.text) && !FINAL_STATES.includes(run.state)) {
+      // "Dừng lại, chưa giao cho ai": what is forbidden from now on is kept for the rest of the conversation.
+      run.constraints = normalizeConstraints([...run.constraints, ...prohibitions(req.text).constraints]);
+      return this.cancel(runId);
+    }
     return this.create({ provider: run.provider, ...req }, run, db);
   }
 
@@ -168,16 +172,18 @@ class AgentRunService {
     const constraints = normalizeConstraints([...(parent ? parent.constraints : []), ...normalizeConstraints(req.constraints), ...said.constraints, ...half]);
     const heard = { ...quantities(text), terms: terms(text) };
     const before = parent ? parent.scope : { month: screen.month, params: {} };
+    const month = this.monthOf(heard.month, before.month, monthShift(text));
+    const per = perWriter(text);
 
     const run = {
       run_id: newId('run'), parent_run_id: parent ? parent.run_id : null, root_run_id: null, depth: parent ? parent.depth : 0, thread_id: parent ? parent.thread_id : newId('thr'),
       actor: { profile_id: this.profileId() },
       goal: text, input_mode: req.input_mode === 'voice' ? 'voice' : 'text',
       previous: parent ? { goal: parent.goal, question: parent.state === 'waiting_input' ? parent.question : null, answer: parent.answer } : null,
-      scope: { sites: sites.map((s, i) => ({ n: i + 1, site_id: s.site_id, domain: s.domain })), month: this.monthOf(heard.month, before.month), params: { ...before.params }, screen },
+      scope: { sites: sites.map((s, i) => ({ n: i + 1, site_id: s.site_id, domain: s.domain })), month: month.month, month_note: month.note || null, params: { ...before.params, ...(per ? { articles_per_writer: per } : {}) }, screen },
       constraints, heard, unclear_order: said.unclear,
       budget: { ...BUDGET }, used: { steps: 0, ms: 0 }, state: 'running',
-      steps: [], lists: parent ? copy(parent.lists) : [], focus: parent ? { ...parent.focus } : { site_id: null, item_refs: [], from_step: null }, references: [],
+      steps: [], lists: parent ? copy(parent.lists) : [], focus: parent ? { ...parent.focus } : { site_id: null, last_site_id: null, item: null, from_step: null }, references: [],
       answer: null, question: null, error: null, provider: req.provider || null, engine: null, row_version: 0, created_at: this.now().toISOString(), updated_at: null,
     };
     run.root_run_id = parent ? parent.root_run_id : run.run_id;
@@ -193,10 +199,16 @@ class AgentRunService {
       return this.close(run, db, 'completed', { answer: held.length ? `Điều cấm "${labels(held)}" vẫn giữ nguyên trong cuộc trao đổi này và tôi chưa làm gì. Muốn bỏ, bạn mở một yêu cầu mới, nói rõ việc cần làm, rồi tự bấm xác nhận khi tôi hỏi.` : `Cuộc trao đổi này không có điều cấm "${labels(said.lift)}". Tôi chưa làm gì. Bạn nói việc cần làm; việc có ghi dữ liệu luôn chờ bạn bấm xác nhận.` }, parent);
     }
     const which = resolveSites({ text, sites: run.scope.sites, lists: run.lists, focus: run.focus, screen });
-    run.references = which.references;
+    const rows = which.question ? { references: [], question: null } : resolveItems({ text, lists: run.lists, focus: run.focus, screen });
+    run.references = [...which.references, ...rows.references];
     const one = [...new Set(which.references.filter((r) => !r.excluded).map((r) => r.site_id))];
-    if (one.length === 1) run.focus = { site_id: one[0], item_refs: [], from_step: null };
-    if (which.question) return this.close(run, db, 'waiting_input', { question: which.question }, parent);
+    if (one.length === 1) this.about(run, one[0], null);
+    if (rows.references.length === 1) {
+      const [r] = rows.references;
+      run.focus = { ...run.focus, ...(r.site_id && !one.length ? { site_id: r.site_id, last_site_id: r.site_id } : {}), item: { ...r.item, label: r.label, site_id: r.site_id } };
+    }
+    const question = which.question || rows.question || month.question;
+    if (question) return this.close(run, db, 'waiting_input', { question }, parent);
 
     this.persist(run, db);
     this.answered(parent, run, db);
@@ -217,12 +229,25 @@ class AgentRunService {
     return [...connected].sort((a, b) => at(a) - at(b));
   }
 
-  /** "Tháng 2" without a year keeps the month already talked about when it is the same one; the year is never guessed. */
-  monthOf(said, before) {
-    if (!said) return before || null;
+  /**
+   * { month, note?, question? }. "Tháng 2" without a year is the month already talked about when that is the same one,
+   * otherwise the next one to come, and the answer says so (`note`). When the last one is nearer it may be either: asked.
+   */
+  monthOf(said, before, shift = null) {
+    const now = this.now();
+    const at = (k) => { const d = new Date(now.getFullYear(), now.getMonth() + k, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
+    const text = (m) => `tháng ${m.slice(5)}/${m.slice(0, 4)}`;
+    if (!said) return shift === null ? { month: before || null } : { month: at(shift), note: `Tôi hiểu là ${text(at(shift))}.` };
     const mm = String(said.month).padStart(2, '0');
-    return said.year ? `${said.year}-${mm}` : before && before.endsWith(`-${mm}`) ? before : null;
+    if (said.year) return { month: `${said.year}-${mm}` };
+    if (before && before.endsWith(`-${mm}`)) return { month: before };
+    const ahead = (said.month - (now.getMonth() + 1) + 12) % 12;
+    const next = at(ahead);
+    return ahead <= 6 ? { month: next, note: `Tôi hiểu là ${text(next)}.` } : { month: null, question: `Bạn muốn nói ${text(at(ahead - 12))} hay ${text(next)}?` };
   }
+
+  /** The website the conversation is about now. `last_site_id` outlives a step about several websites ("website vừa rồi"). */
+  about(run, siteId, step) { run.focus = { site_id: siteId, last_site_id: siteId || run.focus.last_site_id || null, item: null, from_step: step }; }
 
   close(run, db, state, patch, parent) {
     Object.assign(run, patch, { state });
@@ -272,6 +297,18 @@ class AgentRunService {
   stopped(run) {
     for (const s of run.steps) if (['pending', 'running', 'waiting_approval'].includes(s.state)) { s.state = 'cancelled'; s.confirm = null; }
     run.state = 'cancelled';
+    if (!run.answer) run.answer = this.stopText(run);
+  }
+
+  /** What was done and what was not when the person said stop. */
+  stopText(run) {
+    const names = (list) => [...new Set(list.map((s) => s.title || 'một bước'))].join(', ');
+    const done = run.steps.filter((s) => s.state === 'done');
+    const left = run.steps.filter((s) => s.state === 'cancelled');
+    const wrote = done.filter((s) => s.writes);
+    const unsure = run.steps.filter((s) => s.state === 'unknown');
+    return ['Đã dừng.', ...(done.length ? [`Đã xong: ${names(done)}.`] : ['Chưa xong bước nào.']), ...(left.length ? [`Chưa làm: ${names(left)}.`] : []),
+      unsure.length ? `Chưa rõ đã ghi hay chưa: ${names(unsure)}. Kiểm tra trên màn hình liên quan.` : wrote.length ? `Đã ghi vào SEO-OPS: ${names(wrote)}.` : 'Chưa ghi gì vào SEO-OPS.'].join(' ');
   }
 
   /** After the app was closed. Steps that did not finish run again; a write of unknown result is looked up first. */
@@ -335,7 +372,7 @@ class AgentRunService {
         // A planner that takes several steps in one turn leaves what has to be settled first in the record.
         if (run.steps.some((s) => s.state === 'waiting_approval')) { end('waiting_approval'); return; }
         if (run.steps.some((s) => s.state === 'unknown')) continue;
-        if (next && next.type === 'final') { end(this.unfinished(run) ? 'completed_with_errors' : 'completed', { answer: this.honest(run, String(next.text || '').slice(0, 20000)) }); return; }
+        if (next && next.type === 'final') { end(this.unfinished(run) ? 'completed_with_errors' : 'completed', { answer: this.withMonth(run, this.honest(run, String(next.text || '').slice(0, 20000))) }); return; }
         if (next && next.type === 'ask' && next.text) { end('waiting_input', { question: String(next.text).slice(0, 4000) }); return; }
         if (!next || next.type !== 'call' || typeof next.tool !== 'string') throw tagged('invalid_plan', 'Bộ lập bước trả lời sai dạng.');
         this.addStep(run, next);
@@ -382,6 +419,14 @@ class AgentRunService {
     const failed = run.steps.filter((s) => s.state === 'failed' && !done(s)).map((s) => s.title || 'một bước');
     const names = [...new Set([...run.steps.flatMap((s) => (s.state === 'done' ? s.unread || [] : [])), ...failed])];
     return names.length ? `${text}\n\nChưa đọc được: ${names.join(', ')}. Đây là lỗi đọc dữ liệu, không phải là thiếu.` : text;
+  }
+
+  /** How a month without a year was understood is always told, whether or not the planner did. */
+  withMonth(run, text) {
+    const { month, month_note: note } = run.scope;
+    if (!note || !run.steps.some((s) => s.state === 'done')) return text;
+    const [y, m] = month.split('-');
+    return new RegExp(`(?:^|\\D)0?${Number(m)}(?:/| năm )${y}`).test(text) ? text : `${note}\n\n${text}`;
   }
 
   /** The turns before this one in the same conversation, oldest first. Summaries only; a full result is read by its ref. */
@@ -537,8 +582,8 @@ class AgentRunService {
     }
     // "Nó" later on: the one website this step was about. After a step about several there is no such website.
     const about = [...new Set([...siteIds, ...namedSites(input)])];
-    if (about.length) run.focus = { site_id: about.length === 1 ? about[0] : null, item_refs: [], from_step: step.id };
-    if (input.month) run.scope.month = input.month;
+    if (about.length) { const { item } = run.focus; this.about(run, about.length === 1 ? about[0] : null, step.id); if (run.references.some((r) => r.item && item && r.item.id === item.id)) run.focus.item = item; }
+    if (input.month && input.month !== run.scope.month) Object.assign(run.scope, { month: input.month, month_note: null });
     for (const k of tool.remember || []) if (input[k] !== undefined) run.scope.params[k] = input[k];
   }
 

@@ -10,7 +10,7 @@ const { CONSTRAINTS } = require('./agent-run-contract');
  * get theirs back, by their neighbours. Doubt goes the safe way: one prohibition too many, never one too few.
  */
 const words = (text) => { const w = split(text); return w.length && w.every((x) => x === fold(x)) ? accented(w) : w; };
-const PLAIN_WORDS = { khong: 'không', chua: 'chưa', dung: 'đừng', cam: 'cấm', khoi: 'khỏi', duyet: 'duyệt', gui: 'gửi', luu: 'lưu', thang: 'tháng', thu: 'thứ', tru: 'trừ', bo: 'bỏ', go: 'gỡ', nao: 'nào', bai: 'bài', cau: 'cấu', cai: 'cài', nhat: 'nhất', dau: 'đầu', tien: 'tiên', huy: 'hủy', xac: 'xác', nhan: 'nhận', chi: 'chỉ', lap: 'lập', chay: 'chạy', truoc: 'trước', thoi: 'thôi', mot: 'một', bon: 'bốn', bay: 'bảy', tam: 'tám', chin: 'chín', tram: 'trăm', chuc: 'chục', nguoi: 'người', ma: 'mà' };
+const PLAIN_WORDS = { khong: 'không', chua: 'chưa', dung: 'đừng', cam: 'cấm', khoi: 'khỏi', duyet: 'duyệt', gui: 'gửi', luu: 'lưu', thang: 'tháng', thu: 'thứ', tru: 'trừ', bo: 'bỏ', go: 'gỡ', nao: 'nào', bai: 'bài', cau: 'cấu', cai: 'cài', nhat: 'nhất', dau: 'đầu', tien: 'tiên', huy: 'hủy', xac: 'xác', nhan: 'nhận', chi: 'chỉ', lap: 'lập', chay: 'chạy', truoc: 'trước', thoi: 'thôi', mot: 'một', bon: 'bốn', bay: 'bảy', tam: 'tám', chin: 'chín', tram: 'trăm', chuc: 'chục', nguoi: 'người', ma: 'mà', gi: 'gì', them: 'thêm', nua: 'nữa', moi: 'mỗi' };
 const UNITS = new Set(['mot', 'hai', 'ba', 'bon', 'tu', 'nam', 'sau', 'bay', 'tam', 'chin']);
 function accented(w) {
   return w.map((x, i) => {
@@ -21,6 +21,10 @@ function accented(w) {
     if (x === 'thu' && (before === 'lap' || before === 'chay')) return 'thử';
     if (x === 'muoi') return UNITS.has(before) ? 'mươi' : 'mười';
     if (x === 'lam' && before === 'muoi') return 'lăm';
+    if (x === 'lam' && after === 'gi') return 'làm';
+    if (x === 'thuc' && after === 'hien') return 'thực';
+    if (x === 'hien' && before === 'thuc') return 'hiện';
+    if (before === 'thang' && ['toi', 'nay'].includes(x)) return { toi: 'tới', nay: 'này' }[x];
     if (x === 'nam') return 'năm';
     // "thang sau", "bai sau" mean next; only "sau muoi", "sau bai" and "sau website" are the number.
     if (x === 'sau') return before !== 'thang' && ['muoi', 'bai', 'website', 'web', 'nguoi', 'idea'].includes(after) ? 'sáu' : 'sau';
@@ -95,7 +99,7 @@ function scan(text) {
   const out = { month: null, numbers: [], ordinals: [], excluded: [], superseded: [] };
   let except = false;
   for (let i = 0; i < w.length;) {
-    if (w[i] === 'trừ') { except = true; i += 1; continue; }
+    if (w[i] === 'trừ') { except = !['số', 'phần', 'đi'].includes(w[i + 1]); i += 1; continue; } // "trừ số đã giao" leaves out no website
     if (w[i] === 'tháng') {
       const slash = /^(\d{1,2})[/-](20\d\d)$/.exec(w[i + 1] || '');
       // The month is one word or "mười (một|hai)": "tháng hai năm hai bảy" is month 2 of 2027, not 25.
@@ -153,6 +157,8 @@ function prohibitions(text) {
   }
   const line = ` ${w.join(' ')} `;
   if (/ (?:chỉ xem|chỉ lập thử|lập thử|chạy thử|xem thôi|xem trước thôi) /.test(line)) set.add('simulate_only');
+  // "chưa thực hiện gì thêm", "đừng làm gì cả": nothing at all is to be written.
+  if (/ (?:chưa|không|đừng|khoan|chớ|khỏi) (?:được |cần |phải )?(?:thực hiện|làm|ghi|đổi|sửa) (?:thêm )?gì /.test(line)) set.add('simulate_only');
   return { constraints: [...set].filter((c) => c in CONSTRAINTS), lift: [...lift], unclear };
 }
 
@@ -202,7 +208,30 @@ function confirmation(text, pending, now = Date.now()) {
   return 'ok';
 }
 
-const isStop = (text) => /^(?:dừng|ngừng|stop)(?: lại| ngay| đi| hết)*$/.test(words(text).join(' '));
+/** "Dừng", also with a prohibition after it: "dừng lại, chưa thực hiện gì thêm", "dừng, khoan giao". Another order after it is no stop. */
+const STOP = /^(?:(?:thôi|ok|rồi|à|ừ) )?(?:dừng|ngừng|stop)(?: lại| ngay| đi| hết| luôn| nhé| đã)*(?:(?: và)? (?:chưa|không|đừng|khoan|chớ|khỏi)(?: được| cần| phải| có)? (?:thực hiện|làm|chạy|ghi|đổi|sửa|giao|duyệt|đăng|gửi|lưu)(?: (?:thêm|gì|nữa|cả|hết|nhé|tiếp|việc|bài|nào|ai|cho|đâu|lên|wordpress))*)*$/;
+const isStop = (text) => STOP.test(words(text).join(' '));
+
+/** Articles for each writer: "mỗi người 30 bài", "30 bài một người". null when it is not said or said twice differently. */
+function perWriter(text) {
+  const w = words(text); const WHO = ['người', 'bạn', 'writer', 'nhân'];
+  const found = new Set();
+  w.forEach((x, i) => {
+    if (x !== 'bài') return;
+    let n = null;
+    for (let k = Math.max(0, i - 4); k < i && !n; k += 1) { const r = numberAt(w, k); if (r && r.next === i) n = { value: r.value, at: k }; }
+    if (!n) return;
+    const before = w.slice(Math.max(0, n.at - 4), n.at); const after = w.slice(i + 1, i + 4);
+    if (before.some((y, k) => y === 'mỗi' && WHO.includes(before[k + 1])) || (['mỗi', 'một', '/'].includes(after[0]) && WHO.includes(after[1]))) found.add(n.value);
+  });
+  return found.size === 1 ? [...found][0] : null;
+}
+
+/** "tháng này", "tháng sau", "tháng trước" as months from now: 0, 1, -1; null when none is said. */
+function monthShift(text) {
+  const m = / tháng (này|nay|sau|tới|trước) /.exec(` ${words(text).join(' ')} `);
+  return m ? { này: 0, nay: 0, sau: 1, tới: 1, trước: -1 }[m[1]] : null;
+}
 
 /** Everything the rules read in one sentence. `raw` is always kept next to it. */
 function understand(text, { sites = [] } = {}) {
@@ -210,4 +239,4 @@ function understand(text, { sites = [] } = {}) {
   return { raw: String(text || ''), stop: isStop(text), ...q, ...p, terms: terms(text), sites: site.exact, site_candidates: site.candidates };
 }
 
-module.exports = { words, fold, quantities, numberWords, readBack, prohibitions, terms, matchEntity, confirmation, isStop, understand };
+module.exports = { words, fold, quantities, perWriter, monthShift, numberWords, readBack, prohibitions, terms, matchEntity, confirmation, isStop, understand };

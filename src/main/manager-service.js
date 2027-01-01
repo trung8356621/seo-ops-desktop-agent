@@ -33,6 +33,7 @@ class ManagerService {
     this.storeFactory = storeFactory || ((product, profile, kind) => new JsonStore(path.join(rootDir, product, profile, kind)));
     this.profileId = profileId; // () => current profile id or null
     this.cache = new Map();
+    this.commandDock = false; // true when the command bar is on: the chat then sends cluster questions there
     this.taskRunner = null; // set by the session layer: (req) => Promise<{ text, conversationId }>
     // Product workflows come from the adapter (Core stays product-neutral).
     this.planning = typeof adapter.createPlanning === 'function' ? adapter.createPlanning({ skills: () => this.ctx().skills, runTask: (req) => this.runTask(req) }) : null;
@@ -734,7 +735,9 @@ class ManagerService {
         '- Any change to business data (keywords, topics, internal links, articles, content projects) is a `plan` block using `write_contracts` (typed targets like "article:123", "keyword:45", "site:5"). Plans are previews: nothing is executed now. A content_project step must be the last step (outside rollback).',
       ]),
       '- Every plan `scope` is the website: {resource_type: manager_scope.resource_type value, resource_ids:[manager_scope.current], data_language}. A template is a step target, never the scope.',
-      '- This conversation is scoped to manager_scope.current only. If the user asks about another website, do not read or plan for it here: tell them to switch the website picker to that website (a new conversation opens in its scope).',
+      this.commandDock
+        ? '- This conversation is scoped to manager_scope.current only. For a question about another website, several websites or the whole cluster (is Prepare ready, trial plan, impact of a change), do not read or plan here: tell the Manager to give that order in the command bar (Ctrl+K), which works on every website, also on one whose Prepare is not finished.'
+        : '- This conversation is scoped to manager_scope.current only. If the user asks about another website, do not read or plan for it here: tell them to switch the website picker to that website (a new conversation opens in its scope).',
       '- Each step `payload` must match its contract `payload` JSON Schema exactly (field names, enum values, required keys; no extra keys). If a needed field does not exist in the schema, leave it out and say so in `rationale`.',
       '- Use `depends_on` for cross-module order and explain the reasoning in `analysis` and each step `rationale` with evidence refs from the data.',
       '<manager_context>',

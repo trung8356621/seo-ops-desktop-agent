@@ -20,6 +20,24 @@ export function prepareScreen({ module, nav, cluster, siteId }) {
   return { view: 'prepare', module, screen: nav.screen, title: `Prepare · ${PREPARE[module] || module}`, params: nav.params, site_ids: idsOf(cluster && cluster.sites), selected_site_id: num(nav.params.siteId) || (one ? siteId || null : null) };
 }
 
+const topicId = (t) => String(t.d.id || t.uid);
+/** A table of websites in Prepare, in the order it is shown: "website thứ ba" is its third row. rows: { site_id|siteId, domain }. */
+export const siteTableScreen = (rows) => ({
+  view: 'prepare', visible_list: { list_id: 'prepare:sites', kind: 'site', total: rows.length, page: 1, items: page(rows, 0, (r) => ({ id: String(r.site_id ?? r.siteId), label: r.domain, site_id: Number(r.site_id ?? r.siteId) })) },
+});
+
+/** Chủ đề của các website: the page on screen and the topic open beside it. at: rows before this page. */
+export const topicsScreen = ({ rows, at, total, page: n, sel }) => ({
+  view: 'prepare', selected_site_id: sel ? num(sel.siteId) : null, open_item: sel ? topicId(sel) : null,
+  visible_list: { list_id: 'prepare:topics', kind: 'topic', total, page: n, items: page(rows, at, (t) => ({ id: topicId(t), label: t.d.name, site_id: Number(t.siteId) })) },
+});
+
+/** Tra cứu từ khóa: the page on screen. d: the answer shown, open: "website:keyword" or null. */
+export const keywordsScreen = ({ d, open }) => (d ? {
+  view: 'prepare', open_item: open || null,
+  visible_list: { list_id: 'prepare:keywords', kind: 'keyword', total: d.total, page: d.page, items: page(d.items, (d.page - 1) * d.per_page, (k) => ({ id: `${k.site_id}:${k.keyword_id}`, label: k.phrase, site_id: Number(k.site_id) })) },
+} : null);
+
 export function planningScreen({ nav, session, month, sites }) {
   const ofPlan = ['plan', 'items', 'handoff'].includes(nav.tab);
   return { view: 'planning', tab: nav.tab, screen: nav.screen, title: `Planning · ${PLANNING[nav.tab] || nav.tab}`, params: nav.params, site_ids: idsOf(sites), selected_site_id: num(nav.params.siteId), session_ref: ofPlan && session ? session.session_ref : null, month: ofPlan ? month || null : null };

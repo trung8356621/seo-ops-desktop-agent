@@ -577,7 +577,7 @@ class SessionService {
     let foundation = null;
     if (this.manager && typeof this.manager.foundationContext === 'function') {
       try { foundation = await this.manager.foundationContext({ siteId, dataLanguage, directionId }); } catch { foundation = null; }
-      if (foundation && foundation.locked) throw tagged('foundation_required', 'Website này chưa hoàn tất Keyword Foundation: Agent tăng trưởng đang khóa. Mở “Keyword Foundation” để khảo sát và duyệt kế hoạch khởi tạo.', { code: 'foundation_required' });
+      if (foundation && foundation.locked) throw tagged('foundation_required', `Website này chưa hoàn tất Keyword Foundation: Agent tăng trưởng đang khóa. Mở “Keyword Foundation” để khảo sát và duyệt kế hoạch khởi tạo.${this.manager.commandDock ? ' Muốn biết website này còn thiếu gì, ra lệnh ở khung lệnh (Ctrl+K).' : ''}`, { code: 'foundation_required' });
     }
     if (mode === 'generate') {
       const sel = foundation && foundation.strategy && foundation.strategy.selected_direction;

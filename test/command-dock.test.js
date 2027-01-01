@@ -447,3 +447,15 @@ test('the real Agent Run service answers in the shapes the dock reads: open a sc
   assert.match(refusalText(refused, refused.steps[0], model.get().tools), /bạn đã dặn/);
   assert.equal(assigned, 1);
 });
+
+test('Prepare tells which websites, topics and keywords are on screen, numbered as shown', async () => {
+  const sc = await load('command/screenContext.mjs'); const m = await load('command/screens.mjs');
+  const snap = (id, v) => { const s = sc.createScreenStore(); s.publish('app', { view: 'prepare', site_ids: [11, 12] }); s.publish('prepare', { view: 'prepare', module: 'foundation' }); s.publish(id, v); return s.snapshot(); };
+  const sites = snap('prepare:sites', m.siteTableScreen([{ siteId: 12, domain: 'hai.test' }, { site_id: 11, domain: 'mot.test' }]));
+  assert.deepEqual(sites.visible_list.items.map((x) => [x.ordinal, x.site_id]), [[1, 12], [2, 11]]); assert.equal(sites.visible_list.kind, 'site');
+  const t = { uid: '12/active/d9', siteId: 12, d: { id: 'd9', name: 'Balo' } };
+  const topics = snap('prepare:topics', m.topicsScreen({ rows: [t], at: 20, total: 21, page: 2, sel: t }));
+  assert.deepEqual([topics.open_item, topics.selected_site_id, topics.visible_list.items[0].ordinal], ['d9', 12, 21]);
+  const keys = snap('prepare:keywords', m.keywordsScreen({ d: { total: 60, page: 2, per_page: 50, items: [{ site_id: 11, keyword_id: 4, phrase: 'balo' }] }, open: '11:4' }));
+  assert.deepEqual([keys.open_item, keys.visible_list.items[0].id, keys.visible_list.items[0].ordinal], ['11:4', '11:4', 51]); assert.equal(m.keywordsScreen({ d: null }), null);
+});

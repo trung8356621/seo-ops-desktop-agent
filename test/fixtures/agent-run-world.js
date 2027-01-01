@@ -15,7 +15,7 @@ const fail = (status, code, message) => { throw Object.assign(new Error(message)
 function agentRunWorld({ sites = SITES, broken = [6] } = {}) {
   const ks = keywordStoreServer({ sites });
   const st = strategyServer({ sites });
-  const state = { broken: new Set(broken), down: new Set(), hold: null };
+  const state = { broken: new Set(broken), down: new Set(), hold: null, holdOnly: null }; // hold: a promise the reads wait for; holdOnly: just this action
   st.state.broken = state.broken;
   ks.state.broken = state.broken;
   const calls = [];
@@ -56,7 +56,7 @@ function agentRunWorld({ sites = SITES, broken = [6] } = {}) {
     calls.push({ action: key, input });
     if (state.down.has(key)) fail(500, 'server_error', 'x');
     const answer = () => handlers[key](input);
-    return state.hold ? state.hold.then(answer) : answer();
+    return state.hold && (!state.holdOnly || state.holdOnly === key) ? state.hold.then(answer) : answer();
   };
   const READS = [...Object.keys(own), 'keyword-store/overview', 'keyword-store/site', 'keyword-store/search', 'keyword-store/show', 'foundation/strategy'];
   const workflowFixtures = Object.fromEntries(Object.keys(handlers).map((k) => [k, READS.includes(k) ? ask(k) : handlers[k]]));

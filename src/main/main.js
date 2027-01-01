@@ -1220,6 +1220,7 @@ app.whenReady().then(() => {
     sessionCatalog: (id) => (sessionCatalogProbe ? sessionCatalogProbe(id) : Promise.reject(new Error('unavailable'))),
   });
   // Orders to the Agent (command dock). Off unless DESKTOP_AGENT_COMMAND_DOCK=1.
+  if (service.manager) service.manager.commandDock = process.env.DESKTOP_AGENT_COMMAND_DOCK === '1' && typeof adapter.businessTools === 'function';
   registerAgentRunIpc({
     handle, adapter, storeFactory, tx: localDb ? (fn) => localDb.tx(fn) : null, profileId: () => (service.seo ? service.seo.profileId : null),
     models: {

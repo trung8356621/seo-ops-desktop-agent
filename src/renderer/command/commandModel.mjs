@@ -115,7 +115,7 @@ export function createCommand({ agentRun, unwrap, onEvent = () => () => {}, snap
       const screen_context = snapshot(); // what was on screen now; moving to another screen later does not change it
       set({ pending: { text }, text: '', voice: null, error: null });
       try {
-        const run = last ? await call('reply', last.run_id, { text, screen_context, ...(voice ? { input_mode: 'voice' } : {}) })
+        const run = last ? await call('reply', last.run_id, { text, screen_context, ...(voice ? { input_mode: 'voice' } : {}), ...(provider() ? { provider: provider() } : {}) })
           : await call('start', { text, input_mode: voice ? 'voice' : 'text', screen_context, ...(provider() ? { provider: provider() } : {}) });
         mine.add(run.run_id);
         set({ pending: null, thread: threadOf(run) });

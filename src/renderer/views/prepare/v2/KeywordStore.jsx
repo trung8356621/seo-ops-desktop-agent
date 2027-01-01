@@ -6,6 +6,8 @@ import { Btn, Link } from './StrategyParts';
 import { kfFromStatus } from './model.mjs';
 import { providerProblem } from '../../../providerChoice.mjs';
 import { plainText } from '../../../RichText';
+import { useScreenContext } from '../../../command/screenContext.mjs';
+import { keywordsScreen, siteTableScreen } from '../../../command/screens.mjs';
 import { keywordStoreService as service } from './keywordStoreService';
 import {
   historyText, STAGE_FILTER, STATES, TASK_TEXT, bucketsOf, clusterNumbers, decisionOf, firstTopic, funnel, groundOf, leftOut, reasonLabel, standing, storeTasks, topicRows,
@@ -89,6 +91,7 @@ function ClusterPage({ ctx, sites }) {
   const x = useMemo(() => clusterNumbers(sites, over.data, Object.fromEntries(Object.entries(reads).map(([k, e]) => [k.split(':')[2], e]))), [sites.length, over.data, reads]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = (f) => ctx.go('foundation', 'lookup', f);
   const host = useKeepScroll('ks:cluster', !!over.data);
+  useScreenContext('prepare:sites', over.data ? siteTableScreen(x.rows) : null);
   const sub = `Toàn cụm ${sites.length} website`;
   if (!over.data) return <><Header ctx={ctx} sites={sites} sub={sub} /><StoreError state={over.status === 'error' ? over : { status: 'loading' }} what="kho từ khóa" onRetry={over.reload}><AdvancedMenu ctx={ctx} siteId={ctx.siteId || (sites[0] && sites[0].site_id)} /></StoreError></>;
   return (
@@ -347,6 +350,7 @@ function Lookup({ ctx, sites, site }) {
   const names = useResource(id && f.topic ? siteKey(id) : null, () => service.site(id));
   const r = useKeywords({ ...(id ? { siteId: id } : {}), ...f, page: v.page, perPage: 50 });
   const d = r.shown;
+  useScreenContext('prepare:keywords', keywordsScreen({ d, open: v.open }));
   const topicName = f.topic && names.data ? (topicRows(names.data).find((t) => t.id === f.topic) || {}).name : null;
   const any = f.q || f.stage || f.reason || f.state || f.topic;
   return (

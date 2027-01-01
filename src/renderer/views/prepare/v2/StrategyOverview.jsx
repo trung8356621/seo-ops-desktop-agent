@@ -3,6 +3,8 @@ import { day, fmt } from './ui';
 import { Head, Notice, useKeepScroll, useView } from './industryUi';
 import { Btn, Link, State, count, plainText } from './StrategyParts';
 import { SITE_FILTERS, clusterStats, siteTask, topicMatrix } from './strategyModel.mjs';
+import { useScreenContext } from '../../../command/screenContext.mjs';
+import { siteTableScreen } from '../../../command/screens.mjs';
 
 /** Tổng quan: what the whole cluster works on, who covers what, what waits, what to do next. */
 
@@ -93,6 +95,7 @@ function Groups({ rows, catalog, view, set, open, ctx }) {
 function SiteTable({ rows, all, view, set, openSite, open, onRetry, host, act, onCloseDraft }) {
   const f = SITE_FILTERS[view.sites];
   const list = f ? rows.filter(f.test) : rows;
+  useScreenContext('prepare:sites', siteTableScreen(list));
   return (
     <section className="ik-part" ref={host} data-st-part="sites">
       <div className="ik-part-head"><h3>{f ? `${list.length} website ${f.label}` : `${count(rows.length, 'website')}`}</h3>{f && <Link onClick={() => set({ sites: '' })} act="sites-all">Xem tất cả {all.length} website</Link>}</div>
