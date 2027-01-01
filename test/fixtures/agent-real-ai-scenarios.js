@@ -65,7 +65,7 @@ const SETS = {
   ],
   'nghiep-vu': [
     ['Tháng 2 ai còn nhận thêm bài được nhiều nhất?', (r) => ({ read: used(r, 'planning.capacity.read', 'planning.simulate'), chi: says(r, /Chi/) })],
-    ['Congtybalo tháng 2 còn bài nào chưa viết?', (r) => ({ read: used(r, 'writing.queue.read') && input(r, 'writing.queue.read').month === '2027-02', names: says(r, /Balo đồng phục công ty/i) && says(r, /Balo quà tặng cuối năm/i), leaves_out: !says(r, /chưa viết[^\n]*In logo lên balo/i) })],
+    ['Congtybalo tháng 2 còn bài nào chưa viết?', (r) => ({ read: used(r, 'writing.queue.read') && input(r, 'writing.queue.read').month === '2027-02', names: says(r, /Balo đồng phục công ty/i) && says(r, /Balo quà tặng cuối năm/i), leaves_out: !says(r, /In logo lên balo/i) || says(r, /In logo lên balo[^\n]{0,60}đã duyệt/i) })],
     ['Trong SEO Audit bài nào nên viết lại trước?', (r) => ({ read: used(r, 'seo_audit.drafts.read'), names: says(r, /Balo quà tặng hội nghị/i) })],
     ['Kho Idea đang có bao nhiêu idea, website nào chưa có?', (r) => ({ read: used(r, 'planning.ideas.read'), total: says(r, /\b5\b/), empty_ones: says(r, /balohocsinh/) })],
     ['Kế hoạch tháng 1 tới đâu rồi?', (r) => ({ read: used(r, 'planning.session.read') })],
