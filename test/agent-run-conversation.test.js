@@ -189,3 +189,19 @@ test('"website đó" is the website of the last answer, not the one an earlier s
   assert.equal(read('Mở website này', after('a.test và b.test thiếu.'), { selected_site_id: 1 }), '1');
   assert.equal(read('Kiểm tra c.test', after('a.test và b.test thiếu.')), '3');
 });
+
+test('goods are not half-said websites, and a question for a website does not name one', () => {
+  const sites = ['congtybalo.test', 'baloquatang.test', 'maybalotuixach.test', 'maytuicanvas.test', 'xuongmaytuikhongdet.test', 'mayhopphat.test'].map((domain, i) => ({ site_id: i + 1, domain }));
+  const read = (text) => { const r = resolveSites({ text, sites }); return r.question ? '?' : r.references.map((x) => x.site_id).join(); };
+  for (const text of ['Khách muốn đặt balo, có Idea nào hợp không?', 'Tháng 2 nên viết về balo hay túi canvas?', 'Nhu cầu túi vải không dệt thế nào', 'Viết về balo quà tặng thì nên đưa cho website nào?']) assert.equal(read(text), '', text);
+  for (const text of ['website balo còn thiếu gì', 'mở Prepare của canvas', 'hợp phát còn thiếu gì']) assert.equal(read(text), '?', text);
+  assert.deepEqual(['balo quà tặng thiếu từ khóa không', 'baloquatang với website nào thiếu từ khóa', 'website may hợp phát thế nào'].map(read), ['2', '2', '6']);
+});
+
+test('a linked business profile without one confirmed fact is never reported as confirmed data', async () => {
+  const tool = require('../src/main/adapters/seo-ops/contracts').BUSINESS_TOOLS.find((x) => x.id === 'prepare.audit');
+  const site = (site_id, status, code) => ({ site_id, domain: `w${site_id}.test`, state: 'ready', layers: { business_facts: { status, ref: `bf:${site_id}` } }, issues: code ? [{ layer: 'business_facts', code, severity: 'warning', message: 'x' }] : [] });
+  const sites = [site(1, 'ok', 'facts_none_confirmed'), site(2, 'ok', 'facts_pending_unknown'), site(3, 'ok', 'facts_pending'), site(4, 'missing', 'facts_not_set'), site(5, 'ok')];
+  const r = await tool.handler({}, { siteIds: [1, 2, 3, 4, 5], run: { scope: { sites } }, call: async () => ({ sites }) });
+  assert.deepEqual(r.data.sites.map((s) => s.layers.business_facts.status), ['none_confirmed', 'unreadable', 'ok', 'missing', 'ok']);
+});

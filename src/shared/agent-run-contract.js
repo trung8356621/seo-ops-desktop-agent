@@ -109,4 +109,7 @@ function navigationTarget(raw) {
   };
 }
 
-module.exports = { RISKS, EFFECTS, WRITE_EFFECTS, CONSTRAINTS, SCOPES, RUN_STATES, FINAL_STATES, STEP_STATES, READ_STATES, VIEWS, INSIDE, violated, normalizeConstraints, screenContext, navigationTarget };
+/** Kinds of things kept back from a model (main/agent-run/privacy.js), in the words the person reads. */
+const HIDDEN_LABEL = Object.freeze({ email: 'email', phone: 'số điện thoại', secret: 'mật khẩu hoặc khóa', number: 'số giấy tờ hoặc tài khoản', address: 'địa chỉ', staff: 'nhân sự', person: 'người khác', field: 'trường dữ liệu', row: 'dòng ngoài phạm vi' });
+
+module.exports = { HIDDEN_LABEL, RISKS, EFFECTS, WRITE_EFFECTS, CONSTRAINTS, SCOPES, RUN_STATES, FINAL_STATES, STEP_STATES, READ_STATES, VIEWS, INSIDE, violated, normalizeConstraints, screenContext, navigationTarget };

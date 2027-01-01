@@ -905,7 +905,7 @@ class SessionService {
    * own task conversation, started by an explicit Manager action. Same provider gate, workspace, cancellation and
    * history as chat; no intent routing, no Manager chat context, no paid fallback. Returns the provider's text.
    */
-  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null, workspaceScope = null, onStart = null, taskInputs = null, thread = null }) {
+  async runTask({ siteId, dataLanguage, provider, title, prompt, kind, workspaceFiles = null, sessionConfig = null, workspaceScope = null, onStart = null, taskInputs = null, thread = null, beforeSend = null }) {
     // Global Industry tasks intentionally pass siteId null/0 — must not use Growth Agent readiness or per-site assert.
     const globalTask = siteId == null || siteId === 0;
     const taskSiteId = globalTask ? 0 : siteId;
@@ -941,6 +941,8 @@ class SessionService {
       // Several steps of one piece of work: { id, context, first, followUp }. A runtime that supports threads gets the
       // context once, and `followUp` while the thread `id` still lives; any other runtime gets the complete `prompt`.
       thread: workspaceScope && thread && typeof thread === 'object' ? thread : null,
+      // Told the exact text right before it is sent, and may hold or refuse it.
+      beforeSend: typeof beforeSend === 'function' ? beforeSend : null,
       // Caller opt-in for one isolated task (Owner transport experiment): inputs as ACP embedded resources even when
       // the provider default is file reads. Only 'embedded' is accepted; the permission policy is unchanged and the
       // ACP client still refuses when the agent does not advertise promptCapabilities.embeddedContext.
@@ -1060,10 +1062,18 @@ class SessionService {
       this.emit({ type: 'message.delta', conversationId: conv.id, text: prefix });
     }
     let promptText = plan.text;
-    if (thread) {
-      const continued = turn.sessionId === threadId && conn.isLive(threadId);
-      promptText = continued ? thread.followUp : thread.first;
-      turn.threadUsed = { id: turn.sessionId, continued };
+    let asked = null;
+    for (;;) {
+      const continued = !!thread && turn.sessionId === threadId && conn.isLive(threadId);
+      if (thread) {
+        promptText = continued ? thread.followUp : thread.first;
+        turn.threadUsed = { id: turn.sessionId, continued };
+      }
+      // Asked again when the thread ended while the answer was waited for: then another text goes out.
+      if (!turn.beforeSend || asked === promptText) break;
+      asked = promptText;
+      await turn.beforeSend({ context: thread && !continued ? thread.context : null, text: promptText }); // eslint-disable-line no-await-in-loop -- one text at a time
+      if (turn.cancelRequested) return 'cancelled';
     }
     if (this.manager && managerContext) {
       try { promptText = `${plan.text}

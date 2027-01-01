@@ -94,6 +94,18 @@
 .cmd-history button { display: grid; gap: 2px; width: 100%; padding: 10px 16px; border: 0; border-bottom: 1px solid var(--line2); border-radius: 0; text-align: left; }
 .cmd-history b { font-weight: 600; overflow-wrap: anywhere; } .cmd-history span { color: var(--muted); font-size: 12.5px; }
 
+.cmd-look { display: flex; align-items: center; gap: 7px; margin: 8px 0 0; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.cmd-look input { width: 15px; height: 15px; margin: 0; accent-color: var(--cmd-brand); }
+.cmd-sent { width: 100%; }
+.cmd-sent pre { max-height: 260px; margin: 0; padding: 10px 12px; overflow: auto; border-radius: 8px; background: #f5f6fa; color: var(--cmd-ink); font: 12px/1.5 Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cmd-sent pre:focus-visible { outline: 2px solid var(--cmd-brand); outline-offset: 1px; }
+.cmd-sent details { margin-top: 8px; } .cmd-sent summary, .cmd-sends summary { color: var(--muted); font-size: 12.5px; cursor: pointer; }
+.cmd-sent .cmd-hint { margin: 8px 0 0; overflow-wrap: anywhere; }
+.cmd-sends { width: 100%; }
+.cmd-sends ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.cmd-sends li { display: grid; gap: 2px; padding: 6px 0; color: var(--muted); font-size: 12.5px; }
+.cmd-sends li > button { justify-self: start; padding: 0; border: 0; }
+
 /* The panel stands beside the screen, never over it: its buttons stay reachable. A narrow screen scrolls sideways. */
 @media (max-width: 1500px) {
   .cmd-panel { width: 380px; }

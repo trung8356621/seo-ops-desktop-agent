@@ -1,8 +1,8 @@
 import contract from '../../shared/agent-run-contract.js';
-import { hashOf } from './commandModel.mjs';
+import { hashOf, waitingSend } from './commandModel.mjs';
 
 /** A Run in the words of the person who gave the order. No tool names, ids or technical states reach the screen. */
-const { CONSTRAINTS, violated } = contract;
+const { CONSTRAINTS, HIDDEN_LABEL, violated } = contract;
 
 export const RUN_STATE = {
   running: ['Đang làm', 'info'], waiting_approval: ['Cần bạn xác nhận', 'warn'], waiting_input: ['Cần bạn trả lời', 'warn'], waiting_external: ['Đang chờ kết quả', 'info'], paused: ['Tạm dừng', 'warn'],
@@ -16,11 +16,21 @@ const KIND_TEXT = {
   conflict: 'Dữ liệu vừa thay đổi. Xem lại rồi làm lại.', quota_exhausted: 'Hết hạn mức của Agent.', out_of_scope: 'Website này nằm ngoài phạm vi của lệnh.', foundation_required: 'Prepare chưa hoàn tất nên chưa làm được.',
 };
 
-export const runState = (run) => RUN_STATE[run.state] || ['Chưa rõ trạng thái', 'warn'];
+export const runState = (run) => (waitingSend(run) ? ['Chờ bạn cho gửi', 'warn'] : null) || RUN_STATE[run.state] || ['Chưa rõ trạng thái', 'warn'];
 export const stepState = (step) => STEP_STATE[step.state] || ['Chưa rõ trạng thái', '?'];
 export const toolOf = (tools, step) => tools.find((t) => t.id === step.tool) || null;
 export const stepTitle = (tools, step) => (toolOf(tools, step) || {}).title || 'Một bước của lệnh';
 export const constraintChips = (run) => (run.constraints || []).map((c) => (CONSTRAINTS[c] ? CONSTRAINTS[c].label : 'Có một điều cấm app chưa hiểu'));
+
+/** What was taken out of one message: "Đã che 3 nhân sự, 1 email". Fields and rows left out are told apart: they are not hidden values. */
+export function hiddenText(send) {
+  const h = send.hidden || {};
+  const list = (keys) => keys.filter((k) => h[k] > 0).map((k) => `${h[k].toLocaleString('vi-VN')} ${HIDDEN_LABEL[k]}`).join(', ');
+  const masked = list(Object.keys(HIDDEN_LABEL).filter((k) => !['field', 'row'].includes(k)));
+  const left = list(['field', 'row']);
+  return [masked ? `Đã che ${masked}` : 'Không có thông tin riêng cần che', left && `không gửi ${left}`].filter(Boolean).join('; ');
+}
+export const sendsGone = (run) => (run.sends || []).filter((s) => s.state === 'sent');
 
 /** A sentence for a person; a bare code is replaced by what it means. */
 export function problemText(error, fallback = 'Có lỗi khi làm bước này.') {

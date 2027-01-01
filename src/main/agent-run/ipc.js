@@ -7,6 +7,7 @@ const { jsonPlanner } = require('./planner-json');
 const { mcpPlanner, runAgentFactory } = require('./planner-mcp');
 const { TRANSPORTS, plannerRouter } = require('./planner-router');
 const { plannerFromEnv } = require('./planner-mock');
+const { guarded } = require('./privacy');
 const { CONSTRAINTS } = require('../../shared/agent-run-contract');
 
 const bad = (what) => { throw Object.assign(new Error(`invalid ${what}`), { kind: 'invalid_input' }); };
@@ -24,11 +25,14 @@ function order(req) {
   // A prohibition is never dropped because it came in a wrong shape.
   if (r.constraints != null && !(Array.isArray(r.constraints) && r.constraints.length <= 20 && r.constraints.every((c) => typeof c === 'string'))) bad('constraints');
   if (r.screen_context != null && (typeof r.screen_context !== 'object' || JSON.stringify(r.screen_context).length > 200000)) bad('screen context');
+  if (r.review_send != null && typeof r.review_send !== 'boolean') bad('review');
   return {
-    text: r.text || '', input_mode: r.input_mode || 'text', constraints: r.constraints || [], screen_context: r.screen_context || null,
+    text: r.text || '', review_send: r.review_send === true, input_mode: r.input_mode || 'text', constraints: r.constraints || [], screen_context: r.screen_context || null,
     ...(r.provider != null ? { provider: match(r.provider, /^[a-z0-9][a-z0-9-]{0,63}$/, 'provider') } : {}),
   };
 }
+
+const sendNo = (v) => (Number.isInteger(v) && v > 0 && v <= 500 ? v : bad('send number'));
 
 const localDay = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
@@ -44,7 +48,8 @@ function modelPlanner({ models, env }) {
   const createAgent = runAgentFactory({ baseDir: agentDir, mockAgentPath });
   const planners = Object.fromEntries(Object.entries(TRANSPORTS).map(([provider, t]) => {
     const deps = { provider, label: t.label, today };
-    return [provider, t.transport === 'json' || (t.mock && !mockAgentPath) ? jsonPlanner({ ...deps, runTask }) : mcpPlanner({ ...deps, createAgent, model })];
+    // No planner that calls a model exists outside the Shield (privacy.js).
+    return [provider, guarded(t.transport === 'json' || (t.mock && !mockAgentPath) ? jsonPlanner({ ...deps, runTask }) : mcpPlanner({ ...deps, createAgent, model }), t.label)];
   }));
   return plannerRouter({ planners, ai: env.DESKTOP_AGENT_RUN_AI === '1' });
 }
@@ -77,6 +82,8 @@ function registerAgentRunIpc({ handle, adapter, storeFactory, tx, profileId, emi
   handle('agentRun:undoDrop', (id, step) => on().dropUndo(runId(id), stepId(step)));
   handle('agentRun:cancel', (id) => on().cancel(runId(id)));
   handle('agentRun:resume', (id) => on().resume(runId(id)));
+  handle('agentRun:sent', (id, n) => on().sent(runId(id), sendNo(n)));
+  handle('agentRun:allowSend', (id, n) => on().allowSend(runId(id), sendNo(n)));
   handle('agentRun:result', (id, step) => on().result(runId(id), stepId(step)));
   return service;
 }

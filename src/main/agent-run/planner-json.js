@@ -64,7 +64,7 @@ function jsonPlanner({ provider, label, runTask, today }) {
   return {
     id: provider,
     async next(turn) {
-      const { run, tools, observations, signal } = turn;
+      const { run, tools, observations, signal, send } = turn;
       const began = Date.now();
       const context = [rulesText(), toolText(tools), FORM].join('\n\n');
       const kept = threads.get(run.thread_id);
@@ -88,7 +88,7 @@ function jsonPlanner({ provider, label, runTask, today }) {
           if (signal.aborted) throw Object.assign(new Error('cancelled'), { kind: 'cancelled' });
           out = await runTask({ // eslint-disable-line no-await-in-loop -- one answer at a time
             siteId: null, provider, kind: 'agent.run', title: run.goal.slice(0, 60), workspaceScope: 'agent-run', prompt: [context, whole, again].filter(Boolean).join('\n\n'),
-            thread: { id, context, first: [whole, again].filter(Boolean).join('\n\n'), followUp: again || more },
+            beforeSend: send, thread: { id, context, first: [whole, again].filter(Boolean).join('\n\n'), followUp: again || more },
             onStart: ({ cancel }) => { stop = cancel; if (signal.aborted) cancel(); },
           });
         } catch (err) { threads.delete(run.thread_id); throw providerError(err, label); } finally { signal.removeEventListener('abort', onAbort); }

@@ -72,6 +72,11 @@ const siteIds = z.array(siteId).min(1).max(100).optional().describe('Bỏ trốn
 const monthOf = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).describe('Tháng, dạng YYYY-MM');
 
 const LAYERS = ['industry_context', 'market_research', 'website_direction', 'master_strategy', 'keyword_foundation', 'business_facts'];
+/** SEO-OPS says "ok" once a business profile is linked; whether it holds one confirmed fact is told only by the issues. */
+const factsState = (layer, issues) => {
+  const has = (code) => arr(issues).some((x) => x.layer === 'business_facts' && x.code === code);
+  return !layer || layer.status !== 'ok' ? layer && layer.status : has('facts_none_confirmed') ? 'none_confirmed' : has('facts_pending_unknown') ? 'unreadable' : 'ok';
+};
 const LAYER_NAMES = { industry_context: 'Kiến thức ngành', market_research: 'Nghiên cứu thị trường', website_direction: 'Định hướng website', master_strategy: 'Chiến lược chủ đề', keyword_foundation: 'Kho từ khóa', business_facts: 'Dữ kiện doanh nghiệp' };
 const PART_NAMES = {
   industry: 'Kiến thức ngành', 'market-research': 'Nghiên cứu thị trường', 'website-strategy': 'Định hướng website', 'master-strategy': 'Chiến lược chủ đề', foundation: 'Kho từ khóa', sites: 'Tình trạng từng website',
@@ -167,14 +172,14 @@ const BUSINESS_TOOLS = [
 
   T('prepare.audit', {
     title: 'Kiểm tra Prepare',
-    description: 'Đối chiếu các phần Prepare đã duyệt của từng website: phần nào thiếu, phần nào mâu thuẫn, nên sửa gì. Chỉ đọc.',
+    description: 'Đối chiếu các phần Prepare đã duyệt của từng website: phần nào thiếu, phần nào mâu thuẫn, nên sửa gì. business_facts là "none_confirmed" khi website đã gắn hồ sơ doanh nghiệp nhưng chưa có dữ kiện nào được xác nhận: nói là chưa có, dù website vẫn đủ điều kiện. Chỉ đọc.',
     input: z.object({ site_ids: siteIds }).strict(),
     scope: 'sites', risk: 'read', effects: [],
     async handler(_input, ctx) {
       const r = await ctx.call('planning', 'prepare-audit', 'POST', { site_ids: ctx.siteIds });
       const sites = perSite(rowsOf(r, 'sites', 'kết quả kiểm tra Prepare'), ctx, { state: 'unreadable', layers: {}, issues: [] }).map((s) => ({
         order: s.order, site_id: s.site_id, domain: s.domain, state: ['ready', 'incomplete'].includes(s.state) ? s.state : 'unreadable',
-        layers: Object.fromEntries(Object.entries(s.layers || {}).map(([k, l]) => [k, { status: l && l.status, ref: (l && l.ref) || null, approved_at: (l && l.approved_at) || null }])),
+        layers: Object.fromEntries(Object.entries(s.layers || {}).map(([k, l]) => [k, { status: k === 'business_facts' ? factsState(l, s.issues) : l && l.status, ref: (l && l.ref) || null, approved_at: (l && l.approved_at) || null }])),
         issues: arr(s.issues).slice(0, 30).map((x) => ({ layer: x.layer, code: x.code, severity: x.severity, message: cut(x.message, 400), fix: fixOf(x.fix, s.site_id) })),
         issue_count: arr(s.issues).length,
       }));

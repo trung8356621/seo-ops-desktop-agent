@@ -8,17 +8,19 @@ import voice from '../../shared/voice-text.js';
 const LIVE = ['running', 'waiting_external'];
 const WAITING = ['waiting_approval', 'waiting_input'];
 export const isLive = (run) => !!run && LIVE.includes(run.state);
+/** The message to the model that waits until the person has read it, or null. */
+export const waitingSend = (run) => (isLive(run) && (run.sends || []).find((s) => s.state === 'waiting')) || null;
 export const isFinal = (run) => !!run && contract.FINAL_STATES.includes(run.state);
 export const stepKey = (run, step) => `${run.run_id}/${step.id}`;
 export const hashOf = (step) => (step.confirm && step.confirm.action_hash) || null;
 const byAge = (a, b) => String(a.created_at).localeCompare(String(b.created_at)) || (a.depth || 0) - (b.depth || 0);
 const threadOf = (run) => run.thread_id || run.root_run_id || run.run_id;
 
-const EMPTY = { ready: false, enabled: false, tools: [], runs: {}, thread: null, text: '', voice: null, partial: '', pending: null, error: null, busy: null, seen: {}, results: {}, opened: null };
+const EMPTY = { ready: false, enabled: false, tools: [], runs: {}, thread: null, text: '', voice: null, partial: '', pending: null, error: null, busy: null, seen: {}, results: {}, sent: {}, review: false, opened: null };
 
 /** agentRun: the preload API of the contract. `unwrap` turns { ok, data } into data or throws. */
-export function createCommand({ agentRun, unwrap, onEvent = () => () => {}, snapshot, provider = () => null }) {
-  let state = EMPTY;
+export function createCommand({ agentRun, unwrap, onEvent = () => () => {}, snapshot, provider = () => null, kept = null }) {
+  let state = { ...EMPTY, review: !!kept && kept.get() === true };
   let profile = null; // the SEO-OPS connection whose Runs are shown
   const mine = new Set(); // Runs ordered in this window since it opened: only these may open a screen by themselves
   const listeners = new Set();
@@ -77,7 +79,7 @@ export function createCommand({ agentRun, unwrap, onEvent = () => () => {}, snap
      */
     async init(connection = null) {
       if (!agentRun || typeof agentRun.tools !== 'function') { set({ ready: true }); return; }
-      if (connection && profile && connection !== profile) set({ runs: {}, thread: null, results: {}, seen: {}, pending: null, error: null });
+      if (connection && profile && connection !== profile) set({ runs: {}, thread: null, results: {}, sent: {}, seen: {}, pending: null, error: null });
       if (connection) profile = connection;
       let on = null;
       try { on = await call('tools'); } catch { on = null; }
@@ -112,11 +114,12 @@ export function createCommand({ agentRun, unwrap, onEvent = () => () => {}, snap
       const text = state.text.trim();
       const last = current();
       const voice = state.voice;
+      const look = state.review ? { review_send: true } : {};
       const screen_context = snapshot(); // what was on screen now; moving to another screen later does not change it
       set({ pending: { text }, text: '', voice: null, error: null });
       try {
-        const run = last ? await call('reply', last.run_id, { text, screen_context, ...(voice ? { input_mode: 'voice' } : {}), ...(provider() ? { provider: provider() } : {}) })
-          : await call('start', { text, input_mode: voice ? 'voice' : 'text', screen_context, ...(provider() ? { provider: provider() } : {}) });
+        const run = last ? await call('reply', last.run_id, { text, screen_context, ...look, ...(voice ? { input_mode: 'voice' } : {}), ...(provider() ? { provider: provider() } : {}) })
+          : await call('start', { text, input_mode: voice ? 'voice' : 'text', screen_context, ...look, ...(provider() ? { provider: provider() } : {}) });
         mine.add(run.run_id);
         set({ pending: null, thread: threadOf(run) });
         ingest(run);
@@ -128,6 +131,24 @@ export function createCommand({ agentRun, unwrap, onEvent = () => () => {}, snap
       }
     },
     stop() { const run = current(); return run && !isFinal(run) ? act('cancel', () => call('cancel', run.run_id)) : null; },
+    /** Read what goes to the model before it goes. It holds for orders given from now on. */
+    setReview(on) { set({ review: on === true }); if (kept) kept.set(on === true); },
+    /** The person read message `n`, as it is on screen, and lets it go. */
+    allowSend(runId, n) {
+      const w = waitingSend(state.runs[runId]);
+      const text = state.sent[`${runId}/${n}`];
+      if (!w || w.n !== n || !text || text.status !== 'ready') { set({ error: 'Chưa đọc được nội dung sắp gửi nên chưa gửi được.' }); return null; }
+      return act('allow', () => call('allowSend', runId, n));
+    },
+    /** The exact text of message `n`, from this computer. */
+    async loadSent(runId, n) {
+      const key = `${runId}/${n}`;
+      if (state.sent[key] && state.sent[key].status !== 'unreadable') return;
+      set({ sent: { ...state.sent, [key]: { status: 'loading', data: null } } });
+      let entry;
+      try { entry = { status: 'ready', data: await call('sent', runId, n) }; } catch { entry = { status: 'unreadable', data: null }; }
+      set({ sent: { ...state.sent, [key]: entry } });
+    },
     cancel: (runId) => act('cancel', () => call('cancel', runId)),
     resume: (runId) => act('resume', () => call('resume', runId)),
     /** hash: the one on the card the person pressed. */
@@ -183,4 +204,4 @@ export function createCommand({ agentRun, unwrap, onEvent = () => () => {}, snap
 }
 
 export const targetOf = (step) => step.navigate || (step.result && step.result.navigate) || null;
-export const needsPerson = (run) => !!run && (WAITING.includes(run.state) || ['interrupted', 'needs_reconcile'].includes(run.state));
+export const needsPerson = (run) => !!run && (!!waitingSend(run) || WAITING.includes(run.state) || ['interrupted', 'needs_reconcile'].includes(run.state));

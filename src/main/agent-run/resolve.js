@@ -66,10 +66,25 @@ function withoutTitles(text, sites) {
   return out.join(' ');
 }
 
+/** Our goods, in words that are also parts of our domains. Alone they are goods ("khách muốn đặt balo"), not a half-said website. */
+const GOODS = new Set(['balo', 'ba', 'lo', 'tui', 'xach', 'vai', 'canvas', 'khong', 'det', 'qua', 'tang']);
+const POINTS_AT = new Set([...SITE_WORDS, 'cua', 'ben', 'mo']);
+/** The sentence without goods, unless a word before them points at a website: "website balo", "Prepare của canvas". */
+function withoutGoods(text) {
+  const w = words(text);
+  const goods = w.map((x) => GOODS.has(plain(x)));
+  return w.map((x, i) => { let b = i; while (b > 0 && goods[b]) b -= 1; return goods[i] && !POINTS_AT.has(plain(w[b])) ? ',' : x; }).join(' ');
+}
+const WHICH_SITE = new RegExp(`(?:^| )(?:${SITE_WORDS.join('|')}) nào(?: |$)`);
+
 /** Websites said by name. Two websites with the same name and different endings are not told apart by the name alone. */
 function byName(sentence, sites) {
   const text = withoutTitles(sentence, sites);
-  const { exact, candidates } = matchEntity(text, sites.map((s) => ({ id: s.site_id, name: s.domain })));
+  const list = sites.map((s) => ({ id: s.site_id, name: s.domain }));
+  const bare = matchEntity(withoutGoods(text), list);
+  // "Viết về balo quà tặng thì nên đưa cho website nào?" asks for a website; it does not name one.
+  const { exact } = WHICH_SITE.test(words(text).join(' ')) ? bare : matchEntity(text, list);
+  const candidates = exact.length ? [] : bare.candidates;
   const said = fold(text);
   const full = exact.filter((x) => said.includes(plain(x.name).replace(/^www\./, '')));
   const stem = (x) => plain(x.name).replace(/^www\./, '').split('.')[0];

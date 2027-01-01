@@ -2,16 +2,19 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { api, unwrap } from '../api';
 import { deriveLifecycle } from '../lifecycle';
 import { Readable } from '../RichText';
-import { createCommand, isFinal, isLive, needsPerson, stepKey, targetOf } from './commandModel.mjs';
+import { createCommand, isFinal, isLive, needsPerson, stepKey, targetOf, waitingSend } from './commandModel.mjs';
 import { createNavigator } from './navigation.mjs';
 import { screen } from './screenContext.mjs';
 import { IdeaCard, SavedIdeas } from './IdeaCard.jsx';
-import { confirmView, constraintChips, ownLists, problemText, proposalView, refusalText, savedView, resultTable, runLine, runState, scopeText, stepState, stepTitle } from './runText.mjs';
+import { confirmView, constraintChips, hiddenText, ownLists, problemText, proposalView, refusalText, savedView, resultTable, runLine, runState, scopeText, sendsGone, stepState, stepTitle } from './runText.mjs';
 import './command.css';
 
 /** The one command bar of the app. It lives here, outside every screen, so changing the menu loses nothing. */
 const providerNow = { current: null };
-export const command = createCommand({ agentRun: api && api.agentRun, unwrap, onEvent: (fn) => api.onEvent(fn), snapshot: screen.snapshot, provider: () => providerNow.current });
+export const command = createCommand({ agentRun: api && api.agentRun, unwrap, onEvent: (fn) => api.onEvent(fn), snapshot: screen.snapshot, provider: () => providerNow.current, kept: {
+  get: () => { try { return localStorage.getItem('cmd.reviewSend') === '1'; } catch { return false; } },
+  set: (on) => { try { localStorage.setItem('cmd.reviewSend', on ? '1' : '0'); } catch { /* this window only */ } },
+} });
 /** Speech comes in here (see submitTranscript in commandModel.mjs): into the input, for the person to read and send. */
 export const submitTranscript = command.submitTranscript;
 
@@ -95,7 +98,7 @@ function Dock({ model, state, navigate, siteName }) {
         {live}
         {composer}
         <button type="button" className={`cmd-status${needsPerson(run) ? ' warn' : ''}`} aria-expanded="false" onClick={() => { wantFocus.current = true; show(); }} data-cmd="open">
-          {isLive(run) || state.pending ? <i className="spinner" /> : null}<span>{went && went.status !== 'done' ? 'Chưa mở được màn hình' : line || 'Mở khung lệnh'}</span>
+          {(isLive(run) && !waitingSend(run)) || state.pending ? <i className="spinner" /> : null}<span>{went && went.status !== 'done' ? 'Chưa mở được màn hình' : line || 'Mở khung lệnh'}</span>
         </button>
         {isLive(run) && <button type="button" onClick={() => model.stop()} disabled={!!state.busy} data-cmd="stop">Dừng</button>}
       </section>
@@ -167,6 +170,7 @@ function Composer({ inputRef, model, state, where, compact, onSend }) {
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); onSend(); } }} data-cmd="input" />
         <button type="submit" className="primary" disabled={!!why} title={why || 'Gửi lệnh (Enter)'} data-cmd="send">Gửi</button>
       </div>
+      {!compact && <label className="cmd-look"><input type="checkbox" checked={state.review} onChange={(e) => model.setReview(e.target.checked)} data-cmd="review-send" /> Cho tôi xem trước dữ liệu gửi AI</label>}
     </form>
   );
 }
@@ -184,7 +188,7 @@ function RunView({ run, last, model, state, siteName, onOpen }) {
   return (
     <article className="cmd-run" data-run-state={run.state}>
       <p className="cmd-said">{run.goal}</p>
-      <div className="cmd-facts"><span className={`cmd-state ${tone}`} data-cmd="state">{isLive(run) && <i className="spinner" />}{label}</span>{scope && <span data-cmd="scope">{scope}</span>}</div>
+      <div className="cmd-facts"><span className={`cmd-state ${tone}`} data-cmd="state">{isLive(run) && !waitingSend(run) && <i className="spinner" />}{label}</span>{scope && <span data-cmd="scope">{scope}</span>}</div>
       {chips.length > 0 && <ul className="cmd-chips" aria-label="Điều cấm đang áp dụng" data-cmd="constraints">{chips.map((c) => <li key={c}>{c}</li>)}</ul>}
       {steps.length > 0 && (
         <ol className="cmd-steps" data-cmd="steps">
@@ -212,8 +216,63 @@ function RunView({ run, last, model, state, siteName, onOpen }) {
       )}
       {run.state === 'failed' && !failed.length && <div className="cmd-note err" data-cmd="failed"><b>Chưa làm được lệnh này</b><span>{problemText(run.error, 'Không rõ nguyên nhân. Thử ra lệnh lại.')}</span>
           {last && run.error && <div className="cmd-acts"><button type="button" disabled={busy} onClick={() => model.resume(run.run_id)} data-cmd="retry">Thử tiếp</button></div>}</div>}
-      {last && !isFinal(run) && isLive(run) && <button type="button" onClick={() => model.stop()} disabled={busy} title="Dừng (Ctrl+.)" data-cmd="stop">{state.busy === 'cancel' ? 'Đang dừng…' : 'Dừng'}</button>}
+      {waitingSend(run) ? <SendCard run={run} send={waitingSend(run)} model={model} state={state} /> : null}
+      {sendsGone(run).length > 0 && <Sent run={run} model={model} state={state} />}
+      {last && !isFinal(run) && isLive(run) && !waitingSend(run) && <button type="button" onClick={() => model.stop()} disabled={busy} title="Dừng (Ctrl+.)" data-cmd="stop">{state.busy === 'cancel' ? 'Đang dừng…' : 'Dừng'}</button>}
     </article>
+  );
+}
+
+/** The exact text of one message to the model, as kept on this computer. */
+function SentText({ run, n, model, state }) {
+  const key = `${run.run_id}/${n}`;
+  const t = state.sent[key];
+  useEffect(() => { model.loadSent(run.run_id, n); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!t || t.status === 'loading') return <p className="cmd-wait"><i className="spinner" /> Đang đọc nội dung</p>;
+  if (t.status !== 'ready') return <div className="cmd-note err" data-cmd="sent-unreadable"><span>Chưa đọc được nội dung của lần gửi này.</span><button type="button" onClick={() => model.loadSent(run.run_id, n)}>Đọc lại</button></div>;
+  return (
+    <div className="cmd-sent" data-cmd="sent-text">
+      <pre tabIndex={0} aria-label="Nội dung gửi AI">{t.data.text}</pre>
+      {t.data.context && <details><summary>Hướng dẫn kèm theo cho AI</summary><pre tabIndex={0} aria-label="Hướng dẫn kèm theo">{t.data.context}</pre></details>}
+      {(t.data.dropped || []).length > 0 && <p className="cmd-hint">Trường không gửi: {t.data.dropped.join(', ')}</p>}
+    </div>
+  );
+}
+
+/** Nothing leaves this computer until its button is pressed; the text is the one that will be sent, letter for letter. */
+function SendCard({ run, send, model, state }) {
+  const t = state.sent[`${run.run_id}/${send.n}`];
+  const id = `cmd-send-${run.run_id}-${send.n}`.replace(/\W/g, '-');
+  return (
+    <div className="cmd-card" role="group" aria-labelledby={id} data-cmd="send-review" data-send={send.n}>
+      <h3 id={id}>Gửi nội dung này cho AI?</h3>
+      <p className="cmd-hint">{hiddenText(send)}. Tổng {send.chars.toLocaleString('vi-VN')} ký tự.</p>
+      <SentText run={run} n={send.n} model={model} state={state} />
+      <div className="cmd-acts">
+        <button type="button" className="primary" disabled={!!state.busy || !t || t.status !== 'ready'} onClick={() => model.allowSend(run.run_id, send.n)} data-cmd="send-yes">{state.busy === 'allow' ? 'Đang gửi…' : 'Gửi cho AI'}</button>
+        <button type="button" disabled={!!state.busy} onClick={() => model.cancel(run.run_id)} data-cmd="send-no">Không gửi, dừng lệnh</button>
+      </div>
+    </div>
+  );
+}
+
+/** What went to the model for this order, message by message. */
+function Sent({ run, model, state }) {
+  const [open, setOpen] = useState(null);
+  const gone = sendsGone(run);
+  return (
+    <details className="cmd-sends" data-cmd="sends">
+      <summary>Dữ liệu đã gửi AI ({gone.length} lần)</summary>
+      <ul>
+        {gone.map((s) => (
+          <li key={s.n}>
+            <button type="button" className="link" aria-expanded={open === s.n} onClick={() => setOpen(open === s.n ? null : s.n)} data-sent={s.n}>Lần {s.n}, {s.chars.toLocaleString('vi-VN')} ký tự</button>
+            <span>{hiddenText(s)}</span>
+            {open === s.n && <SentText run={run} n={s.n} model={model} state={state} />}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

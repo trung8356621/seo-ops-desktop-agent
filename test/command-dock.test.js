@@ -19,19 +19,19 @@ const TOOLS = [
 const run = (over = {}) => ({ run_id: 'run_1', thread_id: 'thr_1', depth: 0, goal: 'kiểm tra Prepare', scope: { sites: [{ n: 1, site_id: 11, domain: 'mot.test' }, { n: 2, site_id: 12, domain: 'hai.test' }], month: '2027-02', params: { articles_per_writer: 30 } }, constraints: [], state: 'running', steps: [], lists: [], answer: null, question: null, row_version: 1, created_at: '2026-12-31T01:00:00Z', ...over });
 const waiting = (hash, over = {}) => run({ state: 'waiting_approval', steps: [{ id: 's1', tool: 'planning.assign', input: { site_ids: [12] }, state: 'waiting_approval', confirm: { action_hash: hash, title: 'Giao 30 bài cho An', lines: ['30 bài của tháng 02/2027'], undo: 'Hủy được khi bài chưa viết.' } }], ...over });
 
-async function setup({ enabled = true, runs = [], answer = {} } = {}) {
+async function setup({ enabled = true, runs = [], answer = {}, kept = null } = {}) {
   const { createCommand } = await load('command/commandModel.mjs');
   const { createScreenStore } = await load('command/screenContext.mjs');
   const calls = [];
   let emit = () => {};
   const ok = (data) => Promise.resolve({ ok: true, data });
-  const agentRun = Object.fromEntries(['tools', 'list', 'get', 'start', 'reply', 'confirm', 'cancel', 'resume', 'result'].map((name) => [name, (...args) => {
+  const agentRun = Object.fromEntries(['tools', 'list', 'get', 'start', 'reply', 'confirm', 'cancel', 'resume', 'result', 'sent', 'allowSend'].map((name) => [name, (...args) => {
     calls.push([name, ...args]);
     if (answer[name]) return answer[name](...args);
     return ok({ tools: { enabled, tools: TOOLS }, list: runs, start: run(), reply: run({ run_id: 'run_2', parent_run_id: 'run_1', depth: 1, created_at: '2026-12-31T02:00:00Z' }) }[name] ?? null);
   }]));
   const screen = createScreenStore({ now: () => '2026-12-31T09:00:00Z' });
-  const model = createCommand({ agentRun, unwrap, onEvent: (fn) => { emit = fn; return () => {}; }, snapshot: screen.snapshot });
+  const model = createCommand({ agentRun, unwrap, onEvent: (fn) => { emit = fn; return () => {}; }, snapshot: screen.snapshot, kept });
   model.listen();
   await model.init('conn_1');
   return { model, screen, calls, ok, emit: (r) => emit({ type: 'agentRun.updated', run: r }), of: (name) => calls.filter((c) => c[0] === name) };
@@ -464,4 +464,36 @@ test('"ok" of a website is worded by what was read', async () => {
   const { resultTable } = await load('command/runText.mjs');
   const word = (x) => resultTable({ kind: 'site', items: [{ ordinal: 1, id: '1', label: 'a', site_id: 1 }] }, { sites: [{ site_id: 1, ...x }] }, () => 'a').rows[0].state[0];
   assert.deepEqual([{ status: 'ok', target: 3, planned: 3 }, { state: 'ok', selectable: 9, lack: null }, { state: 'ok', selectable: 0, lack: 'none_left' }, { state: 'ok', topics: [] }, { state: 'unreadable', selectable: null }].map(word), ['Đủ bài', 'Còn từ khóa', 'Hết từ khóa chọn được', 'Đã có', 'Chưa đọc được']);
+});
+
+// ---- What goes to the model
+
+test('reading a message before it goes: off by default, remembered, and only the text that was read can be let go', async () => {
+  const saved = [];
+  const kept = { get: () => saved.at(-1) === true, set: (on) => saved.push(on) };
+  const send = (state) => ({ n: 1, chars: 1200, state, hidden: { staff: 2, phone: 1, field: 4 }, dropped: [] });
+  const w = run({ sends: [send('waiting')] });
+  const { model, of, emit, ok } = await setup({ kept, answer: { start: () => ok(run()), sent: () => ok({ n: 1, text: 'NS-01 còn mấy bài?', context: null, dropped: [] }) } });
+  const { waitingSend, needsPerson } = await load('command/commandModel.mjs');
+  const { hiddenText, runState, sendsGone } = await load('command/runText.mjs');
+  model.setText('lệnh một'); await model.send();
+  assert.equal('review_send' in of('start')[0][1], false);
+  model.setReview(true);
+  model.setText('lệnh hai'); emit(run({ state: 'completed', row_version: 50 })); await model.send();
+  assert.equal(of('reply')[0][2].review_send, true);
+  assert.deepEqual(saved, [true]);
+
+  emit({ ...w, run_id: 'run_9', row_version: 60 });
+  assert.equal(waitingSend(w).n, 1); assert.equal(needsPerson(w), true); assert.equal(runState(w)[0], 'Chờ bạn cho gửi');
+  assert.equal(model.allowSend('run_9', 1), null, 'not read yet');
+  assert.equal(of('allowSend').length, 0);
+  await model.loadSent('run_9', 1);
+  assert.equal(model.allowSend('run_9', 2), null, 'another message than the one on screen');
+  await model.allowSend('run_9', 1);
+  assert.deepEqual(of('allowSend').map((c) => c.slice(1)), [['run_9', 1]]);
+
+  assert.equal(hiddenText(send('sent')), 'Đã che 1 số điện thoại, 2 nhân sự; không gửi 4 trường dữ liệu');
+  assert.equal(hiddenText({ hidden: {} }), 'Không có thông tin riêng cần che');
+  assert.equal(sendsGone(run({ sends: [send('sent'), send('not_sent'), send('waiting')] })).length, 1);
+  assert.equal(waitingSend({ ...w, state: 'cancelled' }), null);
 });

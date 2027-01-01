@@ -83,6 +83,7 @@ class AgentRunService {
    */
   constructor({ tools, planner, sites, profileId, stores, call, server = null, emit = () => {}, now = () => new Date(), log = (m) => console.error(m) }) {
     Object.assign(this, { tools: () => [...tools(), ...CORE_TOOLS], planner, sites, profileId, stores, call, server, emit, now, log });
+    this.rosters = new Map(); // profile → { at, names }
     this.proposals = new Proposals(this, backendError);
     this.active = new Map(); // run_id → { run, db, controller, cancelled, writing, promise }
     this.recovered = new Set(); // profiles whose interrupted Runs were settled since the app opened
@@ -135,6 +136,7 @@ class AgentRunService {
     for (const run of db.all()) {
       if (!['running', 'waiting_approval', 'waiting_external'].includes(run.state) || this.active.has(run.run_id)) continue;
       let unknown = false;
+      for (const s of run.sends || []) if (s.state === 'waiting') s.state = 'not_sent';
       for (const s of run.steps) {
         if (s.state === 'running' && s.writes) { s.state = 'unknown'; s.error = plainError(tagged('conflict', 'Ứng dụng đóng đúng lúc đang ghi nên chưa rõ đã ghi hay chưa.')); unknown = true; } else if (['running', 'waiting_approval'].includes(s.state)) s.state = 'pending';
         if (s.state !== 'done') s.confirm = null;
@@ -193,6 +195,8 @@ class AgentRunService {
       constraints, heard, unclear_order: said.unclear,
       budget: { ...BUDGET }, used: { steps: 0, ms: 0 }, state: 'running',
       steps: [], lists: parent ? copy(parent.lists) : [], focus: parent ? focusAfter(parent) : { site_id: null, last_site_id: null, item: null, from_step: null }, references: [],
+      // Codes of people (privacy.js) live as long as the conversation. `sends`: what left this machine for a model, and when.
+      people: parent ? copy(parent.people || []) : [], sends: [], review_send: req.review_send === true,
       answer: null, question: null, error: null, provider: req.provider || null, engine: null, server: null, row_version: 0, created_at: this.now().toISOString(), updated_at: null,
     };
     run.root_run_id = parent ? parent.root_run_id : run.run_id;
@@ -327,6 +331,7 @@ class AgentRunService {
   }
 
   stopped(run) {
+    for (const s of run.sends || []) if (s.state === 'waiting') s.state = 'not_sent';
     for (const s of run.steps) if (['pending', 'running', 'waiting_approval'].includes(s.state)) { s.state = 'cancelled'; s.confirm = null; }
     run.state = 'cancelled';
     if (!run.answer) run.answer = this.stopText(run);
@@ -400,7 +405,7 @@ class AgentRunService {
         const over = run.steps.length >= run.budget.max_steps ? `${run.budget.max_steps} bước` : usedBefore + this.now().getTime() - began >= run.budget.max_minutes * 60000 ? `${run.budget.max_minutes} phút` : null;
         if (over) { end('completed_with_errors', { answer: `Đã dừng vì hết giới hạn ${over} của một yêu cầu. Phần đã làm vẫn được giữ ở trên.` }); return; }
         const next = await this.untilStopped(entry, this.planner.next({
-          run: copy(run), tools: this.catalog(), observations: this.observations(run, db), history: this.history(run, db), signal: entry.controller.signal, act: (tool, input) => this.act(entry, tool, input),
+          run: copy(run), tools: this.catalog(), observations: this.observations(run, db), history: this.history(run, db), signal: entry.controller.signal, act: (tool, input) => this.act(entry, tool, input), privacy: this.privacy(entry),
         }));
         await entry.acting; // a planner that left while its last step was still going on
         if (entry.cancelled) { end('cancelled'); return; }
@@ -420,6 +425,64 @@ class AgentRunService {
       this.log(`[agent-run] ${run.run_id}: ${(err && err.message) || err}`);
       end('failed', { error: { kind: (err && err.kind) || 'unexpected', message: (err && err.plain) || 'Agent gặp lỗi nên yêu cầu này chưa xong. Thử lại sau.' } });
     } finally { entry.closed = true; }
+  }
+
+  // ---- what leaves for a model (privacy.js) -------------------------------------------------------------------------------
+
+  privacy(entry) {
+    const { run, db } = entry;
+    return {
+      roster: () => this.roster(run, db),
+      keep: (people) => { run.people = copy(people); },
+      send: (m) => this.outgoing(entry, m),
+    };
+  }
+
+  /** Names of the staff, read again after ten minutes. It fails when they cannot be read: then nothing is sent. */
+  async roster(run, db) {
+    const profile = run.actor.profile_id;
+    const kept = this.rosters.get(profile);
+    if (kept && this.now().getTime() - kept.at < 10 * 60000) return kept.names;
+    const args = ['planning', 'settings', 'GET', { month: run.scope.month || this.now().toISOString().slice(0, 7) }];
+    const res = await (this.server ? this.server.read(run, this.serverParent(run, db), args, {}) : this.call(...args, {}));
+    const writers = res && res.status >= 200 && res.status < 300 && res.body && res.body.capacity && res.body.capacity.writers;
+    if (!Array.isArray(writers)) throw tagged('unreadable', 'Chưa đọc được danh sách nhân sự.');
+    const names = writers.map((w) => String((w && w.name) || '')).filter(Boolean);
+    this.rosters.set(profile, { at: this.now().getTime(), names });
+    return names;
+  }
+
+  /** Keeps the exact text of one message to a model; with `review_send` it goes out only after the person let it. */
+  async outgoing(entry, { provider, context = null, text, hidden = {}, dropped = [] }) {
+    const { run, db } = entry;
+    const n = run.sends.length + 1;
+    db.saveResult(run.run_id, `send${n}`, { run_id: run.run_id, n, provider, context, text, hidden, dropped });
+    const row = { n, at: this.now().toISOString(), chars: text.length + (context || '').length, hidden, dropped: dropped.slice(0, 50), state: run.review_send ? 'waiting' : 'sent' };
+    run.sends.push(row);
+    this.persist(run, db);
+    if (!run.review_send) return;
+    await this.untilStopped(entry, new Promise((resolve) => { entry.letGo = { n, resolve }; }));
+    Object.assign(row, { state: 'sent', at: this.now().toISOString() });
+    this.persist(run, db);
+  }
+
+  /** The person read message `n` and lets it go. */
+  allowSend(runId, n) {
+    const { run } = this.load(runId);
+    const entry = this.active.get(runId);
+    if (!entry || !entry.letGo || entry.letGo.n !== n) throw tagged('conflict', 'Nội dung này không còn chờ gửi.');
+    const { resolve } = entry.letGo;
+    entry.letGo = null;
+    resolve();
+    return copy(run);
+  }
+
+  /** Exactly what was, or is about to be, sent: { n, provider, context, text, hidden, dropped }. */
+  sent(runId, n) {
+    const { db } = this.load(runId);
+    const r = db.result(runId, `send${n}`);
+    if (!r) throw tagged('not_found', 'Không còn bản lưu của lần gửi này.');
+    return r;
   }
 
   /** One step for a planner whose model calls the tools itself: the same record, checks and limits, one step at a time. */

@@ -40,10 +40,11 @@ function mcpPlanner({ provider, label, createAgent, model = async () => null, to
   return {
     id: provider,
     async next(turn) {
-      const { run, tools, act, signal } = turn;
+      const { run, tools, act, signal, send = async () => {} } = turn;
       const began = Date.now();
       const ids = new Map(tools.map((t) => [mcpName(t.id), t.id]));
       let asked = null;
+      let refused = null; // the app did not let a result out: the turn ends with that reason
       let waiting = false; // a card is on screen: a model that stops there without a word did what it was told
       const said = (value, isError = false) => ({ content: [{ type: 'text', text: JSON.stringify(value) }], isError });
       const handle = async (msg) => {
@@ -56,7 +57,9 @@ function mcpPlanner({ provider, label, createAgent, model = async () => null, to
           if (name === ASK) { asked = String((input && input.question) || '').trim() || null; return said(asked ? { ok: true, tiep_theo: 'Dừng lại, chờ người dùng trả lời.' } : { loi: 'Thiếu câu hỏi.' }, !asked); }
           const o = await act(ids.get(name) || String(name), input);
           waiting = waiting || o.state === 'waiting_approval';
-          return said(o.state === 'waiting_approval' ? { trang_thai: 'waiting_approval', tiep_theo: 'Việc này đang chờ người dùng xác nhận. Dừng lại, không làm thêm bước nào.' } : packed(o), o.state !== 'done');
+          const told = o.state === 'waiting_approval' ? { trang_thai: 'waiting_approval', tiep_theo: 'Việc này đang chờ người dùng xác nhận. Dừng lại, không làm thêm bước nào.' } : packed(o);
+          try { await send({ text: JSON.stringify(told) }); } catch (err) { refused = err; return said({ loi: 'Ứng dụng không gửi kết quả này. Dừng lại.' }, true); }
+          return said(told, o.state !== 'done');
         }
         if (typeof msg.method === 'string' && msg.method.startsWith('notifications/')) return undefined;
         throw Object.assign(new Error(`Method not found: ${msg.method}`), { rpc: -32601 });
@@ -68,9 +71,11 @@ function mcpPlanner({ provider, label, createAgent, model = async () => null, to
         const chosen = await model(provider); // refuses here while the provider's quota is used up
         mcp = await serveMcp({ name: SERVER, handle, trace });
         const agent = createAgent({ providerId: provider, mcp, names: [...ids.keys(), ASK] });
+        await send({ text: prompt });
         session = await agent.createSession({ providerId: provider, profile: 'restricted', background: true, externalRunId: `agent-run:${run.run_id}:${run.steps.length}`, budget: BUDGET });
         const r = await session.run({ prompt, model: chosen, signal, onEvent: trace });
         const by = { transport: 'mcp', provider, model: (r && (r.model || r.modelId)) || chosen || null, turns: 1, repairs: 0, ms: Date.now() - began };
+        if (refused) throw refused;
         if (asked) return { type: 'ask', text: asked, by };
         const status = r && r.outcome && r.outcome.status;
         if (signal.aborted || status === 'cancelled') throw Object.assign(new Error('cancelled'), { kind: signal.aborted ? 'cancelled' : 'provider_error' });

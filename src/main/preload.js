@@ -68,6 +68,8 @@ contextBridge.exposeInMainWorld('agent', {
     undoDrop: (runId, stepId) => call('agentRun:undoDrop', runId, stepId),
     cancel: (runId) => call('agentRun:cancel', runId),
     resume: (runId) => call('agentRun:resume', runId),
+    sent: (runId, n) => call('agentRun:sent', runId, n),
+    allowSend: (runId, n) => call('agentRun:allowSend', runId, n),
     result: (runId, stepId) => call('agentRun:result', runId, stepId),
   },
   manager: {
