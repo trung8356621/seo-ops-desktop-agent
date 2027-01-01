@@ -72,6 +72,10 @@ const siteIds = z.array(siteId).min(1).max(100).optional().describe('Bỏ trốn
 const monthOf = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).describe('Tháng, dạng YYYY-MM');
 
 const LAYERS = ['industry_context', 'market_research', 'website_direction', 'master_strategy', 'keyword_foundation', 'business_facts'];
+const PART_NAMES = {
+  industry: 'Kiến thức ngành', 'market-research': 'Nghiên cứu thị trường', 'website-strategy': 'Định hướng website', 'master-strategy': 'Chiến lược chủ đề', foundation: 'Kho từ khóa', sites: 'Tình trạng từng website',
+  items: 'Bài và Idea', handoff: 'Giao bài', staff: 'Nhân sự', seo: 'Hiệu quả SEO', history: 'Lịch sử kế hoạch',
+};
 const VIEW_NAMES = {
   overview: 'Tổng quan', prepare: 'Prepare', quarantine: 'Quarantine', agent: 'Agent', planning: 'Planning', 'content-projects': 'Kế hoạch lẻ', skills: 'Skills & Knowledge', settings: 'Cài đặt', reports: 'Báo cáo',
   operations: 'Vận hành', members: 'Thành viên', templates: 'Templates', 'link-pool': 'Link Pool', plans: 'Plans', 'seo-audit': 'SEO Audit',
@@ -144,13 +148,17 @@ const BUSINESS_TOOLS = [
       reason: z.string().max(300).optional().describe('Một câu ngắn: mở để xem gì'),
     }).strict(),
     scope: 'none', risk: 'control', effects: [],
-    async handler(input) {
+    async handler(input, ctx) {
       const target = navigationTarget(input);
       const spec = INSIDE[target.view];
       const part = target.module || target.tab;
       const strange = spec ? [...(part && !spec.parts.includes(part) ? [part] : []), ...Object.keys(target.params).filter((k) => !spec.params.includes(k))] : [];
       if (strange.length) throw Object.assign(new Error(`${VIEW_NAMES[target.view]} không có phần "${strange.join(', ')}". Các phần có: ${spec.parts.join(', ')}. Bộ lọc có: ${spec.params.join(', ')}.`), { kind: 'invalid_target' });
-      return { data: { target }, summary: `Mở ${VIEW_NAMES[target.view]}.`, navigate: target };
+      const id = Number(target.params.siteId ?? target.params.site ?? (target.site_ids.length === 1 ? target.site_ids[0] : 0));
+      const site = id && ctx && ctx.run ? ctx.run.scope.sites.find((s) => s.site_id === id) : null;
+      const state = target.params.state && STATES[target.params.state] ? `, đánh giá "${STATES[target.params.state][0]}"` : '';
+      const where = (target.view === 'prepare' || target.view === 'planning') && PART_NAMES[part] ? `${PART_NAMES[part]}${target.screen === 'lookup' ? ` (tra cứu${state})` : ''}` : target.screen === 'ideas' ? 'Kho Idea' : VIEW_NAMES[target.view];
+      return { data: { target }, summary: `Mở ${where}${site ? ` của ${site.domain}` : ''}.`, navigate: target };
     },
   }),
 
@@ -238,11 +246,12 @@ const BUSINESS_TOOLS = [
     input: z.object({
       month: monthOf, articles_per_writer: z.number().int().min(1).max(600).optional().describe('Số bài mỗi người trong tháng, chỉ dùng cho lần tính này'),
       site_ids: siteIds, site_weights: z.array(z.object({ site_id: siteId, weight: z.number().min(0).max(100) }).strict()).max(100).optional().describe('Tỷ trọng thử của từng website, cộng lại bằng 100'),
+      only_these_sites: z.boolean().optional().describe('Chỉ đặt true khi người dùng nói rõ là dồn hết số bài của nhân viên cho các website này. Bỏ trống thì website được chọn giữ đúng phần chia của nó trong cả cụm'),
     }).strict(),
     scope: 'sites', risk: 'read', effects: [], remember: ['articles_per_writer'],
     async handler(input, ctx) {
       const r = await ctx.call('planning', 'plan-simulate', 'POST', {
-        month: input.month, site_ids: ctx.siteIds, ...(input.articles_per_writer ? { articles_per_writer: input.articles_per_writer } : {}),
+        month: input.month, site_ids: ctx.siteIds, ...(input.only_these_sites ? {} : { share_scope: 'cluster' }), ...(input.articles_per_writer ? { articles_per_writer: input.articles_per_writer } : {}),
         ...(input.site_weights ? { site_weights: Object.fromEntries(input.site_weights.map((x) => [x.site_id, x.weight])) } : {}),
       });
       const rows = rowsOf(r, 'sites', 'kết quả lập thử');

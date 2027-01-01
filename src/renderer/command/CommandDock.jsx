@@ -189,7 +189,7 @@ function RunView({ run, last, model, state, siteName, onOpen }) {
         <div className="cmd-note err" data-cmd="reconcile"><b>Chưa rõ đã ghi hay chưa: {unknown.map((s) => stepTitle(state.tools, s)).join(', ') || 'một bước của lệnh'}</b><span>Lệnh bị ngắt đúng lúc đang ghi. Ứng dụng không tự ghi lại để tránh ghi hai lần. Kiểm tra lại chỉ hỏi SEO-OPS xem việc đó đã xong chưa; nếu phải làm lại, bạn sẽ được hỏi trước.</span>
           {last && <div className="cmd-acts"><button type="button" className="primary" disabled={busy} onClick={() => model.resume(run.run_id)} data-cmd="recheck">Kiểm tra lại</button><button type="button" disabled={busy} onClick={() => model.cancel(run.run_id)}>Bỏ lệnh này</button></div>}</div>
       )}
-      {run.state === 'failed' && !failed.length && <div className="cmd-note err" data-cmd="failed"><b>Chưa làm được lệnh này</b><span>{problemText(run.error, 'Không rõ nguyên nhân. Thử ra lệnh lại.')}{steps.some((s) => s.state === 'done') ? ' Phần đã xong vẫn còn.' : ''}</span>
+      {run.state === 'failed' && !failed.length && <div className="cmd-note err" data-cmd="failed"><b>Chưa làm được lệnh này</b><span>{problemText(run.error, 'Không rõ nguyên nhân. Thử ra lệnh lại.')}</span>
           {last && run.error && <div className="cmd-acts"><button type="button" disabled={busy} onClick={() => model.resume(run.run_id)} data-cmd="retry">Thử tiếp</button></div>}</div>}
       {last && !isFinal(run) && isLive(run) && <button type="button" onClick={() => model.stop()} disabled={busy} title="Dừng (Ctrl+.)" data-cmd="stop">{state.busy === 'cancel' ? 'Đang dừng…' : 'Dừng'}</button>}
     </article>

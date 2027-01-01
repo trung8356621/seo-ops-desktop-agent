@@ -13,6 +13,7 @@ const { RISKS, CONSTRAINTS, WRITE_EFFECTS, FINAL_STATES, violated, normalizeCons
 const { prohibitions, quantities, perWriter, monthShift, terms, isStop } = require('../../shared/voice-text');
 const { resolveItems, resolveSites } = require('./resolve');
 const { CORE_TOOLS } = require('./core-tools');
+const { unsourced } = require('./sources');
 
 const BUDGET = { max_steps: 24, max_depth: 2, max_minutes: 60 };
 const SAME_CALL = 2; // times one call may run in one Run
@@ -383,7 +384,7 @@ class AgentRunService {
         // A planner that takes several steps in one turn leaves what has to be settled first in the record.
         if (run.steps.some((s) => s.state === 'waiting_approval')) { end('waiting_approval'); return; }
         if (run.steps.some((s) => s.state === 'unknown')) continue;
-        if (next && next.type === 'final') { end(this.unfinished(run) ? 'completed_with_errors' : 'completed', { answer: this.withMonth(run, this.honest(run, String(next.text || '').slice(0, 20000))) }); return; }
+        if (next && next.type === 'final') { end(this.unfinished(run) ? 'completed_with_errors' : 'completed', { answer: this.withMonth(run, this.honest(run, this.sourced(run, db, String(next.text || '').slice(0, 20000)))) }); return; }
         if (next && next.type === 'ask' && next.text) { end('waiting_input', { question: String(next.text).slice(0, 4000) }); return; }
         if (!next || next.type !== 'call' || typeof next.tool !== 'string') throw tagged('invalid_plan', 'Bộ lập bước trả lời sai dạng.');
         this.addStep(run, next);
@@ -430,6 +431,18 @@ class AgentRunService {
     const failed = run.steps.filter((s) => s.state === 'failed' && !done(s)).map((s) => s.title || 'một bước');
     const names = [...new Set([...run.steps.flatMap((s) => (s.state === 'done' ? s.unread || [] : [])), ...failed])];
     return names.length ? `${text}\n\nChưa đọc được: ${names.join(', ')}. Đây là lỗi đọc dữ liệu, không phải là thiếu.` : text;
+  }
+
+  /** A number nobody read is named under the answer, so it is never taken for data. */
+  sourced(run, db, text) {
+    const before = this.history(run, db);
+    const told = before.flatMap((h) => h.steps.filter((s) => s.result_ref).map((s) => this.earlier(run, s.result_ref))).filter(Boolean).map((r) => r.data);
+    const odd = unsourced(text, {
+      results: [...this.observations(run, db).map((o) => [o.data, o.summary]), ...told, ...run.lists], sites: run.scope.sites,
+      said: [run.goal, JSON.stringify(run.scope.params), ...before.flatMap((h) => [h.goal, ...h.steps.map((s) => s.summary)])],
+    });
+    if (run.engine) run.engine.unsourced = odd;
+    return odd.length ? `${text}\n\nSố chưa đối chiếu được với dữ liệu đã đọc: ${odd.slice(0, 12).join('; ')}. Hãy dùng số trong bảng kết quả.` : text;
   }
 
   /** How a month without a year was understood is always told, whether or not the planner did. */

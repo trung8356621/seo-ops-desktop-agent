@@ -31,7 +31,7 @@ function agentRunWorld({ sites = SITES, broken = [6] } = {}) {
     'planning/plan-simulate': (i) => {
       const per = i.articles_per_writer || 40;
       const rows = pick(i).map((s, n) => {
-        const target = Math.round((per * 3 - 10) / pick(i).length);
+        const target = Math.round((per * 3 - 10) / (i.share_scope === 'cluster' ? sites : pick(i)).length);
         if (dead(s.site_id)) return { order: n + 1, site_id: s.site_id, domain: s.domain, status: 'unreadable', target, shortage: target, reasons: [{ code: 'unreadable', message: 'Chưa đọc được kho từ khóa.' }], read_errors: [{ source: 'keyword_foundation', message: 'Chưa đọc được Kho từ khóa.' }] };
         const short = s.site_id === 2 ? 9 : 0;
         return { order: n + 1, site_id: s.site_id, domain: s.domain, status: short ? 'short' : 'ok', weight: 16.67, target, planned: target - short, available: short ? 4 : 80, shortage: short, by_kind: { new: { target, planned: target - short, available: short ? 4 : 80, shortage: short } }, excluded: short ? [{ code: 'existing_article', count: 500 }] : [], held_by_plans: [], reasons: short ? [{ code: 'too_few_candidates', message: `Thiếu ${short} bài viết mới: chỉ có 4 từ khóa dùng được.` }] : [], read_errors: [], basis_ref: `b${s.site_id}`, samples: [] };
@@ -52,7 +52,7 @@ function agentRunWorld({ sites = SITES, broken = [6] } = {}) {
     },
   };
   const handlers = { ...ks.handlers, ...st.handlers, ...own };
-  const ask = (key) => (input) => {
+  const ask = (key) => async (input) => {
     calls.push({ action: key, input });
     if (state.down.has(key)) fail(500, 'server_error', 'x');
     const answer = () => handlers[key](input);

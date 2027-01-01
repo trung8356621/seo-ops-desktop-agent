@@ -10,6 +10,7 @@ const { runStores } = require('../src/main/agent-run/store');
 const { jsonPlanner, readAnswer } = require('../src/main/agent-run/planner-json');
 const { mcpPlanner, runAgentFactory } = require('../src/main/agent-run/planner-mcp');
 const { plannerRouter } = require('../src/main/agent-run/planner-router');
+const { unsourced } = require('../src/main/agent-run/sources');
 const { NOT_YET } = require('../src/main/agent-run/planner-local');
 const { orderText, packed, rulesText } = require('../src/main/agent-run/prompt');
 const { BUSINESS_TOOLS } = require('../src/main/adapters/seo-ops/contracts');
@@ -192,4 +193,22 @@ test('the prompt: rules for people and data, long results cut openly, no address
   assert.ok(JSON.stringify(cut).length < 25000); assert.equal(cut.du_lieu.total, 400); assert.match(cut.bi_cat, /chỉ còn \d+ dòng đầu/);
   const run = { goal: 'x', scope: { sites: [], month: null, params: {}, screen: {} }, heard: { numbers: [] }, focus: {}, constraints: [], references: [], lists: [] };
   assert.equal(/workflows|agentRun:|localhost/.test(orderText({ run, observations: [], history: [] }, { today: '2027-01-01' })), false);
+});
+
+test('A6: every number of an answer was read; one that was not, or that is of another website, is named', async () => {
+  const sites = [{ n: 1, site_id: 11, domain: 'mot.test' }, { n: 2, site_id: 12, domain: 'hai24.test' }];
+  const results = [{ month: '2027-02', sites: [{ site_id: 11, planned: 13, shortage: 0, status: 'ok' }, { site_id: 12, planned: 1204, shortage: 9, status: 'short', version: 77 }], total: 1217 }];
+  const odd = (text, said = []) => unsourced(text, { results, sites, said });
+  assert.deepEqual(odd('Tháng 02/2027: mot.test đủ **13** bài. hai24.test có 1.204 bài, thiếu 9.\n\n1. Tổng 1.217 bài của 2 website, 1/2 website đủ.'), []);
+  assert.deepEqual(odd('mot.test thiếu 9 bài.'), ['9'], 'nine belongs to the other website');
+  assert.deepEqual(odd('Nên thêm 45 từ khóa, tăng 2,5 lần; bản 77.'), ['45', '2,5', '77']);
+  assert.deepEqual(odd('Mỗi người 30 bài.', ['mỗi người 30 bài']), []);
+
+  const read = { type: 'call', tool: 'planning.simulate', input: { month: '2027-02' } };
+  const say = (text) => app(jsonOf(taskModel((_t, n) => JSON.stringify(n === 1 ? read : { type: 'final', text })))).go('lập thử tháng 2 năm 2027');
+  const bad = await say('xuongmay.test thiếu 4321 bài. Chưa đọc được hopphat.test.');
+  assert.match(bad.answer, /Số chưa đối chiếu được với dữ liệu đã đọc: 4321\./); assert.deepEqual(bad.engine.unsourced, ['4321']);
+  for (const text of ['Kiểm tra cả 6 website xem đã đủ điều kiện lập kế hoạch tháng 2 năm 2027 chưa', 'Lập thử tháng 2 năm 2027, mỗi người 30 bài, trừ số đã giao, khoan giao bài', 'Website nào đang thiếu từ khóa phù hợp?']) {
+    assert.deepEqual((await app(jsonOf(taskModel())).go(text)).engine.unsourced, [], text);
+  }
 });

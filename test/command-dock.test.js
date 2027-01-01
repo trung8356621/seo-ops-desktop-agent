@@ -459,3 +459,9 @@ test('Prepare tells which websites, topics and keywords are on screen, numbered 
   const keys = snap('prepare:keywords', m.keywordsScreen({ d: { total: 60, page: 2, per_page: 50, items: [{ site_id: 11, keyword_id: 4, phrase: 'balo' }] }, open: '11:4' }));
   assert.deepEqual([keys.open_item, keys.visible_list.items[0].id, keys.visible_list.items[0].ordinal], ['11:4', '11:4', 51]); assert.equal(m.keywordsScreen({ d: null }), null);
 });
+
+test('"ok" of a website is worded by what was read', async () => {
+  const { resultTable } = await load('command/runText.mjs');
+  const word = (x) => resultTable({ kind: 'site', items: [{ ordinal: 1, id: '1', label: 'a', site_id: 1 }] }, { sites: [{ site_id: 1, ...x }] }, () => 'a').rows[0].state[0];
+  assert.deepEqual([{ status: 'ok', target: 3, planned: 3 }, { state: 'ok', selectable: 9, lack: null }, { state: 'ok', selectable: 0, lack: 'none_left' }, { state: 'ok', topics: [] }, { state: 'unreadable', selectable: null }].map(word), ['Đủ bài', 'Còn từ khóa', 'Hết từ khóa chọn được', 'Đã có', 'Chưa đọc được']);
+});

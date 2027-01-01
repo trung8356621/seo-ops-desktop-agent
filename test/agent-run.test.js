@@ -312,7 +312,7 @@ test('IPC: off unless the flag is on, arguments checked, mock planner only throu
   assert.equal(wire({ DESKTOP_AGENT_COMMAND_DOCK: '1' }).h['agentRun:tools']().planner, 'router');
   const { h, service } = wire({ DESKTOP_AGENT_COMMAND_DOCK: '1', DESKTOP_AGENT_RUN_MOCK_PLANNER: file });
   const on = h['agentRun:tools'](); assert.deepEqual([on.enabled, on.planner, on.tools.length, on.constraints[1]], [true, 'mock', BUSINESS_TOOLS.length + 1, { id: 'no_assign', label: 'Chưa giao cho ai' }]); assert.equal('handler' in on.tools[0], false);
-  const run = await service.settled(h['agentRun:start']({ text: 'mở kho của hopphat' }).run_id); assert.deepEqual([run.steps[0].navigate.site_ids, run.answer], [[7], 'Xong: Mở Prepare.']);
+  const run = await service.settled(h['agentRun:start']({ text: 'mở kho của hopphat' }).run_id); assert.deepEqual([run.steps[0].navigate.site_ids, run.answer], [[7], 'Xong: Mở Prepare của hopphat.test.']);
   for (const bad of [null, { text: 5 }, { text: 'x'.repeat(8001) }, { text: 'x', constraints: 'no_assign' }, { text: 'x', constraints: [1] }, { text: 'x', input_mode: 'mind' }, { text: 'x', provider: '../x' }, { text: 'x', parent_run_id: '../x' }]) assert.throws(() => h['agentRun:start'](bad), (e) => e.kind === 'invalid_input', JSON.stringify(bad).slice(0, 60));
   assert.throws(() => h['agentRun:confirm'](run.run_id, 's1', 'ok'), (e) => e.kind === 'invalid_input'); assert.throws(() => h['agentRun:get']('x'), (e) => e.kind === 'invalid_input');
   const preload = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.js'), 'utf8');

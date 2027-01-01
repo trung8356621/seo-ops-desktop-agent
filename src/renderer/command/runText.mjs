@@ -63,6 +63,13 @@ export function confirmView(run, step, siteName) {
 const ROW_STATE = {
   ready: ['Đã đủ', 'ok'], ok: ['Đủ bài', 'ok'], incomplete: ['Còn thiếu', 'warn'], short: ['Thiếu bài', 'warn'], no_share: ['Chưa có tỷ trọng', 'warn'], missing: ['Chưa có', 'warn'], unreadable: ['Chưa đọc được', 'err'],
 };
+/** "ok" says something else for each result: articles of a plan, keywords left in the store, or only that it was read. */
+function okState(x) {
+  if (Number.isFinite(x.target)) return ROW_STATE.ok;
+  if (x.lack === 'none_left') return ['Hết từ khóa chọn được', 'warn'];
+  if (x.lack === 'no_priority') return ['Hết từ ưu tiên', 'warn'];
+  return 'selectable' in x ? ['Còn từ khóa', 'ok'] : ['Đã có', 'ok'];
+}
 const shown = (n) => (n == null ? '—' : n.toLocaleString('vi-VN'));
 /** Lists of this Run only: a Run also carries the lists of the sentences before it, already on screen above. */
 export const ownLists = (run) => (run.lists || []).filter((l) => (l.items || []).length && (!String(l.list_id).includes('/') || String(l.list_id).startsWith(`${run.run_id}/`)));
@@ -85,7 +92,7 @@ export function resultTable(list, data, siteName) {
     const unreadable = status === 'unreadable';
     const issue = (x.issues || [])[0];
     const note = unreadable ? 'SEO-OPS chưa trả lời phần này. Đây không phải là thiếu dữ liệu.' : issue ? issue.message + (x.issues.length > 1 ? ` (và ${x.issues.length - 1} điểm khác)` : '') : (x.reasons || []).map((r) => (typeof r === 'string' ? r : r.message)).filter(Boolean)[0] || '';
-    return { ordinal: it.ordinal || i + 1, label: it.label || siteName(it.site_id) || 'Chưa có tên', site: bySite || !it.site_id ? null : siteName(it.site_id), state: status ? ROW_STATE[status] || null : null, unreadable, numbers: Object.fromEntries(NUMBERS.flatMap((n) => n.keys).map((k) => [k, unreadable || !Number.isFinite(x[k]) ? null : x[k]])), note };
+    return { ordinal: it.ordinal || i + 1, label: it.label || siteName(it.site_id) || 'Chưa có tên', site: bySite || !it.site_id ? null : siteName(it.site_id), state: status === 'ok' ? okState(x) : status ? ROW_STATE[status] || null : null, unreadable, numbers: Object.fromEntries(NUMBERS.flatMap((n) => n.keys).map((k) => [k, unreadable || !Number.isFinite(x[k]) ? null : x[k]])), note };
   });
   return { rows, hasSite: rows.some((r) => r.site), numbers: NUMBERS.filter((n) => rows.some((r) => n.keys.some((k) => r.numbers[k] != null))), hasState: rows.some((r) => r.state), unread: rows.filter((r) => r.unreadable).length };
 }

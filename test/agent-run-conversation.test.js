@@ -137,3 +137,14 @@ test('C4: a website whose Prepare is not finished is checked like the others', a
   const audit = a.service.result(run.run_id, 's2').data.sites.find((s) => s.site_id === 5);
   assert.equal(audit.state, 'incomplete');
 });
+
+test('A8: "chạy lại website thứ ba" reads that website only, with the number it had in the whole cluster', async () => {
+  const a = app();
+  const first = await a.say('Lập thử tháng 2 năm 2027, mỗi người 30 bài, trừ số đã giao, khoan giao bài');
+  const before = a.service.result(first.run_id, 's1').data.sites[2]; const calls = a.world.calls.length;
+  const again = await a.say('Chạy lại website thứ ba', { after: first });
+  const sent = a.world.calls.slice(calls);
+  assert.deepEqual(sent.map((c) => [c.action, c.input.site_ids, c.input.share_scope, c.input.articles_per_writer]), [['planning/plan-simulate', [3], 'cluster', 30]]);
+  const row = a.service.result(again.run_id, 's1').data.sites[0];
+  assert.deepEqual([row.site_id, row.target], [3, before.target]); assert.deepEqual(again.constraints, first.constraints);
+});

@@ -94,7 +94,9 @@ test('prepare.audit: unreadable is kept apart from missing, a website left out o
 test('planning.simulate: no shortage for a website that could not be read, and only a simulation is accepted', async () => {
   const sites = [{ site_id: 5, status: 'short', target: 30, planned: 20, available: 20, shortage: 10, basis_ref: 'b5' }, { site_id: 7, status: 'unreadable', target: 30, shortage: 30, read_errors: ['x'] }];
   const { out, calls } = await run('planning.simulate', { month: '2027-02', articles_per_writer: 30, site_weights: [{ site_id: 5, weight: 60 }, { site_id: 7, weight: 40 }] }, { simulated: true, sites, capacity: { articles_per_writer: 30, total: 60, writers: [] }, duplicates: [{}] });
-  assert.deepEqual(calls[0][3], { month: '2027-02', site_ids: [5, 7], articles_per_writer: 30, site_weights: { 5: 60, 7: 40 } });
+  assert.deepEqual(calls[0][3], { month: '2027-02', site_ids: [5, 7], share_scope: 'cluster', articles_per_writer: 30, site_weights: { 5: 60, 7: 40 } });
+  const only = await run('planning.simulate', { month: '2027-02', only_these_sites: true }, { simulated: true, sites, capacity: {}, duplicates: [] });
+  assert.equal('share_scope' in only.calls[0][3], false, 'every free place for these websites only when the person said so');
   assert.equal(out.data.sites[1].shortage, null); assert.equal(out.data.sites[1].target, null);
   assert.match(out.summary, /thiếu 10 bài/); assert.match(out.summary, /chưa đọc được: hai\.test/); assert.match(out.summary, /Chưa ghi gì/);
   assert.equal((await run('planning.simulate', { month: '2027-02' }, { sites })).error.kind, 'unreadable');
